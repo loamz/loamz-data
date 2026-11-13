@@ -111,7 +111,18 @@ Failure alerts are durable outbox records. They store only a vault reference, ne
 a short timeout, and freshly resolved public addresses pinned for that request; failures retry with per-schedule cooldown and a
 bounded attempt count. Webhooks receive only schedule/run identifiers and status, not statement or result data.
 
-## 6. Planned
+## 6. Beta account controls
+
+The HTTP edge applies a token bucket per authenticated identity and bounds ordinary request bodies separately from streamed volume
+uploads. A platform admin can suspend an organization; the state change, audit row, queued-run cancellation, and running-run cancel
+requests commit together. Organization and workspace contexts refuse suspended accounts with 503, while the platform suspension
+route remains available for resume.
+
+Account admins can set `max_active_runs`, `max_storage_locations`, `max_service_principals`, and `max_workspaces` through
+`/api/v1/orgs/{org}/entitlements`. Creation counts are organization-wide and serialized against the org row, so concurrent creates
+cannot cross a cap.
+
+## 7. Planned
 
 - ~~Service principals in the workspace~~ — built (0002 task 4): `workspaces/principals.rs`, token `lsp_…` (hash kept), confined to its workspace. One `Principal` type for members, groups and service principals is not done: grants still name them as `user:`, `group:`, `sp:` strings.
 - **Grants on compute and storage**: who can use which compute; `READ FILES`, `WRITE FILES`, `CREATE EXTERNAL LOCATION`,

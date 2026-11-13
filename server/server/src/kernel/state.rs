@@ -41,7 +41,9 @@ pub struct App {
     pub storage_tls_proxy: Option<std::net::IpAddr>,
     pub storage_allow_http_dev: bool,
     pub max_upload: u64,
+    pub max_json_body_bytes: usize,
     pub max_active_runs: i64,
+    pub rate_limiter: super::rate_limit::RateLimiter,
     /// The bearer token serverless endpoints accept, read from a mounted file. None: serverless compute is off.
     pub serverless_token: Option<String>,
     /// Where the serverless SQL endpoint is (https); with the token, it makes serverless compute creatable.
@@ -82,7 +84,12 @@ impl App {
             storage_tls_proxy: settings.storage_tls_proxy,
             storage_allow_http_dev: settings.storage_allow_http_dev,
             max_upload: settings.max_upload_bytes,
+            max_json_body_bytes: settings.max_json_body_bytes,
             max_active_runs: settings.max_active_runs,
+            rate_limiter: super::rate_limit::RateLimiter::new(
+                settings.rate_limit_per_minute,
+                settings.rate_limit_burst,
+            ),
             serverless_token: secrets.serverless_token.clone(),
             serverless_endpoint: settings.serverless_endpoint.clone(),
             write: Mutex::new(()),

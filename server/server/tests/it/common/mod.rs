@@ -190,6 +190,7 @@ pub struct Reply {
     pub content_type: String,
     pub cache_control: String,
     pub etag: String,
+    pub retry_after: Option<String>,
     pub bytes: Vec<u8>,
 }
 
@@ -435,6 +436,9 @@ async fn build_with(
         storage_tls_proxy: None,
         storage_allow_http_dev: true,
         max_upload_bytes: max_upload,
+        max_json_body_bytes: 1024 * 1024,
+        rate_limit_per_minute: 120,
+        rate_limit_burst: 30,
         max_active_runs,
         web_dir: None,
         serverless_token: None,
@@ -526,12 +530,18 @@ impl Server {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_owned();
+        let retry_after = res
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
         Reply {
             status,
             content_type,
             cache_control,
             etag,
+            retry_after,
             bytes,
         }
     }

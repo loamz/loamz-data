@@ -45,6 +45,10 @@ pub fn router(app: Shared) -> (Router, Vec<(&'static str, String)>) {
         .layer(axum::middleware::from_fn(storage::locations::api::no_store))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
+            kernel::http::limit_body,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
             metrics::count,
         ))
         .with_state(app);

@@ -8,6 +8,7 @@ use super::{
 use crate::{
     governance::{
         audit::{model::Who, service::Uow},
+        orgs::service as orgs,
         workspaces::{
             model::valid_name,
             service::{deny, open},
@@ -573,6 +574,7 @@ pub async fn create_location(
     {
         return Err(Error::NotFound("not found".into()));
     }
+    orgs::check_resource_cap(&mut uow.tx, &org, "storage_locations").await?;
     if store::location_name_taken(&mut *uow.tx, workspace, &l.name).await? {
         return Err(Error::Conflict(format!("{} already exists here", l.name)));
     }

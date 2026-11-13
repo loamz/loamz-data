@@ -3,7 +3,8 @@
 
 use super::{
     model::{
-        Invited, Org, belongs, personal_id, valid_alias, valid_email, valid_name, valid_principal,
+        Entitlements, Invited, Org, belongs, personal_id, valid_alias, valid_email, valid_name,
+        valid_principal,
     },
     store,
 };
@@ -46,6 +47,7 @@ pub async fn ensure_personal(app: &App, identity: &Identity) -> Result<Org> {
         kind: "personal".into(),
         alias: "Personal".into(),
         created_ms: now_ms(),
+        suspended: false,
     };
     let mut uow = Uow::begin(app).await?;
     // Another request may have made it while we waited for our turn.
@@ -89,6 +91,7 @@ pub async fn create(app: &App, identity: &Identity, org: &str) -> Result<Org> {
         kind: "org".into(),
         alias: reference.alias.clone(),
         created_ms: now_ms(),
+        suspended: false,
     };
     let mut uow = Uow::begin(app).await?;
     if store::get(&mut *uow.tx, org).await?.is_some() {
@@ -190,6 +193,7 @@ pub async fn create_org(
         kind: "org".into(),
         alias: alias.to_owned(),
         created_ms: now_ms(),
+        suspended: false,
     };
     let mut uow = Uow::begin(app).await?;
     if store::get(&mut *uow.tx, alias).await?.is_some() {
@@ -312,6 +316,84 @@ pub async fn require_admin(app: &App, identity: &Identity, org: &str) -> Result<
         action: "manage the account",
         target: format!("org {org}"),
     }))
+}
+
+pub async fn require_active(app: &App, org: &str) -> Result<()> {
+    match store::get(app.db.pool(), org).await? {
+        None => Err(Error::NotFound("no such organization".into())),
+        Some(o) if o.suspended => Err(Error::Unavailable("this organization is suspended".into())),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Suspends or resumes an organization and cancels its work in the same audited transaction.
+pub async fn set_suspended(
+    app: &App,
+    identity: &Identity,
+    org: &str,
+    suspended: bool,
+) -> Result<()> {
+    if !identity.has_role(PLATFORM_ADMIN_ROLE) {
+        return Err(Error::NotFound("not found".into()));
+    }
+    let found = store::get(app.db.pool(), org)
+        .await?
+        .ok_or_else(|| Error::NotFound("no such organization".into()))?;
+    if found.kind != "org" {
+        return Err(Error::NotFound("no such organization".into()));
+    }
+    let mut uow = Uow::begin(app).await?;
+    if store::set_suspended(&mut uow.tx, org, suspended, now_ms()).await? {
+        uow.audit(
+            org,
+            &Who::of(identity),
+            if suspended {
+                "org.suspend"
+            } else {
+                "org.resume"
+            },
+            &format!("org {org}"),
+            "ok",
+        )
+        .await?;
+    }
+    uow.commit().await
+}
+
+pub async fn entitlements(app: &App, identity: &Identity, org: &str) -> Result<Entitlements> {
+    require_admin(app, identity, org).await?;
+    store::entitlements(app.db.pool(), org).await
+}
+
+pub async fn set_entitlements(
+    app: &App,
+    identity: &Identity,
+    org: &str,
+    limits: Entitlements,
+) -> Result<()> {
+    require_admin(app, identity, org).await?;
+    limits
+        .validate()
+        .map_err(|why| Error::Invalid(why.into()))?;
+    let mut uow = Uow::begin(app).await?;
+    store::set_entitlements(&mut uow.tx, org, &limits).await?;
+    uow.audit(
+        org,
+        &Who::of(identity),
+        "account.entitlements.set",
+        &format!("org {org}"),
+        "ok",
+    )
+    .await?;
+    uow.commit().await
+}
+
+pub async fn check_resource_cap(
+    conn: &mut sqlx::AnyConnection,
+    org: &str,
+    kind: &str,
+) -> Result<()> {
+    store::check_resource_cap(conn, org, kind).await
 }
 
 pub async fn require_admin_hidden(app: &App, identity: &Identity, org: &str) -> Result<()> {

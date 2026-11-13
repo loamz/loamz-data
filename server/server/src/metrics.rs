@@ -2,7 +2,15 @@
 //! work is waiting. `GET /metrics` in the Prometheus text format, behind a scrape token kept in the vault (not set: the route does not
 //! exist). The numbers are counts and sums, never a name, an id or any content.
 
-use std::{collections::BTreeMap, fmt::Write as _, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
 
 use axum::{
     extract::{Request, State},
@@ -24,6 +32,7 @@ use crate::{
 #[derive(Default)]
 pub struct Metrics {
     requests: Mutex<BTreeMap<(String, u16), (u64, f64)>>,
+    rate_rejections: AtomicU64,
 }
 
 impl Metrics {
@@ -52,7 +61,16 @@ impl Metrics {
                 );
             }
         }
+        let _ = writeln!(
+            out,
+            "loamz_rate_limit_rejections_total {}",
+            self.rate_rejections.load(Ordering::Relaxed)
+        );
         out
+    }
+
+    pub fn rate_rejected(&self) {
+        self.rate_rejections.fetch_add(1, Ordering::Relaxed);
     }
 }
 

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     governance::audit::{model::Who, service::Uow},
+    governance::orgs::service as orgs,
     kernel::{
         auth::Identity,
         error::{Error, Result},
@@ -58,6 +59,7 @@ pub async fn create(
         created_ms: now_ms(),
     };
     let mut uow = Uow::begin(app).await?;
+    orgs::check_resource_cap(&mut uow.tx, &org, "service_principals").await?;
     if store::service_principal_name_taken(&mut *uow.tx, workspace, name).await? {
         return Err(Error::Conflict(format!("{name} already exists here")));
     }

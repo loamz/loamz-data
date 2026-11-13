@@ -9,6 +9,33 @@ pub struct Org {
     pub kind: String,
     pub alias: String,
     pub created_ms: i64,
+    pub suspended: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Entitlements {
+    pub max_active_runs: Option<i64>,
+    pub max_storage_locations: Option<i64>,
+    pub max_service_principals: Option<i64>,
+    pub max_workspaces: Option<i64>,
+}
+
+impl Entitlements {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if [
+            self.max_active_runs,
+            self.max_storage_locations,
+            self.max_service_principals,
+            self.max_workspaces,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| !(1..=1_000_000).contains(&value))
+        {
+            return Err("account limits must be between 1 and 1000000");
+        }
+        Ok(())
+    }
 }
 
 /// The id of a person's own space.

@@ -78,8 +78,22 @@ impl FromRequestParts<Shared> for Identity {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(Error::Unauthorized)?;
-        identity_of(app, token).await
+        let identity = identity_of(app, token).await?;
+        rate_limit(app, &identity)?;
+        Ok(identity)
     }
+}
+
+fn rate_limit(app: &Shared, identity: &Identity) -> Result<(), Error> {
+    let kind = match identity.kind {
+        Kind::Person => "person",
+        Kind::Service => "service",
+    };
+    if let Err(wait) = app.rate_limiter.check(kind, &identity.subject) {
+        app.metrics.rate_rejected();
+        return Err(Error::RateLimited(wait));
+    }
+    Ok(())
 }
 
 fn param(p: &HashMap<String, String>, name: &str) -> Result<String, Error> {
@@ -109,6 +123,7 @@ impl FromRequestParts<Shared> for OrgCtx {
             orgs::ensure_personal(app, &identity).await?;
         }
         orgs::get(app, &identity, &org).await?;
+        orgs::require_active(app, &org).await?;
         let sides = orgs::sides(app, &identity, &org).await?;
         Ok(Self {
             identity,
@@ -140,6 +155,7 @@ impl WsCtx {
     /// No such workspace, or the caller may not see it.
     pub async fn open(app: &Shared, identity: Identity, workspace: &str) -> Result<Self, Error> {
         let (workspace, standing) = workspaces::open(app, &identity, workspace).await?;
+        orgs::require_active(app, &workspace.org_id).await?;
         let sides = orgs::sides(app, &identity, &workspace.org_id).await?;
         Ok(Self {
             identity,

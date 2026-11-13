@@ -132,6 +132,82 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Principal'
+  /api/v1/orgs/{org}/entitlements:
+    get:
+      summary: Read the account-wide resource caps. Account admins only.
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: Current caps; null means no additional account cap.
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: Set or clear account-wide resource caps. Account admins only.
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                max_active_runs:
+                  type: integer
+                  minimum: 1
+                max_storage_locations:
+                  type: integer
+                  minimum: 1
+                max_service_principals:
+                  type: integer
+                  minimum: 1
+                max_workspaces:
+                  type: integer
+                  minimum: 1
+      responses:
+        '204':
+          description: Updated
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/platform/orgs/{org}/suspension:
+    put:
+      summary: Suspend or resume an organization. Platform admins only.
+      parameters:
+      - name: org
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [suspended]
+              properties:
+                suspended:
+                  type: boolean
+      responses:
+        '204':
+          description: Updated
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
   /api/v1/orgs/{org}/admins/{principal}:
     delete:
       summary: Take away admin rights. An account always keeps one admin.

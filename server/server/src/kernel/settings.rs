@@ -28,6 +28,12 @@ pub struct Settings {
     /// Allows plain HTTP for the explicitly configured development stack only.
     pub storage_allow_http_dev: bool,
     pub max_upload_bytes: u64,
+    /// Maximum bytes in an ordinary request body.
+    pub max_json_body_bytes: usize,
+    /// Per-identity request refill rate.
+    pub rate_limit_per_minute: u32,
+    /// Per-identity request burst.
+    pub rate_limit_burst: u32,
     /// Maximum queued and running SQL statements and jobs per organization.
     pub max_active_runs: i64,
     /// The built web app, served by this server when set.
@@ -369,6 +375,18 @@ impl Settings {
         if max_active_runs < 1 {
             return Err("LOAMZ_DATA_MAX_ACTIVE_RUNS must be a positive integer".into());
         }
+        let max_json_mb = var("LOAMZ_DATA_MAX_JSON_BODY_MB")
+            .map_or(Ok(1_u64), |v| v.parse::<u64>())
+            .map_err(|_| "LOAMZ_DATA_MAX_JSON_BODY_MB must be a positive integer")?;
+        let rate_limit_per_minute = var("LOAMZ_DATA_RATE_LIMIT_PER_MINUTE")
+            .map_or(Ok(120_u32), |v| v.parse::<u32>())
+            .map_err(|_| "LOAMZ_DATA_RATE_LIMIT_PER_MINUTE must be a positive integer")?;
+        let rate_limit_burst = var("LOAMZ_DATA_RATE_LIMIT_BURST")
+            .map_or(Ok(30_u32), |v| v.parse::<u32>())
+            .map_err(|_| "LOAMZ_DATA_RATE_LIMIT_BURST must be a positive integer")?;
+        if max_json_mb == 0 || rate_limit_per_minute == 0 || rate_limit_burst == 0 {
+            return Err("request limits must be positive integers".into());
+        }
         Ok(Self {
             listen: var("LOAMZ_DATA_LISTEN")
                 .unwrap_or_else(|| "127.0.0.1:8020".into())
@@ -405,6 +423,10 @@ impl Settings {
             storage_allow_http_dev: var("LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV").as_deref()
                 == Some("true"),
             max_upload_bytes: max_mb.saturating_mul(1024 * 1024),
+            max_json_body_bytes: usize::try_from(max_json_mb.saturating_mul(1024 * 1024))
+                .unwrap_or(usize::MAX),
+            rate_limit_per_minute,
+            rate_limit_burst,
             max_active_runs,
             web_dir: var("LOAMZ_DATA_WEB_DIR").map(Into::into),
             serverless_token: reference("LOAMZ_DATA_SERVERLESS_TOKEN_REF")?,
