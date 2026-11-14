@@ -260,10 +260,15 @@ async function run() {
     // 5. Create a service principal and see its token once
     // -------------------------------------------------------------------------
     console.log("5. Creating service principal and viewing token once...");
+    await page.waitForTimeout(1500);
     await page.goto(`${wsOrigin}/settings/principals`);
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(500);
     if (!page.url().includes("/settings/principals")) {
       await page.goto(`${wsOrigin}/settings/principals`);
+    }
+    if (await page.getByText(/too many requests/i).isVisible()) {
+      await page.waitForTimeout(1500);
+      await page.reload();
     }
     try {
       await page.waitForSelector("form", { timeout: 15000 });
@@ -359,6 +364,7 @@ async function run() {
     // -------------------------------------------------------------------------
     console.log("7. Testing volume file import to table (create and append)...");
     await page.goto(`${wsOrigin}/catalog`);
+    await page.waitForSelector("h1:has-text('Catalog')", { timeout: 15000 });
     const wsId7 = wsOrigin.match(/w-([0-9a-f-]+)\./)[1];
     let volumeId = await page.evaluate(async (ws) => {
       const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;

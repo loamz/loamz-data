@@ -8,6 +8,6 @@
 - [x] Ensure tags and description display "—"
 - [x] Unit tests for mapping in web/src/units.test.ts
 - [x] Update docs-site/docs/console/jobs.md
-- [ ] Commit changes
-- [ ] Run the e2e ONCE at the end
+- [x] Commit changes
+- [x] Run the e2e ONCE at the end
 - [ ] Verify once at the end with scripts/full-check.sh --quick and output ~/.cache/loamz/reports/<commit>.txt whole
