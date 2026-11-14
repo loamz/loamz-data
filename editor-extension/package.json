@@ -11,6 +11,7 @@
   "extensionKind": ["workspace"],
   "main": "./dist/extension.js",
   "activationEvents": ["onStartupFinished"],
+  "icon": "media/icon.png",
   "contributes": {
     "commands": [
       { "command": "loamz.selectCompute", "title": "Select Compute", "category": "Loamz", "icon": "$(zap)" },
