@@ -383,6 +383,17 @@ CREATE TABLE ingest_seen (
     PRIMARY KEY (schedule_id, path, size)
 );
 
+-- Serialize function call admission for each caller, across organizations and servers.
+CREATE TABLE function_callers (
+    caller TEXT PRIMARY KEY
+);
+CREATE TABLE function_calls (
+    run_id TEXT PRIMARY KEY,
+    caller TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE INDEX function_calls_caller ON function_calls (caller);
+
 -- Function bodies are private definitions of catalog function securables.
 CREATE TABLE function_defs (
     securable_id TEXT PRIMARY KEY,

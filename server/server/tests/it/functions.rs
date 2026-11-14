@@ -60,6 +60,41 @@ async fn definitions_are_transactional(postgres: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(definition.body, "select :x");
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/compute/targets"),
+            &ana(),
+            json!({"name":"function-test", "max_memory_mb":2048, "max_cpu_millis":1000}),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let secret = made.json()["secret"].as_str().unwrap().to_owned();
+    loamz_data_server::compute::service::authenticate_agent(&s.app, &secret)
+        .await
+        .unwrap();
+    let owner = identity_of(&s.app, &token(&ana())).await.unwrap();
+    let owner_ctx = WsCtx::open(&s.app, owner, &ws).await.unwrap();
+    for _ in 0..8 {
+        service::submit(&s.app, &owner_ctx, &id, &json!({"x": 987654321}))
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        service::submit(&s.app, &owner_ctx, &id, &json!({"x": 987654321})).await,
+        Err(loamz_data_server::kernel::error::Error::TooManyRequests(_))
+    ));
+    let targets: Vec<String> =
+        sqlx::query_scalar("SELECT target FROM audit WHERE action = 'function.call'")
+            .fetch_all(s.app.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(targets.len(), 8);
+    assert!(
+        targets
+            .iter()
+            .all(|target| target.contains("arguments x") && !target.contains("987654321"))
+    );
+
     let mut tx = s.app.db.begin().await.unwrap();
     sqlx::query("DELETE FROM function_defs WHERE securable_id = $1")
         .bind(&id)

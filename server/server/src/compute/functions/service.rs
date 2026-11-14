@@ -220,3 +220,68 @@ pub async fn prepare(app: &App, ctx: &WsCtx, id: &str, arguments: &Value) -> Res
         argument_names: names,
     })
 }
+
+/// Submit the prepared work through the same authorization and queue as ordinary SQL and jobs.
+pub async fn submit(
+    app: &App,
+    ctx: &WsCtx,
+    id: &str,
+    arguments: &Value,
+) -> Result<crate::compute::model::Run> {
+    use crate::compute::service::{self as compute, Ctx, FunctionCall, JobRequest, SqlRequest};
+    let prepared = prepare(app, ctx, id, arguments).await?;
+    let run_ctx = Ctx {
+        identity: &ctx.identity,
+        workspace: &ctx.workspace,
+        standing: ctx.standing,
+        sides: &ctx.sides,
+        schedule_task_id: None,
+        function_call: Some(FunctionCall {
+            id,
+            argument_names: &prepared.argument_names,
+            arguments,
+        }),
+    };
+    match prepared.definition.language {
+        Language::Sql => {
+            let sql = prepared
+                .sql
+                .ok_or_else(|| Error::Internal("missing bound SQL".into()))?;
+            compute::submit_sql(
+                app,
+                &run_ctx,
+                SqlRequest {
+                    sql,
+                    limit: None,
+                    target: None,
+                    export: false,
+                    save: None,
+                    idempotency_key: None,
+                },
+            )
+            .await
+        }
+        Language::Python => {
+            compute::submit_job(
+                app,
+                &run_ctx,
+                JobRequest {
+                    title: "Function".into(),
+                    script: prepared.definition.body,
+                    file: None,
+                    inputs: vec![],
+                    reads: prepared.volume_ids,
+                    commit: None,
+                    output: String::new(),
+                    table_writes: vec![],
+                    fetch: None,
+                    target: None,
+                    memory_mb: Some(1024),
+                    cpu_millis: None,
+                    timeout_s: Some(60),
+                },
+            )
+            .await
+        }
+    }
+}
