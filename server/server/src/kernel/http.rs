@@ -17,10 +17,16 @@ use super::{error::Error, state::Shared};
 /// Bounds JSON and other ordinary request bodies while leaving volume uploads on their larger streaming limit.
 pub async fn limit_body(State(app): State<Shared>, req: Request<Body>, next: Next) -> Response {
     let path = req.uri().path();
-    let upload =
+    let volume_upload =
         req.method() == Method::PUT && path.contains("/volumes/") && path.contains("/files/");
-    let limit = if upload {
+    // An MLflow run's file is streamed too; its own handler bounds it (256 MiB, and the length it was sent with).
+    let artifact_upload =
+        req.method() == Method::PUT && path.contains("/mlflow-artifacts/artifacts/");
+    let upload = volume_upload || artifact_upload;
+    let limit = if volume_upload {
         app.max_upload
+    } else if artifact_upload {
+        u64::MAX
     } else {
         u64::try_from(app.max_json_body_bytes).unwrap_or(u64::MAX)
     };
