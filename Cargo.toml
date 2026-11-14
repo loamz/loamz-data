@@ -28,6 +28,11 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Tests and clippy build many large binaries: full debug information made each one 270 MB and a one-line change a minute of linking.
+# Line tables keep backtraces and panics readable; use `CARGO_PROFILE_DEV_DEBUG=2 cargo ...` when a debugger is needed.
+[profile.dev]
+debug = "line-tables-only"
+
 # Key generation in tests is slow unoptimised.
 [profile.dev.package.num-bigint-dig]
 opt-level = 3

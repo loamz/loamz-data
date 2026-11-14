@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs before every commit, on what is staged, in a few seconds: secrets and big files, formatting, syntax. The slow checks are in
+# pre-push and scripts/full-check.sh. Install once with `make hooks`. Skip in an emergency with `git commit --no-verify`.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+staged() { git diff --cached --name-only --diff-filter=ACM -- "$@"; }
+fail() { echo "pre-commit: $*" >&2; exit 1; }
+
+# 1. Nothing that looks like a key or a token goes in (added lines only).
+if git diff --cached -U0 --no-color | grep -E '^\+' | grep -v '^+++' | grep -En \
+  -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' \
+  -e 'AKIA[0-9A-Z]{16}' \
+  -e 'ghp_[A-Za-z0-9]{36}' \
+  -e 'xox[abprs]-[A-Za-z0-9-]{10,}' \
+  -e '(secret|token|password|api_key)[A-Za-z_]*["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9+/_=-]{24,}["'"'"']' \
+  | grep -v 'loamz-dev-only\|data-dev-only\|pragma: allowlist secret' ; then
+  fail "that looks like a secret; remove it (add 'pragma: allowlist secret' on a test value)"
+fi
+
+# 2. Nothing large, and no environment or key files.
+for f in $(staged); do
+  case "$f" in
+    *.env|.env.*|*.pem|*.key|*id_rsa*|.dev/*) fail "$f must not be committed" ;;
+  esac
+  size=$(git cat-file -s ":$f")
+  [ "$size" -le 2097152 ] || fail "$f is $((size / 1024)) KiB; keep data and builds out of git"
+done
+
+# 3. Formatting and syntax of what changed.
+if [ -n "$(staged '*.rs')" ]; then
+  cargo fmt --all --check >/dev/null 2>&1 || fail "cargo fmt --check fails; run: cargo fmt --all"
+fi
+py=$(staged '*.py')
+if [ -n "$py" ] && command -v ruff >/dev/null; then
+  ruff check --quiet $py || fail "ruff check failed"
+  ruff format --check --quiet $py || fail "ruff format failed; run: ruff format <file>"
+fi
+for f in $(staged '*.json'); do python3 -m json.tool "$f" >/dev/null 2>&1 || fail "$f is not valid JSON"; done
+for f in $(staged '*.yml' '*.yaml'); do
+  case "$f" in docs-site/*) continue ;; esac
+  python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$f" 2>/dev/null || fail "$f is not valid YAML"
+done
+for f in $(staged '*.toml'); do python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' "$f" 2>/dev/null || fail "$f is not valid TOML"; done
+for f in $(staged '*.sh' '.githooks/*'); do bash -n "$f" || fail "$f has a shell syntax error"; done
+if git diff --cached --check >/dev/null 2>&1; then :; else git diff --cached --check | head -5 >&2; fail "whitespace errors above"; fi
+exit 0

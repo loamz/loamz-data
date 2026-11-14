@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 
@@ -151,9 +151,14 @@ async fn a_refusal_comes_back_as_it_was_and_a_dead_provider_says_so() {
         "a provider fault is not passed on as ours"
     );
 
+    // An address nothing listens on: a port that was just free (port 1 may be dropped by a firewall and then waits out the timeout).
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
     s.app
         .verifier
-        .set_token_endpoint("http://127.0.0.1:1/token");
+        .set_token_endpoint(&format!("http://{closed}/token"));
     let r = ask(
         &s,
         json!({"grant_type": "refresh_token", "refresh_token": "x"}),

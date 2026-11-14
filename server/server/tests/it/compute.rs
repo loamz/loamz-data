@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use common::{ACME, Server, Who, ana, bob, cy, fresh_db, server, token};

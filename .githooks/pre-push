@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The owner pushes. Before anything leaves this machine: lint (format and Clippy) and the web types and unit tests. The full pass
+# (both databases, release build, smoke) is `make full`; CI repeats everything. Skip in an emergency with `git push --no-verify`.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+echo "pre-push: make lint test-web (the full pass is: make full)"
+scripts/heavy.sh make lint
+scripts/heavy.sh make test-web

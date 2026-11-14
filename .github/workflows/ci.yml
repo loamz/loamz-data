@@ -36,12 +36,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install the repository Rust toolchain
         run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rust tests (SQLite)
         run: cargo test --workspace --locked
-      - name: Server integration tests (PostgreSQL)
-        run: cargo test --locked -p loamz-data-server -- --include-ignored --test-threads=4
+      - name: Server integration tests (PostgreSQL; the same ones, in one binary)
+        run: cargo test --workspace --locked --test it -- --include-ignored
+
+  secrets:
+    # Nothing that looks like a key or a token is in the history of this change.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   worker:
     # The SQL worker links DuckDB's own library (scripts/fetch-duckdb.sh), so this is a minute, not a compile of DuckDB.
@@ -50,6 +62,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install the repository Rust toolchain
         run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - run: cd server/worker && cargo fmt --check
       - run: make check-worker
 
@@ -84,6 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - name: Start isolated S3-compatible storage
         run: |
           docker run --rm -d --name loamz-test-s3 --tmpfs /tmp/loamz-s3:size=256m -p 127.0.0.1:8333:8333 chrislusf/seaweedfs:4.48 mini -dir=/tmp/loamz-s3 -bucket=loamz-test
@@ -107,6 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - name: Prepare gVisor and sandbox filesystem
         run: |
           scripts/fetch-runsc.sh /tmp/loamz-ci-runsc
@@ -124,6 +139,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         id: audit-cache
         with:
@@ -155,6 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:
           version: 11.1.1
@@ -238,6 +255,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
+      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -290,3 +308,13 @@ jobs:
           pkill -f "loamz-data serve" 2>/dev/null || true
           pkill -f "loamz-runner agent" 2>/dev/null || true
           pkill -f "vite" 2>/dev/null || true
+
+  # The one check branch protection requires: it passes only when every job above passed (a skipped or cancelled job fails it).
+  ci-ok:
+    if: always()
+    needs: [rust, secrets, worker, web, s3-compatibility, sandbox, rust-security, supply, e2e, docs, sdk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        run: |
+          echo '${{ toJSON(needs) }}' | python3 -c 'import json,sys; bad={k:v["result"] for k,v in json.load(sys.stdin).items() if v["result"]!="success"}; print(bad or "all passed"); sys.exit(1 if bad else 0)'

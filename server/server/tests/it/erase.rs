@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use common::{ACME, RIVAL, Server, Who, ana, bob, fresh_db, person, server};

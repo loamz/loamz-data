@@ -101,7 +101,7 @@ the full repository and Postgres checks pass.
 ## Phase 2: test-first evidence
 
 Added `server/server/tests/schedules.rs` before production changes. The focused
-`scripts/heavy.sh cargo test -p loamz-data-server --test schedules -- --nocapture`
+`scripts/heavy.sh cargo test -p loamz-data-server --test it -- schedules:: --nocapture`
 compiled and failed for the expected reason: the new schedule create route
 returned the problem response `404 no such route` for lifecycle, validation,
 dedupe, permission-loss, and alert cases. The Postgres variants were ignored

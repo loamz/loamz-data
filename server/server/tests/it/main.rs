@@ -1,0 +1,13 @@
+//! The server's integration tests, in one test binary. Each file here used to be a binary of its own, and linking a dozen of them
+//! (each with the whole server inside) cost more than running them. Run one subject with `cargo test --test it -- mlflow::`.
+
+mod common;
+
+mod adversarial;
+mod api;
+mod compute;
+mod erase;
+mod mlflow;
+mod schedules;
+mod token;
+mod work;

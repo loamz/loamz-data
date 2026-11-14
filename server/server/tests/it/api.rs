@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use common::{
     ACME, RIVAL, Server, Who, ana, bob, cy, forged, fresh_db, member, person, server, server_with,
@@ -2629,7 +2629,7 @@ both!(a_change_that_fails_leaves_no_record);
 async fn the_routes_and_the_spec_agree() {
     let s = server(fresh_db(false).await).await;
     let doc: serde_yaml::Value =
-        serde_yaml::from_str(include_str!("../../../specs/data/v1/openapi.yaml")).unwrap();
+        serde_yaml::from_str(include_str!("../../../../specs/data/v1/openapi.yaml")).unwrap();
     let mut in_spec = std::collections::BTreeSet::new();
     for (path, item) in doc["paths"].as_mapping().unwrap() {
         for (method, _) in item.as_mapping().unwrap() {

@@ -25,9 +25,26 @@ from the internet, such as R2, and `LOAMZ_DATA_SERVERLESS_TOKEN_REF`; starting a
 (`scripts/serverless-close.sh`).
 
 ## Test
-- `make check`: format, Clippy, tests on SQLite, web types and tests. Run it before every commit.
-- Postgres: `LOAMZ_TEST_POSTGRES_URL=postgres://data:data-dev-only@127.0.0.1:55434/data cargo test -p loamz-data-server -- --include-ignored`
-  (it creates databases and does not remove them: use a throwaway instance).
+Checks come in tiers; each is faster and narrower than the one after it, and each runs the same commands as CI.
+1. **On commit** (`make hooks` once): secrets, large files, formatting and syntax of what changed, and a plain commit message. Seconds.
+2. **On push** (same hooks): `make lint` and `make test-web`.
+3. `make check`: format, Clippy, tests on SQLite, web types and tests. Run it before every commit.
+4. `make quick` (`scripts/full-check.sh --quick`): `check` plus the whole server suite on PostgreSQL, with a report file. About two minutes with a
+   warm build (a change to the server crate costs about 45 seconds of compiling, the tests about 20).
+5. `make full` (`scripts/full-check.sh`): `quick` plus the release build, the SQL worker and `scripts/compute-smoke.py`. Before merging anything
+   that touches compute, storage or the AI gateway.
+6. CI (`.github/workflows/ci.yml`): all of that, plus the sandbox (gVisor), S3 compatibility, dependency audit, docs, SDK and browser tests.
+   The `ci-ok` job is the one check a merge requires.
+
+Notes:
+- The server's integration tests are one binary (`server/server/tests/it`, a module per subject, so a dozen binaries are not linked): one
+  subject is `cargo test --workspace --test it -- mlflow::`; with PostgreSQL add `LOAMZ_TEST_POSTGRES_URL=postgres://data:data-dev-only@127.0.0.1:55434/data`
+  and `-- --include-ignored`. Use `--workspace`, not `-p`: a different set of packages is a different feature set and rebuilds dependencies.
+- A test that takes more than a couple of seconds is a bug to fix, not to wait for (the slowest of 233 is now under two seconds). Find it with
+  `RUSTC_BOOTSTRAP=1 cargo test --workspace --test it -- -Zunstable-options --report-time`.
+- Tests leave databases behind (files in `/tmp`, databases `t_<id>` in the dev PostgreSQL); `make test-clean` removes them, and `full-check.sh` does.
+- `scripts/heavy.sh` runs a command under one machine-wide lock and builds into the main checkout's `target/`, so every worktree shares one set of
+  compiled dependencies.
 - Sandbox: `scripts/fetch-runsc.sh` and `server/runner/rootfs/build.sh` once, then
   `cargo test -p loamz-runner --test gvisor -- --ignored --test-threads=1` with `LOAMZ_RUNSC` and `LOAMZ_ROOTFS` set.
 - End to end without a browser: `scripts/compute-smoke.py`. In a browser: `web/scripts/e2e.sh`.

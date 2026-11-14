@@ -697,6 +697,9 @@ async fn queue(app: &App, ctx: &Ctx<'_>, run: &Run, action: &str) -> Result<()> 
         }
     }
     if let Err(e) = store::insert_run(&mut *uow.tx, run).await {
+        // End the unit of work first: its transaction is spoiled (PostgreSQL refuses more queries in it), and with SQLite it holds the
+        // pool's only connection, so a read through the pool would wait for it until the pool gave up.
+        drop(uow);
         return Err(match e {
             Error::Internal(ref d)
                 if d.contains("thread_key") || d.contains("runs_thread_active") =>

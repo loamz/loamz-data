@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The message is one plain subject line (at most 100 characters), and carries no tool trailers: commits are by their owner.
+set -euo pipefail
+msg=$(grep -v '^#' "$1" | sed -e '/./,$!d')
+subject=$(printf '%s\n' "$msg" | head -n1)
+[ -n "$subject" ] || { echo "commit-msg: the message is empty" >&2; exit 1; }
+[ "${#subject}" -le 100 ] || { echo "commit-msg: the first line is ${#subject} characters; keep it under 100" >&2; exit 1; }
+if printf '%s\n' "$msg" | grep -qiE '^(co-authored-by|generated with|🤖)'; then
+  echo "commit-msg: remove the Co-Authored-By / Generated-with trailer" >&2
+  exit 1
+fi
+exit 0
