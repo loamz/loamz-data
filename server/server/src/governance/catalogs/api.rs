@@ -24,6 +24,7 @@ use crate::{
 #[derive(Deserialize)]
 struct Create {
     kind: String,
+    definition: Option<serde_json::Value>,
     #[serde(default)]
     parent_id: String,
     name: String,
@@ -107,8 +108,19 @@ async fn create(
         location: req.location.filter(|l| !l.is_empty()),
         table: None,
     };
-    let made =
-        service::create(&app, &c.identity, &c.workspace.id, c.org(), &c.sides, draft).await?;
+    let made = if kind == Kind::Function {
+        let value = req
+            .definition
+            .ok_or_else(|| Error::Invalid("a function needs a definition".into()))?;
+        let definition = serde_json::from_value(value)
+            .map_err(|_| Error::Invalid("invalid function definition".into()))?;
+        crate::compute::functions::service::create(&app, &c, draft, definition).await?
+    } else {
+        if req.definition.is_some() {
+            return Err(Error::Invalid("only functions have definitions".into()));
+        }
+        service::create(&app, &c.identity, &c.workspace.id, c.org(), &c.sides, draft).await?
+    };
     Ok((StatusCode::CREATED, Json(view(&made))))
 }
 

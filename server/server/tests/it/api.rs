@@ -2808,7 +2808,7 @@ async fn functions_are_catalog_objects_and_the_mlflow_kinds_are_made_through_mlf
         .post(
             &url,
             &bob(),
-            json!({"kind": "function", "parent_id": schema, "name": "top_m"}),
+            json!({"kind": "function", "parent_id": schema, "name": "top_m", "definition": {"language":"sql", "description":"", "parameters":[], "body":"select 1", "reads":[]}}),
         )
         .await;
     assert!([403, 404].contains(&denied.status), "{}", denied.text());

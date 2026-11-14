@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::common::{ana, fresh_db, server};
-use loamz_data_server::compute::functions::{model::Definition, store};
+use loamz_data_server::compute::functions::store;
 use serde_json::json;
 
 async fn definitions_are_transactional(postgres: bool) {
@@ -10,31 +10,37 @@ async fn definitions_are_transactional(postgres: bool) {
     let ws = s.acme().await;
     let cat = s.make(&ws, &ana(), "catalog", "", "tools").await;
     let schema = s.make(&ws, &ana(), "schema", &cat, "main").await;
-    let id = s.make(&ws, &ana(), "function", &schema, "example").await;
-    let definition: Definition = serde_json::from_value(json!({
-        "language":"sql", "description":"", "body":"select :x", "reads":[],
-        "parameters":[{"name":"x", "type":"integer", "required":true, "description":""}]
-    }))
-    .unwrap();
+    let response = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({
+                "kind":"function", "parent_id":schema, "name":"example", "definition": {
+                    "language":"sql", "description":"example", "body":"select :x", "reads":[],
+                    "parameters":[{"name":"x", "type":"integer", "required":true, "description":""}]
+                }
+            }),
+        )
+        .await;
+    assert_eq!(response.status, 201, "{}", response.text());
+    let id = response.json()["id"].as_str().unwrap().to_owned();
+    let definition = store::get(s.app.db.pool(), &id, "example")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(definition.body, "select :x");
     let mut tx = s.app.db.begin().await.unwrap();
-    store::insert(&mut *tx, &id, &definition).await.unwrap();
+    sqlx::query("DELETE FROM function_defs WHERE securable_id = $1")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
     assert!(
-        store::get(s.app.db.pool(), &id, "")
+        store::get(s.app.db.pool(), &id, "example")
             .await
             .unwrap()
-            .is_none()
-    );
-    let mut tx = s.app.db.begin().await.unwrap();
-    store::insert(&mut *tx, &id, &definition).await.unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(
-        store::get(s.app.db.pool(), &id, "")
-            .await
-            .unwrap()
-            .unwrap()
-            .body,
-        "select :x"
+            .is_some()
     );
 }
 
