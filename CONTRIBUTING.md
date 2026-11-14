@@ -49,7 +49,7 @@ Notes:
   would take another worktree's build of the workspace crates as up to date and run its tests instead of yours.
 - Sandbox: `scripts/fetch-runsc.sh` and `server/runner/rootfs/build.sh` once, then
   `cargo test -p loamz-runner --test gvisor -- --ignored --test-threads=1` with `LOAMZ_RUNSC` and `LOAMZ_ROOTFS` set.
-- End to end without a browser: `scripts/compute-smoke.py`. In a browser: `web/scripts/e2e.sh`.
+- End to end without a browser: `scripts/compute-smoke.py`. In a browser: `scripts/e2e-run.sh`.
 - A store with STS: `LOAMZ_TEST_STS_ENDPOINT=http://127.0.0.1:9000 cargo test -p loamz-lake --test sts_live -- --include-ignored` (RustFS
   from the compose file, with the bucket `loamz-data` made: `scripts/dev.sh` does that).
 - Footprint: `scripts/budget.sh` (idle memory under 30 MB, ready under 200 ms).

@@ -46,7 +46,7 @@ export function AccountShell() {
         </UserMenu>
       </nav>
       <main className="min-h-0 min-w-0 flex-1">
-        {route.screen === "home" && <Home me={me} reload={who.reload} />}
+        {route.screen === "home" && <Home me={me} error={who.error} reload={who.reload} />}
         {route.screen === "account" && <Account org={route.org} tab={route.tab} me={me} />}
       </main>
     </div>

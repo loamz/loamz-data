@@ -1,4 +1,4 @@
-import { Building2, ChevronRight, Layers } from "lucide-react";
+import { Building2, ChevronRight, Layers, ServerOff } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Input, Page, PageEmpty, Section, toast } from "@/design";
 import * as api from "@/api";
@@ -7,7 +7,16 @@ import { openWorkspace } from "@/site";
 import { go } from "@/route";
 
 /** Where sign-in lands: who you are, the workspaces you can open, the organizations you belong to. */
-export function Home({ me, reload }: { me: api.Me | undefined; reload: () => void }) {
+export function Home({ me, error, reload }: { me: api.Me | undefined; error?: api.ApiError; reload: () => void }) {
+  if (!me && error) {
+    return (
+      <Page title="Home">
+        <PageEmpty icon={ServerOff} title="Could not load your account" action={<Button onClick={reload}>Try again</Button>}>
+          {error.status === 0 ? "The server did not answer. Check that it is running, then try again." : error.message}
+        </PageEmpty>
+      </Page>
+    );
+  }
   if (!me) return <Page title="Home">{null}</Page>;
   const first = (me.name || me.email || me.subject).split(/[ @]/)[0];
   return (
