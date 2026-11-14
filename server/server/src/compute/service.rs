@@ -1376,11 +1376,6 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
     submit_job(app, ctx, job).await
 }
 
-/// Asks for a job (a Python script) to be run.
-///
-/// # Errors
-/// Not allowed, not valid, or no compute is answering.
-#[allow(clippy::too_many_lines)]
 /// The text of a file of a volume, if the person may read the volume. Missing, hidden and refused are one answer.
 async fn read_script_file(app: &App, ctx: &Ctx<'_>, file: &FileRef) -> Result<(String, String)> {
     use futures_util::StreamExt;
@@ -1434,21 +1429,33 @@ async fn read_script_file(app: &App, ctx: &Ctx<'_>, file: &FileRef) -> Result<(S
     Ok((text, entry.id))
 }
 
+/// A job that names a file gets its text now: the script, a title, and the file's volume read in place.
+async fn resolve_job_file(app: &App, ctx: &Ctx<'_>, req: &mut JobRequest) -> Result<()> {
+    let Some(file) = req.file.clone() else {
+        return Ok(());
+    };
+    if !req.script.trim().is_empty() {
+        return Err(Error::Invalid("give a script or a file, not both".into()));
+    }
+    let (text, volume) = read_script_file(app, ctx, &file).await?;
+    req.script = text;
+    if req.title.is_empty() {
+        req.title = format!("Run {}", file.path);
+    }
+    if !req.reads.contains(&volume) && !req.inputs.contains(&volume) {
+        req.reads.push(volume);
+    }
+    Ok(())
+}
+
+/// Asks for a job (a Python script) to be run.
+///
+/// # Errors
+/// Not allowed, not valid, or no compute is answering.
+#[allow(clippy::too_many_lines)]
 pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result<Run> {
     entitled(app, ctx, "compute-create").await?;
-    if let Some(file) = req.file.clone() {
-        if !req.script.trim().is_empty() {
-            return Err(Error::Invalid("give a script or a file, not both".into()));
-        }
-        let (text, volume) = read_script_file(app, ctx, &file).await?;
-        req.script = text;
-        if req.title.is_empty() {
-            req.title = format!("Run {}", file.path);
-        }
-        if !req.reads.contains(&volume) && !req.inputs.contains(&volume) {
-            req.reads.push(volume);
-        }
-    }
+    resolve_job_file(app, ctx, &mut req).await?;
     if req.script.trim().is_empty() || req.script.len() > 1_000_000 {
         return Err(Error::Invalid("the script is empty or too long".into()));
     }
