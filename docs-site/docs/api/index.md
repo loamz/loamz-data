@@ -15,4 +15,4 @@ Loamz Data exposes a versioned REST API at `/api/v1` adhering strictly to RFC 94
 | [Orgs](orgs.md) | 14 | Endpoints for `orgs` |
 | [Platform](platform.md) | 1 | Endpoints for `platform` |
 | [Readyz](readyz.md) | 1 | Endpoints for `readyz` |
-| [Workspaces](workspaces.md) | 92 | Endpoints for `workspaces` |
+| [Workspaces](workspaces.md) | 98 | Endpoints for `workspaces` |

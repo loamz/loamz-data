@@ -67,6 +67,11 @@ pub async fn request_drop(
 ) -> Result<Task> {
     let (entry, target) = catalogs::target_in(app, workspace, org, id).await?;
     iam::require(app, identity, org, sides, Privilege::Manage, &target).await?;
+    if catalogs::is_system(app, org, workspace, id).await? {
+        return Err(Error::Conflict(
+            "that is kept by Loamz and cannot be dropped".into(),
+        ));
+    }
     let task = new_task(org, identity, TaskKind::Drop, &entry.id);
     let mut uow = Uow::begin(app).await?;
     catalogs::mark_dropping(&mut uow, org, &entry.id).await?;
@@ -81,6 +86,38 @@ pub async fn request_drop(
     .await?;
     uow.commit().await?;
     Ok(task)
+}
+
+/// Drops the reserved catalog with the workspace it belongs to. Loamz's own doing: no privilege is asked, and the catalog's owner is
+/// the system, so nothing here is a person's.
+///
+/// # Errors
+/// The database could not be written.
+pub async fn drop_reserved(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    org: &str,
+) -> Result<()> {
+    let Some(entry) = catalogs::reserved_catalog(app, org, workspace).await? else {
+        return Ok(());
+    };
+    if entry.state != "active" {
+        return Ok(());
+    }
+    let task = new_task(org, identity, TaskKind::Drop, &entry.id);
+    let mut uow = Uow::begin(app).await?;
+    catalogs::mark_dropping(&mut uow, org, &entry.id).await?;
+    store::insert(&mut *uow.tx, &task).await?;
+    uow.audit(
+        org,
+        &Who::of(identity),
+        "drop.requested",
+        &format!("catalog {}", entry.id),
+        "ok",
+    )
+    .await?;
+    uow.commit().await
 }
 
 /// Starts erasing everything a principal owns in this organization, and every grant, assignment and admin right they hold. Needs

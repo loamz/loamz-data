@@ -22,6 +22,9 @@ pub async fn limit_body(State(app): State<Shared>, req: Request<Body>, next: Nex
     // An MLflow run's file is streamed too; its own handler bounds it (256 MiB, and the length it was sent with).
     let artifact_upload =
         req.method() == Method::PUT && path.contains("/mlflow-artifacts/artifacts/");
+    // A file written over WebDAV is streamed too, with the volume limit.
+    let dav_upload = req.method() == Method::PUT && path.contains("/dav/");
+    let volume_upload = volume_upload || dav_upload;
     let upload = volume_upload || artifact_upload;
     // Agent result JSON can contain a 4 MiB value whose string encoding needs escaping.
     let agent_result = req.method() == Method::POST
@@ -107,6 +110,21 @@ impl Routes {
     pub fn merge(mut self, other: Self) -> Self {
         self.router = self.router.merge(other.router);
         self.seen.extend(other.seen);
+        self
+    }
+
+    /// One handler for every method at a path (`WebDAV` has methods the router has no name for). `methods` are the ones the document lists.
+    #[must_use]
+    pub fn any_of<H: Handler<T, Shared>, T: 'static>(
+        mut self,
+        path: &str,
+        methods: &[&'static str],
+        h: H,
+    ) -> Self {
+        self.router = self.router.route(path, axum::routing::any(h));
+        for m in methods {
+            self.seen.push((m, path.to_owned()));
+        }
         self
     }
 

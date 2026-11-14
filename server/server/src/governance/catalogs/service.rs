@@ -22,6 +22,9 @@ use crate::{
     storage::locations::service as locations,
 };
 
+/// The catalog Loamz keeps in every workspace for code and files (proposal 0010): people cannot make, hand over or drop it, or anything inside it.
+pub const RESERVED: &str = "workspace";
+
 const MAX_DEPTH: usize = 4;
 const SEARCH_PAGE_LIMIT: i64 = 100;
 const SEARCH_PAGE_SIZE: usize = 100;
@@ -91,7 +94,9 @@ fn in_workspace(workspace: &str, entry: &Securable) -> Result<()> {
 /// # Errors
 /// The database could not be read.
 pub async fn count_in_workspace(app: &App, org: &str, workspace: &str) -> Result<i64> {
-    store::count_catalogs(app.db.pool(), org, workspace).await
+    let all = store::count_catalogs(app.db.pool(), org, workspace).await?;
+    // The reserved catalog is Loamz's own and goes with the workspace.
+    Ok(all - i64::from(reserved_catalog(app, org, workspace).await?.is_some()))
 }
 
 /// What `target` returns, also checking the entry is visible from this workspace.
@@ -133,7 +138,6 @@ pub async fn create(
 }
 
 /// Creates a catalog object together with feature-owned records in the same transaction.
-#[allow(clippy::too_many_lines)]
 pub async fn create_with<F>(
     app: &App,
     identity: &Identity,
@@ -151,11 +155,91 @@ where
         Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>,
     >,
 {
+    create_inner(app, identity, workspace, org, sides, draft, extra, None).await
+}
+
+/// Makes something in the reserved catalog (and the catalog itself) for `owner`: Loamz's own doing, so no `CREATE` privilege is asked of
+/// the caller, who is only named in the audit entry. Nothing else may use this.
+///
+/// # Errors
+/// Not valid, or the name is taken.
+pub async fn create_system(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    org: &str,
+    owner: &str,
+    draft: Draft,
+) -> Result<Securable> {
+    create_inner(
+        app,
+        identity,
+        workspace,
+        org,
+        &[],
+        draft,
+        |_, _| Box::pin(async { Ok(()) }),
+        Some(owner),
+    )
+    .await
+}
+
+/// Whether an entry is the reserved catalog or inside it.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn is_system(app: &App, org: &str, workspace: &str, id: &str) -> Result<bool> {
+    let Some(catalog) = store::child_by_name(app.db.pool(), org, workspace, "", RESERVED).await?
+    else {
+        return Ok(false);
+    };
+    if catalog.id == id {
+        return Ok(true);
+    }
+    Ok(match target(app, org, id).await {
+        Ok((_, t)) => t.chain.iter().any(|l| l.id == catalog.id),
+        Err(_) => false,
+    })
+}
+
+/// The reserved catalog of a workspace, if it has been made.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn reserved_catalog(app: &App, org: &str, workspace: &str) -> Result<Option<Securable>> {
+    store::child_by_name(app.db.pool(), org, workspace, "", RESERVED).await
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+async fn create_inner<F>(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    org: &str,
+    sides: &[Side],
+    draft: Draft,
+    extra: F,
+    system: Option<&str>,
+) -> Result<Securable>
+where
+    F: for<'a> FnOnce(
+        &'a mut sqlx::AnyConnection,
+        &'a Securable,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>,
+    >,
+{
     let draft = check(draft).map_err(Error::Invalid)?;
+    if system.is_none() && draft.kind == Kind::Catalog && draft.name == RESERVED {
+        return Err(Error::Conflict(format!("{RESERVED} is kept by Loamz")));
+    }
     let (parent, parent_entry) = if draft.parent_id.is_empty() {
         (metastore(org), None)
     } else {
         let (p, t) = target_in(app, workspace, org, &draft.parent_id).await?;
+        if system.is_none() && is_system(app, org, workspace, &p.id).await? {
+            return Err(Error::Conflict("that place is kept by Loamz".into()));
+        }
         if Some(p.kind) != draft.kind.parent() {
             return Err(Error::Invalid(format!(
                 "a {} goes inside a {}",
@@ -176,7 +260,9 @@ where
         Kind::Prompt => Privilege::CreatePrompt,
         Kind::Function => Privilege::CreateFunction,
     };
-    iam::require(app, identity, org, sides, need, &parent).await?;
+    if system.is_none() {
+        iam::require(app, identity, org, sides, need, &parent).await?;
+    }
     // A table exists only with its Iceberg metadata (made by the tables service); nothing else has any.
     if (draft.kind == Kind::Table) != draft.table.is_some() {
         return Err(Error::Invalid(
@@ -217,7 +303,7 @@ where
         description: None,
         tags: Vec::new(),
         // The one who asked owns it; an agent acting for them is given everything on it so it can keep working.
-        owner: owner_of(identity),
+        owner: system.map_or_else(|| owner_of(identity), str::to_owned),
         classification: draft.classification,
         placement: draft.placement,
         consistency: draft.consistency,
@@ -234,7 +320,7 @@ where
     }
     store::insert(&mut *uow.tx, &entry).await?;
     extra(&mut uow.tx, &entry).await?;
-    if let Some(agent) = &identity.actor {
+    if let Some(agent) = identity.actor.as_ref().filter(|_| system.is_none()) {
         iam::grant_all(
             &mut uow,
             org,
@@ -593,6 +679,11 @@ pub async fn transfer(
 ) -> Result<()> {
     let (_, target) = target_in(app, workspace, org, id).await?;
     iam::require(app, identity, org, sides, Privilege::Manage, &target).await?;
+    if is_system(app, org, workspace, id).await? {
+        return Err(Error::Conflict(
+            "that is kept by Loamz and cannot be handed over".into(),
+        ));
+    }
     if !crate::governance::orgs::model::valid_principal(owner) {
         return Err(Error::Invalid("owner is not a valid principal".into()));
     }

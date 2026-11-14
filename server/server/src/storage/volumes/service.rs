@@ -112,6 +112,14 @@ pub async fn put(app: &App, ask: &Ask<'_>, id: &str, path: &str, body: Body) -> 
     Ok(size)
 }
 
+/// Whether the caller may write to the volume, asked as a write is (a refusal is recorded).
+///
+/// # Errors
+/// Not there for the caller, or not allowed.
+pub async fn require_write(app: &App, ask: &Ask<'_>, id: &str) -> Result<()> {
+    holder(app, ask, id, Access::Write).await.map(|_| ())
+}
+
 /// # Errors
 /// Not allowed, a hidden path, or no such file.
 pub async fn get(app: &App, ask: &Ask<'_>, id: &str, path: &str) -> Result<(Body, u64)> {

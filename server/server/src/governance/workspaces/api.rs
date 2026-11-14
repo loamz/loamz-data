@@ -81,6 +81,14 @@ async fn delete(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     let catalogs = catalogs::count_in_workspace(&app, c.org(), &c.workspace.id).await?
         + crate::compute::service::count_in_workspace(&app, &c.workspace.id).await?;
     service::delete(&app, &c.identity, &c.workspace.id, catalogs).await?;
+    // Its reserved catalog (code and files) goes with it.
+    crate::governance::lifecycle::service::drop_reserved(
+        &app,
+        &c.identity,
+        &c.workspace.id,
+        c.org(),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
