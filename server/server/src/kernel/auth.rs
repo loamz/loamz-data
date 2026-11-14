@@ -23,6 +23,8 @@ pub const AUDIENCE: &str = "loamz-data";
 pub const ACCOUNT_ADMIN_ROLE: &str = "account-admin";
 /// The Keycloak client role of the installation's global admin: creates organizations and adds people to them.
 pub const PLATFORM_ADMIN_ROLE: &str = "platform-admin";
+/// The client an editor token (`et_…`) speaks as: a person, inside their code editor, for one workspace.
+pub const EDITOR_CLIENT: &str = "editor";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -107,6 +109,13 @@ impl Identity {
     #[must_use]
     pub fn actor_principals(&self) -> Option<Vec<String>> {
         self.actor.as_ref().map(|a| vec![format!("sp:{a}")])
+    }
+
+    /// Whether this is a person's code editor speaking (an `et_…` token): it may work with data and run things as the person in one
+    /// workspace, but may never change who has access to what, or make tokens.
+    #[must_use]
+    pub fn is_editor(&self) -> bool {
+        self.client == EDITOR_CLIENT
     }
 
     #[must_use]

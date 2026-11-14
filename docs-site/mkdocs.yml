@@ -68,6 +68,7 @@ nav:
       - Current User: api/me.md
       - Authentication: api/auth.md
       - Agents: api/agent.md
+      - Editor sign-in check: api/ide.md
       - Health: api/healthz.md
       - Readiness: api/readyz.md
       - Metrics: api/metrics.md

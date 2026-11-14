@@ -404,3 +404,27 @@ CREATE TABLE function_defs (
     updated_ms BIGINT NOT NULL,
     FOREIGN KEY (securable_id) REFERENCES securables(id) ON DELETE CASCADE
 );
+
+-- A person's code editor (proposal 0010). A session is one person's open editor in one workspace: a random id in a cookie (only its
+-- hash is kept) that the proxy's sign-in check reads. Its token (`et_…`, only the hash kept) is what the editor speaks to this server
+-- with: the person's rights in that workspace alone. One session per person and workspace; a new one replaces the old, and both go when
+-- the person is unassigned or stops the editor.
+CREATE TABLE editor_sessions (
+    id_hash      TEXT PRIMARY KEY,
+    org_id       TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    person       TEXT NOT NULL,
+    identity     TEXT NOT NULL,
+    created_ms   BIGINT NOT NULL,
+    expires_ms   BIGINT NOT NULL,
+    last_seen_ms BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX editor_sessions_person ON editor_sessions (workspace_id, person);
+CREATE TABLE editor_tokens (
+    token_hash   TEXT PRIMARY KEY,
+    session_hash TEXT NOT NULL,
+    org_id       TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    expires_ms   BIGINT NOT NULL
+);
+CREATE INDEX editor_tokens_session ON editor_tokens (session_hash);

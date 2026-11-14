@@ -236,4 +236,5 @@ pub fn routes() -> Routes {
             "/api/v1/workspaces/{ws}/service-principals/{id}",
             delete_service_principal,
         )
+        .merge(super::ide::routes())
 }

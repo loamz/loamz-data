@@ -22,6 +22,7 @@ use loamz_data_server::{
     MIGRATIONS,
     kernel::{
         directory::{Directory, NewPerson, Person},
+        editors::{Editor, EditorHost, State as EditorState},
         error::Result as KernelResult,
         new_id,
         secrets::{SecretRef, SecretStore},
@@ -191,10 +192,20 @@ pub struct Reply {
     pub cache_control: String,
     pub etag: String,
     pub retry_after: Option<String>,
+    pub headers: axum::http::HeaderMap,
     pub bytes: Vec<u8>,
 }
 
 impl Reply {
+    /// One response header, or an empty string.
+    pub fn header(&self, name: &str) -> String {
+        self.headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned()
+    }
+
     pub fn json(&self) -> Value {
         serde_json::from_slice(&self.bytes).unwrap_or(Value::Null)
     }
@@ -367,10 +378,100 @@ impl Directory for FakeDirectory {
     }
 }
 
+/// Code editors kept in memory: what was asked of the host (with which token), and which are running.
+#[derive(Default)]
+pub struct FakeEditorHost {
+    /// `(person, workspace, token)` for every `ensure`.
+    pub ensured: Mutex<Vec<(String, String, String)>>,
+    /// `(person, workspace)` for every `stop`.
+    pub stopped: Mutex<Vec<(String, String)>>,
+    running: Mutex<Vec<(String, String)>>,
+    /// When set, `ensure` leaves the editor starting and `status` says it is not running yet.
+    pub slow: Mutex<bool>,
+    /// When set, `ensure` fails.
+    pub broken: Mutex<bool>,
+}
+
+impl FakeEditorHost {
+    /// The private address a person's editor has.
+    pub fn upstream(person: &str) -> String {
+        format!("ide-{person}:3000")
+    }
+
+    pub fn last_token(&self, person: &str) -> Option<String> {
+        self.ensured
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(p, _, _)| p == person)
+            .map(|(_, _, t)| t.clone())
+    }
+}
+
+#[async_trait]
+impl EditorHost for FakeEditorHost {
+    async fn ensure(&self, person: &str, workspace: &str, token: &str) -> KernelResult<Editor> {
+        self.ensured
+            .lock()
+            .unwrap()
+            .push((person.into(), workspace.into(), token.into()));
+        if *self.broken.lock().unwrap() {
+            return Err(loamz_data_server::kernel::error::Error::Unavailable(
+                "no room for another editor".into(),
+            ));
+        }
+        if *self.slow.lock().unwrap() {
+            return Ok(Editor {
+                state: EditorState::Starting,
+                upstream: Self::upstream(person),
+            });
+        }
+        let key = (person.to_owned(), workspace.to_owned());
+        let mut running = self.running.lock().unwrap();
+        if !running.contains(&key) {
+            running.push(key);
+        }
+        Ok(Editor {
+            state: EditorState::Running,
+            upstream: Self::upstream(person),
+        })
+    }
+
+    async fn stop(&self, person: &str, workspace: &str) -> KernelResult<()> {
+        self.stopped
+            .lock()
+            .unwrap()
+            .push((person.into(), workspace.into()));
+        self.running
+            .lock()
+            .unwrap()
+            .retain(|(p, w)| !(p == person && w == workspace));
+        Ok(())
+    }
+
+    async fn status(&self, person: &str, workspace: &str) -> KernelResult<Option<Editor>> {
+        if *self.slow.lock().unwrap() {
+            return Ok(None);
+        }
+        let on = self
+            .running
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(p, w)| p == person && w == workspace);
+        Ok(on.then(|| Editor {
+            state: EditorState::Running,
+            upstream: Self::upstream(person),
+        }))
+    }
+}
+
 #[derive(Clone)]
 pub struct Server {
     pub app: Shared,
     pub directory: Arc<FakeDirectory>,
+    pub editors: Arc<FakeEditorHost>,
     pub vault: Arc<FakeVault>,
     pub routes: Vec<(&'static str, String)>,
     router: Router,
@@ -551,6 +652,7 @@ async fn build_with_rate_limit(
         serverless_token: None,
         serverless_endpoint: Some("https://sql.example.test/run".into()),
         mlflow_url,
+        ide_upstream: None,
         agent_clients: vec!["loamz-agents".into()],
         directory_client: "loamz-data-directory".into(),
         directory_secret: None,
@@ -570,6 +672,8 @@ async fn build_with_rate_limit(
     }
     loamz_data_server::storage::locations::service::attach(&app);
     app.metrics_token = Some("m".repeat(40));
+    let editors = Arc::new(FakeEditorHost::default());
+    app.editors = Some(editors.clone());
     if directory {
         app.directory = Some(fake.clone());
     }
@@ -579,6 +683,7 @@ async fn build_with_rate_limit(
     Server {
         app,
         directory: fake,
+        editors,
         vault,
         routes,
         router: door,
@@ -655,6 +760,7 @@ impl Server {
             .get(header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        let headers = res.headers().clone();
         let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
         Reply {
             status,
@@ -662,6 +768,7 @@ impl Server {
             cache_control,
             etag,
             retry_after,
+            headers,
             bytes,
         }
     }

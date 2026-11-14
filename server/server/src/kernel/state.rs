@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 use super::{
     auth::Verifier,
     directory::Directory,
+    editors::{EditorHost, Fixed},
     secrets::SecretStore,
     settings::{Secrets, Settings},
 };
@@ -22,6 +23,8 @@ pub struct App {
     pub metrics_token: Option<String>,
     /// The directory of people and organizations, where the installation's admin creates them. None: it is not connected.
     pub directory: Option<Arc<dyn Directory>>,
+    /// Where people's code editors run (proposal 0010). None: the Workspace says the editor is not set up.
+    pub editors: Option<Arc<dyn EditorHost>>,
     /// How people are shown (name and email), asked of the directory at most once in a few minutes. `None` is remembered too.
     pub profiles: std::sync::Mutex<
         std::collections::HashMap<String, (std::time::Instant, Option<super::directory::Profile>)>,
@@ -75,6 +78,10 @@ impl App {
             metrics: crate::metrics::Metrics::default(),
             metrics_token: secrets.metrics_token.clone(),
             directory: settings.directory(secrets)?,
+            editors: settings
+                .ide_upstream
+                .as_deref()
+                .map(|u| Arc::new(Fixed::new(u)) as Arc<dyn EditorHost>),
             profiles: std::sync::Mutex::default(),
             metadata_cache: std::sync::Mutex::new(super::cache::BoundedCache::new(64 << 20)),
             credential_cache: std::sync::Mutex::default(),

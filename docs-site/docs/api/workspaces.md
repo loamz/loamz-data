@@ -119,6 +119,75 @@ Requires EXECUTE and the caller's own rights on every input. Arguments are limit
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/people
+
+**How to show people and service principals of the workspace (a name, and an email for a person).**
+
+`ids` is a comma-separated list of principals (`user:<id>`, `sp:<id>`), at most 100. Anyone in the workspace may ask; only the workspace's own members, its service principals and the caller are answered, so this does not search the organization. A principal that is not answered is left out, and the caller shows its id.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `ids` | `query` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/ide/session
+
+**Open the caller's code editor in the workspace (a session), or renew it.**
+
+The caller must be a person in the workspace. Replaces any session the caller had here: a new cookie and a new editor token (`et_…`, the person's rights in this workspace alone, 12 hours, handed to the editor and never returned). Sets the cookie `loamz_ide` (HttpOnly, Secure, SameSite=Strict, path `/ide/`) that the proxy's sign-in check reads. Answers `state` (`starting`, `running` or `failed`), `expires_ms` and `url` (`/ide/` on the same site). An editor token cannot open a session.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The session, and the cookie |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `503` | The editor is not set up on this server |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/ide/session
+
+**Stop the caller's code editor and end the session.**
+
+Fine when there is none. Clears the cookie.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Stopped |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/members
 
 **Who is assigned to the workspace, and as what. Workspace admins.**

@@ -1,6 +1,6 @@
 use sqlx::{Any, Executor, Row};
 
-use super::model::{Member, Role, ServicePrincipal, Workspace};
+use super::model::{EditorSession, EditorTokenRow, Member, Role, ServicePrincipal, Workspace};
 use crate::kernel::error::{Error, Result};
 
 fn ws(r: &sqlx::any::AnyRow) -> std::result::Result<Workspace, sqlx::Error> {
@@ -92,6 +92,8 @@ pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
         "saved_queries",
         "service_principals",
         "workspace_quotas",
+        "editor_tokens",
+        "editor_sessions",
     ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1"))
             .bind(id)
@@ -310,6 +312,162 @@ pub async fn set_service_principal_secret<'e, E: Executor<'e, Database = Any>>(
     .execute(e)
     .await?
     .rows_affected())
+}
+
+// ---- code editors (proposal 0010) ----
+
+const SESSION_COLUMNS: &str =
+    "id_hash, org_id, workspace_id, person, identity, created_ms, expires_ms, last_seen_ms";
+
+fn editor_session(r: &sqlx::any::AnyRow) -> Result<EditorSession> {
+    Ok(EditorSession {
+        id_hash: r.try_get("id_hash")?,
+        org_id: r.try_get("org_id")?,
+        workspace_id: r.try_get("workspace_id")?,
+        person: r.try_get("person")?,
+        identity: r.try_get("identity")?,
+        created_ms: r.try_get("created_ms")?,
+        expires_ms: r.try_get("expires_ms")?,
+        last_seen_ms: r.try_get("last_seen_ms")?,
+    })
+}
+
+/// Ends a person's session in a workspace, and its tokens. Returns how many sessions there were (0 or 1).
+pub async fn delete_editor_sessions_of(
+    c: &mut sqlx::AnyConnection,
+    workspace: &str,
+    person: &str,
+) -> Result<u64> {
+    sqlx::query(
+        "DELETE FROM editor_tokens WHERE session_hash IN (SELECT id_hash FROM editor_sessions WHERE workspace_id = $1 AND person = $2)",
+    )
+    .bind(workspace)
+    .bind(person)
+    .execute(&mut *c)
+    .await?;
+    Ok(
+        sqlx::query("DELETE FROM editor_sessions WHERE workspace_id = $1 AND person = $2")
+            .bind(workspace)
+            .bind(person)
+            .execute(&mut *c)
+            .await?
+            .rows_affected(),
+    )
+}
+
+/// Ends every session of a person, in every workspace (they were erased).
+pub async fn delete_editor_sessions_of_person(
+    c: &mut sqlx::AnyConnection,
+    person: &str,
+) -> Result<u64> {
+    sqlx::query(
+        "DELETE FROM editor_tokens WHERE session_hash IN (SELECT id_hash FROM editor_sessions WHERE person = $1)",
+    )
+    .bind(person)
+    .execute(&mut *c)
+    .await?;
+    Ok(sqlx::query("DELETE FROM editor_sessions WHERE person = $1")
+        .bind(person)
+        .execute(&mut *c)
+        .await?
+        .rows_affected())
+}
+
+/// Ends one session by its hash, and its tokens.
+pub async fn delete_editor_session(c: &mut sqlx::AnyConnection, id_hash: &str) -> Result<()> {
+    sqlx::query("DELETE FROM editor_tokens WHERE session_hash = $1")
+        .bind(id_hash)
+        .execute(&mut *c)
+        .await?;
+    sqlx::query("DELETE FROM editor_sessions WHERE id_hash = $1")
+        .bind(id_hash)
+        .execute(&mut *c)
+        .await?;
+    Ok(())
+}
+
+pub async fn insert_editor_session(c: &mut sqlx::AnyConnection, s: &EditorSession) -> Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO editor_sessions ({SESSION_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
+    ))
+    .bind(&s.id_hash)
+    .bind(&s.org_id)
+    .bind(&s.workspace_id)
+    .bind(&s.person)
+    .bind(&s.identity)
+    .bind(s.created_ms)
+    .bind(s.expires_ms)
+    .bind(s.last_seen_ms)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+pub async fn insert_editor_token(
+    c: &mut sqlx::AnyConnection,
+    token_hash: &str,
+    session: &EditorSession,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO editor_tokens (token_hash, session_hash, org_id, workspace_id, expires_ms) VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(token_hash)
+    .bind(&session.id_hash)
+    .bind(&session.org_id)
+    .bind(&session.workspace_id)
+    .bind(session.expires_ms)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+pub async fn editor_session_by_hash<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id_hash: &str,
+) -> Result<Option<EditorSession>> {
+    let r = sqlx::query(&format!(
+        "SELECT {SESSION_COLUMNS} FROM editor_sessions WHERE id_hash = $1"
+    ))
+    .bind(id_hash)
+    .fetch_optional(e)
+    .await?;
+    r.as_ref().map(editor_session).transpose()
+}
+
+pub async fn touch_editor_session<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id_hash: &str,
+    now: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE editor_sessions SET last_seen_ms = $1 WHERE id_hash = $2")
+        .bind(now)
+        .bind(id_hash)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+/// The token's row with its session's, by the token's hash.
+pub async fn editor_token<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    token_hash: &str,
+) -> Result<Option<EditorTokenRow>> {
+    let r = sqlx::query(
+        "SELECT t.org_id, t.workspace_id, t.expires_ms AS token_expires, s.identity, s.expires_ms AS session_expires FROM editor_tokens t JOIN editor_sessions s ON s.id_hash = t.session_hash WHERE t.token_hash = $1",
+    )
+    .bind(token_hash)
+    .fetch_optional(e)
+    .await?;
+    Ok(match r {
+        Some(r) => Some(EditorTokenRow {
+            org_id: r.try_get("org_id")?,
+            workspace_id: r.try_get("workspace_id")?,
+            identity: r.try_get("identity")?,
+            token_expires_ms: r.try_get("token_expires")?,
+            session_expires_ms: r.try_get("session_expires")?,
+        }),
+        None => None,
+    })
 }
 
 pub async fn delete_service_principal(

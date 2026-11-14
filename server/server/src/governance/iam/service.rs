@@ -110,6 +110,17 @@ pub async fn require(
     }
 }
 
+/// A person's code editor works with data as the person, but who may do what is for the person to change from their own browser.
+fn refuse_editor(identity: &Identity, target: &Target) -> Result<()> {
+    if identity.is_editor() {
+        return Err(Error::Denied(Denied {
+            action: "change access",
+            target: target.label.clone(),
+        }));
+    }
+    Ok(())
+}
+
 /// Gives a principal a role on a target. Needs `MANAGE`.
 ///
 /// # Errors
@@ -123,6 +134,7 @@ pub async fn assign(
     principal: &str,
     role: Role,
 ) -> Result<()> {
+    refuse_editor(identity, target)?;
     require(app, identity, org, sides, Privilege::Manage, target).await?;
     if !crate::governance::orgs::model::valid_principal(principal) {
         return Err(Error::Invalid("principal is not valid".into()));
@@ -167,6 +179,7 @@ pub async fn revoke(
     target: &Target,
     principal: &str,
 ) -> Result<()> {
+    refuse_editor(identity, target)?;
     require(app, identity, org, sides, Privilege::Manage, target).await?;
     let mut uow = Uow::begin(app).await?;
     if store::remove(&mut *uow.tx, org, principal, target.id()).await? == 0 {

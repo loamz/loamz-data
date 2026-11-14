@@ -8,6 +8,7 @@ mod api;
 mod compute;
 mod erase;
 mod functions;
+mod ide;
 mod limits;
 mod mlflow;
 mod schedules;
