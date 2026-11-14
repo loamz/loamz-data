@@ -7,7 +7,7 @@
 Made: organization "acme" (alias acme) with ana (holds the Keycloak role account-admin), bob and cyd; group /finance/analysts
 with cyd in it; and one person with no organization, pia. Development only.
 """
-import json, os, secrets, stat, sys, urllib.error, urllib.parse, urllib.request
+import json, os, stat, sys, urllib.error, urllib.parse, urllib.request
 
 BASE = os.environ.get("KEYCLOAK_URL", "http://127.0.0.1:8082")
 REALM = "loamz"
@@ -15,6 +15,8 @@ REALM = "loamz"
 SHARED = os.path.expanduser("~/.config/loamz/dev-accounts.json")
 LINK = os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")
 OUT = SHARED
+# Development only: every seeded person gets this password (override with LOAMZ_DEV_PASSWORD). Refused for any Keycloak but a local one.
+DEV_PASSWORD = os.environ.get("LOAMZ_DEV_PASSWORD", "loamz-dev-only")  # pragma: allowlist secret
 
 
 def call(method, path, data=None, form=None, token=None, ok=(200, 201, 204, 409)):
@@ -43,6 +45,8 @@ def main():
     admin = t["access_token"]
     api = lambda m, p, d=None, **k: call(m, f"/admin/realms/{REALM}{p}", data=d, token=admin, **k)
 
+    if urllib.parse.urlparse(BASE).hostname not in ("127.0.0.1", "localhost"):
+        sys.exit("seed.py gives everyone a fixed password and runs only against a local Keycloak")
     os.makedirs(os.path.dirname(SHARED), exist_ok=True)
     os.makedirs(os.path.dirname(LINK), exist_ok=True)
     # The first run after this change adopts the file this checkout already had.
@@ -51,8 +55,7 @@ def main():
     accounts = json.load(open(SHARED)) if os.path.exists(SHARED) else {}
     people = {"ana": True, "bob": False, "cyd": False, "pia": False}
     for name in people:
-        if name not in accounts:
-            accounts[name] = {"password": secrets.token_urlsafe(18)}
+        accounts[name] = {**accounts.get(name, {}), "password": DEV_PASSWORD}
     uid = {}
     for name in people:
         api("POST", "/users", {"username": name, "email": f"{name}@acme.test", "firstName": name.capitalize(), "lastName": "Test", "enabled": True, "emailVerified": True,
