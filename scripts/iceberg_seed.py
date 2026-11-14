@@ -18,6 +18,7 @@ con.execute(f"ATTACH '{catalog}' AS lz (TYPE iceberg, ENDPOINT '{endpoint}', TOK
 if columns != "-":
     con.execute(f"CREATE TABLE lz.{table} ({columns})")
 if rows:
-    marks = ",".join("?" * len(rows[0]))
-    con.executemany(f"INSERT INTO lz.{table} VALUES ({marks})", rows)
+    # One statement, so one commit to the catalog however many rows there are.
+    marks = ",".join("(" + ",".join("?" * len(rows[0])) + ")" for _ in rows)
+    con.execute(f"INSERT INTO lz.{table} VALUES {marks}", [v for row in rows for v in row])
 print(f"{table}: {len(rows)} rows")
