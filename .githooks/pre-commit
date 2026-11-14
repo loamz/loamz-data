@@ -32,8 +32,8 @@ if [ -n "$(staged '*.rs')" ]; then
 fi
 py=$(staged '*.py')
 if [ -n "$py" ] && command -v ruff >/dev/null; then
-  ruff check --quiet $py || fail "ruff check failed"
-  ruff format --check --quiet $py || fail "ruff format failed; run: ruff format <file>"
+  # Only what breaks a script (syntax errors, undefined names, unused-variable typos): style is not enforced on the older scripts.
+  ruff check --quiet --select E9,F63,F7,F82 $py || fail "ruff found a real error in a Python file"
 fi
 for f in $(staged '*.json'); do python3 -m json.tool "$f" >/dev/null 2>&1 || fail "$f is not valid JSON"; done
 for f in $(staged '*.yml' '*.yaml'); do

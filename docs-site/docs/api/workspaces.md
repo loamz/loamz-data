@@ -38,7 +38,7 @@ Endpoints under `/api/v1/workspaces`.
 
   **Fields:**
 
-  - `name` (`string`): 
+  - `name` (`string`):
 
 ### Responses
 
@@ -55,7 +55,7 @@ Endpoints under `/api/v1/workspaces`.
 
 ## `DELETE` /api/v1/workspaces/{ws}
 
-**Delete a workspace and its assignments. A workspace that still owns catalogs cannot be deleted.**
+**Delete a workspace and its assignments. Remove its catalogs, compute and storage settings first.**
 
 ### Parameters
 
@@ -112,8 +112,8 @@ Endpoints under `/api/v1/workspaces`.
 
   **Fields:**
 
-  - `principal` (`string`): 
-  - `role` (`any`): 
+  - `principal` (`string`):
+  - `role` (`any`):
 
 ### Responses
 
@@ -189,7 +189,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `name` (`string`): 
+  - `name` (`string`):
 
 ### Responses
 
@@ -250,7 +250,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ## `GET` /api/v1/workspaces/{ws}/storage/credentials
 
-**How the server reaches stores for this workspace (references into the vault, never secrets). Workspace admins.**
+**List storage credentials without secret material. Workspace admins.**
 
 ### Parameters
 
@@ -262,16 +262,15 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 | Status | Description |
 |---|---|
-| `200` | OK |
+| `200` | Credential metadata |
 | `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 
 ---
 
 ## `POST` /api/v1/workspaces/{ws}/storage/credentials
 
-**Add a storage credential. The vault must hold the secrets it names. Workspace admins.**
+**Create a storage credential with a write-only secret. Workspace admins.**
 
 ### Parameters
 
@@ -285,24 +284,44 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `name` (`string`): 
-  - `endpoint` (`string`): The store's S3 address, https (or http on this computer).
-  - `region` (`string`): 
-  - `key_id_ref` (`string`): A reference into the vault, like loamz-data/bucket#key_id.
-  - `secret_ref` (`string`): 
-  - `vending` (`object`): 
+  - `name` (`string`):
+  - `provider` (`string`): Other providers await conformance.
+  - `endpoint` (`string`):
+  - `region` (`string`):
+  - `secret` (`any`):
 
 ### Responses
 
 | Status | Description |
 |---|---|
-| `201` | Created |
+| `201` | Credential created |
 | `400` | An RFC 9457 problem document. |
 | `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 | `409` | An RFC 9457 problem document. |
+| `422` | An RFC 9457 problem document. |
 | `503` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/storage/credentials/{id}
+
+**Read non-secret credential metadata.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Credential metadata |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
 
 ---
 
@@ -323,30 +342,9 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 |---|---|
 | `204` | Done |
 | `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 | `409` | An RFC 9457 problem document. |
-
----
-
-## `GET` /api/v1/workspaces/{ws}/storage/credentials/{id}
-
-**Read non-secret credential metadata.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Credential ID. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | OK |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
+| `503` | An RFC 9457 problem document. |
 
 ---
 
@@ -359,21 +357,17 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Credential ID. |
+| `id` | `path` | Yes | `string` |  |
 
 ### Request Body
 
 - **Content-Type**: `application/json` (`object`)
 
-  **Fields:**
-
-  - `location_id` (`string`): A registered storage location that uses this credential.
-
 ### Responses
 
 | Status | Description |
 |---|---|
-| `200` | OK |
+| `200` | Usable, denied or unavailable at the checked generation |
 | `400` | An RFC 9457 problem document. |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
@@ -391,23 +385,29 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Credential ID. |
-| `If-Match` | `header` | Yes | `string` | The current generation (integer string). |
+| `id` | `path` | Yes | `string` |  |
+| `If-Match` | `header` | Yes | `string` | The strong ETag returned by GET. |
 
 ### Request Body
 
-- **Content-Type**: `application/json` (`object`, write-only provider secret fields)
+- **Content-Type**: `application/json` (`object`)
+
+  **Fields:**
+
+  - `kind` (`string`):
+  - `access_key_id` (`string`):
+  - `secret_access_key` (`string`):
 
 ### Responses
 
 | Status | Description |
 |---|---|
-| `204` | Done |
+| `204` | Secret replaced |
 | `400` | An RFC 9457 problem document. |
+| `413` | An RFC 9457 problem document. |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
-| `412` | Precondition Failed |
-| `413` | An RFC 9457 problem document. |
+| `412` | An RFC 9457 problem document. |
 | `503` | An RFC 9457 problem document. |
 
 ---
@@ -449,9 +449,9 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `name` (`string`): 
-  - `credential_id` (`string`): 
-  - `bucket` (`string`): 
+  - `name` (`string`):
+  - `credential_id` (`string`):
+  - `bucket` (`string`):
   - `prefix` (`string`): A folder in the bucket, with no leading or trailing slash; empty is the whole bucket.
 
 ### Responses
@@ -526,8 +526,8 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `principal` (`string`): 
-  - `entitlement` (`any`): 
+  - `principal` (`string`):
+  - `entitlement` (`any`):
 
 ### Responses
 
@@ -567,24 +567,24 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ## `GET` /api/v1/workspaces/{ws}/search
 
-**Search securables the caller may see in this workspace by case-insensitive substring (`q`), kind, exact tag or exact owner. Results are ordered by name and id and include a path. Hidden entries are filtered before being returned; there are no totals or paging hints. At least one filter is required. The default limit is 25 (maximum 100).**
+**Search securables the caller may see in this workspace. Hidden entries never appear in results or paging metadata.**
 
 ### Parameters
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
-| `q` | `query` | No | `string` | Case-insensitive substring in name, description, tags or owner (up to 2000 characters). |
-| `kind` | `query` | No | `string` | `catalog`, `schema`, `table`, `volume` or `view`. |
+| `q` | `query` | No | `string` | Case-insensitive substring in name, description, tags or owner. |
+| `kind` | `query` | No | `string` |  |
 | `tag` | `query` | No | `string` | Exact tag. |
 | `owner` | `query` | No | `string` | Exact principal. |
-| `limit` | `query` | No | `integer` | 1–100; defaults to 25. |
+| `limit` | `query` | No | `integer` |  |
 
 ### Responses
 
 | Status | Description |
 |---|---|
-| `200` | Visible matches (`items`), with each hit's full path. |
+| `200` | Visible matches, sorted by name and id. No totals or paging hints are returned. |
 | `400` | An RFC 9457 problem document. |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
@@ -628,11 +628,11 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `kind` (`any`): 
-  - `parent_id` (`string`): 
+  - `kind` (`any`):
+  - `parent_id` (`string`):
   - `name` (`string`): Lower case letters, digits and underscores, starting with a letter.
-  - `classification` (`any`): 
-  - `placement` (`any`): 
+  - `classification` (`any`):
+  - `placement` (`any`):
   - `consistency` (`any`): A volume can only promise snapshot.
   - `location` (`string`): A catalog only. The name of one of the workspace's storage locations (in the installation's own bucket) to keep its data in. Leave empty for the workspace's default storage. Workspace admins only.
 
@@ -709,7 +709,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `owner` (`string`): 
+  - `owner` (`string`):
 
 ### Responses
 
@@ -732,16 +732,11 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | A securable id. |
+| `id` | `path` | Yes | `string` | A securable id, or `metastore` where grants are concerned. |
 
 ### Request Body
 
 - **Content-Type**: `application/json` (`object`)
-
-  **Fields:**
-
-  - `description` (`string|null`): Up to 2000 characters; `null` clears it.
-  - `tags` (`string[]`): Up to 20 unique lowercase words, 1–32 characters each.
 
 ### Responses
 
@@ -843,8 +838,8 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
   **Fields:**
 
-  - `principal` (`string`): 
-  - `role` (`any`): 
+  - `principal` (`string`):
+  - `role` (`any`):
 
 ### Responses
 
@@ -1371,6 +1366,33 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ---
 
+## `POST` /api/v1/workspaces/{ws}/tables/{id}/maintenance
+
+**Queue table compaction or snapshot expiry. Needs MODIFY and no applicable row or column rules.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | The queued maintenance run. |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/tables/{id}
 
 **A table's columns and snapshots. Needs only that the caller can see it.**
@@ -1388,38 +1410,6 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 |---|---|
 | `200` | OK |
 | `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `POST` /api/v1/workspaces/{ws}/tables/{id}/maintenance
-
-**Queue table compaction or snapshot expiry. Needs MODIFY and no applicable row or column rules.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Target table ID. |
-
-### Request Body
-
-- **Content-Type**: `application/json` (`object`)
-
-  **Fields:**
-
-  - `action` (`string`): Either `compact` or `expire`.
-  - `older_than` (`integer`): For `expire`, snapshot retention cutoff in seconds (defaults to 604800, max 31536000).
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `202` | Accepted (returns queued run) |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 
 ---
@@ -1462,7 +1452,7 @@ The answer carries the agent's secret, once. Only a hash of it is kept.
 
   **Fields:**
 
-  - `name` (`string`): 
+  - `name` (`string`):
   - `max_memory_mb` (`integer`): Default 2048.
   - `max_cpu_millis` (`integer`): Default 1000.
 
@@ -1497,10 +1487,11 @@ Needs the `sql-access` entitlement and `SELECT` on every table it reads. The sta
 
   **Fields:**
 
-  - `sql` (`string`): 
+  - `sql` (`string`):
   - `limit` (`integer`): Rows to return, at most 10000 (default 1000).
-  - `target` (`string`): 
+  - `target` (`string`):
   - `wait_s` (`integer`): Seconds to wait for the answer, at most 60 (default 30).
+  - `export` (`boolean`): Keep the whole result as an Arrow IPC stream file (up to 1 GiB, for 24 hours) in the storage beside the first table the statement reads. The run's own result then has the columns and `export: {rows, bytes}`, no rows. Read it with `GET /runs/{id}/result`. A statement that reads no table cannot be exported.
 
 ### Responses
 
@@ -1519,7 +1510,7 @@ Needs the `sql-access` entitlement and `SELECT` on every table it reads. The sta
 
 ## `POST` /api/v1/workspaces/{ws}/imports
 
-**Bring a file in as a table. A job the server writes runs on the workspace's compute, reads the file from a volume and writes the table through the catalog. Needs READ on the volume and CREATE TABLE on the schema (MODIFY for an append). Answers 202 with the run.**
+**Bring a file in as a table. A job the server writes runs on the workspace's compute, reads the file (from a volume, or downloaded by the machine from an https address) and writes the table through the catalog. Needs READ on the volume and CREATE TABLE on the schema (MODIFY to append or replace). Answers 202 with the run.**
 
 ### Parameters
 
@@ -1590,15 +1581,17 @@ Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input 
 
   **Fields:**
 
-  - `title` (`string`): 
-  - `script` (`string`): 
+  - `title` (`string`):
+  - `script` (`string`):
   - `inputs` (`array`): Table or volume ids, mounted read-only under /inputs/<name>.
+  - `reads` (`array`): Volume ids the script reads in place: nothing is downloaded before it starts. Inside, `import loamz` gives `loamz.path(volume name, file)` (an `s3://` address that Polars, DuckDB and pyarrow read by byte range through the machine's storage broker, read-only, only these volumes), `loamz.duckdb()`, `loamz.fs()` and `loamz.fetch(volume name, file)` (one file copied to /tmp). Needs READ on each volume.
+  - `commit` (`object`): Commit what the script leaves in /workspace/out (`loamz.out(name)`) to the volume, under `threads/<thread>/runs/<run id>/`. Each file is created and never overwritten; folders up to 4 deep, plain names, at most 200 files and 1 GiB, links and other non-regular files are refused. Not a transaction: the run's result lists the files that were committed and the ones that were not, and the run fails if any were not. One such job runs per thread at a time (409 for a second). Needs WRITE on the volume.
   - `output` (`string`): A volume id: what the script leaves in /workspace is saved there under runs/<run id>/. Leave it out when the job only writes tables.
   - `table_writes` (`array`): Tables the script may write, as catalog.schema.table: one that exists (needs MODIFY) or one to create (needs CREATE TABLE on its schema). The sandbox has no network; it reaches the catalog's routes for these tables and storage for their folders through two narrow doors (see proposal 0005). A table with row or column rules cannot be written.
-  - `target` (`string`): 
-  - `memory_mb` (`integer`): 
-  - `cpu_millis` (`integer`): 
-  - `timeout_s` (`integer`): 
+  - `target` (`string`):
+  - `memory_mb` (`integer`):
+  - `cpu_millis` (`integer`):
+  - `timeout_s` (`integer`):
 
 ### Responses
 
@@ -1730,6 +1723,163 @@ Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input 
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/schedules
+
+**List schedules owned by the caller, or all schedules for a workspace admin.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Schedule metadata. Webhook references and saved definitions are not returned. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/schedules
+
+**Schedule an immutable SQL statement, job, or table maintenance action as the current person.**
+
+Give one UTC cron expression or interval_seconds, and exactly one of sql, job, or maintenance. webhook_ref is an optional vault reference and is never returned.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Created schedule metadata, without its definition or webhook reference. |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `409` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/schedules/{id}/pause
+
+**Pause a schedule. Its owner or a workspace admin.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Paused |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/schedules/{id}/run
+
+**Fire a schedule now, once. Its owner or a workspace admin.**
+
+Queues one firing as if the schedule were due, without moving its next time; it runs as the schedule's owner, with the owner's current rights. A firing that is already waiting is not doubled.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | Queued; the body names the task. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `409` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/schedules/{id}/resume
+
+**Resume a schedule from its next future firing. Its owner or a workspace admin.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Resumed |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/schedules/{id}
+
+**Delete a schedule. Its owner or a workspace admin.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Deleted |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/schedules/{id}/alerts
+
+**List recorded failure alerts for a schedule.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Alert status and timestamps; no webhook destination is included. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/runs/{id}
 
 **One run, with its history and, when authorized, its rows and output.**
@@ -1782,14 +1932,14 @@ Needs WRITE on the volume. In this order: the thread is closed to new saved resu
 
 **The MLflow tracking address of a workspace (read calls).**
 
-Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (`MLFLOW_TRACKING_URI`) with a Loamz access token (`MLFLOW_TRACKING_TOKEN`). An experiment is named `catalog.schema.name` and is a catalog object: reading needs SELECT, writing MODIFY, creating CREATE_EXPERIMENT on the schema. Anything not built answers 404. Errors are in MLflow's shape.
+Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (`MLFLOW_TRACKING_URI`) with a Loamz access token (`MLFLOW_TRACKING_TOKEN`). Below it only the requests listed in docs/design/mlflow-contract.md exist, and only those marked as built: experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`, and a run's files (`api/2.0/mlflow-artifacts/artifacts`: list with `?path=`, and `GET` of one file, which is sent as a download; needs SELECT). An experiment is named `catalog.schema.name` and is a catalog object: reading needs SELECT, writing MODIFY, creating CREATE_EXPERIMENT on the schema. Anything else answers 404. Errors are in MLflow's shape (`error_code`, `message`).
 
 ### Parameters
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
-| `path` | `path` | Yes | `string` | The MLflow request below the tracking address, such as `api/2.0/mlflow/experiments/get`. |
+| `path` | `path` | Yes | `string` |  |
 
 ### Responses
 
@@ -1807,14 +1957,18 @@ Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (
 
 **The MLflow tracking address of a workspace (write and search calls).**
 
-Experiments: `create`, `search` (only what the caller may read, no total and no next-page token), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`. Runs: `create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`. Renaming an experiment is refused.
+As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`. Searches return only what the caller may see, with no total and no next-page token for experiments.
 
 ### Parameters
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
-| `path` | `path` | Yes | `string` | The MLflow request below the tracking address, such as `api/2.0/mlflow/runs/create`. |
+| `path` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
 
 ### Responses
 
@@ -1828,11 +1982,93 @@ Experiments: `create`, `search` (only what the caller may read, no total and no 
 
 ---
 
+## `PUT` /api/v1/workspaces/{ws}/mlflow/{path}
+
+**Upload a file of a run (MLflow artifacts).**
+
+`api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>`: needs MODIFY on the experiment. The body is streamed and its `Content-Length` must be sent and be what arrives (256 MiB a file, 1 GiB and 2,000 files a run). The file is kept in the catalog's own storage under `mlflow/<experiment>/<run>/`.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `path` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | MLflow's own answer, or `{}` for a file call |
+| `400` | MLflow error document |
+| `401` | MLflow error document |
+| `404` | MLflow error document (also for what the caller may not see) |
+| `413` | A file is larger than a file or a run may be |
+| `503` | MLflow is not set up or did not answer |
+
+---
+
+## `PATCH` /api/v1/workspaces/{ws}/mlflow/{path}
+
+**The MLflow tracking address of a workspace (registry updates).**
+
+`registered-models/update`, for registered models and prompts.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `path` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | MLflow's own answer, or `{}` for a file call |
+| `400` | MLflow error document |
+| `401` | MLflow error document |
+| `404` | MLflow error document (also for what the caller may not see) |
+| `413` | A file is larger than a file or a run may be |
+| `503` | MLflow is not set up or did not answer |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/mlflow/{path}
+
+**Delete a file of a run, or the registry's deletes.**
+
+`api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY), `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `path` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | MLflow's own answer, or `{}` for a file call |
+| `400` | MLflow error document |
+| `401` | MLflow error document |
+| `404` | MLflow error document (also for what the caller may not see) |
+| `413` | A file is larger than a file or a run may be |
+| `503` | MLflow is not set up or did not answer |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/runs/{id}/result
 
-**The whole result of a statement that was run with `export`, as a short-lived signed address.**
+**Get a short-lived address for a run's complete Arrow result.**
 
-Needs the same right as the run's detail. The answer is `{url, bytes, format, expires_ms}`: fetch `url` with no credential (the bytes go from the storage to the reader, never through this server). The file is an Arrow IPC stream and is removed 24 hours after the run ends, or at once if the person who ran it is erased.
+Requires current run-detail access. The address expires after a short time and is not included in run views.
 
 ### Parameters
 
@@ -1845,7 +2081,7 @@ Needs the same right as the run's detail. The answer is `{url, bytes, format, ex
 
 | Status | Description |
 |---|---|
-| `200` | The signed address |
+| `200` | The signed address, byte count, format, and expiry time. |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 
@@ -1913,149 +2149,6 @@ Needs the same right as the run's detail. The answer is `{url, bytes, format, ex
 | `200` | The new secret, once |
 | `401` | An RFC 9457 problem document. |
 | `403` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `GET` /api/v1/workspaces/{ws}/schedules
-
-**List schedules owned by the caller, or all schedules for a workspace admin.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | OK |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `POST` /api/v1/workspaces/{ws}/schedules
-
-**Schedule an immutable SQL statement, job, or table maintenance action as the current person.**
-
-Give one UTC cron expression or interval_seconds, and exactly one of sql, job, or maintenance. webhook_ref is an optional vault reference and is never returned.
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-
-### Request Body
-
-- **Content-Type**: `application/json` (`object`)
-
-  **Fields:**
-
-  - `name` (`string`): A display name for the schedule.
-  - `cron` (`string`): A 5-part UTC cron expression (e.g. `*/15 * * * *`).
-  - `interval_seconds` (`integer`): Repeat interval in seconds (minimum 60).
-  - `sql` (`string`): A SQL statement to run on each tick.
-  - `job` (`object`): A sandboxed job specification.
-  - `maintenance` (`object`): Table maintenance action (`table`, `action: compact | expire`, optional `older_than_seconds`).
-  - `webhook_ref` (`string`): Optional secret reference in the vault for failure alert notifications.
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `201` | Created |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-| `409` | An RFC 9457 problem document. |
-
----
-
-## `DELETE` /api/v1/workspaces/{ws}/schedules/{id}
-
-**Delete a schedule. Its owner or a workspace admin.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Schedule ID. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `PUT` /api/v1/workspaces/{ws}/schedules/{id}/pause
-
-**Pause a schedule. Its owner or a workspace admin.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Schedule ID. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `PUT` /api/v1/workspaces/{ws}/schedules/{id}/resume
-
-**Resume a schedule from its next future firing. Its owner or a workspace admin.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Schedule ID. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `GET` /api/v1/workspaces/{ws}/schedules/{id}/alerts
-
-**List recorded failure alerts for a schedule.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` | Schedule ID. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | OK |
-| `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 
 ---

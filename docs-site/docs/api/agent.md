@@ -60,12 +60,12 @@ Waits up to 20 seconds (or `wait_s`, at most 25) for work. The answer carries a 
 
   **Fields:**
 
-  - `state` (`any`): 
-  - `exit_code` (`integer`): 
-  - `stdout` (`string`): 
-  - `stderr` (`string`): 
+  - `state` (`any`):
+  - `exit_code` (`integer`):
+  - `stdout` (`string`):
+  - `stderr` (`string`):
   - `result` (`string`): A statement's rows, as JSON text.
-  - `error` (`string`): 
+  - `error` (`string`):
 
 ### Responses
 

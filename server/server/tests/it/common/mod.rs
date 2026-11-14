@@ -190,6 +190,7 @@ pub struct Reply {
     pub content_type: String,
     pub cache_control: String,
     pub etag: String,
+    pub retry_after: Option<String>,
     pub bytes: Vec<u8>,
 }
 
@@ -356,6 +357,7 @@ impl Directory for FakeDirectory {
     }
 }
 
+#[derive(Clone)]
 pub struct Server {
     pub app: Shared,
     pub directory: Arc<FakeDirectory>,
@@ -365,21 +367,80 @@ pub struct Server {
     dir: PathBuf,
 }
 
-/// A database of its own: a temporary `SQLite` file, or a throwaway `Postgres` database.
+struct TestRateLimit {
+    per_minute: u32,
+    burst: u32,
+}
+
+/// A short fingerprint of the migration, so a prepared database is thrown away when the schema changes.
+fn schema_fingerprint() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in MIGRATIONS.iter() {
+        m.version.hash(&mut h);
+        m.checksum.hash(&mut h);
+    }
+    format!("{:016x}", h.finish())
+}
+
+/// A database of its own: a copy of one that already has the schema (a template, made once per schema), so a test does not run the
+/// 400-line migration again: a `SQLite` file, or a throwaway `Postgres` database.
 pub async fn fresh_db(postgres: bool) -> Db {
+    let fingerprint = schema_fingerprint();
     if postgres {
         let base = std::env::var("LOAMZ_TEST_POSTGRES_URL")
             .expect("set LOAMZ_TEST_POSTGRES_URL to run the Postgres tests");
+        let (head, _) = base.rsplit_once('/').unwrap();
         let admin = Db::connect(&base).await.unwrap();
+        let template = format!("t_tpl_{fingerprint}");
+        {
+            // One process makes the template; the others wait for it (a session lock, so on one connection).
+            let mut conn = admin.pool().acquire().await.unwrap();
+            sqlx::query("SELECT pg_advisory_lock(7461)")
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            let exists: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
+                    .bind(&template)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap();
+            if exists == 0 {
+                sqlx::query(&format!("CREATE DATABASE {template}"))
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
+                let made = Db::connect(&format!("{head}/{template}")).await.unwrap();
+                made.migrate(&MIGRATIONS).await.unwrap();
+                made.pool().close().await;
+            }
+            sqlx::query("SELECT pg_advisory_unlock(7461)")
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+        }
         let name = format!("t_{}", new_id().replace('-', ""));
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE {template}"))
             .execute(admin.pool())
             .await
             .unwrap();
-        let (head, _) = base.rsplit_once('/').unwrap();
         Db::connect(&format!("{head}/{name}")).await.unwrap()
     } else {
-        let file = std::env::temp_dir().join(format!("loamz-data-test-{}.db", new_id()));
+        let dir = std::env::temp_dir();
+        let template = dir.join(format!("loamz-data-template-{fingerprint}.db"));
+        if !template.exists() {
+            // Made beside it and moved into place, so two processes never see half a file.
+            let partial = dir.join(format!("loamz-data-template-{}.partial", new_id()));
+            let made = Db::connect(&format!("sqlite:{}?mode=rwc", partial.display()))
+                .await
+                .unwrap();
+            made.migrate(&MIGRATIONS).await.unwrap();
+            made.pool().close().await;
+            std::fs::rename(&partial, &template).unwrap();
+        }
+        let file = dir.join(format!("loamz-data-test-{}.db", new_id()));
+        std::fs::copy(&template, &file).unwrap();
         Db::connect(&format!("sqlite:{}?mode=rwc", file.display()))
             .await
             .unwrap()
@@ -396,6 +457,19 @@ pub async fn server_with(db: Db, max_upload: u64) -> Server {
 
 pub async fn server_with_limits(db: Db, max_upload: u64, max_active_runs: i64) -> Server {
     build(db, max_upload, max_active_runs, true).await
+}
+
+pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Server {
+    build_with_rate_limit(
+        db,
+        1024 * 1024,
+        32,
+        true,
+        None,
+        None,
+        TestRateLimit { per_minute, burst },
+    )
+    .await
 }
 
 /// A server whose directory of people is not connected.
@@ -425,6 +499,30 @@ async fn build_with(
     issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
     mlflow_url: Option<String>,
 ) -> Server {
+    build_with_rate_limit(
+        db,
+        max_upload,
+        max_active_runs,
+        directory,
+        issuer,
+        mlflow_url,
+        TestRateLimit {
+            per_minute: 60_000,
+            burst: 1_000,
+        },
+    )
+    .await
+}
+
+async fn build_with_rate_limit(
+    db: Db,
+    max_upload: u64,
+    max_active_runs: i64,
+    directory: bool,
+    issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
+    mlflow_url: Option<String>,
+    rate_limit: TestRateLimit,
+) -> Server {
     let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
     let settings = Settings {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -435,6 +533,9 @@ async fn build_with(
         storage_tls_proxy: None,
         storage_allow_http_dev: true,
         max_upload_bytes: max_upload,
+        max_json_body_bytes: 1024 * 1024,
+        rate_limit_per_minute: rate_limit.per_minute,
+        rate_limit_burst: rate_limit.burst,
         max_active_runs,
         web_dir: None,
         serverless_token: None,
@@ -526,12 +627,18 @@ impl Server {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_owned();
+        let retry_after = res
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
         Reply {
             status,
             content_type,
             cache_control,
             etag,
+            retry_after,
             bytes,
         }
     }

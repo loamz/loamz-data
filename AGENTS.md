@@ -18,14 +18,16 @@ Rules that are easy to break:
 
 Done means: `scripts/full-check.sh --quick` prints `result: PASS` (format, Clippy, tests on SQLite and PostgreSQL, web; about two minutes with a
 warm build; start the stack first with `docker compose -f deploy/dev/compose.yml up -d`); for a change to compute, storage or the AI gateway
-also `scripts/full-check.sh` (adds the release build and the end-to-end smoke); the docs you touched are updated; and you say plainly what
+also `scripts/full-check.sh` (adds the SQL worker and the end-to-end smoke, on debug binaries); the docs you touched are updated; and you say plainly what
 you did not do. Do not commit to `main`: work on your own branch. Run `make hooks` once in your worktree.
 
 ## Working with other agents on one machine
 
+- The whole workflow is one page: `docs/process/workflow.md`. Tasks come as briefs in `tasks/`; read `tasks/README.md` first.
 - Read `docs/proposals/0003-beta.md`: who owns what, and how a wave runs (write everything first, verify once).
 - Every build or test goes through the shared lock: `scripts/heavy.sh make check`. Never run two heavy commands at once, never open another worktree's folder in the editor, and build the SQL worker only with `make worker`.
 - One branch and one worktree per task: `git worktree add ../loamz-data-<task> -b task/<task> main`. Do not merge to `main`; the lead does.
 - Report with the report file: paste `~/.cache/loamz/reports/<commit>.txt` whole (`scripts/full-check.sh` writes it), never a summary you wrote or output copied from memory. A claim without that file will be re-run by the lead, and a block of test output that this repository cannot produce will be rejected.
+- Builds are incremental: after the first compile of your worktree, an edit rebuilds in seconds. Never `touch`, `cargo clean` or build `--release` to "make sure"; that throws the cache away and costs minutes of every core. Keep one worktree per task and close the others.
 - To run one subject fast: `scripts/heavy.sh cargo test --workspace --test it -- mlflow::` (the server's integration tests are one binary, `it`, with a module per subject).
 

@@ -44,6 +44,7 @@ pub async fn open(app: &App, identity: &Identity, id: &str) -> Result<(Workspace
     if !belongs(identity, &w.org_id) {
         return Err(gone());
     }
+    orgs::require_active(app, &w.org_id).await?;
     // A service principal belongs to one workspace and can open no other.
     if identity
         .confined_to
@@ -131,6 +132,7 @@ pub async fn create(app: &App, identity: &Identity, org: &str, name: &str) -> Re
         created_ms: now_ms(),
     };
     let mut uow = Uow::begin(app).await?;
+    orgs::check_resource_cap(&mut uow.tx, org, "workspaces").await?;
     if store::name_taken(&mut *uow.tx, org, name).await? {
         return Err(Error::Conflict(format!(
             "there is already a workspace called {name}"

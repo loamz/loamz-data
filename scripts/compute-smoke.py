@@ -9,10 +9,22 @@ Needs the dev stack (deploy/dev; RustFS included), `cargo build --release -p loa
       Runs the agent on that machine instead (as root, so gVisor holds each run to its memory and CPU limits). It connects out to
       this server through an ssh reverse tunnel. Needs ~/loamz-compute/{loamz-runner,runsc,rootfs-duckdb} there (see CLAUDE.md).
 """
-import json, os, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import json, os, signal, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-API = "http://127.0.0.1:18040"
+
+
+def free_port() -> int:
+    """A port nothing listens on now, so two runs (or a run and a leftover) never clash."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+API_PORT, FLIGHT_PORT, MLFLOW_PORT = free_port(), free_port(), free_port()
+API = f"http://127.0.0.1:{API_PORT}"
+# The binaries to run: release by default; `LOAMZ_BIN_DIR=target/debug` runs the ones the tests built, which saves a slow optimized build.
+BIN_DIR = os.environ.get("LOAMZ_BIN_DIR", "target/release")
 work = tempfile.mkdtemp(prefix="loamz-smoke-")
 procs = []
 # RustFS and OpenBao from deploy/dev/compose.yml (throwaway development values): the bucket key goes into the vault, as the server expects.
@@ -58,17 +70,16 @@ def stop():
 
 
 MLFLOW_PY = os.path.expanduser("~/.cache/loamz/mlflow-venv/bin/python")
-MLFLOW_PORT = 18051
 if os.path.exists(MLFLOW_PY):
     # A stock MLflow server, reachable only on loopback: the Loamz server is its only client.
     procs.append(subprocess.Popen([MLFLOW_PY, "-m", "mlflow", "server", "--host", "127.0.0.1", "--port", str(MLFLOW_PORT), "--backend-store-uri", f"sqlite:///{work}/mlflow.db",
                                    "--workers", "1"], env={**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1"}, stdout=open(f"{work}/mlflow.log", "w"), stderr=subprocess.STDOUT))
 
 try:
-    env = {**os.environ, "LOAMZ_DATA_MLFLOW_URL": f"http://127.0.0.1:{MLFLOW_PORT}", "LOAMZ_DATA_LISTEN": "127.0.0.1:18040", "LOAMZ_DATA_DATABASE_URL": f"sqlite:{work}/d.db?mode=rwc",
+    env = {**os.environ, "LOAMZ_DATA_MLFLOW_URL": f"http://127.0.0.1:{MLFLOW_PORT}", "LOAMZ_DATA_LISTEN": f"127.0.0.1:{API_PORT}", "LOAMZ_DATA_DATABASE_URL": f"sqlite:{work}/d.db?mode=rwc",
            "LOAMZ_DATA_BUCKET": "loamz-data", "LOAMZ_DATA_BUCKET_ENDPOINT": S3, "LOAMZ_DATA_BUCKET_KEY_ID_REF": "loamz-data/bucket#key_id", "LOAMZ_DATA_BUCKET_SECRET_REF": "loamz-data/bucket#secret", "LOAMZ_DATA_BUCKET_STS_ENDPOINT": S3,
-           "LOAMZ_DATA_FLIGHT_LISTEN": "127.0.0.1:18041", "LOAMZ_DATA_STORAGE_ALLOW_PRIVATE": "true", "LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV": "true", "LOAMZ_DATA_OPENBAO_ADDR": BAO, "LOAMZ_DATA_OPENBAO_TOKEN_FILE": work + "/bao/token", "LOAMZ_DATA_OIDC_ISSUER": "http://127.0.0.1:8082/realms/loamz"}
-    procs.append(subprocess.Popen([os.path.join(ROOT, "target/release/loamz-data"), "serve"], env=env, stdout=open(f"{work}/server.log", "w"), stderr=subprocess.STDOUT))
+           "LOAMZ_DATA_FLIGHT_LISTEN": f"127.0.0.1:{FLIGHT_PORT}", "LOAMZ_DATA_RATE_LIMIT_PER_MINUTE": "100000", "LOAMZ_DATA_RATE_LIMIT_BURST": "5000", "LOAMZ_DATA_STORAGE_ALLOW_PRIVATE": "true", "LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV": "true", "LOAMZ_DATA_OPENBAO_ADDR": BAO, "LOAMZ_DATA_OPENBAO_TOKEN_FILE": work + "/bao/token", "LOAMZ_DATA_OIDC_ISSUER": "http://127.0.0.1:8082/realms/loamz"}
+    procs.append(subprocess.Popen([os.path.join(ROOT, BIN_DIR, "loamz-data"), "serve"], env=env, stdout=open(f"{work}/server.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(100):
         try:
             urllib.request.urlopen(API + "/readyz", timeout=1)
@@ -101,15 +112,15 @@ try:
     if remote:
         home = "/home/ubuntu/loamz-compute"
         subprocess.run(["ssh", "-i", key, "-o", "BatchMode=yes", remote, f"umask 077; cat > {home}/agent.secret"], input=t["secret"].encode(), check=True)
-        agent_cmd = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-R", "127.0.0.1:18040:127.0.0.1:18040", remote,
-                     f"sudo env LOAMZ_DATA_URL=http://127.0.0.1:18040 LOAMZ_AGENT_SECRET_FILE={home}/agent.secret LOAMZ_RUNSC={home}/runsc "
+        agent_cmd = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-R", f"127.0.0.1:{API_PORT}:127.0.0.1:{API_PORT}", remote,
+                     f"sudo env LOAMZ_DATA_URL=http://127.0.0.1:{API_PORT} LOAMZ_AGENT_SECRET_FILE={home}/agent.secret LOAMZ_RUNSC={home}/runsc "
                      f"LOAMZ_ROOTFS={home}/rootfs-duckdb LOAMZ_WORK=/var/tmp/loamz-compute {home}/loamz-runner agent"]
         procs.append(subprocess.Popen(agent_cmd, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     else:
         cache = os.path.expanduser("~/.cache/loamz")
         aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": secret, "LOAMZ_RUNSC": f"{cache}/runsc", "LOAMZ_ROOTFS": f"{cache}/rootfs",
                 "LOAMZ_WORK": f"{work}/agent", "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace")}
-        procs.append(subprocess.Popen([os.path.join(ROOT, "target/release/loamz-runner"), "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
+        procs.append(subprocess.Popen([os.path.join(ROOT, BIN_DIR, "loamz-runner"), "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(150):
         time.sleep(0.2)
         if call("GET", f"{S}/compute/targets", ana)[1]["items"][0]["online"]:
@@ -318,15 +329,15 @@ try:
         [os.path.expanduser("~/.cache/loamz/spike-venv/bin/python"), "-c", (
             "import sys, json\nimport adbc_driver_flightsql.dbapi as fl\n"
             "ws, tok, good = sys.argv[1:4]\n"
-            "con = fl.connect('grpc://127.0.0.1:18041', db_kwargs={'username': ws, 'password': tok})\n"
+            "con = fl.connect('grpc://127.0.0.1:%FLIGHT%', db_kwargs={'username': ws, 'password': tok})\n"
             "cur = con.cursor()\n"
             "cur.execute('SELECT region, count(*) AS n, sum(amount) AS total FROM shop.main.orders GROUP BY region ORDER BY region')\n"
             "t = cur.fetch_arrow_table()\n"
             "objs = con.adbc_get_objects(depth='tables').read_all().to_pylist()\n"
             "names = sorted(f\"{c['catalog_name']}.{s['db_schema_name']}.{x['table_name']}\" for c in objs for s in (c['catalog_db_schemas'] or []) for x in (s['db_schema_tables'] or []))\n"
             "bad = None\n"
-            "try:\n    fl.connect('grpc://127.0.0.1:18041', db_kwargs={'username': ws, 'password': 'not-a-token'})\n    c2 = fl.connect('grpc://127.0.0.1:18041', db_kwargs={'username': ws, 'password': 'not-a-token'}); c2.cursor().execute('SELECT 1')\nexcept Exception as e:\n    bad = type(e).__name__\n"
-            "print(json.dumps({'rows': t.to_pylist(), 'types': [str(f.type) for f in t.schema], 'tables': names, 'bad': bad}, default=str))\n"),
+            "try:\n    fl.connect('grpc://127.0.0.1:%FLIGHT%', db_kwargs={'username': ws, 'password': 'not-a-token'})\n    c2 = fl.connect('grpc://127.0.0.1:%FLIGHT%', db_kwargs={'username': ws, 'password': 'not-a-token'}); c2.cursor().execute('SELECT 1')\nexcept Exception as e:\n    bad = type(e).__name__\n"
+            "print(json.dumps({'rows': t.to_pylist(), 'types': [str(f.type) for f in t.schema], 'tables': names, 'bad': bad}, default=str))\n").replace("%FLIGHT%", str(FLIGHT_PORT)),
          WSID, ana, "x"], capture_output=True, text=True)
     if flight.returncode:
         sys.exit("the BI connection failed: " + flight.stderr[-800:])
@@ -392,6 +403,26 @@ try:
         got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
         assert got["top"] == [["blobs", True], ["conf.json", False], ["notes", True]] and got["inner"] == [["blobs/big.bin", 3 * 1024 * 1024]] and got["text"] == "hello" and got["conf"] == {"k": [1, 2]} and got["size"] == 3 * 1024 * 1024 and got["refused"], got
         step("the stock MLflow client uploaded files of a run (text, JSON, a 3 MiB file), listed and downloaded them through the gateway, and a path with .. was refused")
+        # Traces: the stock client's @mlflow.trace goes through the gateway; the trace is the maker's, and its spans come back without what they
+        # saw (content is off unless the experiment turns it on).
+        traced = (
+            "import json, mlflow\nfrom mlflow import MlflowClient\n"
+            "mlflow.set_experiment('shop.main.churn')\n"
+            "@mlflow.trace\ndef answer(question):\n    return {'answer': 42}\n"
+            "answer('what is six times seven?')\n"
+            "mlflow.flush_trace_async_logging()\n"
+            "c = MlflowClient()\n"
+            "exp = mlflow.get_experiment_by_name('shop.main.churn').experiment_id\n"
+            "found = c.search_traces(experiment_ids=[exp])\n"
+            "span = found[0].data.spans[0] if found else None\n"
+            "print(json.dumps({'n': len(found), 'name': span.name if span else None, 'inputs': str(span.inputs) if span else None, 'outputs': str(span.outputs) if span else None}))\n")
+        done = subprocess.run([MLFLOW_PY, "-c", traced], env=mlflow_env, capture_output=True, text=True)
+        if done.returncode:
+            print(open(f"{work}/server.log").read()[-800:])
+            sys.exit("the MLflow client could not trace through the gateway: " + done.stderr[-1500:])
+        got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
+        assert got["n"] >= 1 and got["name"] == "answer" and "six times seven" not in (got["inputs"] or "") and "content not kept" in (got["inputs"] or ""), got
+        step(f"the stock MLflow client traced a function through the gateway: {got['n']} trace(s), span '{got['name']}', its input kept as '{got['inputs'][:40]}...'")
         # Prompts are registered models with a tag: here they are catalog objects, versioned and aliased, found by search, and gone from
         # MLflow when the catalog drops them.
         prompts = (

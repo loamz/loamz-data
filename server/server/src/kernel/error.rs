@@ -33,6 +33,8 @@ pub enum Error {
     TooLarge,
     #[error("{0}")]
     TooManyRequests(String),
+    #[error("too many requests; try again in {0} seconds")]
+    RateLimited(u64),
     /// A part of the system this call depends on is not connected (for example, the directory of people).
     #[error("{0}")]
     Unavailable(String),
@@ -54,7 +56,7 @@ impl Error {
             Self::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Precondition => StatusCode::PRECONDITION_FAILED,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::TooManyRequests(_) | Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -73,12 +75,18 @@ impl IntoResponse for Error {
             "status": status.as_u16(),
             "detail": self.to_string(),
         });
-        (
+        let mut response = (
             status,
             [(header::CONTENT_TYPE, "application/problem+json")],
             body.to_string(),
         )
-            .into_response()
+            .into_response();
+        if let Self::RateLimited(seconds) = self
+            && let Ok(value) = header::HeaderValue::from_str(&seconds.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        response
     }
 }
 
@@ -124,7 +132,7 @@ impl IntoResponse for Catalog {
             Error::Invalid(_) | Error::TooLarge | Error::Precondition | Error::Unsupported(_) => {
                 "BadRequestException"
             }
-            Error::TooManyRequests(_) => "TooManyRequestsException",
+            Error::TooManyRequests(_) | Error::RateLimited(_) => "TooManyRequestsException",
             Error::Unauthorized => "NotAuthorizedException",
             Error::NotFound(_) => "NoSuchTableException",
             Error::Denied(_) => "ForbiddenException",

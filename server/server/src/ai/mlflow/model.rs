@@ -30,6 +30,15 @@ pub enum Op {
     RunSearch,
     MetricHistory,
     LoggedModelSearch,
+    TraceCreate,
+    TraceGet,
+    TraceBatchGet,
+    TraceSearch,
+    TraceDelete,
+    TraceLink,
+    TraceSetTag,
+    TraceDeleteTag,
+    TraceAssess,
     RegisteredModelCreate,
     RegisteredModelGet,
     RegisteredModelUpdate,
@@ -56,6 +65,9 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
         && !path.is_empty()
     {
         return None;
+    }
+    if let Some(op) = trace_route(method, path) {
+        return Some(op);
     }
     let tracking = path.strip_prefix("api/2.0/mlflow/");
     Some(match (method, path, tracking) {
@@ -100,6 +112,53 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
         ("POST", _, Some("model-versions/set-tag")) => Op::ModelVersionSetTag,
         _ => return None,
     })
+}
+
+/// The trace requests (both API versions): create, read, search, delete, tags, assessments and linking to a run.
+fn trace_route(method: &str, path: &str) -> Option<Op> {
+    if let Some(rest) = path.strip_prefix("api/3.0/mlflow/traces") {
+        return match (method, rest) {
+            ("POST", "") => Some(Op::TraceCreate),
+            ("GET", "/get") => Some(Op::TraceGet),
+            ("GET", "/batchGet") => Some(Op::TraceBatchGet),
+            ("POST", "/search") => Some(Op::TraceSearch),
+            ("GET", id) => trace_id(id.strip_prefix('/')?).map(|_| Op::TraceGet),
+            ("POST", more) => {
+                let (id, tail) = more.strip_prefix('/')?.split_once('/')?;
+                (trace_id(id).is_some() && tail == "assessments").then_some(Op::TraceAssess)
+            }
+            _ => None,
+        };
+    }
+    let rest = path.strip_prefix("api/2.0/mlflow/traces/")?;
+    match (method, rest) {
+        ("POST", "delete-traces") => Some(Op::TraceDelete),
+        ("POST", "link-to-run") => Some(Op::TraceLink),
+        (m, more) => {
+            let (id, tail) = more.split_once('/')?;
+            if trace_id(id).is_none() || tail != "tags" {
+                return None;
+            }
+            match m {
+                "PATCH" => Some(Op::TraceSetTag),
+                "DELETE" => Some(Op::TraceDeleteTag),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// A trace's id in an address: `tr-` and hex, as the standard client makes them.
+#[must_use]
+pub fn trace_id(s: &str) -> Option<&str> {
+    let hex = s.strip_prefix("tr-")?;
+    (!hex.is_empty() && hex.len() <= 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
+}
+
+/// The trace an address names, for the requests that carry it in the path.
+#[must_use]
+pub fn trace_in_path(path: &str) -> Option<&str> {
+    path.split('/').find_map(trace_id)
 }
 
 /// A request for a run's files, which the gateway serves itself: `MLflow` never sees it.
@@ -309,14 +368,21 @@ mod artifact_path_tests {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ArtifactPath<'a> {
     pub experiment: &'a str,
+    /// The run's id, or the trace's (`tr-…`) when `trace` is set.
     pub run: &'a str,
     pub path: &'a str,
+    /// The files of a trace (`<experiment>/traces/<trace>/artifacts/…`), not of a run.
+    pub trace: bool,
 }
 
 /// Parse only the run artifact root. An empty relative path is allowed for a directory listing.
 #[must_use]
 pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
     let (experiment, rest) = path.split_once('/')?;
+    let (trace, rest) = match rest.strip_prefix("traces/") {
+        Some(after) => (true, after),
+        None => (false, rest),
+    };
     let (run, rest) = rest.split_once('/')?;
     let relative = if rest == "artifacts" {
         ""
@@ -331,6 +397,7 @@ pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
     };
     if !safe_id(experiment)
         || !safe_id(run)
+        || (trace && trace_id(run).is_none())
         || (relative.is_empty() && !listing)
         || (!relative.is_empty() && !valid_artifact_path(relative))
     {
@@ -340,6 +407,7 @@ pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
         experiment,
         run,
         path: relative,
+        trace,
     })
 }
 
@@ -354,7 +422,17 @@ mod artifact_address_tests {
             Some(ArtifactPath {
                 experiment: "123",
                 run: "run_1",
-                path: "a.txt"
+                path: "a.txt",
+                trace: false
+            })
+        );
+        assert_eq!(
+            artifact_path("123/traces/tr-0f/artifacts/traces.json", false),
+            Some(ArtifactPath {
+                experiment: "123",
+                run: "tr-0f",
+                path: "traces.json",
+                trace: true
             })
         );
         assert!(artifact_path("123/run_1/artifacts", true).is_some());
@@ -364,6 +442,8 @@ mod artifact_address_tests {
             "../run/artifacts/a",
             "123/run/artifacts/../a",
             "123/run/artifacts/%2e%2e/a",
+            "123/traces/notatrace/artifacts/a",
+            "123/traces/tr-0f/other/a",
         ] {
             assert!(artifact_path(bad, false).is_none(), "{bad}");
         }

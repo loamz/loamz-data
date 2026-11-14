@@ -67,6 +67,14 @@ async fn resume_schedule(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn run_schedule_now(
+    State(app): State<Shared>,
+    c: crate::governance::context::WsCtx,
+) -> Result<(StatusCode, Json<Value>)> {
+    let task = service::run_schedule_now(&app, &c, &id(&c.params)?).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"task_id": task}))))
+}
+
 async fn delete_schedule(
     State(app): State<Shared>,
     c: crate::governance::context::WsCtx,
@@ -106,6 +114,10 @@ pub fn routes() -> Routes {
         .put(
             "/api/v1/workspaces/{ws}/schedules/{id}/resume",
             resume_schedule,
+        )
+        .post(
+            "/api/v1/workspaces/{ws}/schedules/{id}/run",
+            run_schedule_now,
         )
         .delete("/api/v1/workspaces/{ws}/schedules/{id}", delete_schedule)
         .get("/api/v1/workspaces/{ws}/schedules/{id}/alerts", alerts)

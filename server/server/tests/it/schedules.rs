@@ -549,6 +549,53 @@ async fn two_workers_and_a_reclaimed_task_do_not_duplicate_a_firing(s: Server) {
 }
 both!(two_workers_and_a_reclaimed_task_do_not_duplicate_a_firing);
 
+async fn a_schedule_can_be_fired_now_once_and_says_what_it_runs_and_who_owns_it(s: Server) {
+    let ws = s.acme().await;
+    create_online_target(&s, &ws).await;
+    s.assign(&ws, &[&bob()]).await;
+    let base = format!("/api/v1/workspaces/{ws}/schedules");
+    let made = s.post(&base, &ana(), sql_schedule("report")).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    // The view says whose it is and what it runs, to the person who may manage it.
+    let listed = s.get(&base, &ana()).await.json();
+    let item = &listed["items"][0];
+    assert_eq!(item["owner"], "user:ana");
+    assert_eq!(
+        item["definition"],
+        json!({"kind": "sql", "sql": "SELECT 1"})
+    );
+    // Someone who does not manage it finds nothing, and cannot fire it.
+    assert_eq!(
+        s.post(&format!("{base}/{id}/run"), &bob(), json!({}))
+            .await
+            .status,
+        404
+    );
+    // Firing it now queues one task; asking twice is refused until it has run.
+    let fired = s.post(&format!("{base}/{id}/run"), &ana(), json!({})).await;
+    assert_eq!(fired.status, 202, "{}", fired.text());
+    assert_eq!(
+        s.post(&format!("{base}/{id}/run"), &ana(), json!({}))
+            .await
+            .status,
+        409
+    );
+    // The worker runs it as its owner; the run says a schedule fired it, and which.
+    assert!(lifecycle::run_once(&s.app, now_ms()).await.unwrap());
+    let runs = s
+        .get(&format!("/api/v1/workspaces/{ws}/runs"), &ana())
+        .await
+        .json();
+    let run = &runs["items"][0];
+    assert_eq!(run["launched"], "scheduler", "{run}");
+    assert_eq!(run["schedule_id"], id.as_str(), "{run}");
+    // Its next time did not move.
+    let again = s.get(&base, &ana()).await.json();
+    assert_eq!(again["items"][0]["next_run_ms"], item["next_run_ms"]);
+}
+both!(a_schedule_can_be_fired_now_once_and_says_what_it_runs_and_who_owns_it);
+
 async fn a_person_who_loses_input_access_has_the_schedule_paused(s: Server) {
     let ws = s.acme().await;
     let catalog = s.make(&ws, &ana(), "catalog", "", "data").await;

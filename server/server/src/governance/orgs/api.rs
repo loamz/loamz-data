@@ -140,6 +140,38 @@ async fn remove_admin(State(app): State<Shared>, c: OrgCtx) -> Result<StatusCode
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct Suspension {
+    suspended: bool,
+}
+
+async fn set_suspension(
+    State(app): State<Shared>,
+    identity: Identity,
+    Path(org): Path<String>,
+    body: Bytes,
+) -> Result<StatusCode> {
+    let req: Suspension = body_json(&body)?;
+    service::set_suspended(&app, &identity, &org, req.suspended).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn entitlements(State(app): State<Shared>, c: OrgCtx) -> Result<Json<Value>> {
+    let limits = service::entitlements(&app, &c.identity, &c.org).await?;
+    Ok(Json(json!({
+        "max_active_runs": limits.max_active_runs,
+        "max_storage_locations": limits.max_storage_locations,
+        "max_service_principals": limits.max_service_principals,
+        "max_workspaces": limits.max_workspaces
+    })))
+}
+
+async fn set_entitlements(State(app): State<Shared>, c: OrgCtx, body: Bytes) -> Result<StatusCode> {
+    let req: super::model::Entitlements = body_json(&body)?;
+    service::set_entitlements(&app, &c.identity, &c.org, req).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
@@ -150,4 +182,7 @@ pub fn routes() -> Routes {
         .get("/api/v1/orgs/{org}/admins", admins)
         .put("/api/v1/orgs/{org}/admins", add_admin)
         .delete("/api/v1/orgs/{org}/admins/{principal}", remove_admin)
+        .put("/api/v1/orgs/{org}/entitlements", set_entitlements)
+        .get("/api/v1/orgs/{org}/entitlements", entitlements)
+        .put("/api/v1/platform/orgs/{org}/suspension", set_suspension)
 }
