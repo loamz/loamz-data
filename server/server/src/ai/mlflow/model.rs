@@ -165,3 +165,34 @@ mod tests {
         );
     }
 }
+
+/// A relative artifact path, with no encoded or ambiguous segments.
+#[must_use]
+pub fn valid_artifact_path(path: &str) -> bool {
+    let mut count = 0;
+    for part in path.split('/') {
+        count += 1;
+        if count > 8 || part.is_empty() || part.len() > 255 || part == "." || part == ".." {
+            return false;
+        }
+        if !part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' ')) {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod artifact_path_tests {
+    use super::valid_artifact_path;
+
+    #[test]
+    fn paths_are_plain_bounded_segments() {
+        for good in ["a.txt", "dir/file 1.json", "a/b/c/d/e/f/g/h"] {
+            assert!(valid_artifact_path(good), "{good}");
+        }
+        for bad in ["", ".", "..", "a/../b", "a/%2e%2e/b", "a\\b", "a\0b", "a//b", "/a", "a/", "a/b/c/d/e/f/g/h/i", &"a".repeat(256)] {
+            assert!(!valid_artifact_path(bad), "{bad:?}");
+        }
+    }
+}

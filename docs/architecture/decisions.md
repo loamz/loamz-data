@@ -65,3 +65,7 @@ One line each: date · decision · why. Newest last. Change one by adding a line
 | 2026-11-14 | The BI connection (Arrow Flight SQL) streams result batches through the Data server: a recorded exception to "the catalog never carries data". It is read-only, authorized as the caller and capped, and results are kept in storage by compute first | BI clients expect data on a Flight endpoint; delivery by a signed storage address replaces it when the clients we support accept it |
 | 2026-11-14 | MLflow artifacts are not carried by the gateway: it authorizes and redirects to short-lived signed storage addresses (a bounded pass-through only if the stock client cannot follow the redirect) | keeps "governance decides, storage keeps the bytes" for models and run files, and customer bytes in the customer's storage |
 
+
+## MLflow artifact uploads pass through the gateway
+
+Artifact uploads are a bounded streaming exception to the rule that the gateway does not carry data. A signed upload address cannot enforce the per-file and per-run limits at acceptance and can be replayed. Reserve quota durably before reading the body, and publish only a complete file. Downloads may redirect only when the storage response guarantees the required attachment, octet-stream and nosniff headers; otherwise they stream through the gateway too. See [proposal 0008](../proposals/0008-ai-phase.md).
