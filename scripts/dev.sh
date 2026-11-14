@@ -9,11 +9,13 @@ cd "$(dirname "$0")/.."
 s3=http://127.0.0.1:9000 bao=http://127.0.0.1:8200 key=loamz-dev secret=loamz-dev-only bucket=loamz-data
 down() { echo "$1 is not running: docker compose -f deploy/dev/compose.yml up -d" >&2; exit 1; }
 # The Workspace editor keeps its files and settings in .dev/ide/work; seed settings once (no trust prompt, no welcome page, no AI chat).
-ide=.dev/ide/work/.openvscode-server/data/Machine
-if [ ! -f "$ide/settings.json" ]; then
-  mkdir -p "$ide"
-  printf '{"security.workspace.trust.enabled": false, "workbench.startupEditor": "none", "chat.disableAIFeatures": true, "telemetry.telemetryLevel": "off", "git.openRepositoryInParentFolders": "never"}\n' >"$ide/settings.json"
-fi
+ide=.dev/ide/work/.openvscode-server/data
+for kind in Machine User; do
+  if [ ! -f "$ide/$kind/settings.json" ]; then
+    mkdir -p "$ide/$kind"
+    printf '{"security.workspace.trust.enabled": false, "workbench.startupEditor": "none", "chat.disableAIFeatures": true, "workbench.secondarySideBar.defaultVisibility": "hidden", "window.autoDetectColorScheme": true, "telemetry.telemetryLevel": "off", "git.openRepositoryInParentFolders": "never"}\n' >"$ide/$kind/settings.json"
+  fi
+done
 # Idempotent: an existing bucket answers 409.
 curl -s -o /dev/null -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "$key:$secret" "$s3/$bucket" || down RustFS
 # Every secret lives in OpenBao (dev mode, root token loamz-dev-only). The server's login to it is the one file.
