@@ -1,0 +1,12 @@
+- [x] Add typed MLflow gateway calls and tested response mappings.
+- [x] Build experiment runs, metrics, parameters and tags, files, downloads, and run comparison.
+- [x] Build experiment traces and a span-tree view that labels absent content as not kept.
+- [x] Build prompt version/template and alias controls, plus read-only model versions and aliases.
+- [x] Wire workspace routes and catalog-object links without changing the sidebar, global search, or list component.
+- [x] Add mapping and route unit tests.
+- [x] Add an e2e step that creates MLflow data through the gateway and opens the new screen.
+- [x] Add the console MLflow guide to docs-site.
+- [x] Run focused web tests, the type-check/build, and the docs API check.
+- [ ] Run `scripts/e2e-run.sh` once at the end.
+- [ ] Run `scripts/full-check.sh --quick` and capture its report.
+- [ ] Finish the handoff and commit the task.

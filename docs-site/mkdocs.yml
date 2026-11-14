@@ -42,6 +42,7 @@ nav:
       - Jobs & Pipelines: console/jobs.md
       - SQL Editor: console/sql.md
       - Compute & Runners: console/compute.md
+      - MLflow: console/mlflow.md
       - Workspace Settings: console/settings.md
   - Connect:
       - Bring Data In: connect/bring-data-in.md
