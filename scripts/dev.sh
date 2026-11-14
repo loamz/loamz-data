@@ -36,5 +36,5 @@ if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then
     LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" "$BIN/loamz-runner" agent &
 fi
 (cd web && [ -d node_modules ] || pnpm install)
-(cd web && pnpm exec vite --host localhost --port 5180) &
+(cd web && pnpm exec vite --host localhost --port 5180 --strictPort) &
 wait
