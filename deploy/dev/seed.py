@@ -11,7 +11,10 @@ import json, os, secrets, stat, sys, urllib.error, urllib.parse, urllib.request
 
 BASE = os.environ.get("KEYCLOAK_URL", "http://127.0.0.1:8082")
 REALM = "loamz"
-OUT = os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")
+# One file for every checkout and worktree: Keycloak is shared, so a password file per worktree made each run reset the others' passwords.
+SHARED = os.path.expanduser("~/.config/loamz/dev-accounts.json")
+LINK = os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")
+OUT = SHARED
 
 
 def call(method, path, data=None, form=None, token=None, ok=(200, 201, 204, 409)):
@@ -40,7 +43,12 @@ def main():
     admin = t["access_token"]
     api = lambda m, p, d=None, **k: call(m, f"/admin/realms/{REALM}{p}", data=d, token=admin, **k)
 
-    accounts = json.load(open(OUT)) if os.path.exists(OUT) else {}
+    os.makedirs(os.path.dirname(SHARED), exist_ok=True)
+    os.makedirs(os.path.dirname(LINK), exist_ok=True)
+    # The first run after this change adopts the file this checkout already had.
+    if not os.path.exists(SHARED) and os.path.isfile(LINK) and not os.path.islink(LINK):
+        os.replace(LINK, SHARED)
+    accounts = json.load(open(SHARED)) if os.path.exists(SHARED) else {}
     people = {"ana": True, "bob": False, "cyd": False, "pia": False}
     for name in people:
         if name not in accounts:
@@ -84,7 +92,10 @@ def main():
     with open(OUT, "w") as f:
         json.dump(accounts, f, indent=2)
     os.chmod(OUT, stat.S_IRUSR | stat.S_IWUSR)
-    print(f"seeded {', '.join(people)} and the organization acme; details in .dev/accounts.json")
+    if os.path.lexists(LINK):
+        os.remove(LINK)
+    os.symlink(SHARED, LINK)
+    print(f"seeded {', '.join(people)} and the organization acme; details in ~/.config/loamz/dev-accounts.json (also .dev/accounts.json)")
 
 
 main()
