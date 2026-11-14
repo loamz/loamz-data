@@ -609,3 +609,40 @@ pub async fn schedule_has_pending(c: &mut sqlx::AnyConnection, schedule_id: &str
     .await?;
     Ok(row.is_some())
 }
+
+/// Claims a file for a schedule's ingest: true if this is the first time, false if the file was already taken up.
+pub async fn claim_ingest_file(
+    c: &mut sqlx::AnyConnection,
+    schedule_id: &str,
+    path: &str,
+    size: i64,
+    now: i64,
+) -> Result<bool> {
+    let done = sqlx::query(
+        "INSERT INTO ingest_seen (schedule_id, path, size, seen_ms) SELECT $1, $2, $3, $4 \
+         WHERE NOT EXISTS (SELECT 1 FROM ingest_seen WHERE schedule_id = $1 AND path = $2 AND size = $3)",
+    )
+    .bind(schedule_id)
+    .bind(path)
+    .bind(size)
+    .bind(now)
+    .execute(c)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Gives a claim back (the import could not even be queued), so the next firing tries the file again.
+pub async fn release_ingest_file<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    schedule_id: &str,
+    path: &str,
+    size: i64,
+) -> Result<()> {
+    sqlx::query("DELETE FROM ingest_seen WHERE schedule_id = $1 AND path = $2 AND size = $3")
+        .bind(schedule_id)
+        .bind(path)
+        .bind(size)
+        .execute(e)
+        .await?;
+    Ok(())
+}

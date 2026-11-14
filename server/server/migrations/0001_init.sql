@@ -374,6 +374,15 @@ CREATE TABLE mlflow_uploads (
 );
 CREATE UNIQUE INDEX mlflow_uploads_target ON mlflow_uploads (workspace_id, run_id, path);
 
+-- Scheduled ingest records files already imported by a schedule.
+CREATE TABLE ingest_seen (
+    schedule_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size BIGINT NOT NULL,
+    seen_ms BIGINT NOT NULL,
+    PRIMARY KEY (schedule_id, path, size)
+);
+
 -- Function bodies are private definitions of catalog function securables.
 CREATE TABLE function_defs (
     securable_id TEXT PRIMARY KEY,

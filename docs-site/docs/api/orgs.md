@@ -104,6 +104,53 @@ The first admin is made in the directory if new, with a temporary password shown
 
 ---
 
+## `GET` /api/v1/orgs/{org}/entitlements
+
+**Read the account-wide resource caps. Account admins only.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `org` | `path` | Yes | `string` | An organization id: the Keycloak organization id, or personal:<subject> for your own space. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Current caps; null means no additional account cap. |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/orgs/{org}/entitlements
+
+**Set or clear account-wide resource caps. Account admins only.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `org` | `path` | Yes | `string` | An organization id: the Keycloak organization id, or personal:<subject> for your own space. |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Updated |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `DELETE` /api/v1/orgs/{org}/admins/{principal}
 
 **Take away admin rights. An account always keeps one admin.**

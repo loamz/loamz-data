@@ -1583,6 +1583,7 @@ Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input 
 
   - `title` (`string`):
   - `script` (`string`):
+  - `file` (`object`): A .py file in a volume (at most 256 KiB), read when the job is submitted as the person it runs for (needs READ on the volume). The volume is also read in place. Missing, hidden and refused are the same answer.
   - `inputs` (`array`): Table or volume ids, mounted read-only under /inputs/<name>.
   - `reads` (`array`): Volume ids the script reads in place: nothing is downloaded before it starts. Inside, `import loamz` gives `loamz.path(volume name, file)` (an `s3://` address that Polars, DuckDB and pyarrow read by byte range through the machine's storage broker, read-only, only these volumes), `loamz.duckdb()`, `loamz.fs()` and `loamz.fetch(volume name, file)` (one file copied to /tmp). Needs READ on each volume.
   - `commit` (`object`): Commit what the script leaves in /workspace/out (`loamz.out(name)`) to the volume, under `threads/<thread>/runs/<run id>/`. Each file is created and never overwritten; folders up to 4 deep, plain names, at most 200 files and 1 GiB, links and other non-regular files are refused. Not a transaction: the run's result lists the files that were committed and the ones that were not, and the run fails if any were not. One such job runs per thread at a time (409 for a second). Needs WRITE on the volume.
@@ -1745,9 +1746,9 @@ Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input 
 
 ## `POST` /api/v1/workspaces/{ws}/schedules
 
-**Schedule an immutable SQL statement, job, or table maintenance action as the current person.**
+**Schedule an immutable SQL statement, job, table maintenance action, or file ingest as the current person.**
 
-Give one UTC cron expression or interval_seconds, and exactly one of sql, job, or maintenance. webhook_ref is an optional vault reference and is never returned.
+Give one UTC cron expression or interval_seconds, and exactly one of sql, job, maintenance or ingest. A job has a `script` or a `file` ({volume, path}, a .py file read each time the schedule fires, as its owner). An ingest takes up the new files of a volume folder into a table, each file once (one new file per firing unless max_files says up to 10). webhook_ref is an optional vault reference and is never returned.
 
 ### Parameters
 
@@ -1763,7 +1764,7 @@ Give one UTC cron expression or interval_seconds, and exactly one of sql, job, o
 
 | Status | Description |
 |---|---|
-| `201` | Created schedule metadata, without its definition or webhook reference. |
+| `201` | Created schedule: id, name, owner (user:<id>), definition ({kind: sql, sql} | {kind: job, script, file} | {kind: maintenance} | {kind: ingest, ingest}), state, cadence, next_run_ms, created_ms and last_error. Never the webhook reference. |
 | `400` | An RFC 9457 problem document. |
 | `401` | An RFC 9457 problem document. |
 | `403` | An RFC 9457 problem document. |
