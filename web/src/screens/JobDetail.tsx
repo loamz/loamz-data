@@ -27,20 +27,14 @@ import {
   type Column,
 } from "@/design";
 import * as api from "@/api";
-import { StateBadge, span, who } from "@/components/RunBits";
+import { StateBadge, span } from "@/components/RunBits";
+import { Principal } from "@/components/Principal";
 import { cadenceToEnglish } from "@/cron";
 import { paginateRuns } from "@/pagination";
 import { shortId } from "@/kinds";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
-
-function launchedBy(r: api.Run): "scheduler" | "manually" {
-  if (r.on_behalf_of || r.requested_by.includes("schedule") || r.requested_by === "system") {
-    return "scheduler";
-  }
-  return "manually";
-}
 
 function runBarColor(s: api.RunState): string {
   switch (s) {
@@ -144,18 +138,11 @@ export function JobDetail({
   const { reload: reloadSchedules } = schedulesLoad;
   const { reload: reloadRuns } = allRunsLoad;
 
-  // Filter runs matching this job (by title / name)
+  // Filter runs belonging to this job definition by schedule_id
   const jobRuns = (allRunsLoad.data ?? []).filter((r) => {
     if (!schedule) return false;
-    return r.title === schedule.name;
+    return r.schedule_id === schedule.id;
   });
-
-  // Find the latest run to display task script if available
-  const latestRun = jobRuns[0];
-  const latestRunDetail = useLoad(
-    () => (latestRun ? api.run(ws, latestRun.id) : Promise.resolve(null)),
-    `${ws}/${latestRun?.id ?? "-"}`
-  );
 
   const beforeMs = startedBefore ? new Date(startedBefore).getTime() : null;
   const pagination = paginateRuns(jobRuns, {
@@ -183,7 +170,7 @@ export function JobDetail({
       key: "launched",
       header: "Launched",
       cell: (r) => (
-        <span className="text-xs text-muted capitalize">{launchedBy(r)}</span>
+        <span className="text-xs text-muted capitalize">{r.launched ?? "manual"}</span>
       ),
     },
     {
@@ -216,24 +203,15 @@ export function JobDetail({
     if (!schedule) return;
     setStarting(true);
     try {
-      if (latestRunDetail.data?.spec?.script) {
-        const spec = latestRunDetail.data.spec;
-        const newRun = await api.submitJob(ws, {
-          title: schedule.name,
-          script: spec.script ?? "",
-          inputs: spec.inputs?.map((i) => i.id) ?? [],
-          output: spec.output ?? "",
-          timeout_s: spec.timeout_s ?? 300,
-        });
-        toast.success("Job started");
-        reloadRuns();
-        go({ screen: "run", ws, id: newRun.id });
-      } else {
-        toast.info("Triggered schedule run requested");
-        reloadRuns();
-      }
+      await api.runSchedule(ws, schedule.id);
+      toast.success("Job run requested");
+      reloadRuns();
     } catch (err) {
-      toast.error("Could not run job", (err as Error).message);
+      if (err instanceof api.ApiError && err.status === 409) {
+        toast.error("A run of this schedule is already waiting");
+      } else {
+        toast.error("Could not run job", (err as Error).message);
+      }
     } finally {
       setStarting(false);
     }
@@ -291,11 +269,6 @@ export function JobDetail({
     );
   }
 
-  const scriptCode =
-    latestRunDetail.data?.spec?.script ||
-    latestRunDetail.data?.spec?.sql ||
-    "# Definition stored securely on server.\n# The script will be displayed after its first execution.";
-
   const rail = (
     <>
       <DetailBlock title="Job details">
@@ -318,13 +291,11 @@ export function JobDetail({
           </div>
         </DetailRow>
         <DetailRow label="Run as">
-          <span className="text-sm">
-            {schedule.owner ? who({ requested_by: schedule.owner, on_behalf_of: "" }) : me?.subject ?? "Workspace owner"}
-          </span>
+          <Principal id={schedule.owner} />
         </DetailRow>
         <DetailRow label="Description">
           <span className="text-sm text-muted">
-            {schedule.description || "No description"}
+            {schedule.description || "—"}
           </span>
         </DetailRow>
       </DetailBlock>
@@ -361,7 +332,9 @@ export function JobDetail({
       </DetailBlock>
 
       <DetailBlock title="Tags">
-        <p className="text-xs text-muted">No tags</p>
+        <p className="text-xs text-muted">
+          {schedule.tags && schedule.tags.length > 0 ? schedule.tags.join(", ") : "—"}
+        </p>
       </DetailBlock>
     </>
   );
@@ -474,13 +447,42 @@ export function JobDetail({
 
         <TabsContent value="tasks" className="mt-4">
           <div className="rounded-lg border border-border bg-card p-4 space-y-4">
-            <div>
-              <h2 className="text-sm font-semibold">Task 1: Python script</h2>
-              <p className="text-xs text-muted">Read-only view of the code executed by this job.</p>
-            </div>
-            <pre className="scroll-area max-h-96 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
-              {scriptCode}
-            </pre>
+            {schedule.definition?.kind === "job" && (
+              <>
+                <div>
+                  <h2 className="text-sm font-semibold">Task 1: Python script</h2>
+                  <p className="text-xs text-muted">Read-only view of the code executed by this job.</p>
+                </div>
+                <pre className="scroll-area max-h-96 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
+                  {schedule.definition.script}
+                </pre>
+              </>
+            )}
+            {schedule.definition?.kind === "sql" && (
+              <>
+                <div>
+                  <h2 className="text-sm font-semibold">Task 1: SQL statement</h2>
+                  <p className="text-xs text-muted">Read-only view of the statement executed by this job.</p>
+                </div>
+                <pre className="scroll-area max-h-96 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
+                  {schedule.definition.sql}
+                </pre>
+              </>
+            )}
+            {schedule.definition?.kind === "maintenance" && (
+              <>
+                <div>
+                  <h2 className="text-sm font-semibold">Task 1: Table maintenance</h2>
+                  <p className="text-xs text-muted">Automated table compaction and snapshot expiration.</p>
+                </div>
+                <p className="text-xs text-foreground">
+                  Performs automated table maintenance on the configured table target.
+                </p>
+              </>
+            )}
+            {!schedule.definition && (
+              <p className="text-xs text-muted">No task definition available for this job.</p>
+            )}
           </div>
         </TabsContent>
       </Tabs>

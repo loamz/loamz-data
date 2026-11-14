@@ -18,12 +18,16 @@ The primary **Jobs** tab displays configured job definitions and schedules:
 
 | Column | Description |
 |---|---|
-| **Name** | The name of the job definition, linking directly to `/jobs/<id>`. |
+| **Name** | The name of the job definition, linking directly to its detail screen at `/jobs/<id>`. |
 | **Trigger** | Status (`Scheduled` or `Paused - Scheduled`) with cadence translated to plain English (e.g. `Every weekday at 09:00 UTC`, `Every 2 hours UTC`, or `Every 15 minutes`). |
-| **Run as** | The identity whose fresh rights and group memberships are evaluated on each firing. |
-| **Tags** | Metadata labels assigned to the workload. |
-| **Last 5 runs** | Interactive colored status dots (succeeded, failed, running, cancelled) for the last five runs, with duration and timestamp tooltips. |
+| **Run as** | The identity whose fresh rights and group memberships are evaluated on each firing, displayed using the workspace's Principal component (showing person/service icon and name). |
+| **Tags** | Metadata labels assigned to the workload (defaults to `—` when unassigned). |
+| **Last 5 runs** | Interactive colored status dots (succeeded, failed, running, cancelled) for the last five runs belonging to this schedule (filtered client-side by `schedule_id`), with duration and timestamp tooltips. |
 | **Actions** | An immediate **Run now** action and a contextual menu for pausing, resuming, or deleting the schedule. |
+
+### Immediate Execution ("Run now")
+
+Clicking **Run now** invokes `POST /api/v1/workspaces/{ws}/schedules/{id}/run`, which queues an execution as the schedule's owner with their current permissions, without altering the schedule's regular cadence. If a run for that schedule is already waiting in the queue, the server responds with HTTP 409 Conflict and the console alerts the user with an informative toast notification.
 
 ### Filtering
 
@@ -38,7 +42,7 @@ Clicking any job in the list opens its dedicated detail screen, featuring two ta
 
 ### Runs Tab
 
-The **Runs** tab provides execution history and metrics for the selected job:
+The **Runs** tab provides execution history and metrics for the selected job, filtered client-side by `schedule_id`:
 
 1. **Duration History Bar Chart**:
    - A visual timeline displaying the duration of recent runs as vertical bars.
@@ -52,19 +56,27 @@ The **Runs** tab provides execution history and metrics for the selected job:
 2. **Paginated Runs Table**:
    - Displays 20 runs per page with `Previous` and `Next` navigation.
    - **Started before** date filter to jump back to historical execution windows.
-   - Columns: Start time, Run ID, Launched (`scheduler` or `manually`), Duration, Status badge, and Error message.
+   - Columns: Start time, Run ID, Launched (`scheduler` or `manual`, populated directly from `r.launched`), Duration, Status badge, and Error message.
 
 3. **Right Rail**:
-   - **Job details**: Unique schedule ID with copy shortcut, Run as owner, and description.
+   - **Job details**: Unique schedule ID with copy shortcut, Run as owner (rendered with `<Principal />`), and description (`—` when unset).
    - **Schedules & triggers**: Plain-English cadence (e.g. `Every day at 00:00 UTC`), current state badge (`active` or `paused`), next scheduled run time, and inline Pause/Resume/Delete actions.
-   - **Tags**: Workload tags.
+   - **Tags**: Workload tags (`—` when unset).
 
 ### Tasks Tab
 
-The **Tasks** tab provides a read-only code view of the task executed by the job (such as a Python script or SQL statement), along with mounted input tables, volumes, and destination output paths.
+The **Tasks** tab renders the exact task definition returned by `GET /schedules`:
+- **Python jobs** (`kind: "job"`): The executable script.
+- **SQL queries** (`kind: "sql"`): The query statement.
+- **Table maintenance** (`kind: "maintenance"`): Automated compaction and snapshot expiration summary.
 
 ---
 
-## Flat Runs History
+## Flat Runs History & Run Page (`/runs/<id>`)
 
-The second top-level tab on `/jobs` retains the flat list of all recent job executions across the workspace, offering real-time status polling, duration tracking, sandbox compute nodes, and direct links to full process outputs (`stdout`, `stderr`, and committed output volume artifacts).
+The second top-level tab on `/jobs` retains the flat list of all recent executions across the workspace. Every run displays who triggered it via the Principal identity component (`By`).
+
+On the individual Run detail page (`/runs/<id>`):
+- **Server import summaries**: For jobs created by the server to import files (identified by scripts starting with `# Brings one file in`), the console presents a clean summary card detailing what was imported, the source file path or URL, the destination table, and the total rows committed. The underlying Python script is tucked cleanly behind a "Show script" toggle.
+- **Person-authored jobs**: User-submitted scripts continue to be displayed directly in full.
+- **Schedule breadcrumbs**: When a run was fired by a schedule (`schedule_id` present), its top breadcrumb links directly to the parent job definition at `/jobs/<schedule_id>`.

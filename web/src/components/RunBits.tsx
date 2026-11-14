@@ -5,6 +5,7 @@ import * as api from "@/api";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
 import { principalLabel } from "@/principals";
+import { Principal } from "@/components/Principal";
 
 export const stateTone = (s: api.RunState) => (s === "succeeded" ? "success" : s === "failed" || s === "timed_out" ? "danger" : s === "running" ? "accent" : "neutral");
 export const stateWords = (s: api.RunState) => s.replace("_", " ");
@@ -45,7 +46,7 @@ export function RunFacts({ run, computeName }: { run: api.Run; computeName: (id:
   return (
     <DetailBlock title="Run">
       <DetailRow label="Status"><StateBadge state={run.state} /></DetailRow>
-      <DetailRow label="By">{who(run)}</DetailRow>
+      <DetailRow label="By"><Principal id={run.requested_by.includes(":") ? run.requested_by : `user:${run.requested_by}`} /></DetailRow>
       <DetailRow label="Compute">{computeName(run.target_id)}</DetailRow>
       <DetailRow label="Asked">{when(run.created_ms)}</DetailRow>
       {run.queued_ms >= 0 && <DetailRow label="Waited">{span(run.queued_ms)}</DetailRow>}

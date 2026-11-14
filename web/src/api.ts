@@ -308,6 +308,10 @@ export interface Run {
   /** How long it waited before starting, and how long it ran once it had ended; -1 while not known yet. */
   queued_ms: number;
   run_ms: number;
+  /** Whether the run was fired by the scheduler or started manually. */
+  launched?: "scheduler" | "manual";
+  /** The schedule that fired this run, or null/empty if started manually. */
+  schedule_id?: string | null;
   /** Run details omit output when access to an input cannot be verified. */
   result_access?: "available" | "restricted";
   // Only on the one run, not in a list:
@@ -393,6 +397,11 @@ export const deleteQuery = (ws: string, id: string) => none(send("DELETE", `${W(
 export type ScheduleState = "active" | "paused" | "deleted";
 export type CadenceKind = "cron" | "interval";
 
+export type ScheduleDefinition =
+  | { kind: "sql"; sql: string }
+  | { kind: "job"; script: string }
+  | { kind: "maintenance" };
+
 export interface Schedule {
   id: string;
   name: string;
@@ -402,7 +411,9 @@ export interface Schedule {
   next_run_ms: number;
   alerts_enabled: boolean;
   last_error: string;
-  owner?: string;
+  owner: string;
+  definition?: ScheduleDefinition;
+  created_ms: number;
   tags?: string[];
   description?: string;
 }
@@ -439,6 +450,7 @@ export const schedule = async (ws: string, id: string) => {
   return found;
 };
 export const createSchedule = (ws: string, b: CreateScheduleRequest) => json<Schedule>(send("POST", `${W(ws)}/schedules`, b));
+export const runSchedule = (ws: string, id: string) => json<{ task_id: string }>(send("POST", `${W(ws)}/schedules/${enc(id)}/run`, {}));
 export const pauseSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/pause`, {}));
 export const resumeSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/resume`, {}));
 export const deleteSchedule = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/schedules/${enc(id)}`));
