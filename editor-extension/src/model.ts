@@ -146,6 +146,33 @@ export function failureText(r: Pick<Run, "state" | "error" | "stderr">): string 
   return r.error || lastLines(r.stderr ?? "", 3) || "The run failed.";
 }
 
+/** A duration in plain units. */
+export function span(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const m = Math.floor(ms / 60_000);
+  return `${m} min ${Math.round((ms % 60_000) / 1000)} s`;
+}
+
+const SAFE_NAME = /^[A-Za-z_][A-Za-z0-9_$]*$/;
+
+/** A dotted name for SQL: each part as it is when it is a plain name, else in double quotes. */
+export function quoteName(parts: string[]): string {
+  return parts.map((p) => (SAFE_NAME.test(p) ? p : `"${p.replace(/"/g, '""')}"`)).join(".");
+}
+
+/** What the "Show Output" document says about a run: how it went, what it printed, and why it failed. */
+export function formatRunOutput(r: Run): string {
+  const lines = [`${r.title}`, `State: ${stateWords[r.state]}${r.run_ms !== undefined && r.run_ms >= 0 ? ` · ran ${span(r.run_ms)}` : ""}`, `Run: ${r.id}`, ""];
+  const why = failureText(r);
+  if (why) lines.push("Why it failed", why, "");
+  if (r.stdout?.trim()) lines.push("Output", r.stdout.trimEnd(), "");
+  if (r.stderr?.trim()) lines.push("Errors", r.stderr.trimEnd(), "");
+  if (r.result) lines.push(`Result: ${r.result.rows.length} row${r.result.rows.length === 1 ? "" : "s"}${r.result.truncated ? " (stopped at the row limit)" : ""}`, r.result.columns.map((c) => c.name).join("\t"), ...r.result.rows.slice(0, 50).map((row) => row.map(cellText).join("\t")), "");
+  if (r.result_access === "restricted") lines.push("Output is unavailable because access to the input data could not be verified.", "");
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
 function lastLines(text: string, n: number): string {
   return text
     .split("\n")

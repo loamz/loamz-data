@@ -62,30 +62,41 @@ export interface StatementAt {
   end: number;
 }
 
-/** The statement the cursor is in: statements end at `;` outside strings and comments. A cursor between statements, or after the last
- * `;`, takes the statement before it; blank statements are skipped. */
-export function statementAt(text: string, offset: number): StatementAt | undefined {
+interface Span extends StatementAt {
+  /** Where its stretch of the text begins and ends (between semicolons), blanks included. */
+  from: number;
+  to: number;
+}
+
+/** Every statement of a text: they end at `;` outside strings and comments, and a stretch with only blanks or comments is not one. */
+export function statements(text: string): StatementAt[] {
+  return spans(text).map(({ text: t, start, end }) => ({ text: t, start, end }));
+}
+
+function spans(text: string): Span[] {
   const { masked } = scan(text);
-  const spans: { start: number; end: number }[] = [];
-  let start = 0;
+  const out: Span[] = [];
+  let from = 0;
   for (let i = 0; i <= masked.length; i++) {
     if (i === masked.length || masked[i] === ";") {
-      spans.push({ start, end: i });
-      start = i + 1;
+      const raw = text.slice(from, i);
+      if (masked.slice(from, i).trim() !== "") {
+        const lead = raw.length - raw.trimStart().length;
+        const body = raw.trim();
+        out.push({ text: body, start: from + lead, end: from + lead + body.length, from, to: i });
+      }
+      from = i + 1;
     }
   }
-  const real = spans
-    .map((s) => {
-      const raw = text.slice(s.start, s.end);
-      const lead = raw.length - raw.trimStart().length;
-      const body = raw.trim();
-      return { start: s.start + lead, end: s.start + lead + body.length, body, from: s.start, to: s.end };
-    })
-    // a span with only comments or spaces is not a statement
-    .filter((s) => masked.slice(s.from, s.to).trim() !== "");
+  return out;
+}
+
+/** The statement the cursor is in. A cursor between statements, or after the last `;`, takes the statement before it. */
+export function statementAt(text: string, offset: number): StatementAt | undefined {
+  const real = spans(text);
   if (!real.length) return undefined;
   const hit = real.find((s) => offset >= s.from && offset <= s.to + 1) ?? [...real].reverse().find((s) => s.to < offset) ?? real[0];
-  return hit ? { text: hit.body, start: hit.start, end: hit.end } : undefined;
+  return hit ? { text: hit.text, start: hit.start, end: hit.end } : undefined;
 }
 
 export interface TableRef {
