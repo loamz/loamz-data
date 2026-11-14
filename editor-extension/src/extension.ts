@@ -1,6 +1,7 @@
 // Loamz for the editor: attach compute, run SQL and Python files on it, browse the catalog, see runs, SQL notebooks, SQL completion.
 
 import * as vscode from "vscode";
+import { LoamzAccount } from "./account";
 import { CatalogView } from "./catalogView";
 import { ComputeAttach } from "./computeAttach";
 import { makeCatalogCache, registerCompletion } from "./completion";
@@ -21,6 +22,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     core,
+    new LoamzAccount(core),
     attach,
     runs,
     catalog,
@@ -29,6 +31,14 @@ export function activate(context: vscode.ExtensionContext): void {
     registerRunSql(core, attach, results),
     registerRunFile(core, attach, (run) => runs.showOutput(run)),
     registerCompletion(core, cache),
+    // the token file shows up a moment after the editor starts: once the editor is signed in, the panels look again
+    core.onDidChangeAuth((signedIn) => {
+      if (signedIn) {
+        catalog.refresh();
+        void runs.refresh();
+        void attach.refreshStatus();
+      }
+    }),
     vscode.commands.registerCommand("loamz.selectCompute", () => attach.select()),
     vscode.commands.registerCommand("loamz.startCompute", () => attach.start()),
     vscode.commands.registerCommand("loamz.selectOutputVolume", () => selectOutputVolume(core)),

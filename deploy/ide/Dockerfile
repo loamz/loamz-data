@@ -13,11 +13,13 @@ RUN uv venv --python 3.12 /opt/venv \
  && uv pip install --python /opt/venv/bin/python "/opt/loamz-sdk[notebook,arrow]" ipykernel pandas \
  && chmod -R a+rX /opt/python /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
-COPY loamz.vsix /tmp/loamz.vsix
+COPY loamz.vsix /opt/loamz.vsix
+COPY settings.json /opt/ide-settings.json
+COPY start.sh /opt/start.sh
 USER openvscode-server
 # Extensions come from Open VSX only (the image's default gallery).
 RUN ${OPENVSCODE_SERVER_ROOT}/bin/openvscode-server \
-      --install-extension /tmp/loamz.vsix \
+      --install-extension /opt/loamz.vsix \
       --install-extension ms-python.python \
       --install-extension ms-toolsai.jupyter \
       --install-extension detachhead.basedpyright \
@@ -27,4 +29,4 @@ COPY --chown=openvscode-server settings.json /home/workspace/.openvscode-server/
 COPY --chown=openvscode-server settings.json /home/workspace/.openvscode-server/data/User/settings.json
 ENV OPENVSCODE_SERVER_ROOT=/home/.openvscode-server
 EXPOSE 3000
-ENTRYPOINT ["/bin/sh", "-c", "exec ${OPENVSCODE_SERVER_ROOT}/bin/openvscode-server --host 0.0.0.0 --server-base-path /ide --default-folder /home/workspace --without-connection-token --disable-workspace-trust \"${@}\"", "--"]
+ENTRYPOINT ["/bin/sh", "/opt/start.sh"]

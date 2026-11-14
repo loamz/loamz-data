@@ -13,7 +13,9 @@
   "activationEvents": ["onStartupFinished"],
   "icon": "media/icon.png",
   "contributes": {
+    "authentication": [{ "id": "loamz", "label": "Loamz" }],
     "commands": [
+      { "command": "loamz.account", "title": "Show Account", "category": "Loamz", "icon": "$(account)" },
       { "command": "loamz.selectCompute", "title": "Select Compute", "category": "Loamz", "icon": "$(zap)" },
       { "command": "loamz.startCompute", "title": "Start Compute", "category": "Loamz", "icon": "$(debug-start)" },
       { "command": "loamz.runSql", "title": "Run SQL on Loamz compute", "category": "Loamz", "icon": "$(play)" },
@@ -68,6 +70,10 @@
       "activitybar": [{ "id": "loamz", "title": "Loamz", "icon": "media/loamz.svg" }],
       "panel": [{ "id": "loamz-results", "title": "Loamz Results", "icon": "media/loamz.svg" }]
     },
+    "viewsWelcome": [
+      { "view": "loamz.catalog", "contents": "Nothing to show yet. Either this workspace has no catalogs you can see, or the editor is not signed in.\n[Refresh](command:loamz.refreshCatalog)" },
+      { "view": "loamz.runs", "contents": "No runs yet. Run a file or a SQL statement on a compute and it appears here.\n[Select compute](command:loamz.selectCompute)" }
+    ],
     "views": {
       "loamz": [
         { "id": "loamz.catalog", "name": "Catalog" },

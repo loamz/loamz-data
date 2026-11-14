@@ -52,7 +52,9 @@ export function buildRequest(cfg: ClientConfig, token: string, method: string, p
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  return { url: `${cfg.baseUrl}/api/v1/workspaces/${enc(cfg.workspace)}${path}${qs ? `?${qs}` : ""}`, init };
+  // A path that starts with /api/ is the server's own (such as /api/v1/me); everything else is below the workspace.
+  const root = path.startsWith("/api/") ? "" : `/api/v1/workspaces/${enc(cfg.workspace)}`;
+  return { url: `${cfg.baseUrl}${root}${path}${qs ? `?${qs}` : ""}`, init };
 }
 
 /** The sentence to show for an error answer: the problem document's `detail`, else a plain line for the status. */
@@ -116,6 +118,8 @@ export class LoamzClient {
     return (text ? JSON.parse(text) : undefined) as T;
   }
 
+  /** Who this editor's token is: the person, as the server knows them. */
+  me = async (): Promise<{ subject: string; name: string; email: string }> => this.call("GET", "/api/v1/me");
   computeTargets = async (): Promise<Compute[]> => (await this.call<{ items: Compute[] }>("GET", "/compute/targets")).items;
   startCompute = (id: string): Promise<void> => this.call<void>("POST", `/compute/targets/${enc(id)}/start`, {});
 
