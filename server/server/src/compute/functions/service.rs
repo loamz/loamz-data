@@ -141,3 +141,82 @@ pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
+
+/// A checked call, ready for the normal caller-scoped compute submission path.
+pub struct Prepared {
+    pub definition: Definition,
+    pub sql: Option<String>,
+    pub volume_ids: Vec<String>,
+    pub argument_names: Vec<String>,
+}
+
+/// Checks the function and its arguments before scheduling anything.
+pub async fn prepare(app: &App, ctx: &WsCtx, id: &str, arguments: &Value) -> Result<Prepared> {
+    use crate::{governance::iam::service as iam, kernel::authz::Privilege};
+    let missing = || Error::NotFound("not found".into());
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::Function {
+        return Err(missing());
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Execute,
+        &target,
+    )
+    .await
+    .map_err(|e| match e {
+        Error::Denied(_) => missing(),
+        other => other,
+    })?;
+    let definition = store::get(
+        app.db.pool(),
+        id,
+        entry.description.as_deref().unwrap_or_default(),
+    )
+    .await?
+    .ok_or_else(missing)?;
+    super::model::validate_arguments(&definition, arguments)
+        .map_err(|e| Error::Invalid(e.into()))?;
+    let mut volumes = Vec::new();
+    for name in &definition.reads {
+        let path = name.split('.').map(str::to_owned).collect::<Vec<_>>();
+        let (volume, target) = catalogs::resolve(app, &ctx.workspace.id, ctx.org(), &path).await?;
+        if volume.kind != Kind::Volume {
+            return Err(missing());
+        }
+        iam::require(
+            app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            Privilege::ReadVolume,
+            &target,
+        )
+        .await
+        .map_err(|e| match e {
+            Error::Denied(_) => missing(),
+            other => other,
+        })?;
+        volumes.push(volume.id);
+    }
+    let sql = if definition.language == Language::Sql {
+        Some(bind::bind(&definition, arguments).map_err(Error::Invalid)?)
+    } else {
+        None
+    };
+    let names = arguments
+        .as_object()
+        .ok_or_else(|| Error::Invalid("arguments must be an object".into()))?
+        .keys()
+        .cloned()
+        .collect();
+    Ok(Prepared {
+        definition,
+        sql,
+        volume_ids: volumes,
+        argument_names: names,
+    })
+}

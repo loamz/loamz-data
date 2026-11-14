@@ -1,8 +1,11 @@
 //! Function definitions are stored inside the same transaction as their catalog object.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::common::{ana, bob, fresh_db, server};
-use loamz_data_server::compute::functions::store;
+use super::common::{ana, bob, fresh_db, server, token};
+use loamz_data_server::{
+    compute::functions::{service, store},
+    governance::context::{WsCtx, identity_of},
+};
 use serde_json::json;
 
 async fn definitions_are_transactional(postgres: bool) {
@@ -27,9 +30,26 @@ async fn definitions_are_transactional(postgres: bool) {
     let id = response.json()["id"].as_str().unwrap().to_owned();
     let url = format!("/api/v1/workspaces/{ws}/functions");
     assert_eq!(s.get(&url, &bob()).await.json()["items"], json!([]));
+    let who = identity_of(&s.app, &token(&bob())).await.unwrap();
+    let ctx = WsCtx::open(&s.app, who, &ws).await.unwrap();
+    assert!(
+        service::prepare(&s.app, &ctx, &id, &json!({"x": 1}))
+            .await
+            .is_err()
+    );
     s.grant(&ws, &ana(), &id, "user:bob", "reader").await;
     let listed = s.get(&url, &bob()).await;
     assert_eq!(listed.status, 200, "{}", listed.text());
+    let prepared = service::prepare(&s.app, &ctx, &id, &json!({"x": 123}))
+        .await
+        .unwrap();
+    assert!(prepared.sql.unwrap().contains("123"));
+    assert_eq!(prepared.argument_names, ["x"]);
+    assert!(
+        service::prepare(&s.app, &ctx, &id, &json!({"x": "not an integer"}))
+            .await
+            .is_err()
+    );
     assert_eq!(listed.json()["items"][0]["name"], "tools.main.example");
     assert_eq!(
         listed.json()["items"][0]["input_schema"]["properties"]["x"]["type"],
