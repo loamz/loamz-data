@@ -854,6 +854,40 @@ async function run() {
 
     pass("Schedule created via API appears in Jobs list with plain-English trigger, opens /jobs/<id> with duration chart and Tasks tab");
 
+    // =========================================================================
+    // Step 11: Console Shell - Databricks Sidebar, Global Search, and List Page
+    // =========================================================================
+    console.log("\n--- Step 11: Console Shell - Sidebar, Global Search & List Page ---");
+
+    // 1. Sidebar sections & Experiments list page navigation
+    const expLink = page.getByRole("link", { name: "Experiments" }).first();
+    await expLink.waitFor({ state: "visible", timeout: 15000 });
+    await expLink.click();
+    await page.waitForURL("**/experiments", { timeout: 15000 });
+    await page.waitForSelector("h1:has-text('Experiments')", { timeout: 15000 });
+    console.log("   Navigated to Experiments list page via sidebar.");
+
+    // Verify ListPattern search input and filter bar rendered
+    await page.waitForSelector("input[placeholder='Filter experiments by name…']", { timeout: 15000 });
+
+    // 2. Global search via Ctrl+P shortcut
+    await page.keyboard.press("Control+p");
+    await page.waitForSelector("[role='dialog'][aria-label='Global search']", { timeout: 10000 });
+    console.log("   Opened Global Search modal via Ctrl+P shortcut.");
+
+    // Type "trips" into search input
+    const searchInput = page.locator("[role='dialog'][aria-label='Global search'] input").first();
+    await searchInput.fill("trips");
+    await page.waitForSelector("button:has-text('trips')", { timeout: 15000 });
+    console.log("   Search results appeared grouped by kind.");
+
+    // Press Enter to open the first result
+    await searchInput.press("Enter");
+    await page.waitForURL("**/catalog/**", { timeout: 15000 });
+    console.log("   Enter key opened first search result in Catalog Explorer.");
+
+    pass("Console shell: Databricks sidebar navigation, Experiments list page, and Ctrl+P global search verified");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);

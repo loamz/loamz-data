@@ -88,8 +88,11 @@ function StatusDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
 /**
  * Jobs & Pipelines Screen: Databricks-style job definitions list and flat runs history.
  */
-export function Jobs({ ws }: { ws: string }) {
-  const [topTab, setTopTab] = useState<string>("jobs");
+export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jobs" | "runs" }) {
+  const [topTab, setTopTab] = useState<string>(initialTab);
+  useEffect(() => {
+    setTopTab(initialTab);
+  }, [initialTab]);
   const [creating, setCreating] = useState(false);
   const [nameFilter, setNameFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState<"all" | "mine">("all");

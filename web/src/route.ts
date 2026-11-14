@@ -24,8 +24,13 @@ export type Route =
   | { screen: "queries"; ws: string }
   | { screen: "history"; ws: string }
   | { screen: "jobs"; ws: string }
+  | { screen: "runs"; ws: string }
   | { screen: "job"; ws: string; id: string }
   | { screen: "run"; ws: string; id: string }
+  | { screen: "experiments"; ws: string }
+  | { screen: "models"; ws: string }
+  | { screen: "prompts"; ws: string }
+  | { screen: "functions"; ws: string }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
   | { screen: "settings"; ws: string; tab: SettingsTab }
@@ -46,7 +51,14 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
       if (parts[1]) return { screen: "job", ws, id: parts[1] };
       return { screen: "jobs", ws };
     }
-    if (parts[0] === "runs" && parts[1]) return { screen: "run", ws, id: parts[1] };
+    if (parts[0] === "runs") {
+      if (parts[1]) return { screen: "run", ws, id: parts[1] };
+      return { screen: "runs", ws };
+    }
+    if (parts[0] === "experiments") return { screen: "experiments", ws };
+    if (parts[0] === "models") return { screen: "models", ws };
+    if (parts[0] === "prompts") return { screen: "prompts", ws };
+    if (parts[0] === "functions") return { screen: "functions", ws };
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "catalog") return { screen: "catalog", ws, id: parts[1] && WS.test(parts[1]) ? parts[1] : null };
     return { screen: "workspace", ws };
@@ -76,6 +88,16 @@ export function hrefOf(r: Route): string {
       return "/history";
     case "jobs":
       return "/jobs";
+    case "runs":
+      return "/runs";
+    case "experiments":
+      return "/experiments";
+    case "models":
+      return "/models";
+    case "prompts":
+      return "/prompts";
+    case "functions":
+      return "/functions";
     case "job":
       return `/jobs/${encodeURIComponent(r.id)}`;
     case "run":

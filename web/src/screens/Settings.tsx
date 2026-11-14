@@ -1,7 +1,8 @@
-import { Building2, Bot, Database, KeyRound, Trash2, UserMinus, Users, type LucideIcon } from "lucide-react";
+import { Building2, Bot, Database, KeyRound, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge, Body, Button, DataTable, Input, ObjectHeader, Page, PageEmpty, Select, SidebarItem, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
+import { Invitation } from "@/components/Invitation";
 import { Principal } from "@/components/Principal";
 import { PrincipalField } from "@/components/PrincipalField";
 import { ShownOnce } from "@/components/ShownOnce";
@@ -57,7 +58,7 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
           ))}
         </nav>
         <div className="min-w-0 max-w-3xl flex-1">
-          {now === "members" && <Members ws={ws} />}
+          {now === "members" && <Members ws={ws} orgId={here.org_id} />}
           {now === "principals" && <ServicePrincipals ws={ws} />}
           {now === "storage" && <Storage ws={ws} />}
           {now === "entitlements" && <Entitlements ws={ws} />}
@@ -253,10 +254,13 @@ function ServicePrincipals({ ws }: { ws: string }) {
   );
 }
 
-function Members({ ws }: { ws: string }) {
+function Members({ ws, orgId }: { ws: string; orgId: string }) {
   const list = useLoad(() => api.members(ws), ws);
-  const [principal, setPrincipal] = useState("");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
   const [role, setRole] = useState("user");
+  const [busy, setBusy] = useState(false);
+  const [invited, setInvited] = useState<api.Invited | null>(null);
   const columns: Column<api.Member>[] = [
     { key: "who", header: "Member", width: "fill", cell: (m) => <Principal id={m.principal} /> },
     {
@@ -309,23 +313,47 @@ function Members({ ws }: { ws: string }) {
         className="flex flex-wrap items-center gap-2"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!principal) return;
+          if (!email.trim() || !name.trim()) return;
+          setBusy(true);
           try {
-            await api.assignMember(ws, principal, role as "admin" | "user");
-            toast.success("Assigned");
+            const made = await api.addPerson(orgId, email.trim(), name.trim());
+            await api.assignMember(ws, `user:${made.subject}`, role as "admin" | "user");
+            toast.success(`Assigned ${name.trim() || email.trim()}`);
+            setEmail("");
+            setName("");
             list.reload();
+            if (made.temporary_password) {
+              setInvited(made);
+            }
           } catch (err) {
             toast.error("Could not assign", (err as Error).message);
+          } finally {
+            setBusy(false);
           }
         }}
       >
-        <PrincipalField onChange={setPrincipal} className="w-full sm:w-auto sm:min-w-80 sm:flex-1" />
+        <Input
+          type="email"
+          placeholder="Email"
+          aria-label="Email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          className="w-full sm:w-56"
+        />
+        <Input
+          placeholder="Name"
+          aria-label="Name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="w-full sm:w-44"
+        />
         <Select className="w-28" aria-label="Role" value={role} onValueChange={setRole} options={ROLES} />
-        <Button variant="primary" type="submit" disabled={!principal}>
+        <Button variant="primary" type="submit" disabled={busy || !email.trim() || !name.trim()}>
           Assign
         </Button>
       </form>
       <DataTable columns={columns} rows={list.data ?? []} rowKey={(m) => m.principal} count={`${(list.data ?? []).length} assigned`} empty="Nobody is assigned yet." />
+      <Invitation invited={invited} onClose={() => setInvited(null)} />
     </Section>
   );
 }

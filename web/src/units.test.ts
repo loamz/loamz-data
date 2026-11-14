@@ -7,6 +7,8 @@ import { cadenceToEnglish, cronToEnglish, intervalToEnglish, triggerDescription 
 import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, when } from "./format";
 import { paginateRuns } from "./pagination";
 import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRuns";
+import { filterItems, paginateItems, sortItems } from "./listPatternUtils";
+import { flattenSearchGroups, groupSearchResults } from "./searchUtils";
 import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
@@ -549,5 +551,129 @@ describe("job runs and schedules", () => {
     expect(parsed.format).toBe("parquet");
     expect(parsed.mode).toBe("replace");
     expect(parsed.rows).toBe(500);
+  });
+});
+
+describe("Console Shell: ListPattern & GlobalSearch utilities", () => {
+  interface MockItem {
+    id: string;
+    name: string;
+    owner: string;
+    type?: string;
+    created_ms: number;
+    extra?: string;
+  }
+
+  const sampleItems: MockItem[] = [
+    { id: "1", name: "Alpha", owner: "user:ana", type: "table", created_ms: 1000, extra: "dataset" },
+    { id: "2", name: "Beta", owner: "user:bob", type: "volume", created_ms: 2000, extra: "storage" },
+    { id: "3", name: "Gamma", owner: "user:ana", type: "table", created_ms: 3000, extra: "report" },
+    { id: "4", name: "Delta", owner: "sp:pipeline", type: "query", created_ms: 4000, extra: "daily" },
+  ];
+
+  it("filters items by name and extra text search", () => {
+    const res = filterItems(sampleItems, {
+      searchQuery: "gam",
+      getName: (i) => i.name,
+      getSearchableText: (i) => i.extra ?? "",
+    });
+    expect(res.map((r) => r.name)).toEqual(["Gamma"]);
+
+    const extraMatch = filterItems(sampleItems, {
+      searchQuery: "storage",
+      getName: (i) => i.name,
+      getSearchableText: (i) => i.extra ?? "",
+    });
+    expect(extraMatch.map((r) => r.name)).toEqual(["Beta"]);
+  });
+
+  it("filters items by owner ('all', 'mine', and specific)", () => {
+    const mine = filterItems(sampleItems, {
+      ownerFilter: "mine",
+      mySubject: "ana",
+      getOwner: (i) => i.owner,
+    });
+    expect(mine.map((r) => r.name)).toEqual(["Alpha", "Gamma"]);
+
+    const specific = filterItems(sampleItems, {
+      ownerFilter: "sp:pipeline",
+      getOwner: (i) => i.owner,
+    });
+    expect(specific.map((r) => r.name)).toEqual(["Delta"]);
+  });
+
+  it("filters items by type", () => {
+    const tables = filterItems(sampleItems, {
+      typeFilter: "table",
+      getType: (i) => i.type,
+    });
+    expect(tables.map((r) => r.name)).toEqual(["Alpha", "Gamma"]);
+  });
+
+  it("sorts items by string and numeric fields ascending and descending", () => {
+    const ascName = sortItems(sampleItems, (i) => i.name, "asc");
+    expect(ascName.map((i) => i.name)).toEqual(["Alpha", "Beta", "Delta", "Gamma"]);
+
+    const descName = sortItems(sampleItems, (i) => i.name, "desc");
+    expect(descName.map((i) => i.name)).toEqual(["Gamma", "Delta", "Beta", "Alpha"]);
+
+    const ascTime = sortItems(sampleItems, (i) => i.created_ms, "asc");
+    expect(ascTime.map((i) => i.name)).toEqual(["Alpha", "Beta", "Gamma", "Delta"]);
+
+    const descTime = sortItems(sampleItems, (i) => i.created_ms, "desc");
+    expect(descTime.map((i) => i.name)).toEqual(["Delta", "Gamma", "Beta", "Alpha"]);
+  });
+
+  it("paginates items into 50-item pages", () => {
+    const many = Array.from({ length: 125 }, (_, idx) => ({
+      id: String(idx),
+      name: `Item ${idx}`,
+      owner: "user:ana",
+      created_ms: idx,
+    }));
+
+    const page0 = paginateItems(many, 0, 50);
+    expect(page0.items.length).toBe(50);
+    expect(page0.startItem).toBe(1);
+    expect(page0.endItem).toBe(50);
+    expect(page0.totalPages).toBe(3);
+
+    const page1 = paginateItems(many, 1, 50);
+    expect(page1.items.length).toBe(50);
+    expect(page1.startItem).toBe(51);
+    expect(page1.endItem).toBe(100);
+
+    const page2 = paginateItems(many, 2, 50);
+    expect(page2.items.length).toBe(25);
+    expect(page2.startItem).toBe(101);
+    expect(page2.endItem).toBe(125);
+  });
+
+  it("groups search results across catalogs, queries, and schedules with kind precedence", () => {
+    const catalogHits = [
+      { id: "h1", kind: "table" as const, parent_id: "s1", name: "trips", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.trips" },
+      { id: "h2", kind: "experiment" as const, parent_id: "s1", name: "churn_exp", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.churn_exp" },
+    ];
+    const queries = [
+      { id: "q1", owner: "ana", name: "Recent bookings", sql: "SELECT * FROM trips", target_id: "", created_ms: 1, updated_ms: 2 },
+    ];
+    const schedules = [
+      { id: "s1", name: "Nightly ETL", state: "active" as const, cadence_kind: "cron" as const, cadence: "0 0 * * *", next_run_ms: 0, alerts_enabled: false, last_error: "", owner: "ana", created_ms: 1 },
+    ];
+
+    const groups = groupSearchResults(catalogHits, queries, schedules);
+    expect(groups.map((g) => g.groupTitle)).toEqual([
+      "Tables",
+      "Saved Queries",
+      "Jobs & Pipelines",
+      "Experiments",
+    ]);
+
+    const flat = flattenSearchGroups(groups);
+    expect(flat.length).toBe(4);
+    expect(flat[0]?.title).toBe("trips");
+    expect(flat[1]?.title).toBe("Recent bookings");
+    expect(flat[2]?.title).toBe("Nightly ETL");
+    expect(flat[3]?.title).toBe("churn_exp");
   });
 });
