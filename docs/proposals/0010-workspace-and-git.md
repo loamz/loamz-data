@@ -25,6 +25,23 @@ Explorer, tabs, search, terminal, Python and SQL support, any VS Code extension 
 
 `docker compose -f deploy/dev/compose.yml up -d ide` runs it on `127.0.0.1:3100` with no sign-in (loopback only); `scripts/dev.sh` seeds its settings and points the console at it (`VITE_IDE_URL`). Production (the auth proxy, per-person containers, the `loamz` image) is the next step.
 
+## Plan to a full Workspace
+
+| Stage | What | Open source used | We write | Done when |
+|---|---|---|---|---|
+| 1. Who you are | One editor per person; it knows the person and the workspace: `LOAMZ_URL`, a short-lived `LOAMZ_TOKEN` (renewed), git name and email set from the account. Behind the auth proxy (`forward_auth`), private network, own disk | OpenVSCode Server, Caddy, gVisor | the session route, the token handout, the per-person start/stop | `loamz whoami` in the editor's terminal says Ana; Bob cannot reach Ana's editor |
+| 2. Notebooks and scripts | `.ipynb` notebooks and `.py` scripts in the editor; a cell or file runs SQL on a chosen compute against the catalog and shows rows | Jupyter extension (Open VSX), `loamz` SDK, pandas | `compute=` on SDK `sql()`, a `%sql` magic, `loamz run file.py --compute`, a small **Loamz** editor extension: status-bar compute picker, catalog tree with a Query action | open a notebook, pick `this-machine`, `%sql SELECT * FROM nyc.main.trips LIMIT 10`, see a table |
+| 3. Settings | Three layers (below) | VS Code settings | admin defaults page, theme hand-off | theme follows the console, defaults apply to new editors |
+| 4. Git | Clone, branch, commit, push as the person; credentials never in files | git, a credential helper | a helper that reads the person's host token from OpenBao | push to a private repo with no token typed twice |
+| 5. Hardening | idle stop, disk quota, audit of start/stop and opens, resource limits | gVisor, cgroups | lifecycle manager | a stopped editor costs nothing and restarts with its files |
+| 6. Governed files (optional) | shared folders and run-from-volume | rclone mount or sync | the seam | a file in a shared folder can be scheduled |
+
+### Settings: three layers
+
+1. **Console** (theme, the workspace you are in): kept in the console, per browser.
+2. **Editor** (theme, font, keys, extensions): VS Code's own settings, per person, kept with the editor's disk. The editor does not read the console's theme. Until stage 3 both follow the browser's light or dark setting; then the console passes its choice in the editor's address and a tiny extension applies it.
+3. **Workspace defaults** (set by an admin on the Settings page): the extension list, Python version and packages, default compute, allowed git hosts. They apply to every new editor in the workspace and cannot be turned off by a person.
+
 ## Not now
 
 Real-time collaboration, a fleet manager (Coder), editors on customer machines, syncing editor files to volumes.
