@@ -366,6 +366,11 @@ pub struct Server {
     dir: PathBuf,
 }
 
+struct TestRateLimit {
+    per_minute: u32,
+    burst: u32,
+}
+
 /// A database of its own: a temporary `SQLite` file, or a throwaway `Postgres` database.
 pub async fn fresh_db(postgres: bool) -> Db {
     if postgres {
@@ -400,7 +405,16 @@ pub async fn server_with_limits(db: Db, max_upload: u64, max_active_runs: i64) -
 }
 
 pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Server {
-    build_with_rate_limit(db, 1024 * 1024, 32, true, None, None, per_minute, burst).await
+    build_with_rate_limit(
+        db,
+        1024 * 1024,
+        32,
+        true,
+        None,
+        None,
+        TestRateLimit { per_minute, burst },
+    )
+    .await
 }
 
 /// A server whose directory of people is not connected.
@@ -437,8 +451,10 @@ async fn build_with(
         directory,
         issuer,
         mlflow_url,
-        60_000,
-        1_000,
+        TestRateLimit {
+            per_minute: 60_000,
+            burst: 1_000,
+        },
     )
     .await
 }
@@ -450,8 +466,7 @@ async fn build_with_rate_limit(
     directory: bool,
     issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
     mlflow_url: Option<String>,
-    rate_limit_per_minute: u32,
-    rate_limit_burst: u32,
+    rate_limit: TestRateLimit,
 ) -> Server {
     let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
     let settings = Settings {
@@ -464,8 +479,8 @@ async fn build_with_rate_limit(
         storage_allow_http_dev: true,
         max_upload_bytes: max_upload,
         max_json_body_bytes: 1024 * 1024,
-        rate_limit_per_minute,
-        rate_limit_burst,
+        rate_limit_per_minute: rate_limit.per_minute,
+        rate_limit_burst: rate_limit.burst,
         max_active_runs,
         web_dir: None,
         serverless_token: None,
