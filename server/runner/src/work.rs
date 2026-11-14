@@ -93,6 +93,56 @@ fn safe_join(base: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Whether the file `path` is inside the folder `dir` of a volume (the empty folder is the whole volume).
+fn is_under(dir: &str, path: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// A folder the code imports from, as the server declared it.
+#[derive(Debug, PartialEq, Eq)]
+struct CodeDir {
+    id: String,
+    name: String,
+    path: String,
+    /// The volume is also one of the job's inputs: it is already fetched whole at `/inputs/<name>`.
+    mounted: bool,
+}
+
+/// The folders to import from, in order, checked again here: plain mount names, plain folder paths, nothing that leaves `/inputs/<name>`.
+fn code_dirs(spec: &Value) -> Result<Vec<CodeDir>, String> {
+    let mut out = Vec::new();
+    for e in spec["python_path"].as_array().into_iter().flatten() {
+        let (Some(id), Some(name), Some(path)) =
+            (e["id"].as_str(), e["name"].as_str(), e["path"].as_str())
+        else {
+            return Err("a folder to import from is not complete".into());
+        };
+        let plain_name = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        let plain_path = path.is_empty()
+            || path
+                .split('/')
+                .all(|p| !p.is_empty() && p != "." && p != ".." && !p.contains(['\\', ':']));
+        if !plain_name || !plain_path {
+            return Err(format!(
+                "the server sent an unsafe folder to import from: {name}/{path}"
+            ));
+        }
+        out.push(CodeDir {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            path: path.to_owned(),
+            mounted: e["mounted"].as_bool().unwrap_or(false),
+        });
+    }
+    Ok(out)
+}
+
 /// The most that is fetched or sent, so a mistake cannot fill the disk.
 const MAX_FILE: u64 = 256 << 20;
 const MAX_FILES: usize = 200;
@@ -225,6 +275,30 @@ impl Api {
         } else {
             Err(format!("writing {path}: {}", r.status()))
         }
+    }
+
+    /// Fetches the files of a volume that are under one of `folders` (paths inside it; the empty path is all of it) into `folder`,
+    /// each at its own path, so `folder/<folder>/x.py` is where code expects it.
+    async fn fetch_under(&self, id: &str, folder: &Path, folders: &[String]) -> Result<(), String> {
+        tokio::fs::create_dir_all(folder)
+            .await
+            .map_err(|e| e.to_string())?;
+        let files: Vec<String> = self
+            .list("volumes", id)
+            .await?
+            .into_iter()
+            .filter(|path| folders.iter().any(|dir| is_under(dir, path)))
+            .collect();
+        if files.len() > MAX_FILES {
+            return Err(format!(
+                "the folders to import from in {id} have too many files for one run"
+            ));
+        }
+        for path in &files {
+            self.download("volumes", id, path, &safe_join(folder, path)?)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Fetches every file of a table or volume into `folder`.
@@ -566,6 +640,8 @@ struct Staged {
     script: &'static str,
     /// The sandbox is given a write lease's two doors (and so may open the sockets mounted at `/inputs/doors`).
     doors: bool,
+    /// Folders the code imports from, as paths inside the sandbox, for `PYTHONPATH`.
+    python_path: Vec<String>,
 }
 
 async fn go(
@@ -673,6 +749,7 @@ async fn stage(
             mounts,
             script: "run_sql.py",
             doors: false,
+            python_path: Vec::new(),
         });
     }
     for i in spec["inputs"].as_array().into_iter().flatten() {
@@ -691,6 +768,7 @@ async fn stage(
         }
         mounts.push((name.to_owned(), folder));
     }
+    let python_path = stage_code_dirs(spec, api, dir, &mut mounts).await?;
     // An import from an address: the download happens here, under the fetch rules, and the sandbox only sees the file.
     if let Some(address) = spec["fetch"]["url"].as_str() {
         let folder = dir.join("inputs").join("fetched");
@@ -713,23 +791,8 @@ async fn stage(
             .map_err(io)?;
         mounts.push(("doors".to_owned(), dir.join("doors")));
     }
-    // `import loamz` is there for a job that reads volumes in place, and for one that commits its outputs (`loamz.out`).
     if reading || spec["commit"].is_object() {
-        tokio::fs::create_dir_all(code.join("loamz"))
-            .await
-            .map_err(io)?;
-        tokio::fs::write(code.join("loamz").join("__init__.py"), LOAMZ_PKG)
-            .await
-            .map_err(io)?;
-        let storage = lease.storage.as_ref();
-        let config = serde_json::json!({
-            "bucket": storage.map(|s| s["bucket"].clone()),
-            "region": storage.map(|s| s["region"].clone()),
-            "volumes": storage.map_or_else(|| serde_json::json!({}), |s| s["volumes"].clone()),
-        });
-        tokio::fs::write(code.join("loamz.json"), config.to_string())
-            .await
-            .map_err(io)?;
+        stage_loamz_package(&code, lease).await?;
     }
     if reading {
         mounts.push(("broker".to_owned(), dir.join("broker")));
@@ -742,7 +805,62 @@ async fn stage(
             "main.py"
         },
         doors: writing || reading,
+        python_path,
     })
+}
+
+/// `import loamz` is there for a job that reads volumes in place, and for one that commits its outputs (`loamz.out`).
+async fn stage_loamz_package(code: &Path, lease: &Lease) -> Result<(), String> {
+    let io = |e: std::io::Error| e.to_string();
+    tokio::fs::create_dir_all(code.join("loamz"))
+        .await
+        .map_err(io)?;
+    tokio::fs::write(code.join("loamz").join("__init__.py"), LOAMZ_PKG)
+        .await
+        .map_err(io)?;
+    let storage = lease.storage.as_ref();
+    let config = serde_json::json!({
+        "bucket": storage.map(|s| s["bucket"].clone()),
+        "region": storage.map(|s| s["region"].clone()),
+        "volumes": storage.map_or_else(|| serde_json::json!({}), |s| s["volumes"].clone()),
+    });
+    tokio::fs::write(code.join("loamz.json"), config.to_string())
+        .await
+        .map_err(io)?;
+    Ok(())
+}
+
+/// Folders to import from: a volume that is not an input has only the files under the named folders fetched, into a mount of its own.
+/// Returns the paths for `PYTHONPATH`, inside the sandbox, in the order the job named them.
+async fn stage_code_dirs(
+    spec: &Value,
+    api: &Api,
+    dir: &Path,
+    mounts: &mut Vec<(String, PathBuf)>,
+) -> Result<Vec<String>, String> {
+    let dirs = code_dirs(spec)?;
+    let mut fetched: Vec<(&CodeDir, Vec<String>)> = Vec::new();
+    for d in dirs.iter().filter(|d| !d.mounted) {
+        match fetched.iter_mut().find(|(first, _)| first.name == d.name) {
+            Some((_, paths)) => paths.push(d.path.clone()),
+            None => fetched.push((d, vec![d.path.clone()])),
+        }
+    }
+    for (d, paths) in &fetched {
+        let folder = dir.join("inputs").join(&d.name);
+        api.fetch_under(&d.id, &folder, paths).await?;
+        mounts.push((d.name.clone(), folder));
+    }
+    Ok(dirs
+        .iter()
+        .map(|d| {
+            if d.path.is_empty() {
+                format!("/inputs/{}", d.name)
+            } else {
+                format!("/inputs/{}/{}", d.name, d.path)
+            }
+        })
+        .collect())
 }
 
 async fn stage_function(code: &Path, spec: &Value) -> Result<(), String> {
@@ -781,6 +899,7 @@ async fn sandboxed(
     let sandbox = Sandbox {
         rootfs: machine.rootfs.clone(),
         inputs: staged.mounts,
+        python_path: staged.python_path,
         workspace: workspace.to_path_buf(),
         function_workspace: (lease.run.kind == "job" && lease.run.spec["function_id"].is_string()),
         args: vec!["python3".into(), format!("/inputs/job/{}", staged.script)],
@@ -933,6 +1052,40 @@ async fn collect(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_holds_only_the_files_below_it() {
+        assert!(is_under("common", "common/clean.py"));
+        assert!(is_under("lib/shared", "lib/shared/a/b.py"));
+        assert!(is_under("", "anything.py"));
+        assert!(!is_under("common", "common_old/x.py"));
+        assert!(!is_under("common", "common"));
+        assert!(!is_under("common", "other/common/x.py"));
+    }
+
+    #[test]
+    fn folders_to_import_from_are_checked_again_on_the_machine() {
+        let ok = serde_json::json!({"python_path": [
+            {"id": "v1", "name": "code", "path": "common", "mounted": false},
+            {"id": "v1", "name": "code", "path": "", "mounted": false},
+            {"id": "v2", "name": "sales", "path": "lib/x", "mounted": true},
+        ]});
+        let dirs = code_dirs(&ok).unwrap();
+        assert_eq!(dirs.len(), 3);
+        assert_eq!(dirs[2].name, "sales");
+        assert!(dirs[2].mounted && !dirs[0].mounted);
+        assert!(code_dirs(&serde_json::json!({})).unwrap().is_empty());
+        for bad in ["..", "a/../b", "/abs", "a//b", "a\\b", "c:d"] {
+            let spec = serde_json::json!({"python_path": [{"id": "v", "name": "code", "path": bad, "mounted": false}]});
+            assert!(code_dirs(&spec).is_err(), "{bad}");
+        }
+        for name in ["", "../x", "a/b", "a b"] {
+            let spec = serde_json::json!({"python_path": [{"id": "v", "name": name, "path": "", "mounted": false}]});
+            assert!(code_dirs(&spec).is_err(), "{name:?}");
+        }
+        let missing = serde_json::json!({"python_path": [{"id": "v", "name": "code"}]});
+        assert!(code_dirs(&missing).is_err());
+    }
 
     #[tokio::test]
     async fn function_uses_the_last_stdout_line_as_json() {

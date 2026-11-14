@@ -109,6 +109,7 @@ mod tests {
             rootfs: "/r".into(),
             inputs: vec![("in".into(), "/d".into())],
             function_workspace: false,
+            python_path: vec![],
             workspace: "/w".into(),
             args: vec!["true".into()],
             memory_bytes: 1 << 28,

@@ -62,6 +62,7 @@ impl Lab {
             inputs: vec![],
             workspace: ws.clone(),
             function_workspace: false,
+            python_path: vec![],
             args: vec!["python3".into(), "-c".into(), code.into()],
             memory_bytes: memory,
             pids_max: pids,
