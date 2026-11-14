@@ -9,7 +9,7 @@
 - [x] Standardize breadcrumbs and page header across screens (title, context line, actions at right)
 - [x] Unit tests for grouping, filtering, and sorting functions
 - [x] Update docs-site/docs/console documentation
-- [ ] Commit console-shell changes
-- [ ] Run scripts/e2e-run.sh ONCE at the end
-- [ ] Run scripts/full-check.sh --quick and verify PASS
-- [ ] Write notes/console-shell-handoff.md
+- [x] Commit console-shell changes
+- [x] Run scripts/e2e-run.sh ONCE at the end
+- [x] Run scripts/full-check.sh --quick and verify PASS
+- [x] Write notes/console-shell-handoff.md

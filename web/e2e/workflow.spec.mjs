@@ -62,7 +62,7 @@ async function run() {
         });
         const dbPath = path.join(ROOT, ".dev", "data.db");
         if (fs.existsSync(dbPath)) {
-          execSync(`python3 -c "import sqlite3, time; conn=sqlite3.connect('${dbPath}'); c=conn.cursor(); c.execute(\\"INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser.id}', '', ?)\\", (int(time.time()*1000),)); [c.execute(\\"INSERT OR REPLACE INTO workspace_members VALUES (?, 'user:${anaUser.id}', 'admin', ?)\\", (row[0], int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()]; conn.commit()"`);
+          execSync(`python3 -c "import sqlite3, time, hashlib, os, uuid; conn=sqlite3.connect('${dbPath}'); c=conn.cursor(); c.execute(\\"INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser.id}', '', ?)\\", (int(time.time()*1000),)); [c.execute(\\"INSERT OR REPLACE INTO workspace_members VALUES (?, 'user:${anaUser.id}', 'admin', ?)\\", (row[0], int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()]; sec='${path.join(ROOT, ".dev", "agent.secret")}'; (lambda s: [c.execute(\\"INSERT OR IGNORE INTO compute_targets VALUES (?, 'acme', ?, 'this-machine', ?, 'agent', '', 2048, 1000, 'user:${anaUser.id}', ?, ?)\\", (str(uuid.uuid4()), row[0], hashlib.sha256(s.encode()).hexdigest(), int(time.time()*1000), int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()] if os.path.exists(sec) and (s:=open(sec).read().strip()) else None)(open(sec).read().strip() if os.path.exists(sec) else ''); conn.commit()"`);
         }
       }
     }
