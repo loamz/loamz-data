@@ -10,4 +10,4 @@
 - [x] Update docs-site/docs/console/jobs.md
 - [x] Commit changes
 - [x] Run the e2e ONCE at the end
-- [ ] Verify once at the end with scripts/full-check.sh --quick and output ~/.cache/loamz/reports/<commit>.txt whole
+- [x] Verify once at the end with scripts/full-check.sh --quick and output ~/.cache/loamz/reports/<commit>.txt whole
