@@ -19,6 +19,8 @@ put loamz-data/bucket "{\"key_id\": \"$key\", \"secret\": \"$secret\"}"
 put loamz-data/directory '{"secret": "directory-dev-only"}'
 # People sign in to OpenBao with Keycloak (dev mode forgets its settings when it restarts, so this runs every time).
 deploy/dev/openbao_sso.py
+# Loamz Agents' own client, so token exchange (an agent acting for a person) works here as it does in production. Idempotent.
+deploy/dev/agents_client.py >/dev/null
 export LOAMZ_DATA_LISTEN=127.0.0.1:8020 LOAMZ_DATA_DATABASE_URL="sqlite:$PWD/.dev/data.db?mode=rwc" LOAMZ_DATA_BUCKET=$bucket LOAMZ_DATA_BUCKET_ENDPOINT=$s3 LOAMZ_DATA_BUCKET_STS_ENDPOINT=$s3 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents
 export LOAMZ_DATA_OPENBAO_ADDR=$bao LOAMZ_DATA_OPENBAO_TOKEN_FILE=$PWD/.dev/openbao-token LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret LOAMZ_DATA_DIRECTORY_SECRET_REF=loamz-data/directory#secret
 export LOAMZ_DATA_OIDC_ISSUER=http://127.0.0.1:8082/realms/loamz
@@ -27,7 +29,25 @@ export VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz
 # Debug binaries by default (the ones the tests build; no slow optimized build). LOAMZ_BIN_DIR=target/release runs the release ones.
 BIN=${LOAMZ_BIN_DIR:-target/debug}
 [ -x "$BIN/loamz-data" ] && [ -x "$BIN/loamz-runner" ] || cargo build -p loamz-data-server -p loamz-runner
-trap 'kill 0' EXIT
+mlpid=""
+trap '[ -n "$mlpid" ] && kill -- -"$mlpid" 2>/dev/null; kill 0' EXIT
+# The first migration is edited in place while nothing is committed (no backward compatibility), so a database made by an older checkout is
+# refused. When the migration changed, the old development database is set aside (kept, never deleted) and a fresh one is made.
+want=$(cat server/server/migrations/*.sql | sha256sum | cut -c1-16)
+if [ -f .dev/data.db ] && [ "$(cat .dev/migrations.sha 2>/dev/null)" != "$want" ]; then
+  mv .dev/data.db ".dev/data.db.old-$(date +%Y%m%d-%H%M%S)"; rm -f .dev/data.db-shm .dev/data.db-wal .dev/agent.secret
+  echo "dev: the database schema changed; the old development database was set aside as .dev/data.db.old-*, a new one starts empty" >&2
+fi
+printf %s "$want" >.dev/migrations.sha
+# MLflow, behind the gateway, as in production (its own server on this computer only). Without it the console's MLflow screens say it is not set up.
+MLFLOW_PY=${LOAMZ_CACHE:-$HOME/.cache/loamz}/mlflow-venv/bin/python
+if [ -x "$MLFLOW_PY" ]; then
+  MLFLOW_DISABLE_AGENT_HINT=1 setsid "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port 5100 --backend-store-uri "sqlite:///$PWD/.dev/mlflow.db" --workers 1 >.dev/mlflow.log 2>&1 &
+  mlpid=$!
+  export LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:5100
+else
+  echo "dev: no MLflow (the venv ~/.cache/loamz/mlflow-venv is missing); the MLflow screens will say it is not set up" >&2
+fi
 "$BIN/loamz-data" serve &
 if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then
   CACHE=${LOAMZ_CACHE:-$HOME/.cache/loamz}
