@@ -103,15 +103,15 @@ export function WorkspaceShell({ ws }: { ws: string }) {
         top={
           <TopBar
             left={
-              <span className="inline-flex items-center gap-2.5 text-lg font-extrabold text-foreground">
-                <Mark size={26} /> Loamz Data
+              <span className="inline-flex items-center gap-2">
+                <Mark size={26} />
+                {me && <WorkspaceSwitcher current={ws} all={me.workspaces} />}
               </span>
             }
             center={<GlobalSearch ws={ws} />}
             right={
               <>
                 <ThemeButton />
-                {me && <WorkspaceSwitcher current={ws} all={me.workspaces} />}
                 <UserMenu me={me} note={mine ? `${mine.name} · ${mine.org_alias === "Personal" ? "your own space" : mine.org_alias}` : undefined} />
               </>
             }
