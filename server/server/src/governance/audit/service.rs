@@ -42,6 +42,22 @@ impl<'a> Uow<'a> {
         target: &str,
         outcome: &str,
     ) -> Result<()> {
+        if action != "org.suspend" && action != "org.resume" {
+            sqlx::query("UPDATE orgs SET id = id WHERE id = $1")
+                .bind(org)
+                .execute(&mut *self.tx)
+                .await?;
+            if sqlx::query_scalar::<_, i64>("SELECT suspended FROM orgs WHERE id = $1")
+                .bind(org)
+                .fetch_optional(&mut *self.tx)
+                .await?
+                .is_some_and(|suspended| suspended != 0)
+            {
+                return Err(crate::kernel::error::Error::Unavailable(
+                    "this organization is suspended".into(),
+                ));
+            }
+        }
         let prev = store::last(&mut *self.tx, org).await?;
         let actor = if who.actor == "system" {
             who.actor.clone()

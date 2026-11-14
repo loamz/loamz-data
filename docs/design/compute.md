@@ -59,8 +59,9 @@ stateDiagram-v2
   cancelled --> [*]
 ```
 
-- **Admission:** queued and running work is capped per organization (`LOAMZ_DATA_MAX_ACTIVE_RUNS`, default 32). The count is taken
-  under a row lock, so several servers respect one cap. Over the cap is 429.
+- **Admission:** queued and running work is capped by the lower of the server ceiling (`LOAMZ_DATA_MAX_ACTIVE_RUNS`, default 32)
+  and the account admin's optional `max_active_runs` entitlement. The count is taken under a row lock, so several servers respect
+  one cap. Over the cap is 429.
 - **Choosing compute:** the target asked for, else the first running one large enough; machines before serverless. A stopped
   serverless target answers 409 "Start it first".
 - **Access again:** the run's inputs are checked when it starts and when its results are read. If access is lost, history keeps the

@@ -9,7 +9,8 @@ CREATE TABLE orgs (
     kind       TEXT NOT NULL,
     alias      TEXT NOT NULL,
     created_by TEXT NOT NULL,
-    created_ms BIGINT NOT NULL
+    created_ms BIGINT NOT NULL,
+    suspended BIGINT NOT NULL DEFAULT 0
 );
 
 -- Who manages the account: workspaces, who is assigned, catalogs and everything in them (the metastore admin too).
@@ -137,6 +138,14 @@ CREATE INDEX tasks_due ON tasks (state, lease_until);
 CREATE TABLE workspace_quotas (
     workspace_id    TEXT PRIMARY KEY,
     max_active_runs BIGINT NOT NULL
+);
+
+-- Account-wide beta caps. Missing rows leave the corresponding resource uncapped, except runs which use the server default.
+CREATE TABLE org_quotas (
+    org_id TEXT NOT NULL,
+    kind   TEXT NOT NULL,
+    value  BIGINT NOT NULL,
+    PRIMARY KEY (org_id, kind)
 );
 
 -- Which compute may read a catalog. A catalog with none listed can be read from any compute of its workspace.

@@ -3,11 +3,46 @@
 
 use axum::{
     Router,
+    body::{Body, to_bytes},
+    extract::State,
     handler::Handler,
+    http::{Method, Request, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
 };
 
 use super::{error::Error, state::Shared};
+
+/// Bounds JSON and other ordinary request bodies while leaving volume uploads on their larger streaming limit.
+pub async fn limit_body(State(app): State<Shared>, req: Request<Body>, next: Next) -> Response {
+    let path = req.uri().path();
+    let upload =
+        req.method() == Method::PUT && path.contains("/volumes/") && path.contains("/files/");
+    let limit = if upload {
+        app.max_upload
+    } else {
+        u64::try_from(app.max_json_body_bytes).unwrap_or(u64::MAX)
+    };
+    if req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_some_and(|length| length > limit)
+    {
+        return Error::TooLarge.into_response();
+    }
+    if upload {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let Ok(bytes) = to_bytes(body, usize::try_from(limit).unwrap_or(usize::MAX)).await else {
+        return Error::TooLarge.into_response();
+    };
+    next.run(Request::from_parts(parts, Body::from(bytes)))
+        .await
+}
 
 #[derive(Default)]
 pub struct Routes {

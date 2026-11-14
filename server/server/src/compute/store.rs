@@ -184,6 +184,22 @@ pub async fn has_capacity(c: &mut sqlx::AnyConnection, org: &str, limit: i64) ->
             "run organization is missing".into(),
         ));
     }
+    let suspended: i64 = sqlx::query_scalar("SELECT suspended FROM orgs WHERE id = $1")
+        .bind(org)
+        .fetch_one(&mut *c)
+        .await?;
+    if suspended != 0 {
+        return Err(crate::kernel::error::Error::Unavailable(
+            "this organization is suspended".into(),
+        ));
+    }
+    let limit = sqlx::query_scalar::<_, i64>(
+        "SELECT value FROM org_quotas WHERE org_id = $1 AND kind = 'active_runs'",
+    )
+    .bind(org)
+    .fetch_optional(&mut *c)
+    .await?
+    .map_or(limit, |account_limit| limit.min(account_limit));
     let active: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM runs WHERE org_id = $1 AND state IN ('queued', 'running')",
     )
