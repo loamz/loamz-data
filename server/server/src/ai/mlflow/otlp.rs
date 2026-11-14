@@ -18,8 +18,8 @@ use prost::Message;
 
 use super::{
     guard,
-    service::{experiment_for, missing, send_bytes},
-    store, traces,
+    service::{experiment_for, send_bytes},
+    traces,
 };
 use crate::{
     governance::context::WsCtx,
@@ -192,24 +192,7 @@ pub(super) async fn ingest(app: &App, ctx: &WsCtx, headers: &HeaderMap, body: Bo
     }
     // Each trace is its first sender's: another person's spans cannot be added to it, and one trace is in one experiment.
     for id in &ids {
-        let fresh = store::insert_new(
-            app.db.pool(),
-            &ctx.workspace.id,
-            "trace",
-            id,
-            &sec.id,
-            &ctx.identity.subject,
-        )
-        .await?;
-        if !fresh {
-            let by = store::created_by(app.db.pool(), &ctx.workspace.id, "trace", id).await?;
-            let at = store::securable_of(app.db.pool(), &ctx.workspace.id, "trace", id).await?;
-            if by.as_deref() != Some(ctx.identity.subject.as_str())
-                || at.as_deref() != Some(&sec.id)
-            {
-                return Err(missing());
-            }
-        }
+        traces::claim(app, ctx, id, &sec.id).await?;
     }
     send_bytes(
         app,
