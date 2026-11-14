@@ -2,7 +2,9 @@ import { usePerson } from "@/people";
 import { parsePrincipal, principalIcon, principalLabel } from "@/principals";
 
 /** A person, group or service principal, with its icon. */
-export function Principal({ id }: { id: string }) {
+export function Principal({ id: given }: { id: string }) {
+  // Some answers name a person by the bare subject, with no `user:` in front.
+  const id = given.includes(":") ? given : `user:${given}`;
   const Icon = principalIcon[parsePrincipal(id).type];
   const person = usePerson(id);
   return (

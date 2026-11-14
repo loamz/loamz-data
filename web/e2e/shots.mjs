@@ -81,4 +81,20 @@ for (const [name, route] of pages) {
   await page.goto(origin + route);
   await shot(name);
 }
+// Journeys that need clicking: an analyst runs a query; someone asks who can see a table.
+await page.goto(origin + "/sql");
+await page.waitForSelector(".cm-content", { timeout: 20000 });
+await page.locator(".cm-content").first().click();
+await page.keyboard.press("Control+A");
+await page.keyboard.type("SELECT round(distance) AS miles, count(*) AS trips, round(avg(fare), 2) AS avg_fare FROM nyc.main.trips GROUP BY 1 ORDER BY 1");
+await page.getByRole("button", { name: "Run", exact: true }).first().click();
+await page.waitForSelector("tbody tr", { timeout: 60000 }).catch(() => {});
+await shot("22-sql-result");
+if (trips) {
+  await page.goto(`${origin}/catalog/${trips.id}`);
+  await page.getByRole("tab", { name: "Permissions" }).click().catch(() => page.getByText("Permissions").first().click());
+  await shot("23-table-permissions");
+  await page.getByRole("tab", { name: "Sample data" }).click().catch(() => page.getByText("Sample data").first().click());
+  await shot("24-table-sample");
+}
 await browser.close();

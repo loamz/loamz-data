@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readError } from "./api";
 import { expiryOf } from "./auth";
 import { cadenceToEnglish, cronToEnglish, intervalToEnglish, triggerDescription } from "./cron";
-import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, when } from "./format";
+import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, until, when } from "./format";
 import { paginateRuns } from "./pagination";
 import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRuns";
 import { filterItems, paginateItems, sortItems } from "./listPatternUtils";
@@ -945,5 +945,15 @@ describe("failureHeadline", () => {
   });
   it("says nothing when there is no exception line", () => {
     expect(failureHeadline("killed\n")).toBeNull();
+  });
+});
+
+describe("until", () => {
+  const now = 1_000_000_000_000;
+  it("says a time to come in words, and when() hands future times to it", () => {
+    expect(until(now + 20_000, now)).toBe("in a moment");
+    expect(until(now + 10 * 60_000, now)).toBe("in 10 min");
+    expect(until(now + 9 * 3_600_000, now)).toBe("in 9 h");
+    expect(when(now + 9 * 3_600_000, now)).toBe("in 9 h");
   });
 });

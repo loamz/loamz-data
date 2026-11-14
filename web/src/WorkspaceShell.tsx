@@ -62,7 +62,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // Top
     { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "top" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
-    { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
+    { to: { screen: "files", ws }, label: "Files", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
 
     // SQL
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },

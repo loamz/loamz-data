@@ -10,7 +10,17 @@ export function bytes(n: number): string {
   return `${v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
+/** A time still to come: "in 40 min", "in 9 h", then the day and hour. */
+export function until(ms: number, now = Date.now()): string {
+  const s = Math.round((ms - now) / 1000);
+  if (s < 45) return "in a moment";
+  if (s < 3600) return `in ${Math.round(s / 60)} min`;
+  if (s < 86400) return `in ${Math.round(s / 3600)} h`;
+  return new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
 export function when(ms: number, now = Date.now()): string {
+  if (ms - now > 45_000) return until(ms, now);
   const s = Math.round((now - ms) / 1000);
   if (s < 45) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;

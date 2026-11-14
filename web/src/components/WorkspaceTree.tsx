@@ -54,6 +54,26 @@ interface VolumeItem {
   name: string;
 }
 
+const rememberedKey = (ws: string) => `loamz.files.volume.${ws}`;
+
+/** The volume to open first: the one used last, else the first that has anything in it, else the first. */
+async function firstVolume(ws: string, list: { id: string }[]): Promise<string | undefined> {
+  try {
+    const last = localStorage.getItem(rememberedKey(ws));
+    if (last && list.some((v) => v.id === last)) return last;
+  } catch {
+    /* storage blocked */
+  }
+  for (const v of list.slice(0, 8)) {
+    try {
+      if ((await api.files(ws, v.id)).length > 0) return v.id;
+    } catch {
+      /* not readable: try the next */
+    }
+  }
+  return list[0]?.id;
+}
+
 export function WorkspaceTree({
   ws,
   selectedVolumeId: propVolumeId,
@@ -105,8 +125,10 @@ export function WorkspaceTree({
           const list = hits.map((h) => ({ id: h.id, name: h.path || h.name }));
           setVolumes(list);
           if (!propVolumeId && list[0]) {
-            setInternalVolumeId(list[0].id);
-            onSelectVolume?.(list[0].id);
+            const first = (await firstVolume(ws, list)) ?? list[0].id;
+            if (!live) return;
+            setInternalVolumeId(first);
+            onSelectVolume?.(first);
           }
           return;
         }
@@ -134,8 +156,10 @@ export function WorkspaceTree({
         if (live) {
           setVolumes(list);
           if (!propVolumeId && list[0]) {
-            setInternalVolumeId(list[0].id);
-            onSelectVolume?.(list[0].id);
+            const first = (await firstVolume(ws, list)) ?? list[0].id;
+            if (!live) return;
+            setInternalVolumeId(first);
+            onSelectVolume?.(first);
           }
         }
       } catch (err) {
@@ -414,7 +438,7 @@ export function WorkspaceTree({
       <div className="flex flex-col gap-2 border-b border-border p-2.5">
         <div className="flex items-center justify-between gap-1">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Workspace Files
+            Files
           </span>
           <Button
             variant="ghost"
@@ -432,6 +456,11 @@ export function WorkspaceTree({
           aria-label="Select Volume"
           value={activeVolumeId}
           onValueChange={(val) => {
+            try {
+              localStorage.setItem(rememberedKey(ws), val);
+            } catch {
+              /* storage blocked */
+            }
             setInternalVolumeId(val);
             onSelectVolume?.(val);
           }}
