@@ -13,7 +13,6 @@ import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
 import { relayTarget, siteOf } from "./site";
-import { buildFileTree, fileLanguage, isCodeFile, joinPath, parentPath } from "./workspaceTreeUtils";
 import {
   deriveDefaultTableName,
   formatIngestSchedule,
@@ -699,85 +698,6 @@ describe("Console Shell: ListPattern & GlobalSearch utilities", () => {
     expect(flat[1]?.title).toBe("Recent bookings");
     expect(flat[2]?.title).toBe("Nightly ETL");
     expect(flat[3]?.title).toBe("churn_exp");
-  });
-});
-
-describe("workspace tree and file path utilities", () => {
-  it("joins paths safely with proper slash handling", () => {
-    expect(joinPath("", "file.py")).toBe("file.py");
-    expect(joinPath("folder", "file.py")).toBe("folder/file.py");
-    expect(joinPath("/folder/", "/file.py")).toBe("folder/file.py");
-    expect(joinPath("a/b", "c/d")).toBe("a/b/c/d");
-    expect(joinPath("folder", "")).toBe("folder");
-  });
-
-  it("determines parent directory paths correctly", () => {
-    expect(parentPath("file.py")).toBe("");
-    expect(parentPath("folder/file.py")).toBe("folder");
-    expect(parentPath("a/b/c/file.py")).toBe("a/b/c");
-    expect(parentPath("/a/b/file.py/")).toBe("a/b");
-  });
-
-  it("identifies code files and detects languages", () => {
-    expect(isCodeFile("script.py")).toBe(true);
-    expect(isCodeFile("query.sql")).toBe(true);
-    expect(isCodeFile("QUERY.SQL")).toBe(true);
-    expect(isCodeFile("data.csv")).toBe(false);
-    expect(isCodeFile("readme.md")).toBe(false);
-
-    expect(fileLanguage("pipeline.py")).toBe("python");
-    expect(fileLanguage("transform.sql")).toBe("sql");
-    expect(fileLanguage("notes.txt")).toBe("text");
-    expect(fileLanguage("config.json")).toBe("text");
-  });
-
-  it("builds hierarchical file trees from flat lists", () => {
-    const flatFiles = [
-      { path: "src/etl/extract.py", size: 1024, modified_ms: 1 },
-      { path: "src/etl/transform.sql", size: 512, modified_ms: 2 },
-      { path: "src/main.py", size: 256, modified_ms: 3 },
-      { path: "README.md", size: 128, modified_ms: 4 },
-    ];
-
-    const tree = buildFileTree(flatFiles);
-    // Top-level should have 1 folder ("src") and 1 file ("README.md"), sorted dirs first
-    expect(tree.length).toBe(2);
-    expect(tree[0]?.name).toBe("src");
-    expect(tree[0]?.isDir).toBe(true);
-    expect(tree[1]?.name).toBe("README.md");
-    expect(tree[1]?.isDir).toBe(false);
-
-    // Inside "src": folder "etl" and file "main.py"
-    const srcChildren = tree[0]?.children ?? [];
-    expect(srcChildren.length).toBe(2);
-    expect(srcChildren[0]?.name).toBe("etl");
-    expect(srcChildren[0]?.isDir).toBe(true);
-    expect(srcChildren[1]?.name).toBe("main.py");
-    expect(srcChildren[1]?.isDir).toBe(false);
-
-    // Inside "etl": extract.py and transform.sql
-    const etlChildren = srcChildren[0]?.children ?? [];
-    expect(etlChildren.length).toBe(2);
-    expect(etlChildren[0]?.name).toBe("extract.py");
-    expect(etlChildren[1]?.name).toBe("transform.sql");
-  });
-
-  it("respects openFolders sets in buildFileTree", () => {
-    const flatFiles = [
-      { path: "folder1/file1.py", size: 100, modified_ms: 1 },
-      { path: "folder2/file2.py", size: 200, modified_ms: 2 },
-    ];
-
-    // Only folder1 is open
-    const openSet = new Set(["folder1"]);
-    const tree = buildFileTree(flatFiles, openSet);
-
-    const f1 = tree.find((n) => n.name === "folder1");
-    const f2 = tree.find((n) => n.name === "folder2");
-
-    expect(f1?.children).toBeDefined();
-    expect(f1?.children?.length).toBe(1);
-    expect(f2?.children).toBeUndefined();
   });
 });
 

@@ -82,5 +82,14 @@ services:
       keycloak:
         condition: service_healthy
 
+  # The Workspace editor: OpenVSCode Server (MIT), the VS Code of the browser with its own terminal and git. Development only: no sign-in
+  # and loopback only; production puts it behind the auth proxy (docs/proposals/0010-workspace-and-git.md).
+  ide:
+    image: gitpod/openvscode-server:latest
+    ports:
+      - "127.0.0.1:3100:3000"
+    volumes:
+      - ../../.dev/ide/work:/home/workspace
+
 volumes:
   rustfs-data:

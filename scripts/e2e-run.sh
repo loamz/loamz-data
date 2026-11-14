@@ -89,7 +89,7 @@ cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}
 env LOAMZ_DATA_URL="$api" LOAMZ_AGENT_SECRET_FILE="$run/agent.secret" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="$cache/rootfs" LOAMZ_WORK="$run/agent" \
   LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" setsid "$BIN/loamz-runner" agent >"$run/agent.log" 2>&1 &
 pids+=($!)
-DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pnpm --dir web exec vite --host localhost --port 5180 >"$run/vite.log" 2>&1 &
+DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz VITE_IDE_URL="http://127.0.0.1:3100/?folder=/home/workspace" setsid pnpm --dir web exec vite --host localhost --port 5180 >"$run/vite.log" 2>&1 &
 pids+=($!)
 wait_for http://localhost:5180/ "${pids[-1]}" 60 "$run/vite.log" "the web app"
 export LOAMZ_E2E_DIR="$run"

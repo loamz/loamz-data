@@ -45,6 +45,7 @@ The governed data platform of Loamz, in Rust. Docs start at `docs/README.md`: `d
 - SQL is written once in the portable subset (TEXT ids, BIGINT numbers, `$1`, NOT NULL columns); every database test runs on SQLite and on Postgres.
 - Errors are RFC 9457; the API is versioned (`/api/v1`); the OpenAPI document and the router must agree (a test checks it).
 - No backward compatibility, and no stand-ins in the product: nothing that skips real sign-in, and no authorization from the environment. Delete old code instead of shimming.
+- **Use open source first.** If an open-source service under Apache-2.0 or a similar licence fits, use it (MLflow, Keycloak, OpenBao, DuckDB, Iceberg, gVisor, OpenVSCode Server). We write the seam in front of it (sign-in, authorization, audit), never the engine, unless nothing offers the flexibility we need. A design says which candidates were looked at and why one was not used.
 - Never commit secrets. Pushes and releases are done by the owner.
 
 ## Commands

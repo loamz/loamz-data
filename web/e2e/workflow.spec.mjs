@@ -992,62 +992,17 @@ conn.close()
     pass("Console shell: Databricks sidebar navigation, Experiments list page, and Ctrl+P global search verified");
 
     // =========================================================================
-    // Step 12: Workspace Files - Volume File Tree, Code Editor, Save & Run
+    // Step 12: Workspace: the embedded editor service (VS Code in the browser) opens, with its git panel
     // =========================================================================
-    console.log("\n--- Step 12: Workspace Files - Tree, Editor, Save & Run ---");
+    console.log("\n--- Step 12: Workspace editor ---");
 
     const wsLink = page.getByRole("link", { name: "Workspace" }).first();
     await wsLink.waitFor({ state: "visible", timeout: 15000 });
     await wsLink.click();
-    await page.waitForURL("**/workspace", { timeout: 15000 });
-    console.log("   Navigated to Workspace screen.");
-
-    // Wait for volume selector combobox
-    const volCombobox = page.getByRole("combobox", { name: "Select Volume" }).first();
-    await volCombobox.waitFor({ state: "visible", timeout: 15000 });
-    console.log("   Volume selector visible.");
-
-    // Create a new file
-    const newFileBtn = page.getByRole("button", { name: /new file/i }).first();
-    await newFileBtn.waitFor({ state: "visible", timeout: 15000 });
-    await newFileBtn.click();
-
-    // Dialog opens
-    const newFileDialog = page.locator("[role='dialog']").first();
-    await newFileDialog.waitFor({ state: "visible", timeout: 10000 });
-    const fileNameInput = newFileDialog.locator("input").first();
-    await fileNameInput.fill("pipeline.py");
-    const createBtn = newFileDialog.getByRole("button", { name: "Create" }).first();
-    await createBtn.click();
-    console.log("   Created pipeline.py in volume.");
-
-    // Editor should be mounted with CodeMirror
-    const cmContent = page.locator(".cm-content").first();
-    await cmContent.waitFor({ state: "visible", timeout: 15000 });
-    await cmContent.click();
-    await page.keyboard.insertText('print("Loamz Workspace Pipeline executed successfully")');
-
-    // Dirty marker should appear
-    await page.waitForSelector("text=/unsaved changes/i", { timeout: 10000 });
-    console.log("   Dirty indicator verified.");
-
-    // Save with Ctrl+S
-    await page.keyboard.press("Control+s");
-    await page.waitForSelector("text=/saved pipeline.py/i", { timeout: 15000 });
-    console.log("   Saved file via Ctrl+S shortcut.");
-
-    // Run file
-    const runFileBtn = page.getByRole("button", { name: /run file/i }).first();
-    await runFileBtn.waitFor({ state: "visible", timeout: 15000 });
-    await runFileBtn.click();
-    console.log("   Run file triggered.");
-
-    // Verify run output panel shows stdout
-    await page.waitForSelector("text=/run output/i", { timeout: 15000 });
-    await page.waitForSelector("text=/Loamz Workspace Pipeline executed successfully/i", { timeout: 60000 });
-    console.log("   Run executed on compute runner and output verified.");
-
-    pass("Workspace files: file created in volume, edited, saved via shortcut, executed on compute, and verified output in panel");
+    const editor = page.frameLocator("iframe[title^='Workspace editor']");
+    await editor.locator(".monaco-workbench").waitFor({ state: "visible", timeout: 60000 });
+    await editor.getByRole("tab", { name: /Source Control/ }).first().waitFor({ state: "visible", timeout: 30000 });
+    pass("Workspace opens the editor service in a frame, with Explorer and Source Control (git)");
 
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
