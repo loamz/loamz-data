@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import duckdb
+
+    from loamz.models import TableDescription
 
 
 class TableHandle:
@@ -17,11 +20,13 @@ class TableHandle:
         workspace_id: str,
         base_url: str,
         token: str,
+        describe: Callable[[str], TableDescription] | None = None,
     ) -> None:
         self.full_name = full_name
         self.workspace_id = workspace_id
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self._describe = describe
 
         parts = full_name.split(".")
         self.catalog = parts[0] if parts else ""
@@ -30,6 +35,12 @@ class TableHandle:
 
     def __repr__(self) -> str:
         return f"TableHandle({self.full_name!r})"
+
+    def describe(self) -> TableDescription:
+        """The table's columns, owner and size, from its metadata (no compute is used)."""
+        if self._describe is None:
+            raise RuntimeError("this handle was made without a workspace; get it with workspace.table(...)")
+        return self._describe(self.full_name)
 
     def duckdb(self) -> duckdb.DuckDBPyConnection:
         """Connect to DuckDB with the Iceberg catalog attached."""

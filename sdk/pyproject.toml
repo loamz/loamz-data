@@ -23,10 +23,15 @@ pandas = [
 duckdb = [
     "duckdb>=2",
 ]
+notebook = [
+    "ipython",
+    "pandas",
+]
 all = [
     "pyarrow",
     "pandas",
     "duckdb>=2",
+    "ipython",
 ]
 
 [project.scripts]

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pandas as pd
+    import pyarrow as pa
 
 
 class Rows:
     """Tabular query results returned by executing a SQL statement."""
 
-    def __init__(self, columns: list[str], rows: list[list[Any]]) -> None:
+    def __init__(self, columns: list[str], rows: list[list[object]]) -> None:
         self.columns = columns
         self.rows = rows
 
@@ -16,10 +21,10 @@ class Rows:
     def __len__(self) -> int:
         return len(self.rows)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[list[object]]:
         return iter(self.rows)
 
-    def to_arrow(self):
+    def to_arrow(self) -> pa.Table:
         """Convert rows to an Apache Arrow Table."""
         try:
             import pyarrow as pa
@@ -31,7 +36,7 @@ class Rows:
         pydict = {col: [row[i] for row in self.rows] for i, col in enumerate(self.columns)}
         return pa.Table.from_pydict(pydict)
 
-    def to_pandas(self):
+    def to_pandas(self) -> pd.DataFrame:
         """Convert rows to a pandas DataFrame."""
         try:
             import pandas as pd
