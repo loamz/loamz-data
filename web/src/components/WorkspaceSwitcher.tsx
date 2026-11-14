@@ -1,7 +1,7 @@
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Building2, Check, ChevronsUpDown } from "lucide-react";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/design";
 import type { WorkspaceInfo } from "@/api";
-import { openWorkspace } from "@/site";
+import { centralOrigin, openWorkspace } from "@/site";
 
 /** The name of the workspace you are in; open it to move to another, as in Databricks. */
 export function WorkspaceSwitcher({ current, all }: { current: string; all: WorkspaceInfo[] }) {
@@ -29,6 +29,10 @@ export function WorkspaceSwitcher({ current, all }: { current: string; all: Work
               ))}
           </div>
         ))}
+        <MenuSeparator />
+        <MenuItem onSelect={() => location.assign(centralOrigin)}>
+          <Building2 /> All workspaces and organizations
+        </MenuItem>
       </MenuContent>
     </Menu>
   );

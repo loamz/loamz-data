@@ -1,5 +1,6 @@
 import {
   Box,
+  Building2,
   Briefcase,
   Cpu,
   Database,
@@ -18,7 +19,7 @@ import {
 } from "lucide-react";
 import { Suspense, lazy } from "react";
 import { centralOrigin } from "./site";
-import { Button, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn } from "@/design";
+import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn } from "@/design";
 import * as api from "./api";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
@@ -111,7 +112,11 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             right={
               <>
                 <ThemeButton />
-                <UserMenu me={me} note={mine ? `${mine.name} · ${mine.org_alias === "Personal" ? "your own space" : mine.org_alias}` : undefined} />
+                <UserMenu me={me} note={mine ? `${mine.name} · ${mine.org_alias === "Personal" ? "your own space" : mine.org_alias}` : undefined}>
+                  <MenuItem onSelect={() => location.assign(centralOrigin)}>
+                    <Building2 /> Organizations
+                  </MenuItem>
+                </UserMenu>
               </>
             }
           />
