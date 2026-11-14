@@ -3,7 +3,7 @@
 import json, os, sys, urllib.error, urllib.parse, urllib.request
 
 who = sys.argv[1]
-acc = json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")))
+acc = json.load(open(os.environ.get("LOAMZ_DEV_ACCOUNTS") or os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")))
 form = urllib.parse.urlencode({"grant_type": "password", "client_id": "loamz-data-test", "username": who, "password": acc[who]["password"], "scope": "openid organization:*"}).encode()
 base = os.environ.get("KEYCLOAK_URL", "http://127.0.0.1:8082")
 try:

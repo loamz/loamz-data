@@ -12,15 +12,17 @@
  *  8. AI kinds and function: create function and MLflow run through the API, verify the experiment console.
  */
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
-const accountsFile = process.env.LOAMZ_DEV_ACCOUNTS || (fs.existsSync(path.join(ROOT, ".dev", "accounts.json")) ? path.join(ROOT, ".dev", "accounts.json") : path.resolve(ROOT, "../loamz-data/.dev/accounts.json"));
+// People come from deploy/dev/seed.py; everything else (workspace, table, compute) is seeded by scripts/e2e-seed.py (scripts/e2e-run.sh).
+const accountsFile = process.env.LOAMZ_DEV_ACCOUNTS || path.join(ROOT, ".dev", "accounts.json");
+const runDir = process.env.LOAMZ_E2E_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "loamz-e2e-"));
 
 if (!fs.existsSync(accountsFile)) {
   console.error("Missing .dev/accounts.json. Run deploy/dev/seed.py first.");
@@ -40,36 +42,6 @@ function pass(name) {
 
 async function run() {
   console.log("=== Starting Playwright E2E Workflow Test ===");
-  // Pre-sync ana password and workspace membership with dev stack
-  try {
-    const adminTokenRes = await fetch("http://127.0.0.1:8082/realms/master/protocol/openid-connect/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "password", client_id: "admin-cli", username: "admin", password: "admin-dev-only" }),
-    });
-    if (adminTokenRes.ok) {
-      const { access_token } = await adminTokenRes.json();
-      const userRes = await fetch("http://127.0.0.1:8082/admin/realms/loamz/users?username=ana&exact=true", {
-        headers: { Authorization: `Bearer ${access_token}` },
-      });
-      const users = await userRes.json();
-      if (Array.isArray(users) && users.length > 0) {
-        const anaUser = users[0];
-        await fetch(`http://127.0.0.1:8082/admin/realms/loamz/users/${anaUser.id}/reset-password`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "password", value: accounts.ana.password, temporary: false }),
-        });
-        const dbPath = path.join(ROOT, ".dev", "data.db");
-        if (fs.existsSync(dbPath)) {
-          execSync(`python3 -c "import sqlite3, time; conn=sqlite3.connect('${dbPath}'); c=conn.cursor(); c.execute(\\"INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser.id}', '', ?)\\", (int(time.time()*1000),)); [c.execute(\\"INSERT OR REPLACE INTO workspace_members VALUES (?, 'user:${anaUser.id}', 'admin', ?)\\", (row[0], int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()]; conn.commit()"`);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn("Could not pre-sync ana password:", err.message);
-  }
-
   const browser = await chromium.launch({
     headless: true,
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
@@ -408,7 +380,7 @@ async function run() {
 
     // Prepare temp CSV 1 (create mode)
     const testImportTable = `imported_orders_${Date.now()}`;
-    const tmpDir = path.join(ROOT, ".dev");
+    const tmpDir = runDir;
     fs.mkdirSync(tmpDir, { recursive: true });
     const csvFile1 = path.join(tmpDir, "test_orders_1.csv");
     fs.writeFileSync(csvFile1, "id,customer,amount\n101,Alice,250.5\n102,Bob,120.0\n", "utf-8");
@@ -837,7 +809,7 @@ async function run() {
     await page.getByRole("link", { name: "Open experiment" }).click();
     await page.waitForURL(`${wsOrigin}/mlflow/experiments/${createdSecurable.id}`);
     await page.getByRole("heading", { name: experimentName }).waitFor({ state: "visible", timeout: 15000 });
-    await page.getByText("console demo", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("table").getByText("console demo", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
     await page.getByRole("img", { name: "accuracy metric history" }).waitFor({ state: "visible", timeout: 15000 });
     assert.ok((await page.locator("body").innerText()).includes("depth"), "Run parameters should be visible");
 

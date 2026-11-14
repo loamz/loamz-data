@@ -1,28 +1,96 @@
 #!/usr/bin/env bash
-# The browser end-to-end test, as one command: start the dev stack from THIS worktree, run web/e2e/workflow.spec.mjs, and always stop what it
-# started (no leftover servers). It takes the shared build lock, because the stack uses fixed ports (Keycloak only knows localhost:5180 and
-# the server's 8020), so only one can run on this computer at a time. Run it once, at the end of a task.
+# The browser end-to-end test, as one command, from any worktree: it starts its own server (a fresh database in a per-run folder, a free
+# port), seeds it through the real API (scripts/e2e-seed.py: the workspace Main, the table nyc.main.trips, one compute target), starts a
+# runner for that compute and the web app, runs web/e2e/workflow.spec.mjs, and always stops what it started. It leaves nothing behind.
+# It takes the shared build lock. Only the web app's port 5180 is fixed (Keycloak only knows localhost:5180), so one run at a time.
 #   scripts/e2e-run.sh
-# Needs the dev stack's containers up and seeded (docker compose -f deploy/dev/compose.yml up -d; python3 deploy/dev/seed.py).
+# Needs the dev containers up (docker compose -f deploy/dev/compose.yml up -d) and `python3 deploy/dev/seed.py` run once on this computer
+# (people for Keycloak); a worktree without its own .dev/accounts.json uses the main checkout's.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 if [ -z "${HEAVY_INSIDE:-}" ]; then HEAVY_INSIDE=1 exec scripts/heavy.sh "$0" "$@"; fi
-for port in 8020 5180; do
-  if ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
-    echo "e2e: port $port is in use by:" >&2
-    ss -ltnp "sport = :$port" 2>/dev/null | tail -n +2 >&2
-    echo "e2e: that is a leftover (or a stack you started by hand); stop it and run again." >&2
-    exit 3
-  fi
+if ss -ltn "sport = :5180" 2>/dev/null | grep -q LISTEN; then
+  echo "e2e: port 5180 is in use by:" >&2
+  ss -ltnp "sport = :5180" 2>/dev/null | tail -n +2 >&2
+  echo "e2e: that is a leftover (or a stack you started by hand); stop it and run again." >&2
+  exit 3
+fi
+if [ -z "${LOAMZ_DEV_ACCOUNTS:-}" ]; then
+  LOAMZ_DEV_ACCOUNTS="$PWD/.dev/accounts.json"
+  [ -f "$LOAMZ_DEV_ACCOUNTS" ] || LOAMZ_DEV_ACCOUNTS="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.dev/accounts.json"
+fi
+[ -f "$LOAMZ_DEV_ACCOUNTS" ] || { echo "e2e: no accounts.json; run python3 deploy/dev/seed.py first" >&2; exit 2; }
+export LOAMZ_DEV_ACCOUNTS
+MLFLOW_PY=$HOME/.cache/loamz/mlflow-venv/bin/python
+[ -x "$MLFLOW_PY" ] || { echo "e2e: no MLflow at $MLFLOW_PY (the smoke's tool venv)" >&2; exit 2; }
+
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+run=$(mktemp -d "${TMPDIR:-/tmp}/loamz-e2e-XXXXXX")
+api_port=$(free_port); flight_port=$(free_port); mlflow_port=$(free_port)
+api=http://127.0.0.1:$api_port
+BIN=${LOAMZ_BIN_DIR:-target/debug}
+[ -x "$BIN/loamz-data" ] && [ -x "$BIN/loamz-runner" ] || cargo build -p loamz-data-server -p loamz-runner
+# SQL runs in a warm sandbox worker (loamz-worker with libduckdb.so beside it): this tree's, else the main checkout's (`make worker` builds it).
+main_tree="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
+worker=""
+for d in "$PWD/$BIN" "$main_tree/target/debug" "$main_tree/target/release"; do
+  if [ -x "$d/loamz-worker" ] && [ -f "$d/libduckdb.so" ]; then worker="$d/loamz-worker"; break; fi
 done
-log=$(mktemp)
-setsid scripts/dev.sh >"$log" 2>&1 &
-stack=$!
-stop() { kill -- "-$stack" 2>/dev/null || true; wait "$stack" 2>/dev/null || true; }
+[ -n "$worker" ] || { echo "e2e: no loamz-worker; run scripts/heavy.sh make worker, then copy it and libduckdb.so to target/debug" >&2; exit 2; }
+export LOAMZ_WORKER_BIN="$worker"
+[ -d web/node_modules ] || (cd web && pnpm install --frozen-lockfile)
+
+pids=()
+stop() {
+  for p in "${pids[@]}"; do kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null || true; done
+  # Wait until each group is really gone (vite takes a moment), so the next run finds its ports free; then no mercy.
+  for p in "${pids[@]}"; do
+    for _ in $(seq 1 50); do kill -0 -- "-$p" 2>/dev/null || kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill -9 -- "-$p" 2>/dev/null || kill -9 "$p" 2>/dev/null || true
+  done
+  [ "${KEEP_RUN:-}" = 1 ] && echo "e2e: run folder kept: $run" || rm -rf "$run"
+}
 trap stop EXIT
-for _ in $(seq 1 180); do
-  curl -fs http://127.0.0.1:8020/readyz >/dev/null 2>&1 && curl -fs http://localhost:5180/ >/dev/null 2>&1 && break
-  kill -0 "$stack" 2>/dev/null || { echo "e2e: the stack stopped; its log:" >&2; tail -20 "$log" >&2; exit 4; }
-  sleep 1
-done
-node web/e2e/workflow.spec.mjs
+# Nothing here may hold the machine lock for long: the whole run gets 5 minutes (it takes about one), then it stops itself and cleans up.
+setsid bash -c 'sleep 300; echo "e2e: gave up after 5 minutes" >&2; kill -TERM "$1"' watchdog $$ &
+pids+=($!)
+# Waits for an address to answer (curl never waits more than 2 s), for at most $3 seconds, and stops at once if the process $2 dies.
+wait_for() {
+  local url=$1 pid=$2 limit=$3 log=$4 name=$5 waited=0
+  until curl -fs --max-time 2 -o /dev/null "$url"; do
+    if ! kill -0 "$pid" 2>/dev/null; then echo "e2e: $name stopped; its log:" >&2; tail -20 "$log" >&2; exit 4; fi
+    if [ "$waited" -ge $((limit * 5)) ]; then echo "e2e: $name did not answer at $url in ${limit}s; its log:" >&2; tail -20 "$log" >&2; exit 5; fi
+    sleep 0.2; waited=$((waited + 1))
+  done
+}
+start() { setsid "$@" & pids+=($!); }
+
+# The bucket key goes into the vault (RustFS and OpenBao from the dev containers), as the server expects.
+mkdir -p "$run/bao" "$run/agent"
+printf %s loamz-dev-only >"$run/bao/token"
+curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d '{"data": {"key_id": "loamz-dev", "secret": "loamz-dev-only"}}' http://127.0.0.1:8200/v1/secret/data/loamz-data/bucket \
+  || { echo "e2e: OpenBao is not running: docker compose -f deploy/dev/compose.yml up -d" >&2; exit 2; }
+curl -s --max-time 5 -o /dev/null -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "loamz-dev:loamz-dev-only" http://127.0.0.1:9000/loamz-data || { echo "e2e: RustFS is not running" >&2; exit 2; }
+
+MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --workers 1 >"$run/mlflow.log" 2>&1
+env LOAMZ_DATA_LISTEN=127.0.0.1:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
+  LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
+  LOAMZ_DATA_BUCKET_STS_ENDPOINT=http://127.0.0.1:9000 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents LOAMZ_DATA_OPENBAO_ADDR=http://127.0.0.1:8200 \
+  LOAMZ_DATA_OPENBAO_TOKEN_FILE="$run/bao/token" LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret \
+  LOAMZ_DATA_DIRECTORY_SECRET_REF=loamz-data/directory#secret LOAMZ_DATA_OIDC_ISSUER=http://127.0.0.1:8082/realms/loamz \
+  LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV=true LOAMZ_DATA_STORAGE_ALLOW_PRIVATE=true LOAMZ_DATA_RATE_LIMIT_PER_MINUTE=100000 LOAMZ_DATA_RATE_LIMIT_BURST=5000 \
+  setsid "$BIN/loamz-data" serve >"$run/server.log" 2>&1 &
+pids+=($!)
+wait_for "$api/readyz" "${pids[-1]}" 60 "$run/server.log" "the server"
+
+timeout 120 python3 scripts/e2e-seed.py "$api" "$run"
+
+cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}
+env LOAMZ_DATA_URL="$api" LOAMZ_AGENT_SECRET_FILE="$run/agent.secret" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="$cache/rootfs" LOAMZ_WORK="$run/agent" \
+  LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" setsid "$BIN/loamz-runner" agent >"$run/agent.log" 2>&1 &
+pids+=($!)
+DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pnpm --dir web exec vite --host localhost --port 5180 >"$run/vite.log" 2>&1 &
+pids+=($!)
+wait_for http://localhost:5180/ "${pids[-1]}" 60 "$run/vite.log" "the web app"
+export LOAMZ_E2E_DIR="$run"
+timeout 240 node web/e2e/workflow.spec.mjs || { rc=$?; echo "e2e: failed; server log tail:" >&2; tail -15 "$run/server.log" >&2; echo "e2e: agent log tail:" >&2; tail -8 "$run/agent.log" >&2; exit $rc; }
