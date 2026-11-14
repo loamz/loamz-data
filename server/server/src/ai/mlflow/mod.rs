@@ -4,7 +4,9 @@
 
 pub mod api;
 pub mod artifacts;
+mod guard;
 pub mod model;
 mod registry;
 pub mod service;
 mod store;
+mod traces;

@@ -168,7 +168,7 @@ async fn handle(
     } else {
         serde_json::from_slice(&body).map_err(|_| Error::Invalid("the body is not JSON".into()))?
     };
-    let answer = service::handle(&app, &c, op, &query, &json).await?;
+    let answer = service::handle(&app, &c, op, path.trim_matches('/'), &query, &json).await?;
     // `/version` is plain text; everything else is JSON.
     Ok(match answer {
         Value::String(text) if op == model::Op::Version => {

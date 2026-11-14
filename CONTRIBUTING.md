@@ -43,8 +43,8 @@ Notes:
 - A test that takes more than a couple of seconds is a bug to fix, not to wait for (the slowest of 233 is now under two seconds). Find it with
   `RUSTC_BOOTSTRAP=1 cargo test --workspace --test it -- -Zunstable-options --report-time`.
 - Tests leave databases behind (files in `/tmp`, databases `t_<id>` in the dev PostgreSQL); `make test-clean` removes them, and `full-check.sh` does.
-- `scripts/heavy.sh` runs a command under one machine-wide lock and builds into the main checkout's `target/`, so every worktree shares one set of
-  compiled dependencies.
+- `scripts/heavy.sh` runs a command under one machine-wide lock. Each worktree keeps its own `target/`: sharing one is unsafe, because cargo
+  would take another worktree's build of the workspace crates as up to date and run its tests instead of yours.
 - Sandbox: `scripts/fetch-runsc.sh` and `server/runner/rootfs/build.sh` once, then
   `cargo test -p loamz-runner --test gvisor -- --ignored --test-threads=1` with `LOAMZ_RUNSC` and `LOAMZ_ROOTFS` set.
 - End to end without a browser: `scripts/compute-smoke.py`. In a browser: `web/scripts/e2e.sh`.

@@ -93,7 +93,7 @@ pub(super) async fn send(
 
 /// The experiment an `MLflow` id stands for in this workspace, with the caller's right to do `need` on it checked. An id that is not in
 /// the map (another workspace's, or never made here) and one the caller may not see answer the same.
-async fn experiment_for(
+pub(super) async fn experiment_for(
     app: &App,
     ctx: &WsCtx,
     experiment_id: &str,
@@ -111,14 +111,24 @@ async fn experiment_for(
 }
 
 /// The experiment a run is in, with the same check.
-async fn run_for(app: &App, ctx: &WsCtx, run_id: &str, need: Privilege) -> Result<Securable> {
+pub(super) async fn run_for(
+    app: &App,
+    ctx: &WsCtx,
+    run_id: &str,
+    need: Privilege,
+) -> Result<Securable> {
     let sid = store::securable_of(app.db.pool(), &ctx.workspace.id, "run", run_id)
         .await?
         .ok_or_else(missing)?;
     secure(app, ctx, &sid, need).await
 }
 
-async fn secure(app: &App, ctx: &WsCtx, securable: &str, need: Privilege) -> Result<Securable> {
+pub(super) async fn secure(
+    app: &App,
+    ctx: &WsCtx,
+    securable: &str,
+    need: Privilege,
+) -> Result<Securable> {
     let (entry, target) =
         catalogs::target_in(app, &ctx.workspace.id, &ctx.workspace.org_id, securable).await?;
     if entry.kind != Kind::Experiment {
@@ -193,6 +203,7 @@ pub async fn handle(
     app: &App,
     ctx: &WsCtx,
     op: Op,
+    path: &str,
     query: &[(String, String)],
     body: &Value,
 ) -> Result<Value> {
@@ -352,6 +363,15 @@ pub async fn handle(
         }
         Op::RunSearch => run_search(app, ctx, body).await,
         Op::LoggedModelSearch => logged_model_search(app, ctx, body).await,
+        Op::TraceCreate
+        | Op::TraceGet
+        | Op::TraceBatchGet
+        | Op::TraceSearch
+        | Op::TraceDelete
+        | Op::TraceLink
+        | Op::TraceSetTag
+        | Op::TraceDeleteTag
+        | Op::TraceAssess => super::traces::handle(app, ctx, op, path, query, body).await,
         _ => super::registry::handle(app, ctx, op, query, body).await,
     }
 }
@@ -626,7 +646,7 @@ pub async fn forget(app: &App, securable_id: &str) -> Result<()> {
     // The files first: they are ours, and the retry of a failed task finds the map rows still there.
     let runs: Vec<String> = held
         .iter()
-        .filter(|(kind, _)| kind == "run")
+        .filter(|(kind, _)| kind == "run" || kind == "trace")
         .map(|(_, id)| id.clone())
         .collect();
     super::artifacts::forget_runs(app, &runs).await?;

@@ -545,6 +545,11 @@ async fn enqueue_due_schedule(app: &App, now: i64) -> Result<bool> {
     let Some(schedule) = store::schedule_by_id(app.db.pool(), &id).await? else {
         return Ok(false);
     };
+    // Another server may have fired it between the two reads above, and advanced it: what was loaded is then not due any more, and
+    // advancing it again would fire the same moment twice.
+    if schedule.state != "active" || schedule.next_run_ms > now {
+        return Ok(false);
+    }
     let next = super::model::next_after_due(
         &schedule.cadence_kind,
         &schedule.cadence,
