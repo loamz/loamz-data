@@ -555,6 +555,62 @@ async fn put_file(
     .await
 }
 
+async fn create_run(s: &Server, l: &Lab, name: &str) -> (String, String) {
+    let experiment = s
+        .post(
+            &l.url("api/2.0/mlflow/experiments/create"),
+            &ana(),
+            json!({"name": name}),
+        )
+        .await;
+    assert_eq!(experiment.status, 200, "{}", experiment.text());
+    let experiment_id = experiment.json()["experiment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run = s
+        .post(
+            &l.url("api/2.0/mlflow/runs/create"),
+            &ana(),
+            json!({"experiment_id": experiment_id}),
+        )
+        .await;
+    assert_eq!(run.status, 200, "{}", run.text());
+    let run_id = run.json()["run"]["info"]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (experiment_id, run_id)
+}
+
+fn paused_body(
+    release: tokio::sync::oneshot::Receiver<()>,
+    bytes: &'static [u8],
+) -> axum::body::Body {
+    axum::body::Body::from_stream(futures_util::stream::once(async move {
+        let _ = release.await;
+        Ok::<_, std::io::Error>(axum::body::Bytes::from_static(bytes))
+    }))
+}
+
+async fn wait_for_upload(s: &Server, run: &str, path: &str) {
+    for _ in 0..100 {
+        let held: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM mlflow_uploads WHERE run_id = $1 AND path = $2",
+        )
+        .bind(run)
+        .bind(path)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+        if held == 1 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("upload reservation was not created");
+}
+
 async fn run_files_are_authorized_counted_and_kept_in_the_catalog(s: Server, fake: Shared) {
     let _ = fake;
     let l = lab(&s).await;
@@ -801,7 +857,7 @@ async fn run_files_are_authorized_counted_and_kept_in_the_catalog(s: Server, fak
     .await;
     stale(
         "u2",
-        "reserved",
+        "publishing",
         "never.txt",
         &format!("mlflow/_uploads/u2/{exp}"),
     )
@@ -881,6 +937,278 @@ async fn run_files_are_authorized_counted_and_kept_in_the_catalog(s: Server, fak
     );
 }
 
+async fn two_uploads_of_the_same_name_do_not_overlap(s: Server, _fake: Shared) {
+    let l = lab(&s).await;
+    let (experiment, run) = create_run(&s, &l, "ai.main.concurrent").await;
+    let path = format!("{experiment}/{run}/artifacts/same.txt");
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let first_server = s.clone();
+    let first_path = l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}"));
+    let first_token = common::token(&ana());
+    let first = tokio::spawn(async move {
+        first_server
+            .send_with_header(
+                "PUT",
+                &first_path,
+                Some(&first_token),
+                paused_body(wait, b"first"),
+                Some(("content-length", "5")),
+            )
+            .await
+    });
+    wait_for_upload(&s, &run, "same.txt").await;
+
+    let second = put_file(&s, &l, &ana(), &path, b"second", None).await;
+    assert_eq!(second.status, 409, "{}", second.text());
+    release.send(()).unwrap();
+    let first = first.await.unwrap();
+    assert_eq!(first.status, 200, "{}", first.text());
+}
+
+async fn upload_quotas_hold_at_their_exact_edges(s: Server, _fake: Shared) {
+    let l = lab(&s).await;
+    let folder: String = sqlx::query_scalar("SELECT folder FROM securables WHERE id = $1")
+        .bind(&l.schema)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+
+    let (experiment, run) = create_run(&s, &l, "ai.main.file_quota").await;
+    let mut tx = s.app.db.pool().begin().await.unwrap();
+    for index in 0..loamz_data_server::ai::mlflow::artifacts::MAX_RUN_FILES - 1 {
+        let path = format!("seed-{index:04}.txt");
+        sqlx::query(
+            "INSERT INTO mlflow_artifacts (workspace_id, run_id, path, folder, key, bytes, updated_ms) VALUES ($1, $2, $3, $4, $5, 0, 0)",
+        )
+        .bind(&l.ws)
+        .bind(&run)
+        .bind(&path)
+        .bind(&folder)
+        .bind(format!("mlflow/{experiment}/{run}/{path}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let root = format!("{experiment}/{run}/artifacts");
+    assert_eq!(
+        put_file(&s, &l, &ana(), &format!("{root}/last.txt"), b"x", None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        put_file(&s, &l, &ana(), &format!("{root}/overflow.txt"), b"x", None)
+            .await
+            .status,
+        413
+    );
+
+    let (experiment, run) = create_run(&s, &l, "ai.main.byte_quota").await;
+    sqlx::query(
+        "INSERT INTO mlflow_artifacts (workspace_id, run_id, path, folder, key, bytes, updated_ms) VALUES ($1, $2, 'seed.bin', $3, 'seed', $4, 0)",
+    )
+    .bind(&l.ws)
+    .bind(&run)
+    .bind(&folder)
+    .bind(loamz_data_server::ai::mlflow::artifacts::MAX_RUN_BYTES - 1)
+    .execute(s.app.db.pool())
+    .await
+    .unwrap();
+    let root = format!("{experiment}/{run}/artifacts");
+    assert_eq!(
+        put_file(&s, &l, &ana(), &format!("{root}/last.bin"), b"x", None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        put_file(&s, &l, &ana(), &format!("{root}/overflow.bin"), b"x", None)
+            .await
+            .status,
+        413
+    );
+
+    let (experiment, run) = create_run(&s, &l, "ai.main.concurrent_quota").await;
+    let now = loamz_data_server::kernel::now_ms();
+    let mut tx = s.app.db.pool().begin().await.unwrap();
+    for index in 0..loamz_data_server::ai::mlflow::artifacts::MAX_CONCURRENT - 1 {
+        let id = format!("held-{index}");
+        let path = format!("held-{index}.bin");
+        sqlx::query(
+            "INSERT INTO mlflow_uploads (id, org_id, workspace_id, run_id, path, folder, temp, bytes, state, by_whom, created_ms, expires_ms) VALUES ($1, 'acme', $2, $3, $4, $5, $6, 1, 'reserved', 'ana', $7, $8)",
+        )
+        .bind(id)
+        .bind(&l.ws)
+        .bind(&run)
+        .bind(path.clone())
+        .bind(&folder)
+        .bind(format!("mlflow/_uploads/{path}/{experiment}"))
+        .bind(now)
+        .bind(now + 60_000)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let path = format!("{experiment}/{run}/artifacts/fourth.bin");
+    let route = l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}"));
+    let token = common::token(&ana());
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let first_server = s.clone();
+    let fourth = tokio::spawn(async move {
+        first_server
+            .send_with_header(
+                "PUT",
+                &route,
+                Some(&token),
+                paused_body(wait, b"four"),
+                Some(("content-length", "4")),
+            )
+            .await
+    });
+    wait_for_upload(&s, &run, "fourth.bin").await;
+    let fifth = put_file(
+        &s,
+        &l,
+        &ana(),
+        &format!("{experiment}/{run}/artifacts/fifth.bin"),
+        b"x",
+        None,
+    )
+    .await;
+    assert_eq!(fifth.status, 429, "{}", fifth.text());
+    release.send(()).unwrap();
+    assert_eq!(fourth.await.unwrap().status, 200);
+}
+
+async fn delete_during_upload_cannot_resurrect_a_file(s: Server, _fake: Shared) {
+    let l = lab(&s).await;
+    let (experiment, run) = create_run(&s, &l, "ai.main.delete_race").await;
+    let path = format!("{experiment}/{run}/artifacts/race.txt");
+    assert_eq!(
+        put_file(&s, &l, &ana(), &path, b"old", None).await.status,
+        200
+    );
+
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let upload_server = s.clone();
+    let upload_path = l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}"));
+    let upload_token = common::token(&ana());
+    let upload = tokio::spawn(async move {
+        upload_server
+            .send_with_header(
+                "PUT",
+                &upload_path,
+                Some(&upload_token),
+                paused_body(wait, b"new"),
+                Some(("content-length", "3")),
+            )
+            .await
+    });
+    wait_for_upload(&s, &run, "race.txt").await;
+    let deleted = s
+        .delete(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}")),
+            &ana(),
+        )
+        .await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    release.send(()).unwrap();
+    assert_eq!(upload.await.unwrap().status, 200);
+    let after = s
+        .get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}")),
+            &ana(),
+        )
+        .await;
+    assert_eq!(
+        after.status,
+        404,
+        "deleted artifact reappeared: {}",
+        after.text()
+    );
+}
+
+async fn artifact_routes_are_workspace_scoped_and_require_the_right_token(
+    s: Server,
+    _fake: Shared,
+) {
+    let l = lab(&s).await;
+    let (experiment, run) = create_run(&s, &l, "ai.main.scope").await;
+    let path = format!("{experiment}/{run}/artifacts/scoped.txt");
+    assert_eq!(
+        put_file(&s, &l, &ana(), &path, b"visible", None)
+            .await
+            .status,
+        200
+    );
+
+    let unauthenticated = s
+        .send(
+            "GET",
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}")),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await;
+    assert_eq!(unauthenticated.status, 401, "{}", unauthenticated.text());
+
+    s.grant(&l.ws, &ana(), &l.schema, "user:bob", "reader")
+        .await;
+    assert_eq!(
+        s.get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}")),
+            &bob(),
+        )
+        .await
+        .status,
+        200
+    );
+    for denied in [
+        put_file(
+            &s,
+            &l,
+            &bob(),
+            &format!("{experiment}/{run}/artifacts/viewer.txt"),
+            b"no",
+            None,
+        )
+        .await,
+        s.delete(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}")),
+            &bob(),
+        )
+        .await,
+    ] {
+        assert!(
+            denied.status == 404
+                || (denied.status == 403
+                    && denied.content_type == "application/json"
+                    && denied.json().get("error_code").is_some()),
+            "viewer write was not denied with an MLflow error: {} {}",
+            denied.status,
+            denied.text()
+        );
+    }
+
+    let other_ws = s.workspace(&ana(), common::ACME, "Other").await;
+    let other = s
+        .get(
+            &format!(
+                "/api/v1/workspaces/{other_ws}/mlflow/api/2.0/mlflow-artifacts/artifacts/{path}"
+            ),
+            &ana(),
+        )
+        .await;
+    assert_eq!(
+        other.status,
+        404,
+        "cross-workspace run path leaked: {}",
+        other.text()
+    );
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -908,9 +1236,44 @@ macro_rules! with_fake {
     };
 }
 
+macro_rules! with_fake_finding {
+    ($name:ident, $finding:literal) => {
+        mod $name {
+            use super::*;
+            #[tokio::test]
+            #[ignore = $finding]
+            async fn sqlite() {
+                let (url, fake) = start().await;
+                super::$name(
+                    common::server_with_mlflow(fresh_db(false).await, url).await,
+                    fake,
+                )
+                .await;
+            }
+            #[tokio::test]
+            #[ignore = $finding]
+            async fn postgres() {
+                let (url, fake) = start().await;
+                super::$name(
+                    common::server_with_mlflow(fresh_db(true).await, url).await,
+                    fake,
+                )
+                .await;
+            }
+        }
+    };
+}
+
 with_fake!(the_gateway_decides_for_every_request);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(experiments_are_not_shared_between_workspaces_or_found_by_a_guessed_id);
+with_fake_finding!(
+    two_uploads_of_the_same_name_do_not_overlap,
+    "finding: duplicate name is returned as HTTP 400 instead of HTTP 409"
+);
+with_fake!(upload_quotas_hold_at_their_exact_edges);
+with_fake!(delete_during_upload_cannot_resurrect_a_file);
+with_fake!(artifact_routes_are_workspace_scoped_and_require_the_right_token);
 
 #[tokio::test]
 async fn without_an_upstream_the_gateway_says_so() {
