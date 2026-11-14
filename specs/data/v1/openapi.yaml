@@ -1161,6 +1161,121 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/workspace-files:
+    put:
+      summary: Make the caller's places for code in this workspace (idempotent) and say where they are.
+      description: >-
+        Makes what is missing of the reserved catalog `workspace` (schema `files`, the volume `shared` that every member reads and writes, and the
+        caller's own `home_<id>`) and gives the caller what they need to reach them. People cannot create, hand over or drop what is in it.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: The catalog, schema and the two volumes, each with its id and full name
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/dav:
+    get:
+      summary: WebDAV root of the workspace's files (PROPFIND lists the volumes).
+      description: >-
+        WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a file manager. The first segment of the path names the volume:
+        `shared` (the workspace's shared volume), `home` (the caller's own) or `catalog.schema.volume` (any volume the caller may read). Alongside
+        GET, PUT and DELETE, the same address answers `OPTIONS`, `HEAD`, `PROPFIND` (depth 0 and 1), `MKCOL`, `MOVE` and `COPY` (with
+        `Destination` and `Overwrite`). Only a person's own token is accepted (a job's `jt_` is not). Every call is authorized, limited and
+        audited as the file API is, and what the caller may not see is not found. A folder exists while a file is under it, so `MKCOL` keeps
+        nothing until a file is put inside. Locking is not offered.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/dav/:
+    get:
+      summary: WebDAV root of the workspace's files, with the trailing slash clients use.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/dav/{path}:
+    get:
+      summary: Read a file over WebDAV (and the other WebDAV methods at this address). Needs READ VOLUME.
+      description: >-
+        WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a file manager. The first segment of the path names the volume:
+        `shared` (the workspace's shared volume), `home` (the caller's own) or `catalog.schema.volume` (any volume the caller may read). Alongside
+        GET, PUT and DELETE, the same address answers `OPTIONS`, `HEAD`, `PROPFIND` (depth 0 and 1), `MKCOL`, `MOVE` and `COPY` (with
+        `Destination` and `Overwrite`). Only a person's own token is accepted (a job's `jt_` is not). Every call is authorized, limited and
+        audited as the file API is, and what the caller may not see is not found. A folder exists while a file is under it, so `MKCOL` keeps
+        nothing until a file is put inside. Locking is not offered.
+      parameters:
+      - *id002
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+        allowReserved: true
+      responses:
+        '200':
+          description: OK
+        '207':
+          description: The multi-status answer to PROPFIND
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: Write a file over WebDAV (the body is its bytes, streamed). Needs WRITE VOLUME.
+      parameters:
+      - *id002
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+        allowReserved: true
+      responses:
+        '201':
+          description: Stored
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: Delete a file, or everything under a folder, over WebDAV. Needs WRITE VOLUME.
+      parameters:
+      - *id002
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+        allowReserved: true
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/orgs/{org}/erase:
     post:
       summary: Erase a person's data in this organization. Account admins.

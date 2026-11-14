@@ -27,6 +27,8 @@ pub enum FileError {
 pub struct Entry {
     pub path: String,
     pub size: u64,
+    /// When it was last written, in milliseconds (0 if the store does not say).
+    pub modified_ms: i64,
 }
 
 #[derive(Clone)]
@@ -198,6 +200,12 @@ impl Volumes {
                     out.push(Entry {
                         path: rel,
                         size: meta.len(),
+                        modified_ms: meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .and_then(|d| i64::try_from(d.as_millis()).ok())
+                            .unwrap_or(0),
                     });
                 }
             }

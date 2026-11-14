@@ -267,6 +267,7 @@ impl Store {
                     .map_ok(|m| Entry {
                         path: m.location.as_ref()[cut..].to_string(),
                         size: m.size,
+                        modified_ms: m.last_modified.timestamp_millis(),
                     })
                     .try_collect()
                     .await

@@ -119,6 +119,29 @@ Requires EXECUTE and the caller's own rights on every input. Arguments are limit
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/people
+
+**How to show people and service principals of the workspace (a name, and an email for a person).**
+
+`ids` is a comma-separated list of principals (`user:<id>`, `sp:<id>`), at most 100. Anyone in the workspace may ask; only the workspace's own members, its service principals and the caller are answered, so this does not search the organization. A principal that is not answered is left out, and the caller shows its id.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `ids` | `query` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/members
 
 **Who is assigned to the workspace, and as what. Workspace admins.**
@@ -999,6 +1022,140 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` | A workspace id. |
 | `id` | `path` | Yes | `string` | A securable id, or `metastore` where grants are concerned. |
+| `path` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Deleted |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/workspace-files
+
+**Make the caller's places for code in this workspace (idempotent) and say where they are.**
+
+Makes what is missing of the reserved catalog `workspace` (schema `files`, the volume `shared` that every member reads and writes, and the caller's own `home_<id>`) and gives the caller what they need to reach them. People cannot create, hand over or drop what is in it.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The catalog, schema and the two volumes, each with its id and full name |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/dav
+
+**WebDAV root of the workspace's files (PROPFIND lists the volumes).**
+
+WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a file manager. The first segment of the path names the volume: `shared` (the workspace's shared volume), `home` (the caller's own) or `catalog.schema.volume` (any volume the caller may read). Alongside GET, PUT and DELETE, the same address answers `OPTIONS`, `HEAD`, `PROPFIND` (depth 0 and 1), `MKCOL`, `MOVE` and `COPY` (with `Destination` and `Overwrite`). Only a person's own token is accepted (a job's `jt_` is not). Every call is authorized, limited and audited as the file API is, and what the caller may not see is not found. A folder exists while a file is under it, so `MKCOL` keeps nothing until a file is put inside. Locking is not offered.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/dav/
+
+**WebDAV root of the workspace's files, with the trailing slash clients use.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/dav/{path}
+
+**Read a file over WebDAV (and the other WebDAV methods at this address). Needs READ VOLUME.**
+
+WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a file manager. The first segment of the path names the volume: `shared` (the workspace's shared volume), `home` (the caller's own) or `catalog.schema.volume` (any volume the caller may read). Alongside GET, PUT and DELETE, the same address answers `OPTIONS`, `HEAD`, `PROPFIND` (depth 0 and 1), `MKCOL`, `MOVE` and `COPY` (with `Destination` and `Overwrite`). Only a person's own token is accepted (a job's `jt_` is not). Every call is authorized, limited and audited as the file API is, and what the caller may not see is not found. A folder exists while a file is under it, so `MKCOL` keeps nothing until a file is put inside. Locking is not offered.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `path` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `207` | The multi-status answer to PROPFIND |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/dav/{path}
+
+**Write a file over WebDAV (the body is its bytes, streamed). Needs WRITE VOLUME.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `path` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Stored |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `413` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/dav/{path}
+
+**Delete a file, or everything under a folder, over WebDAV. Needs WRITE VOLUME.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
 | `path` | `path` | Yes | `string` |  |
 
 ### Responses

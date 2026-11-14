@@ -205,6 +205,34 @@ pub async fn list(
     Ok(by)
 }
 
+/// Gives a principal exactly these privileges on a securable, inside the caller's unit of work. Loamz's own doing, for what it keeps
+/// itself (the reserved catalog): nothing here is a person's choice, so no `MANAGE` is asked.
+///
+/// # Errors
+/// The database could not be written.
+pub async fn grant_privileges(
+    uow: &mut Uow<'_>,
+    org: &str,
+    principal: &str,
+    securable: &str,
+    privileges: &[Privilege],
+    by: &str,
+) -> Result<()> {
+    for privilege in privileges {
+        store::put(
+            &mut *uow.tx,
+            org,
+            principal,
+            securable,
+            privilege.as_str(),
+            by,
+            now_ms(),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Gives the agent that made something the right to keep working with it (the person who asked owns it).
 ///
 /// # Errors
