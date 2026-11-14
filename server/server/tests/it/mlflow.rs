@@ -12,7 +12,7 @@ use axum::{
     extract::{Query, State},
     routing::{get, post},
 };
-use common::{RIVAL, Server, Who, ana, bob, fresh_db, person};
+use common::{RIVAL, Server, Who, ana, bob, cy, fresh_db, person};
 use serde_json::{Value, json};
 use sqlx::Row;
 
@@ -22,6 +22,8 @@ struct Fake {
     experiments: Vec<(String, String, bool)>,
     runs: Vec<(String, String, Value)>,
     seen: Vec<(String, Value)>,
+    traces: Vec<Value>,
+    keeps_content: bool,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -46,7 +48,8 @@ async fn start() -> (String, Shared) {
                 let f = f.lock().unwrap();
                 let id = &q["experiment_id"];
                 let e = f.experiments.iter().find(|e| &e.0 == id).unwrap();
-                Json(json!({"experiment": {"experiment_id": e.0, "name": e.1, "lifecycle_stage": "active"}}))
+                let tags = if f.keeps_content { json!([{"key": "loamz.trace_content", "value": "true"}]) } else { json!([]) };
+                Json(json!({"experiment": {"experiment_id": e.0, "name": e.1, "lifecycle_stage": "active", "tags": tags}}))
             }),
         )
         .route(
@@ -109,6 +112,43 @@ async fn start() -> (String, Shared) {
             post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
                 f.lock().unwrap().seen.push(("runs/search".into(), b));
                 Json(json!({"runs": []}))
+            }),
+        )
+        .route(
+            "/api/3.0/mlflow/traces",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                let mut f = f.lock().unwrap();
+                f.seen.push(("traces/create".into(), b.clone()));
+                f.traces.push(b["trace"]["trace_info"].clone());
+                Json(b)
+            }),
+        )
+        .route(
+            "/api/3.0/mlflow/traces/get",
+            get(|State(f): State<Shared>, Query(q): Query<std::collections::HashMap<String, String>>| async move {
+                let f = f.lock().unwrap();
+                let t = f.traces.iter().find(|t| t["trace_id"] == q["trace_id"]).cloned().unwrap_or(Value::Null);
+                Json(json!({"trace": {"trace_info": t}}))
+            }),
+        )
+        .route(
+            "/api/3.0/mlflow/traces/search",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                let mut f = f.lock().unwrap();
+                f.seen.push(("traces/search".into(), b.clone()));
+                let wanted: Vec<Value> = b["locations"].as_array().unwrap().iter().map(|l| l["mlflow_experiment"]["experiment_id"].clone()).collect();
+                let all: Vec<Value> = f.traces.iter().filter(|t| wanted.contains(&t["trace_location"]["mlflow_experiment"]["experiment_id"])).cloned().collect();
+                Json(json!({"traces": all, "next_page_token": "more"}))
+            }),
+        )
+        .route(
+            "/api/2.0/mlflow/traces/delete-traces",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                let mut f = f.lock().unwrap();
+                f.seen.push(("traces/delete".into(), b.clone()));
+                let gone = b["request_ids"].clone();
+                f.traces.retain(|t| !gone.as_array().unwrap().contains(&t["trace_id"]));
+                Json(json!({"traces_deleted": 1}))
             }),
         )
         .with_state(fake.clone());
@@ -881,6 +921,215 @@ async fn run_files_are_authorized_counted_and_kept_in_the_catalog(s: Server, fak
     );
 }
 
+async fn traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog(
+    s: Server,
+    fake: Shared,
+) {
+    let l = lab(&s).await;
+    s.assign(&l.ws, &[&cy()]).await;
+    s.grant(&l.ws, &ana(), &l.schema, "user:bob", "contributor")
+        .await;
+    s.grant(&l.ws, &ana(), &l.schema, "user:cy", "reader").await;
+    let exp = s
+        .post(
+            &l.url("api/2.0/mlflow/experiments/create"),
+            &ana(),
+            json!({"name": "ai.main.traced"}),
+        )
+        .await
+        .json()["experiment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let trace_info = |id: &str, note: &str| {
+        json!({"trace": {"trace_info": {
+            "trace_id": id,
+            "trace_location": {"type": "MLFLOW_EXPERIMENT", "mlflow_experiment": {"experiment_id": exp}},
+            "request_preview": "my private question",
+            "response_preview": "a private answer",
+            "tags": {"note": note}
+        }}})
+    };
+    let create = l.url("api/3.0/mlflow/traces");
+
+    // Bob (who may write to the experiment) makes a trace. The upstream hears of it without what the spans saw.
+    let made = s.post(&create, &bob(), trace_info("tr-aa11", "fine")).await;
+    assert_eq!(made.status, 200, "{}", made.text());
+    let sent = &calls(&fake, "traces/create")[0];
+    assert!(
+        !sent.to_string().contains("private"),
+        "no content without the experiment's say-so: {sent}"
+    );
+    // A trace with a credential in it is refused whole, and MLflow never hears of it.
+    let refused = s
+        .post(
+            &create,
+            &bob(),
+            trace_info(
+                "tr-bad1",
+                "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
+            ),
+        )
+        .await;
+    mlflow_error(&refused, 400, "INVALID_PARAMETER_VALUE");
+    assert_eq!(calls(&fake, "traces/create").len(), 1);
+    // Someone who may only read can see the experiment but not write to it.
+    mlflow_error(
+        &s.post(&create, &cy(), trace_info("tr-cc33", "x")).await,
+        403,
+        "PERMISSION_DENIED",
+    );
+
+    // Private: the maker and the experiment's owner read it; a reader of the experiment does not, and finds nothing by search.
+    let one = l.url("api/3.0/mlflow/traces/get?trace_id=tr-aa11");
+    assert_eq!(s.get(&one, &bob()).await.status, 200);
+    assert_eq!(s.get(&one, &ana()).await.status, 200);
+    mlflow_error(&s.get(&one, &cy()).await, 404, "RESOURCE_DOES_NOT_EXIST");
+    let search = |who: Who| {
+        let (s, l, exp) = (&s, &l, exp.clone());
+        async move {
+            s.post(
+                &l.url("api/3.0/mlflow/traces/search"),
+                &who,
+                json!({"locations": [{"type": "MLFLOW_EXPERIMENT", "mlflow_experiment": {"experiment_id": exp}}], "max_results": 10}),
+            )
+            .await
+        }
+    };
+    for (who, found) in [(bob(), 1), (ana(), 1), (cy(), 0)] {
+        let r = search(who).await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert_eq!(
+            r.json()["traces"].as_array().unwrap().len(),
+            found,
+            "{}",
+            r.text()
+        );
+        assert!(
+            r.json().get("next_page_token").is_none(),
+            "no token that could count what is hidden"
+        );
+    }
+
+    // Its spans: cleaned on the way in, kept in the catalog's folder, read only by those who may see the trace.
+    let file = format!("{exp}/traces/tr-aa11/artifacts/traces.json");
+    let spans = json!({"spans": [{"name": "work", "attributes": {"mlflow.spanInputs": "{\"q\": \"private question\"}", "mlflow.spanType": "\"CHAIN\""}}]}).to_string();
+    assert_eq!(
+        put_file(&s, &l, &bob(), &file, spans.as_bytes(), None)
+            .await
+            .status,
+        200
+    );
+    let got = s
+        .get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{file}")),
+            &bob(),
+        )
+        .await;
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert!(
+        got.text().contains("CHAIN")
+            && got.text().contains("work")
+            && !got.text().contains("private question"),
+        "{}",
+        got.text()
+    );
+    mlflow_error(
+        &s.get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{file}")),
+            &cy(),
+        )
+        .await,
+        404,
+        "RESOURCE_DOES_NOT_EXIST",
+    );
+    assert_eq!(
+        put_file(
+            &s,
+            &l,
+            &cy(),
+            &format!("{exp}/traces/tr-aa11/artifacts/traces.json"),
+            b"{}",
+            None
+        )
+        .await
+        .status,
+        404
+    );
+    let leaky =
+        json!({"spans": [{"name": "x", "attributes": {"url": "postgres://data:hunter2@db/data"}}]})
+            .to_string();
+    let r = put_file(&s, &l, &bob(), &file, leaky.as_bytes(), None).await;
+    mlflow_error(&r, 400, "INVALID_PARAMETER_VALUE");
+    // Only the one file a trace has.
+    assert_eq!(
+        put_file(
+            &s,
+            &l,
+            &bob(),
+            &format!("{exp}/traces/tr-aa11/artifacts/other.bin"),
+            b"{}",
+            None
+        )
+        .await
+        .status,
+        404
+    );
+
+    // An owner can turn content on for the experiment; then previews and span content are kept.
+    fake.lock().unwrap().keeps_content = true;
+    assert_eq!(
+        s.post(&create, &bob(), trace_info("tr-bb22", "fine"))
+            .await
+            .status,
+        200
+    );
+    assert!(
+        calls(&fake, "traces/create")[1]
+            .to_string()
+            .contains("my private question")
+    );
+
+    // Deleting names its traces; one the caller may not see is not there, and a delete of "everything older" is refused.
+    let del = l.url("api/2.0/mlflow/traces/delete-traces");
+    mlflow_error(
+        &s.post(
+            &del,
+            &cy(),
+            json!({"experiment_id": exp, "request_ids": ["tr-aa11"]}),
+        )
+        .await,
+        403,
+        "PERMISSION_DENIED",
+    );
+    mlflow_error(
+        &s.post(
+            &del,
+            &bob(),
+            json!({"experiment_id": exp, "max_timestamp_millis": 1}),
+        )
+        .await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    let gone = s
+        .post(
+            &del,
+            &bob(),
+            json!({"experiment_id": exp, "request_ids": ["tr-aa11"]}),
+        )
+        .await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    mlflow_error(&s.get(&one, &bob()).await, 404, "RESOURCE_DOES_NOT_EXIST");
+    let left: i64 =
+        sqlx::query("SELECT COUNT(*) AS n FROM mlflow_artifacts WHERE run_id = 'tr-aa11'")
+            .fetch_one(s.app.db.pool())
+            .await
+            .unwrap()
+            .get("n");
+    assert_eq!(left, 0, "its file went with it");
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -910,6 +1159,7 @@ macro_rules! with_fake {
 
 with_fake!(the_gateway_decides_for_every_request);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
+with_fake!(traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog);
 with_fake!(experiments_are_not_shared_between_workspaces_or_found_by_a_guessed_id);
 
 #[tokio::test]

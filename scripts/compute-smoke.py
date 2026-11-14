@@ -392,6 +392,26 @@ try:
         got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
         assert got["top"] == [["blobs", True], ["conf.json", False], ["notes", True]] and got["inner"] == [["blobs/big.bin", 3 * 1024 * 1024]] and got["text"] == "hello" and got["conf"] == {"k": [1, 2]} and got["size"] == 3 * 1024 * 1024 and got["refused"], got
         step("the stock MLflow client uploaded files of a run (text, JSON, a 3 MiB file), listed and downloaded them through the gateway, and a path with .. was refused")
+        # Traces: the stock client's @mlflow.trace goes through the gateway; the trace is the maker's, and its spans come back without what they
+        # saw (content is off unless the experiment turns it on).
+        traced = (
+            "import json, mlflow\nfrom mlflow import MlflowClient\n"
+            "mlflow.set_experiment('shop.main.churn')\n"
+            "@mlflow.trace\ndef answer(question):\n    return {'answer': 42}\n"
+            "answer('what is six times seven?')\n"
+            "mlflow.flush_trace_async_logging()\n"
+            "c = MlflowClient()\n"
+            "exp = mlflow.get_experiment_by_name('shop.main.churn').experiment_id\n"
+            "found = c.search_traces(experiment_ids=[exp])\n"
+            "span = found[0].data.spans[0] if found else None\n"
+            "print(json.dumps({'n': len(found), 'name': span.name if span else None, 'inputs': str(span.inputs) if span else None, 'outputs': str(span.outputs) if span else None}))\n")
+        done = subprocess.run([MLFLOW_PY, "-c", traced], env=mlflow_env, capture_output=True, text=True)
+        if done.returncode:
+            print(open(f"{work}/server.log").read()[-800:])
+            sys.exit("the MLflow client could not trace through the gateway: " + done.stderr[-1500:])
+        got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
+        assert got["n"] >= 1 and got["name"] == "answer" and "six times seven" not in (got["inputs"] or "") and "content not kept" in (got["inputs"] or ""), got
+        step(f"the stock MLflow client traced a function through the gateway: {got['n']} trace(s), span '{got['name']}', its input kept as '{got['inputs'][:40]}...'")
         # Prompts are registered models with a tag: here they are catalog objects, versioned and aliased, found by search, and gone from
         # MLflow when the catalog drops them.
         prompts = (

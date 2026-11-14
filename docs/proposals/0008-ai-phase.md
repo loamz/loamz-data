@@ -103,3 +103,16 @@ The README's picture says the catalog never carries data. Two places in this pha
 
 Everything else here follows the picture: a function or an evaluation runs on compute as the caller, a trace mirror is a job writing tables with its own credential, and the gateway only decides.
 
+
+## Built (14 Nov): traces through the gateway
+
+The stock client's `@mlflow.trace` works through the gateway (`ai/mlflow/traces.rs`, `guard.rs`). A trace is created with `POST api/3.0/mlflow/traces`
+(needs `MODIFY` on its experiment); its spans are the file `traces.json`, which the gateway reads, cleans and keeps in the catalog's own storage at
+`mlflow/<experiment>/traces/<trace>/` (4 MiB at most, and no other file). **A trace is private to the person who made it**, and to anyone who holds
+`MANAGE` on the experiment: `SELECT` on the experiment is not enough, because a trace can show what a program read and its source is not known
+(amendment 2). Whether a trace exists is for those who may see it, so that is asked before the right to change it. **Cleaning fails closed:** a
+credential in any shape the guard knows (private key, access key, bearer or basic header, JWT, connection string with a password, a key named like a
+secret) refuses the whole trace; and the content of spans (`mlflow.spanInputs`, `mlflow.spanOutputs`, the previews in the trace record) is replaced by
+a note unless the experiment has the tag `loamz.trace_content` = `true`. Search returns only what the caller may see, with no next-page token;
+deleting names its traces (never "all older than"). Still to build: the OTLP endpoint (`/v1/traces`, the way Loamz Agents exports), mirroring traces
+into tables, and evaluation runs.

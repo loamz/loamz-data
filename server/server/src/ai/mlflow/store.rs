@@ -139,7 +139,7 @@ pub async fn lock_run(
     run_id: &str,
 ) -> Result<bool> {
     let done = sqlx::query(
-        "UPDATE mlflow_objects SET created_by = created_by WHERE workspace_id = $1 AND kind = 'run' AND upstream_id = $2",
+        "UPDATE mlflow_objects SET created_by = created_by WHERE workspace_id = $1 AND kind IN ('run', 'trace') AND upstream_id = $2",
     )
     .bind(workspace)
     .bind(run_id)
@@ -382,4 +382,43 @@ pub async fn uploading(
     .fetch_optional(conn)
     .await?;
     Ok(row.is_some())
+}
+
+/// Who made an `MLflow` object of this workspace.
+pub async fn created_by<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    kind: &str,
+    upstream_id: &str,
+) -> Result<Option<String>> {
+    let row = sqlx::query(
+        "SELECT created_by FROM mlflow_objects WHERE workspace_id = $1 AND kind = $2 AND upstream_id = $3",
+    )
+    .bind(workspace)
+    .bind(kind)
+    .bind(upstream_id)
+    .fetch_optional(e)
+    .await?;
+    Ok(match row {
+        Some(r) => Some(r.try_get::<String, _>("created_by")?),
+        None => None,
+    })
+}
+
+/// Forgets one object.
+pub async fn forget_object<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    kind: &str,
+    upstream_id: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM mlflow_objects WHERE workspace_id = $1 AND kind = $2 AND upstream_id = $3",
+    )
+    .bind(workspace)
+    .bind(kind)
+    .bind(upstream_id)
+    .execute(e)
+    .await?;
+    Ok(())
 }

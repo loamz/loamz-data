@@ -56,9 +56,27 @@ struct Home {
 
 impl Home {
     fn key(&self, path: &str) -> String {
-        format!("mlflow/{}/{}/{path}", self.experiment, self.run)
+        file_key(&self.experiment, &self.run, path)
+    }
+
+    /// The files of a trace, not of a run: its id (`tr-…`) cannot be a run's (32 hex digits).
+    fn is_trace(&self) -> bool {
+        self.run.starts_with("tr-")
     }
 }
+
+/// Where a file is kept: under the experiment, in its run's folder, or in `traces/<trace>/` for a trace.
+fn file_key(experiment: &str, holder: &str, path: &str) -> String {
+    if holder.starts_with("tr-") {
+        format!("mlflow/{experiment}/traces/{holder}/{path}")
+    } else {
+        format!("mlflow/{experiment}/{holder}/{path}")
+    }
+}
+
+/// The one file a trace keeps, and the most it may be.
+const TRACE_FILE: &str = "traces.json";
+const MAX_TRACE: u64 = 4 * 1024 * 1024;
 
 async fn home(app: &App, ctx: &WsCtx, address: &ArtifactPath<'_>, need: Privilege) -> Result<Home> {
     let ws = &ctx.workspace.id;
@@ -67,7 +85,8 @@ async fn home(app: &App, ctx: &WsCtx, address: &ArtifactPath<'_>, need: Privileg
         super::store::securable_of(app.db.pool(), ws, "experiment", address.experiment)
             .await?
             .ok_or_else(missing)?;
-    let run = super::store::securable_of(app.db.pool(), ws, "run", address.run)
+    let kind = if address.trace { "trace" } else { "run" };
+    let run = super::store::securable_of(app.db.pool(), ws, kind, address.run)
         .await?
         .ok_or_else(missing)?;
     // A run that is not in the experiment named is another's: the same answer as no such file.
@@ -77,6 +96,19 @@ async fn home(app: &App, ctx: &WsCtx, address: &ArtifactPath<'_>, need: Privileg
     let (entry, target) = catalogs::target_in(app, ws, org, &experiment).await?;
     if entry.kind != Kind::Experiment {
         return Err(missing());
+    }
+    if address.trace {
+        // Whether a trace exists is for those who may see it: ask that before asking for the right to change it.
+        iam::require(
+            app,
+            &ctx.identity,
+            org,
+            &ctx.sides,
+            Privilege::Select,
+            &target,
+        )
+        .await?;
+        super::traces::may_see(app, ctx, &target, address.run).await?;
     }
     iam::require(app, &ctx.identity, org, &ctx.sides, need, &target).await?;
     // An experiment has no folder of its own: its files go in its catalog's root.
@@ -218,7 +250,7 @@ async fn complete(app: &App, up: &Upload, who: &Who, label: &str) -> Result<()> 
 /// The key a finished file lives at, rebuilt from its upload (`temp` is `mlflow/_uploads/<id>/<experiment>`).
 fn target_key(up: &Upload) -> String {
     let experiment = up.temp.rsplit('/').next().unwrap_or_default();
-    format!("mlflow/{experiment}/{}/{}", up.run_id, up.path)
+    file_key(experiment, &up.run_id, &up.path)
 }
 
 /// Stores a file. The size must be said up front and must be what arrives.
@@ -238,6 +270,28 @@ pub async fn put(
     if size > MAX_FILE {
         return Err(Error::TooLarge);
     }
+    // A trace is read before it is kept: nothing that looks like a secret, and no content unless the experiment turned it on.
+    let (size, body) = if home.is_trace() {
+        if at.path != TRACE_FILE {
+            return Err(missing());
+        }
+        if size > MAX_TRACE {
+            return Err(Error::TooLarge);
+        }
+        let raw = axum::body::to_bytes(body, usize::try_from(MAX_TRACE).unwrap_or(usize::MAX))
+            .await
+            .map_err(|_| Error::Invalid("the trace is longer than it said".into()))?;
+        if raw.len() as u64 != size {
+            return Err(Error::Invalid(
+                "the body is not as long as its Content-Length".into(),
+            ));
+        }
+        let keep = super::traces::keeps_content(app, at.experiment).await?;
+        let clean = super::guard::scrub(&raw, keep).map_err(|r| Error::Invalid(r.0.into()))?;
+        (clean.len() as u64, Body::from(clean))
+    } else {
+        (size, body)
+    };
     let id = new_id();
     let up = Upload {
         id: id.clone(),
