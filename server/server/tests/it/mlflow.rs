@@ -134,6 +134,13 @@ async fn start() -> (String, Shared) {
             }),
         )
         .route(
+            "/api/3.0/mlflow/traces/{id}/assessments",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                f.lock().unwrap().seen.push(("traces/assessment".into(), b.clone()));
+                Json(b)
+            }),
+        )
+        .route(
             "/api/3.0/mlflow/traces/get",
             get(|State(f): State<Shared>, Query(q): Query<std::collections::HashMap<String, String>>| async move {
                 let f = f.lock().unwrap();
@@ -1379,6 +1386,57 @@ async fn spans_sent_by_opentelemetry_get_the_same_rules_as_logged_traces(s: Serv
         "PERMISSION_DENIED",
     );
     assert!(kept(2));
+
+    // The standard client sends a trace's spans over OTLP and then its record: the same person's record is accepted (it is theirs
+    // already), and anyone else naming that id is told it is not there, before MLflow hears anything.
+    let record = |id: &str| {
+        json!({"trace": {"trace_info": {
+            "trace_id": id,
+            "trace_location": {"type": "MLFLOW_EXPERIMENT", "mlflow_experiment": {"experiment_id": exp}},
+            "tags": {"note": "evaluation row"}
+        }}})
+    };
+    let owned = format!("tr-{}", "01".repeat(16));
+    let create = l.url("api/3.0/mlflow/traces");
+    mlflow_error(
+        &s.post(&create, &ana(), record(&owned)).await,
+        404,
+        "RESOURCE_DOES_NOT_EXIST",
+    );
+    assert!(calls(&fake, "traces/create").is_empty());
+    let mine = s.post(&create, &bob(), record(&owned)).await;
+    assert_eq!(mine.status, 200, "{}", mine.text());
+    assert_eq!(calls(&fake, "traces/create").len(), 1);
+    // Twice is the same answer (a client that retries), and a name that is not a trace id is refused.
+    assert_eq!(s.post(&create, &bob(), record(&owned)).await.status, 200);
+    mlflow_error(
+        &s.post(&create, &bob(), record("not-a-trace")).await,
+        404,
+        "RESOURCE_DOES_NOT_EXIST",
+    );
+    // The scores a program attaches afterwards (evaluation) are the trace's owner's to write; others do not even see the trace, and a
+    // credential in a score refuses it whole.
+    let score = l.url(&format!("api/3.0/mlflow/traces/{owned}/assessments"));
+    let assessment = |note: &str| json!({"assessment": {"assessment_name": "exact", "feedback": {"value": true}, "rationale": note}});
+    let judged = s.post(&score, &bob(), assessment("same words")).await;
+    assert_eq!(judged.status, 200, "{}", judged.text());
+    assert_eq!(calls(&fake, "traces/assessment").len(), 1);
+    mlflow_error(
+        &s.post(&score, &cy(), assessment("x")).await,
+        404,
+        "RESOURCE_DOES_NOT_EXIST",
+    );
+    mlflow_error(
+        &s.post(
+            &score,
+            &bob(),
+            assessment("Authorization: Bearer abcdefghijklmnopqrstuvwxyz"),
+        )
+        .await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    assert_eq!(calls(&fake, "traces/assessment").len(), 1);
 
     // A credential anywhere refuses everything in the request; the upstream hears nothing.
     let leaky = span(

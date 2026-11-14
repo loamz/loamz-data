@@ -120,5 +120,14 @@ deleting names its traces (never "all older than").
 `x-mlflow-experiment-id`). Protobuf only, uncompressed (so what is checked is what is kept), 4 MiB and 10,000 spans at most. The caller needs `MODIFY` on
 the experiment; the same guard runs over every name, attribute, event, link and status message, and content attributes are replaced by the note unless
 the experiment keeps content; one credential refuses the whole request, and `MLflow` hears nothing. Each trace id is registered with the person who
-first sent spans for it: another person's spans for it, or the same id in another experiment, answer 404. Still to build: mirroring traces into tables,
-and evaluation runs.
+first sent spans for it: another person's spans for it, or the same id in another experiment, answer 404.
+
+**Evaluation** (`mlflow.genai.evaluate`, proved by the smoke with the stock 3.18 client): a function and code scorers (no outside judge) run over a list or
+DataFrame of rows, in the caller's own process or in a Loamz job. Nothing new is served for it: each row is a trace (its spans over OTLP, then its record),
+the scores are assessments on the trace (`POST api/3.0/mlflow/traces/<id>/assessments`, the trace owner's to write, cleaned like any trace text), the trace
+is linked to the run, and the run keeps the inputs and `<scorer>/mean` metrics. Two rules were needed: a trace is claimed by the first person to send
+anything for its id (spans or record), and the same person may then send the other (before, the second made a duplicate row and the client retried
+forever); a record naming another person's trace id answers 404 before `MLflow` hears of it. **Not served:** evaluation datasets
+(`api/3.0/mlflow/datasets/…`: a dataset is a table here, and the gateway has no allow-listed route for it), registered scorers, and judges that call an
+outside model (the sandbox has no egress; that needs the broker described in amendment 7). Still to build: mirroring traces into tables, and evaluation
+datasets as tables.

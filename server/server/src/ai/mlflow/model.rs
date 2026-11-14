@@ -265,6 +265,12 @@ mod tests {
             ("POST", "api/2.0/mlflow/experiments/create/../delete"),
             ("POST", "api/2.0/mlflow/experiments//create"),
             ("GET", "api/2.0/mlflow-artifacts/artifacts"),
+            // Evaluation datasets, scorers and an outside judge are not served (a dataset is a table here; a judge needs egress).
+            ("POST", "api/3.0/mlflow/datasets/create"),
+            ("GET", "api/3.0/mlflow/datasets/d-0123"),
+            ("POST", "api/3.0/mlflow/datasets/d-0123/records"),
+            ("POST", "api/3.0/mlflow/scorers/register"),
+            ("POST", "api/3.0/mlflow/gateway/invoke"),
             ("POST", "graphql"),
             ("GET", ""),
             ("GET", "api/2.0/mlflow/experiments/get/extra"),
