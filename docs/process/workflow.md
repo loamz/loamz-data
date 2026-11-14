@@ -5,6 +5,8 @@ Measured on this code: a real edit rebuilds in 3 to 5 seconds once a worktree is
 What was slow was process, so the process is what this page fixes.
 
 ## Lanes and owners
+- **The console shell** (sidebar, global search, the list pattern, the New menu) has one owner, Antigravity (`tasks/console-shell.md`), and it goes first, so lanes A and B only add
+  screens inside it. Lane B's screens live under `web/src/screens/ai/`.
 - **Lane A, data engineering workspace** (files, environments, ingestion, scheduling, pipelines): Antigravity builds the console side (`tasks/workspace-files.md`);
   the lead adds the server pieces it needs (a job or schedule that reads a file, an ingest schedule); Airflow pipelines (`tasks/workflows-airflow.md`) later.
 - **Lane B, the AI/ML pane** (MLflow: experiments, runs, traces, evals, prompts, models, agents): Copilot builds the screens and the gates
