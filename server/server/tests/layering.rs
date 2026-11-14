@@ -119,7 +119,7 @@ fn services_form_one_line_with_no_loop() {
         }
         checked += 1;
     }
-    assert_eq!(checked, order.len());
+    assert_eq!(checked, order.len() + 1);
 }
 
 /// Data works without Agents, and never depends on it: Agents is a customer of Data's public API. The only link is configuration

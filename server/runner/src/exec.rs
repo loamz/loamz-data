@@ -191,10 +191,25 @@ pub const OUTPUT_LIMIT: u64 = 1 << 20;
 /// # Errors
 /// The process could not be started.
 pub async fn run(
+    cmd: Command,
+    timeout: Duration,
+    stop: impl std::future::Future<Output = ()>,
+    cleanup: Option<Command>,
+) -> std::io::Result<Outcome> {
+    let mut outcome = run_with_limit(cmd, timeout, stop, cleanup, OUTPUT_LIMIT).await?;
+    outcome
+        .stdout
+        .truncate(usize::try_from(OUTPUT_LIMIT).unwrap_or(usize::MAX));
+    Ok(outcome)
+}
+
+/// Run a command while capturing at most `output_limit + 1` bytes of stdout.
+pub async fn run_with_limit(
     mut cmd: Command,
     timeout: Duration,
     stop: impl std::future::Future<Output = ()>,
     cleanup: Option<Command>,
+    output_limit: u64,
 ) -> std::io::Result<Outcome> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -209,7 +224,8 @@ pub async fn run(
         let _ = tokio::join!(
             async {
                 if let Some(o) = out.as_mut() {
-                    let _ = o.take(OUTPUT_LIMIT).read_to_end(&mut a).await;
+                    let _ = (&mut *o).take(output_limit + 1).read_to_end(&mut a).await;
+                    let _ = tokio::io::copy(o, &mut tokio::io::sink()).await;
                 }
             },
             async {
@@ -429,6 +445,39 @@ mod tests {
         assert_eq!((o.exit_code, o.timed_out), (Some(3), false));
         assert_eq!(o.stdout, b"hello\n");
         assert_eq!(o.stderr, b"oops\n");
+    }
+
+    #[tokio::test]
+    async fn bounded_capture_detects_excess_without_retaining_it_all() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf 1234567890"]);
+        let out = run_with_limit(
+            command,
+            Duration::from_secs(5),
+            std::future::pending(),
+            None,
+            4,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.stdout, b"12345");
+        assert_eq!(out.exit_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_function_output_over_four_mib_is_detected() {
+        let mut command = Command::new("head");
+        command.args(["-c", "4194305", "/dev/zero"]);
+        let out = run_with_limit(
+            command,
+            Duration::from_secs(5),
+            std::future::pending(),
+            None,
+            4 << 20,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.stdout.len(), (4 << 20) + 1);
     }
 
     #[tokio::test]

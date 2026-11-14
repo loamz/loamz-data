@@ -127,6 +127,19 @@ try:
             break
     step("the agent connected out and the compute shows as online")
 
+    # Functions are tools that run as the caller on the same governed compute.
+    definition = {"language": "sql", "description": "Add one", "parameters": [{"name": "x", "type": "integer", "required": True, "description": "number"}], "body": "SELECT :x + 1 AS answer", "reads": []}
+    _, sql_fn = call("POST", f"{S}/securables", ana, {"kind": "function", "parent_id": sch, "name": "add_one", "definition": definition}, ok=(201,))
+    definition = {"language": "python", "description": "Double", "parameters": [{"name": "x", "type": "integer", "required": True, "description": "number"}], "body": "import json\na = json.load(open('/workspace/args.json'))\nprint(json.dumps({'answer': a['x'] * 2}))", "reads": []}
+    _, python_fn = call("POST", f"{S}/securables", ana, {"kind": "function", "parent_id": sch, "name": "double", "definition": definition}, ok=(201,))
+    _, tools = call("GET", f"{S}/functions", ana)
+    assert {"shop.main.add_one", "shop.main.double"}.issubset({t["name"] for t in tools["items"]}), tools
+    _, sql_answer = call("POST", f"{S}/functions/{sql_fn['id']}/call", ana, {"arguments": {"x": 41}, "wait_s": 60}, ok=(200,))
+    assert sql_answer["state"] == "succeeded" and sql_answer["result"]["rows"] == [[42]], sql_answer
+    _, python_answer = call("POST", f"{S}/functions/{python_fn['id']}/call", ana, {"arguments": {"x": 21}, "wait_s": 60}, ok=(200,))
+    assert python_answer["state"] == "succeeded" and python_answer["result"] == {"answer": 42}, python_answer
+    step("listed and called SQL and Python functions as the caller")
+
     t0 = time.time()
     code, r = call("POST", f"{S}/sql/statements", ana, {"sql": "SELECT region, count(*) AS orders, sum(amount) AS total FROM shop.main.orders GROUP BY region ORDER BY total DESC", "wait_s": 60})
     step(f"the query came back {code} {r['state']} in {time.time() - t0:.1f} s (a cold sandbox, one process, one query)")

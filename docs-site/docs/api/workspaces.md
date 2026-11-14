@@ -75,6 +75,50 @@ Endpoints under `/api/v1/workspaces`.
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/functions
+
+**List callable functions**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Visible functions the caller may execute |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/functions/{id}/call
+
+**Call a function as the caller**
+
+Requires EXECUTE and the caller's own rights on every input. Arguments are limited to 64 KiB; at most eight calls per caller may be active.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Finished function run |
+| `202` | Function run is pending |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/members
 
 **Who is assigned to the workspace, and as what. Workspace admins.**
@@ -614,7 +658,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ## `POST` /api/v1/workspaces/{ws}/securables
 
-**Create a catalog, schema, table, volume or view. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
+**Create a catalog, schema, table, volume, view or function. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
 
 ### Parameters
 
@@ -629,6 +673,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
   **Fields:**
 
   - `kind` (`any`):
+  - `definition` (`object`): Required for functions; SQL reads are derived from the statement.
   - `parent_id` (`string`):
   - `name` (`string`): Lower case letters, digits and underscores, starting with a letter.
   - `classification` (`any`):

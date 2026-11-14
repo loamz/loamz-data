@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::{
     check::verify,
     door::{CatalogGrant, Doors, StorageGrant},
-    exec::{Gvisor, prepare_workspace, private_dir, run},
+    exec::{Gvisor, prepare_workspace, private_dir},
     spec::{Sandbox, User, oci_config},
 };
 
@@ -704,6 +704,9 @@ async fn stage(
     )
     .await
     .map_err(io)?;
+    if spec["function_id"].is_string() {
+        stage_function(&code, spec).await?;
+    }
     if writing {
         tokio::fs::write(code.join("loamz_doors.py"), LOAMZ_DOORS)
             .await
@@ -733,9 +736,24 @@ async fn stage(
     }
     Ok(Staged {
         mounts,
-        script: "main.py",
+        script: if spec["function_id"].is_string() {
+            "function.py"
+        } else {
+            "main.py"
+        },
         doors: writing || reading,
     })
+}
+
+async fn stage_function(code: &Path, spec: &Value) -> Result<(), String> {
+    let io = |e: std::io::Error| e.to_string();
+    let args =
+        serde_json::to_vec(&spec["function_args"]).map_err(|_| "invalid function arguments")?;
+    tokio::fs::write(code.join("args.json"), args)
+        .await
+        .map_err(io)?;
+    tokio::fs::write(code.join("function.py"), "import runpy, shutil\nshutil.copyfile('/inputs/job/args.json', '/workspace/args.json')\nrunpy.run_path('/inputs/job/main.py', run_name='__main__')\n").await.map_err(io)?;
+    Ok(())
 }
 
 /// Runs the staged work in a sandbox whose limits are written into its own config and checked before anything runs, with a hard
@@ -764,6 +782,7 @@ async fn sandboxed(
         rootfs: machine.rootfs.clone(),
         inputs: staged.mounts,
         workspace: workspace.to_path_buf(),
+        function_workspace: (lease.run.kind == "job" && lease.run.spec["function_id"].is_string()),
         args: vec!["python3".into(), format!("/inputs/job/{}", staged.script)],
         memory_bytes: lease.limits.memory_mb << 20,
         pids_max: 256,
@@ -785,11 +804,16 @@ async fn sandboxed(
     } else {
         machine.gvisor.commands(&bundle, &lease.run.id)
     };
-    let out = run(
+    let out = crate::exec::run_with_limit(
         cmd,
         Duration::from_secs(lease.limits.timeout_s),
         stop,
         Some(clean),
+        if lease.run.kind == "job" && lease.run.spec["function_id"].is_string() {
+            4 << 20
+        } else {
+            crate::exec::OUTPUT_LIMIT - 1
+        },
     )
     .await
     .map_err(|e| format!("could not start the sandbox: {e}"))?;
@@ -800,7 +824,16 @@ async fn sandboxed(
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         ..Report::default()
     };
-    if out.cancelled {
+    if (lease.run.kind == "job" && lease.run.spec["function_id"].is_string())
+        && out.stdout.len() > (4 << 20)
+    {
+        report.error = "the function output is too large".into();
+    } else if lease.run.kind == "job"
+        && lease.run.spec["function_id"].is_string()
+        && std::str::from_utf8(&out.stdout).is_err()
+    {
+        report.error = "the function output must be UTF-8".into();
+    } else if out.cancelled {
         "cancelled".clone_into(&mut report.state);
     } else if out.timed_out {
         "timed_out".clone_into(&mut report.state);
@@ -824,6 +857,22 @@ async fn collect(
     mut report: Report,
 ) -> Result<Report, String> {
     let io = |e: std::io::Error| e.to_string();
+    if lease.run.kind == "job" && lease.run.spec["function_id"].is_string() {
+        if let Some(value) = report
+            .stdout
+            .lines()
+            .last()
+            .and_then(|line| serde_json::from_str::<Value>(line).ok())
+        {
+            report.result = value.to_string();
+            "succeeded".clone_into(&mut report.state);
+        } else {
+            "failed".clone_into(&mut report.state);
+            report.error = "the function must end with one JSON value".into();
+        }
+        report.stdout.clear();
+        return Ok(report);
+    }
     if lease.run.kind == "sql" {
         let path = workspace.join("result.json");
         let size = tokio::fs::metadata(&path)
@@ -884,6 +933,43 @@ async fn collect(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn function_uses_the_last_stdout_line_as_json() {
+        let lease: Lease = serde_json::from_str(r#"{"run":{"id":"r","kind":"job","org_id":"o","target_id":"t","workspace_id":"w","spec":{"function_id":"f"}},"token":"","limits":{"memory_mb":1024,"cpu_millis":1000,"timeout_s":60}}"#).unwrap();
+        let api = Api {
+            http: reqwest::Client::new(),
+            base: String::new(),
+            workspace: String::new(),
+            token: String::new(),
+        };
+        let report = Report {
+            state: "running".into(),
+            stdout: "log\n{\"ok\":true}\n".into(),
+            ..Report::default()
+        };
+        let done = collect(&lease, &api, Path::new("/unused"), report)
+            .await
+            .unwrap();
+        assert_eq!(done.state, "succeeded");
+        assert_eq!(
+            serde_json::from_str::<Value>(&done.result).unwrap(),
+            serde_json::json!({"ok":true})
+        );
+        assert!(done.stdout.is_empty());
+        let report = Report {
+            state: "running".into(),
+            stdout: "not json".into(),
+            ..Report::default()
+        };
+        assert_eq!(
+            collect(&lease, &api, Path::new("/unused"), report)
+                .await
+                .unwrap()
+                .state,
+            "failed"
+        );
+    }
 
     #[tokio::test]
     async fn table_listing_stops_when_it_exceeds_the_file_limit() {

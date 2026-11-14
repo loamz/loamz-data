@@ -126,6 +126,31 @@ pub async fn create(
     sides: &[Side],
     draft: Draft,
 ) -> Result<Securable> {
+    create_with(app, identity, workspace, org, sides, draft, |_, _| {
+        Box::pin(async { Ok(()) })
+    })
+    .await
+}
+
+/// Creates a catalog object together with feature-owned records in the same transaction.
+#[allow(clippy::too_many_lines)]
+pub async fn create_with<F>(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    org: &str,
+    sides: &[Side],
+    draft: Draft,
+    extra: F,
+) -> Result<Securable>
+where
+    F: for<'a> FnOnce(
+        &'a mut sqlx::AnyConnection,
+        &'a Securable,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>,
+    >,
+{
     let draft = check(draft).map_err(Error::Invalid)?;
     let (parent, parent_entry) = if draft.parent_id.is_empty() {
         (metastore(org), None)
@@ -208,6 +233,7 @@ pub async fn create(
         )));
     }
     store::insert(&mut *uow.tx, &entry).await?;
+    extra(&mut uow.tx, &entry).await?;
     if let Some(agent) = &identity.actor {
         iam::grant_all(
             &mut uow,

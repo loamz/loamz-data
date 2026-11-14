@@ -330,6 +330,7 @@ pub async fn create_schedule(
             standing: ctx.standing,
             sides: &ctx.sides,
             schedule_task_id: None,
+            function_call: None,
         };
         compute::prepare_maintenance(
             app,
@@ -820,6 +821,7 @@ async fn run_schedule(app: &App, task: &Task) -> Result<()> {
         standing,
         sides: &sides,
         schedule_task_id: Some(&task.id),
+        function_call: None,
     };
     let definition: serde_json::Value = serde_json::from_str(&schedule.definition)
         .map_err(|_| Error::Internal("a saved schedule definition is invalid".into()))?;

@@ -374,12 +374,33 @@ CREATE TABLE mlflow_uploads (
 );
 CREATE UNIQUE INDEX mlflow_uploads_target ON mlflow_uploads (workspace_id, run_id, path);
 
--- Scheduled ingest (a schedule whose definition is `ingest`): the files of a volume folder that a schedule has already taken up, so each is imported once.
--- A file counts as the same file while its path and size are the same.
+-- Scheduled ingest records files already imported by a schedule.
 CREATE TABLE ingest_seen (
-    schedule_id TEXT   NOT NULL,
-    path        TEXT   NOT NULL,
-    size        BIGINT NOT NULL,
-    seen_ms     BIGINT NOT NULL,
+    schedule_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size BIGINT NOT NULL,
+    seen_ms BIGINT NOT NULL,
     PRIMARY KEY (schedule_id, path, size)
+);
+
+-- Serialize function call admission for each caller, across organizations and servers.
+CREATE TABLE function_callers (
+    caller TEXT PRIMARY KEY
+);
+CREATE TABLE function_calls (
+    run_id TEXT PRIMARY KEY,
+    caller TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE INDEX function_calls_caller ON function_calls (caller);
+
+-- Function bodies are private definitions of catalog function securables.
+CREATE TABLE function_defs (
+    securable_id TEXT PRIMARY KEY,
+    language TEXT NOT NULL,
+    body TEXT NOT NULL,
+    params TEXT NOT NULL,
+    reads TEXT NOT NULL,
+    updated_ms BIGINT NOT NULL,
+    FOREIGN KEY (securable_id) REFERENCES securables(id) ON DELETE CASCADE
 );

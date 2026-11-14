@@ -349,6 +349,58 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/functions:
+    get:
+      summary: List callable functions
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Visible functions the caller may execute
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    maxItems: 200
+                    items:
+                      type: object
+                      required: [name, description, input_schema]
+                      properties:
+                        name: {type: string}
+                        description: {type: string}
+                        input_schema: {type: object}
+  /api/v1/workspaces/{ws}/functions/{id}/call:
+    post:
+      summary: Call a function as the caller
+      description: Requires EXECUTE and the caller's own rights on every input. Arguments are limited to 64 KiB; at most eight calls per caller may be active.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [arguments]
+              properties:
+                arguments: {type: object}
+                wait_s: {type: integer, minimum: 0, maximum: 60}
+      responses:
+        '200': {description: Finished function run}
+        '202': {description: Function run is pending}
   /api/v1/workspaces/{ws}/members:
     get:
       summary: Who is assigned to the workspace, and as what. Workspace admins.
@@ -776,7 +828,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables:
     post:
-      summary: Create a catalog, schema, table, volume or view. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
+      summary: Create a catalog, schema, table, volume, view or function. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
         The creator owns it.
       parameters:
       - *id002
@@ -2668,6 +2720,32 @@ components:
           - table
           - volume
           - view
+          - function
+        definition:
+          type: object
+          description: Required for functions; SQL reads are derived from the statement.
+          required: [language, description, parameters, body, reads]
+          additionalProperties: false
+          properties:
+            language: {type: string, enum: [sql, python]}
+            description: {type: string, maxLength: 500}
+            body: {type: string, maxLength: 16384}
+            reads:
+              type: array
+              maxItems: 8
+              items: {type: string}
+            parameters:
+              type: array
+              maxItems: 16
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, type, required, description]
+                properties:
+                  name: {type: string}
+                  type: {type: string, enum: [string, integer, number, boolean]}
+                  required: {type: boolean}
+                  description: {type: string, maxLength: 500}
         parent_id:
           type: string
         name:

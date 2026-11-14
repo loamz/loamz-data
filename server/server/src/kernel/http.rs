@@ -23,7 +23,13 @@ pub async fn limit_body(State(app): State<Shared>, req: Request<Body>, next: Nex
     let artifact_upload =
         req.method() == Method::PUT && path.contains("/mlflow-artifacts/artifacts/");
     let upload = volume_upload || artifact_upload;
-    let limit = if volume_upload {
+    // Agent result JSON can contain a 4 MiB value whose string encoding needs escaping.
+    let agent_result = req.method() == Method::POST
+        && path.starts_with("/api/v1/agent/runs/")
+        && path.ends_with("/complete");
+    let limit = if agent_result {
+        32 * 1024 * 1024
+    } else if volume_upload {
         app.max_upload
     } else if artifact_upload {
         u64::MAX

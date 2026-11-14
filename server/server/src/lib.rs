@@ -32,6 +32,7 @@ pub fn routes() -> Routes {
         .merge(storage::volumes::api::routes())
         .merge(storage::tables::api::routes())
         .merge(compute::api::routes())
+        .merge(compute::functions::api::routes())
         .merge(work::queries::api::routes())
         .merge(ai::mlflow::api::routes())
 }
@@ -41,6 +42,7 @@ pub fn router(app: Shared) -> (Router, Vec<(&'static str, String)>) {
     let (router, seen) = routes().into_parts();
     // Unknown paths get the same problem document as every other error.
     let router = router
+        .layer(axum::extract::DefaultBodyLimit::disable())
         .fallback(|| async { Error::NotFound("no such route".into()) })
         .layer(axum::middleware::from_fn(storage::locations::api::no_store))
         .layer(axum::middleware::from_fn_with_state(

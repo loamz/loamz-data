@@ -13,6 +13,8 @@ pub struct Sandbox {
     pub inputs: Vec<(String, PathBuf)>,
     /// The one folder the code may write, mounted at `/workspace`.
     pub workspace: PathBuf,
+    /// Use a bounded temporary filesystem for a function call.
+    pub function_workspace: bool,
     pub args: Vec<String>,
     pub memory_bytes: u64,
     pub pids_max: u64,
@@ -100,7 +102,11 @@ pub fn oci_config(s: &Sandbox) -> Result<Value, String> {
     let mut mounts = vec![
         json!({"destination": "/proc", "type": "proc", "source": "proc"}),
         json!({"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "nodev", "noexec", "size=64m"]}),
-        bind(&s.workspace, "/workspace", "rw"),
+        if s.function_workspace {
+            json!({"destination": "/workspace", "type": "tmpfs", "source": "tmpfs", "options": ["nosuid", "nodev", "noexec", "size=1006632960", format!("uid={}", s.user.uid()), format!("gid={}", s.user.uid()), "mode=0700".to_owned()]})
+        } else {
+            bind(&s.workspace, "/workspace", "rw")
+        },
     ];
     for (name, path) in &s.inputs {
         mounts.push(bind(path, &format!("/inputs/{name}"), "ro"));
@@ -143,6 +149,7 @@ mod tests {
         Sandbox {
             rootfs: "/srv/rootfs".into(),
             inputs: vec![("sales".into(), "/data/sales".into())],
+            function_workspace: false,
             workspace: "/work/run1".into(),
             args: vec!["python3".into(), "analysis.py".into()],
             memory_bytes: 512 << 20,
@@ -150,6 +157,28 @@ mod tests {
             cpu_millis: 1000,
             user: User::Nobody,
         }
+    }
+
+    #[test]
+    fn function_workspace_is_bounded_and_passes_the_gate() {
+        let mut function = sandbox();
+        function.function_workspace = true;
+        let config = oci_config(&function).unwrap();
+        let mount = config["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["destination"] == "/workspace")
+            .unwrap();
+        assert_eq!(mount["type"], "tmpfs");
+        assert!(
+            mount["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x == "size=1006632960")
+        );
+        crate::check::verify(&config, function.user).unwrap();
     }
 
     #[test]

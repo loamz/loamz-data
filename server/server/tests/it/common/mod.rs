@@ -764,12 +764,12 @@ impl Server {
         if kind == "table" {
             return self.table(ws, who, parent, name, "").await;
         }
+        let mut body = json!({"kind": kind, "parent_id": parent, "name": name});
+        if kind == "function" {
+            body["definition"] = json!({"language":"sql", "description":"", "parameters":[], "body":"select 1", "reads":[]});
+        }
         let r = self
-            .post(
-                &format!("/api/v1/workspaces/{ws}/securables"),
-                who,
-                json!({"kind": kind, "parent_id": parent, "name": name}),
-            )
+            .post(&format!("/api/v1/workspaces/{ws}/securables"), who, body)
             .await;
         assert_eq!(r.status, 201, "creating {kind} {name}: {}", r.text());
         r.json()["id"].as_str().unwrap().to_owned()

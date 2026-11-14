@@ -3,6 +3,7 @@
 //! what the work declared.
 
 pub mod api;
+pub mod functions;
 pub mod model;
 pub mod serverless;
 pub mod service;
