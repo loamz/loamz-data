@@ -24,14 +24,16 @@ export LOAMZ_DATA_OPENBAO_ADDR=$bao LOAMZ_DATA_OPENBAO_TOKEN_FILE=$PWD/.dev/open
 export LOAMZ_DATA_OIDC_ISSUER=http://127.0.0.1:8082/realms/loamz
 export LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV=true LOAMZ_DATA_STORAGE_ALLOW_PRIVATE=true
 export VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz
-[ -x target/release/loamz-data ] || cargo build --release -p loamz-data-server
+# Debug binaries by default (the ones the tests build; no slow optimized build). LOAMZ_BIN_DIR=target/release runs the release ones.
+BIN=${LOAMZ_BIN_DIR:-target/debug}
+[ -x "$BIN/loamz-data" ] && [ -x "$BIN/loamz-runner" ] || cargo build -p loamz-data-server -p loamz-runner
 trap 'kill 0' EXIT
-target/release/loamz-data serve &
-if [ -x target/release/loamz-runner ] && [ -f .dev/agent.secret ]; then
+"$BIN/loamz-data" serve &
+if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then
   CACHE=${LOAMZ_CACHE:-$HOME/.cache/loamz}
   LOAMZ_DATA_URL="http://127.0.0.1:8020" LOAMZ_AGENT_SECRET_FILE="$PWD/.dev/agent.secret" \
     LOAMZ_RUNSC="${CACHE}/runsc" LOAMZ_ROOTFS="${CACHE}/rootfs" LOAMZ_WORK="$(mktemp -d)" \
-    LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" target/release/loamz-runner agent &
+    LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" "$BIN/loamz-runner" agent &
 fi
 (cd web && [ -d node_modules ] || pnpm install)
 (cd web && pnpm exec vite --host localhost --port 5180) &

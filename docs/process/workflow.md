@@ -1,0 +1,52 @@
+# How we develop: one workflow for the lead and the agents
+
+The goal is the most useful engineering work per unit of compute and per minute of the owner's time, not the most tests or commands run.
+Measured on this code: a real edit rebuilds in 3 to 5 seconds once a worktree is warm, and the server's whole test suite runs in about 15 seconds.
+What was slow was process, so the process is what this page fixes.
+
+## Roles: one area each
+- **Lead:** architecture, integration, anything cross-cutting or security critical (the gateway, authorization).
+- **Antigravity:** the console (`web/`) and the Loamz Agents side.
+- **Copilot:** tests, hostile review, release gates.
+- **Codex:** self-contained backend slices with a checklist, when it is running.
+Two agents never edit the same directory in one wave.
+
+## A wave
+1. The lead writes up to three goals as briefs in `tasks/`. An agent is started with one line: `Do tasks/<name>.md.`
+2. Each agent works alone in its own worktree and branch, for hours, not days. It starts with `git merge main`.
+3. **No merges during a wave.** At the end the lead integrates, one branch at a time, with `scripts/integrate.sh task/<name>`, and runs the full
+   check once. Then the worktrees are deleted.
+
+## The cheapest check that gives enough confidence
+Pick the cheapest row that covers the change, and say in the hand-off why you ran what you ran. Nothing is re-run because someone else might have.
+
+| The change | What to run | Budget |
+|---|---|---|
+| Documentation only | nothing | - |
+| Typing, an editor save | `cargo check` / `tsc` (the editor does it) | under 5 s |
+| One small isolated change | the focused test: `scripts/heavy.sh cargo test --workspace --test it -- <subject>::` or `pnpm test` | under 20 s |
+| Several related changes | focused tests, then `make quick` once, at hand-off | under 2 min |
+| Cross-cutting, security or integration | `make quick`; the lead then runs `make full` once after integrating | under 5 min |
+| A browser screen | `scripts/e2e-run.sh`, once, at the end | a few minutes |
+
+`make quick` = format, Clippy, tests on SQLite and PostgreSQL, web. `make full` adds the SQL worker and the end-to-end smoke on the debug
+binaries. Both write a report to `~/.cache/loamz/reports/<commit>.txt`.
+
+## One machine, one budget
+- Everything heavy runs through `scripts/heavy.sh` (one lock; it says who holds it). The browser test, `scripts/e2e-run.sh`, takes the same lock and always
+  stops what it started. A command that starts servers does not keep the lock.
+- Builds are incremental. Never `touch`, `cargo clean` or build `--release` "to be sure": it throws the cache away and costs minutes of every core.
+- No fixed ports in tests or the smoke: each run picks free ports. The one exception is the dev stack for the browser test (Keycloak knows
+  `localhost:5180`), which is why only one browser test runs at a time.
+- One worktree per task; close the others in the editor.
+
+## Done means
+The report file from `scripts/full-check.sh` pasted whole, and a `HANDOFF` note (`tasks/HANDOFF.template.md`): what changed, the decisions taken and why,
+known limitations, scenarios not tested, risks introduced, and which checks ran and why. A green report does not prove the design is right.
+Nothing else counts as a claim; output that was not just run is rejected.
+
+## Tests
+- **A flaky test is a bug.** `scripts/flaky.sh <subject> [runs]` repeats a subject in parallel; a failure there is fixed or left failing with a finding.
+  Never retry until green. (It found a real double-firing race in the scheduler.)
+- **Test time is a visibility rule.** A test over 2 s needs a one-line reason in a comment; `scripts/slowest.sh` lists the slowest ten.
+- Test databases are copies of a prepared template, so a test does not migrate a database each time.

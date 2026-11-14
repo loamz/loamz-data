@@ -13,4 +13,4 @@ console's session token. Build:
    the gateway serves (see docs/design/mlflow-contract.md, column gateway = built).
 4. **Model page** (kind `model`): versions and aliases, read-only.
 Unit tests for every mapping function; one e2e step that creates data through the real mlflow client (see scripts/compute-smoke.py) or the API;
-update docs-site/docs/console. Run the e2e ONCE at the end.
+update docs-site/docs/console. Run `scripts/e2e-run.sh` ONCE at the end.

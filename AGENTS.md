@@ -23,6 +23,7 @@ you did not do. Do not commit to `main`: work on your own branch. Run `make hook
 
 ## Working with other agents on one machine
 
+- The whole workflow is one page: `docs/process/workflow.md`. Tasks come as briefs in `tasks/`; read `tasks/README.md` first.
 - Read `docs/proposals/0003-beta.md`: who owns what, and how a wave runs (write everything first, verify once).
 - Every build or test goes through the shared lock: `scripts/heavy.sh make check`. Never run two heavy commands at once, never open another worktree's folder in the editor, and build the SQL worker only with `make worker`.
 - One branch and one worktree per task: `git worktree add ../loamz-data-<task> -b task/<task> main`. Do not merge to `main`; the lead does.

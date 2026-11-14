@@ -10,4 +10,4 @@ You are on task/console-jobs. `git merge main` first. The server now gives you w
 5. Run page: for a job the SERVER wrote (its script starts with "# Brings one file in") show a plain summary (what, which file, which table,
    rows) and put the script behind "Show script"; keep the script for jobs a person wrote. A run with a schedule_id links its breadcrumb to
    /jobs/<schedule_id>.
-Tags and description stay "—" (no API yet). Unit tests for the mapping, update docs-site/docs/console/jobs.md. Run the e2e ONCE at the end.
+Tags and description stay "—" (no API yet). Unit tests for the mapping, update docs-site/docs/console/jobs.md. Run `scripts/e2e-run.sh` ONCE at the end.

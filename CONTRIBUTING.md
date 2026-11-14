@@ -25,6 +25,8 @@ from the internet, such as R2, and `LOAMZ_DATA_SERVERLESS_TOKEN_REF`; starting a
 (`scripts/serverless-close.sh`).
 
 ## Test
+How we work in general (roles, waves, the cheapest check that gives enough confidence) is on one page: [docs/process/workflow.md](docs/process/workflow.md).
+
 Checks come in tiers; each is faster and narrower than the one after it, and each runs the same commands as CI.
 1. **On commit** (`make hooks` once): secrets, large files, formatting and syntax of what changed, and a plain commit message. Seconds.
 2. **On push** (same hooks): `make lint` and `make test-web`.

@@ -11,7 +11,10 @@ One file per goal. The lead writes the brief; an agent is started with one line:
   Ending your turn with an unchecked line is a failure of the task. Stop only when all lines are checked and the check below printed `PASS`.
 - **Builds are incremental. Never `touch`, `cargo clean` or build `--release`.** Work in a loop of small checks:
   `scripts/heavy.sh cargo test --workspace --test it -- <subject>::` for the server, `cd web && pnpm test` for the console.
-- **Verify once, at the end:** `scripts/full-check.sh --quick` (or `scripts/full-check.sh` when the brief says so), then paste the file
-  `~/.cache/loamz/reports/<commit>.txt` whole. The e2e (`web/e2e/workflow.spec.mjs`) runs at most once, at the end, and only when the brief says so.
+- **Choose the cheapest check that gives enough confidence** (see docs/process/workflow.md): documentation only needs no test; one small change
+  needs its focused test; several related changes need focused tests and then `scripts/full-check.sh --quick` once, at the end (or
+  `scripts/full-check.sh` when the brief says so). Paste `~/.cache/loamz/reports/<commit>.txt` whole. The browser test is `scripts/e2e-run.sh`:
+  once, at the end, only when the brief says so; it starts and stops the stack for you.
+- **Finish with a HANDOFF** (`tasks/HANDOFF.template.md`, saved as `notes/<name>-handoff.md`): what changed, decisions, limitations, what you did not test, risks.
 - Commit subjects under 100 characters, no Co-Authored-By lines, no secrets, and never print `.dev/accounts.json` or passwords.
 - Do not paste any output you did not just run. Say plainly what you did not do.
