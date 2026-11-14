@@ -399,6 +399,10 @@ pub async fn server_with_limits(db: Db, max_upload: u64, max_active_runs: i64) -
     build(db, max_upload, max_active_runs, true).await
 }
 
+pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Server {
+    build_with_rate_limit(db, 1024 * 1024, 32, true, None, None, per_minute, burst).await
+}
+
 /// A server whose directory of people is not connected.
 /// A server that asks this issuer for storage credentials.
 pub async fn server_with_issuer(db: Db, issuer: Arc<dyn loamz_lake::grants::Issuer>) -> Server {
@@ -426,6 +430,29 @@ async fn build_with(
     issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
     mlflow_url: Option<String>,
 ) -> Server {
+    build_with_rate_limit(
+        db,
+        max_upload,
+        max_active_runs,
+        directory,
+        issuer,
+        mlflow_url,
+        60_000,
+        1_000,
+    )
+    .await
+}
+
+async fn build_with_rate_limit(
+    db: Db,
+    max_upload: u64,
+    max_active_runs: i64,
+    directory: bool,
+    issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
+    mlflow_url: Option<String>,
+    rate_limit_per_minute: u32,
+    rate_limit_burst: u32,
+) -> Server {
     let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
     let settings = Settings {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -437,8 +464,8 @@ async fn build_with(
         storage_allow_http_dev: true,
         max_upload_bytes: max_upload,
         max_json_body_bytes: 1024 * 1024,
-        rate_limit_per_minute: 120,
-        rate_limit_burst: 30,
+        rate_limit_per_minute,
+        rate_limit_burst,
         max_active_runs,
         web_dir: None,
         serverless_token: None,

@@ -4,8 +4,8 @@
 
 use super::common;
 
-use axum::body::Body;
 use super::common::{ACME, Server, ana, fresh_db, server};
+use axum::body::Body;
 use loamz_data_server::compute::service as compute;
 use serde_json::{Value, json};
 
@@ -65,7 +65,22 @@ async fn request_rate_limit_returns_retry_after(s: Server) {
         "the rejection metric must count rate-limit responses"
     );
 }
-both!(request_rate_limit_returns_retry_after);
+#[tokio::test]
+async fn request_rate_limit_returns_retry_after_sqlite() {
+    request_rate_limit_returns_retry_after(
+        common::server_with_rate_limit(fresh_db(false).await, 1, 1).await,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs LOAMZ_TEST_POSTGRES_URL"]
+async fn request_rate_limit_returns_retry_after_postgres() {
+    request_rate_limit_returns_retry_after(
+        common::server_with_rate_limit(fresh_db(true).await, 1, 1).await,
+    )
+    .await;
+}
 
 async fn json_bodies_are_limited_separately_from_volume_uploads(s: Server) {
     let oversized = format!(
@@ -251,10 +266,13 @@ async fn assert_storage_location_cap(s: &Server, ws: &str) {
             &ana(),
             json!({
                 "name": "test",
+                "provider": "rustfs",
                 "endpoint": "http://127.0.0.1:9000",
-                "key_id_ref": "loamz-data/bucket#key_id",
-                "secret_ref": "loamz-data/bucket#secret",
-                "vending": {"kind": "sts"}
+                "secret": {
+                    "kind": "sts",
+                    "access_key_id": "fake-key",
+                    "secret_access_key": "fake-secret"
+                }
             }),
         )
         .await;
