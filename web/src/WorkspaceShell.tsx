@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Suspense, lazy } from "react";
+import { centralOrigin } from "./site";
 import { Button, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn } from "@/design";
 import * as api from "./api";
 import { GlobalSearch } from "./components/GlobalSearch";
@@ -138,9 +139,13 @@ export function WorkspaceShell({ ws }: { ws: string }) {
         </nav>
         <div className="h-full min-h-0 pb-12 md:pb-0">
           {me && !mine ? (
-            <Page title="No access">
-              <PageEmpty icon={LockKeyhole} title="You are not part of this workspace">
-                Ask an admin of the workspace to add you, then sign in again.
+            <Page title="Workspace not available">
+              <PageEmpty
+                icon={LockKeyhole}
+                title="This workspace is not available to you"
+                action={<Button onClick={() => location.assign(centralOrigin)}>Go to your workspaces</Button>}
+              >
+                It was removed, or you are not part of it. If you should be, ask an admin of the workspace to add you, then sign in again.
               </PageEmpty>
             </Page>
           ) : (
