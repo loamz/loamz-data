@@ -28,7 +28,7 @@ export function Run({ ws, id }: { ws: string; id: string }) {
   }
   if (!r) return <Body><p className="text-sm text-muted">Loading…</p></Body>;
 
-  const back = r.kind === "job" ? { label: "Jobs", to: "jobs" as const } : { label: "Query history", to: "history" as const };
+  const back = r.kind === "job" ? { label: "Runs", to: "runs" as const } : { label: "Query history", to: "history" as const };
   const crumbs = r.schedule_id
     ? [
         { label: "Jobs", onClick: () => go({ screen: "jobs", ws }) },
@@ -55,6 +55,7 @@ export function Run({ ws, id }: { ws: string; id: string }) {
               <p className="text-xs font-semibold uppercase tracking-wide text-danger">Why it failed</p>
               <p className="mt-1 whitespace-pre-wrap font-mono text-sm text-foreground">{failureHeadline(r.stderr ?? "") ?? r.error}</p>
               {failureHeadline(r.stderr ?? "") && r.error && <p className="mt-1 text-xs text-muted">{r.error}</p>}
+              {/does not exist/.test(r.stderr ?? "") && <p className="mt-2 text-xs text-muted">Tables are read by their full name: catalog.schema.table.</p>}
             </div>
           )}
           {r.state !== "failed" && r.error && <p className="whitespace-pre-wrap text-sm text-danger">{r.error}</p>}

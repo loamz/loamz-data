@@ -79,9 +79,9 @@ export function WorkspaceOverview({ ws }: { ws: string; me: api.Me | undefined }
       {(runs.data?.length ?? 0) > 0 && (
         <section className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold">Recent runs</h2>
-            <button type="button" className="cursor-pointer text-xs text-accent hover:underline" onClick={() => go({ screen: "runs", ws })}>
-              All runs
+            <h2 className="text-sm font-semibold">Recent activity</h2>
+            <button type="button" className="cursor-pointer text-xs text-accent hover:underline" onClick={() => go({ screen: "history", ws })}>
+              Query history
             </button>
           </div>
           <DataTable columns={runColumns} rows={runs.data ?? []} rowKey={(r) => r.id} onOpen={(r) => go({ screen: "run", ws, id: r.id })} />

@@ -247,7 +247,7 @@ pub struct Shown {
     pub email: Option<String>,
 }
 
-const PROFILE_LIFE: std::time::Duration = std::time::Duration::from_secs(300);
+const PROFILE_LIFE: std::time::Duration = std::time::Duration::from_mins(5);
 
 async fn profile_of(app: &App, subject: &str) -> Option<crate::kernel::directory::Profile> {
     {

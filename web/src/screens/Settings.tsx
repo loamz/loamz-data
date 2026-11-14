@@ -262,7 +262,7 @@ function Members({ ws, orgId }: { ws: string; orgId: string }) {
   const [busy, setBusy] = useState(false);
   const [invited, setInvited] = useState<api.Invited | null>(null);
   const columns: Column<api.Member>[] = [
-    { key: "who", header: "Member", width: "fill", cell: (m) => <Principal id={m.principal} /> },
+    { key: "who", header: "Member", width: "fill", cell: (m) => <Principal id={m.principal} showEmail /> },
     {
       key: "role",
       header: "Role",
@@ -412,6 +412,8 @@ function Entitlements({ ws }: { ws: string }) {
 
 function Danger({ ws, workspace }: { ws: string; workspace: api.Workspace }) {
   const [name, setName] = useState(workspace.name);
+  const owns = useLoad(() => api.list(ws, ""), `${ws}/owns`);
+  const catalogsHere = owns.data?.length ?? 0;
   return (
     <Section title="Workspace" note="Only account admins can rename or delete a workspace. A workspace that owns catalogs cannot be deleted: drop them first.">
       <div className="flex flex-wrap items-center gap-2">
@@ -434,10 +436,13 @@ function Danger({ ws, workspace }: { ws: string; workspace: api.Workspace }) {
       <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
         <div>
           <h3 className="text-sm font-semibold">Delete this workspace</h3>
-          <p className="text-sm text-muted">Everyone is unassigned and its settings go.</p>
+          <p className="text-sm text-muted">
+            {catalogsHere > 0 ? `It owns ${catalogsHere} catalog${catalogsHere === 1 ? "" : "s"}. Drop ${catalogsHere === 1 ? "it" : "them"} first.` : "Everyone is unassigned and its settings go."}
+          </p>
         </div>
         <Button
           variant="danger"
+          disabled={catalogsHere > 0}
           onClick={async () => {
             if (!(await confirmAction({ title: `Delete ${workspace.name}?`, description: "People lose access to this workspace.", confirmLabel: "Delete", danger: true }))) return;
             try {

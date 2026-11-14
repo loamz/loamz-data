@@ -43,9 +43,9 @@ export function Home({ me, error, reload }: { me: api.Me | undefined; error?: ap
         )}
       </Section>
 
-      <Section title="Organizations" description="Your own space, and the organizations you belong to.">
+      <Section title="Organizations" description="The organizations you belong to. Account admins add people and make workspaces here.">
         <div className="-m-1 divide-y divide-border">
-          {me.orgs.map((o) => (
+          {me.orgs.filter((o) => o.kind !== "personal").map((o) => (
             <div key={o.id} className="flex items-center gap-3 px-3 py-3">
               <Building2 className="shrink-0 text-muted" aria-hidden />
               <span className="min-w-0 flex-1">
@@ -54,7 +54,7 @@ export function Home({ me, error, reload }: { me: api.Me | undefined; error?: ap
               </span>
               {o.account_admin && (
                 <Button variant="secondary" onClick={() => go({ screen: "account", org: o.id, tab: "workspaces" })}>
-                  Manage
+                  Manage workspaces
                 </Button>
               )}
             </div>

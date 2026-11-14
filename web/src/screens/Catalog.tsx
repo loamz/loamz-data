@@ -296,9 +296,8 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
           </div>
         </DetailRow>
       )}
-      <DetailRow label="Class">{item.classification}</DetailRow>
-      <DetailRow label="Placement">{item.placement}</DetailRow>
-      <DetailRow label="Writes">{item.consistency === "transaction" ? "all together or not at all" : "one writer at a time"}</DetailRow>
+      <DetailRow label="Sensitivity">{item.classification}</DetailRow>
+      <DetailRow label="Stored in">{item.placement}</DetailRow>
     </DetailBlock>
   );
   const crumbs = [{ label: "Catalog", onClick: () => onOpen(null) }, ...(trail.data ?? []).map((t) => ({ label: t.name, onClick: () => onOpen(t.id) }))];

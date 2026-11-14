@@ -111,7 +111,7 @@ export function TableOverview({ ws, id, catalog, owner, created }: { ws: string;
     };
   });
   const columns: Column<ColumnRow>[] = [
-    { key: "name", header: "Column", width: "fill", cell: (r) => <span className="font-mono">{r.name}</span> },
+    { key: "name", header: "Column", width: 22, cell: (r) => <span className="font-mono">{r.name}</span> },
     { key: "type", header: "Type", cell: (r) => <Badge>{r.type}</Badge> },
     { key: "values", header: "Values", align: "right", cell: (r) => r.values },
     { key: "nulls", header: "Empty", align: "right", cell: (r) => r.nulls },

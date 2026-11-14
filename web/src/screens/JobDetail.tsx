@@ -291,6 +291,19 @@ export function JobDetail({
             </Button>
           </div>
         </DetailRow>
+        {schedule.definition && (
+          <DetailRow label="Runs">
+            <span className="text-sm">
+              {schedule.definition.kind === "sql"
+                ? "a SQL statement"
+                : schedule.definition.kind === "job"
+                ? schedule.definition.file?.path ?? "a Python script"
+                : schedule.definition.kind === "ingest"
+                ? `ingest into ${(schedule.definition.ingest ?? schedule.definition).target ?? "a table"}`
+                : "table maintenance"}
+            </span>
+          </DetailRow>
+        )}
         <DetailRow label="Run as">
           <Principal id={schedule.owner} />
         </DetailRow>
@@ -325,9 +338,6 @@ export function JobDetail({
         <div className="mt-2 flex gap-2">
           <Button variant="secondary" size="sm" onClick={handlePauseResume}>
             {schedule.state === "active" ? "Pause" : "Resume"}
-          </Button>
-          <Button variant="ghost" size="sm" className="text-danger hover:text-danger" onClick={handleDelete}>
-            <Trash2 className="h-3.5 w-3.5" /> Delete
           </Button>
         </div>
       </DetailBlock>

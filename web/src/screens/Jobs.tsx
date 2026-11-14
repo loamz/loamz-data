@@ -285,7 +285,7 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     { key: "state", header: "Status", cell: (r) => <StateBadge state={r.state} /> },
     {
       key: "title",
-      header: "Job",
+      header: "What ran",
       width: "fill",
       cell: (r) => <span className="font-medium text-accent">{r.title}</span>,
     },

@@ -184,7 +184,7 @@ export function SqlEditor({ ws }: { ws: string }) {
         </div>
 
         <div className="h-[38%] min-h-32 shrink-0 border-b border-border">
-          <CodeEditor key={tab.id} value={tab.sql} onChange={(sql) => edit({ sql })} onRun={(sel) => void run(sel)} language="sql" names={names} hint="SELECT * FROM catalog.schema.table LIMIT 100" handle={handle} />
+          <CodeEditor key={tab.id} value={tab.sql} onChange={(sql) => edit({ sql })} onRun={(sel) => void run(sel)} language="sql" names={names} hint="Type SQL here, or open a table in the Catalog on the left and press Query." handle={handle} />
         </div>
 
         <div className="min-h-0 flex-1">

@@ -30,7 +30,7 @@ export function Queries({ ws, me }: { ws: string; me?: api.Me }) {
     <ListPattern<api.SavedQuery>
       title="Queries"
       icon={FileCode2}
-      contextLine="Saved SQL queries for this workspace."
+      contextLine="Your saved queries. Only you and workspace admins can see them."
       actions={
         <Button variant="primary" onClick={handleNewQuery}>
           <Plus /> New query

@@ -13,6 +13,7 @@ import { ListPattern } from "@/components/ListPattern";
 import { kindIcon, kindLabel } from "@/kinds";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
+import { MlflowConnect } from "@/components/MlflowConnect";
 
 export type AIListKind = "experiment" | "model" | "prompt" | "function";
 
@@ -60,13 +61,21 @@ export function KindList({
       error={loadResult.error}
       getKey={(item) => item.id}
       getName={(item) => item.name}
-      getHref={(item) => ({ screen: "catalog", ws, id: item.id })}
+      getHref={(item) =>
+        kind === "experiment"
+          ? { screen: "mlflow-experiment", ws, id: item.id, tab: "runs" }
+          : kind === "model"
+          ? { screen: "mlflow-model", ws, id: item.id }
+          : kind === "prompt"
+          ? { screen: "mlflow-prompt", ws, id: item.id }
+          : { screen: "catalog", ws, id: item.id }
+      }
       getIcon={() => Icon}
       getOwner={(item) => item.owner}
       getCreated={(item) => item.created_ms}
       mySubject={me?.subject}
       searchPlaceholder={`Filter ${plural.toLowerCase()} by name…`}
-      emptyMessage={KIND_EMPTY_HINTS[kind]}
+      emptyMessage={kind === "function" ? KIND_EMPTY_HINTS[kind] : <MlflowConnect ws={ws} hint={KIND_EMPTY_HINTS[kind]} />}
       extraColumns={[
         {
           key: "path",

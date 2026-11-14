@@ -69,7 +69,7 @@ export interface ListPatternProps<T> {
   // Filters config
   searchPlaceholder?: string;
   typeFilterOptions?: { value: string; label: string }[];
-  emptyMessage?: string;
+  emptyMessage?: React.ReactNode;
 }
 
 export function ListPattern<T>({
@@ -186,12 +186,12 @@ export function ListPattern<T>({
                   e.stopPropagation();
                   go(href);
                 }}
-                className="truncate font-medium text-foreground hover:text-accent hover:underline"
+                className="truncate font-medium text-accent hover:underline"
               >
                 {name}
               </a>
             ) : (
-              <span className="truncate font-medium text-foreground">{name}</span>
+              <span className="truncate font-medium text-accent">{name}</span>
             )}
           </span>
         );
