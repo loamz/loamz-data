@@ -1,13 +1,14 @@
 //! Function definitions are stored inside the same transaction as their catalog object.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::common::{ana, fresh_db, server};
+use super::common::{ana, bob, fresh_db, server};
 use loamz_data_server::compute::functions::store;
 use serde_json::json;
 
 async fn definitions_are_transactional(postgres: bool) {
     let s = server(fresh_db(postgres).await).await;
     let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
     let cat = s.make(&ws, &ana(), "catalog", "", "tools").await;
     let schema = s.make(&ws, &ana(), "schema", &cat, "main").await;
     let response = s
@@ -24,6 +25,16 @@ async fn definitions_are_transactional(postgres: bool) {
         .await;
     assert_eq!(response.status, 201, "{}", response.text());
     let id = response.json()["id"].as_str().unwrap().to_owned();
+    let url = format!("/api/v1/workspaces/{ws}/functions");
+    assert_eq!(s.get(&url, &bob()).await.json()["items"], json!([]));
+    s.grant(&ws, &ana(), &id, "user:bob", "reader").await;
+    let listed = s.get(&url, &bob()).await;
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert_eq!(listed.json()["items"][0]["name"], "tools.main.example");
+    assert_eq!(
+        listed.json()["items"][0]["input_schema"]["properties"]["x"]["type"],
+        "integer"
+    );
     let definition = store::get(s.app.db.pool(), &id, "example")
         .await
         .unwrap()

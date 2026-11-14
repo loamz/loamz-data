@@ -69,3 +69,75 @@ pub async fn create(
     created.description = Some(description);
     Ok(created)
 }
+
+/// Callable functions visible to the caller; hidden and non-executable objects are omitted.
+pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
+    use crate::{governance::iam::service as iam, kernel::authz::Privilege};
+    let mut out = Vec::new();
+    let mut after = String::new();
+    loop {
+        let ids = store::candidates(app, &ctx.workspace.id, &after).await?;
+        if ids.is_empty() {
+            break;
+        }
+        for id in &ids {
+            let (entry, target) =
+                match catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await {
+                    Ok(pair) => pair,
+                    Err(Error::NotFound(_)) => continue,
+                    Err(error) => return Err(error),
+                };
+            if !iam::may(
+                app,
+                &ctx.identity,
+                ctx.org(),
+                &ctx.sides,
+                Privilege::Execute,
+                &target,
+            )
+            .await?
+            {
+                continue;
+            }
+            let Some(definition) = store::get(
+                app.db.pool(),
+                id,
+                entry.description.as_deref().unwrap_or_default(),
+            )
+            .await?
+            else {
+                continue;
+            };
+            let (schema, _) =
+                catalogs::target_in(app, &ctx.workspace.id, ctx.org(), &entry.parent_id).await?;
+            let (catalog, _) =
+                catalogs::target_in(app, &ctx.workspace.id, ctx.org(), &schema.parent_id).await?;
+            let mut properties = serde_json::Map::new();
+            let mut required = Vec::new();
+            for p in &definition.parameters {
+                let kind = match p.kind {
+                    ParameterType::String => "string",
+                    ParameterType::Integer => "integer",
+                    ParameterType::Number => "number",
+                    ParameterType::Boolean => "boolean",
+                };
+                properties.insert(
+                    p.name.clone(),
+                    json!({"type":kind, "description":p.description}),
+                );
+                if p.required {
+                    required.push(p.name.clone());
+                }
+            }
+            out.push(json!({"name": format!("{}.{}.{}", catalog.name, schema.name, entry.name), "description":definition.description, "input_schema": {"type":"object", "properties":properties, "required":required, "additionalProperties":false}}));
+            if out.len() == 200 {
+                return Ok(out);
+            }
+        }
+        after = ids.last().cloned().unwrap_or_default();
+        if ids.len() < 200 {
+            break;
+        }
+    }
+    Ok(out)
+}

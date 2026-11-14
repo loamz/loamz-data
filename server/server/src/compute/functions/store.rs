@@ -56,3 +56,16 @@ pub async fn get<'e, E: Executor<'e, Database = Any>>(
             .map_err(|_| Error::Internal("invalid function reads".into()))?,
     }))
 }
+
+/// Candidate function IDs in one workspace, ordered for bounded pagination.
+pub async fn candidates(
+    app: &crate::kernel::state::App,
+    workspace: &str,
+    after: &str,
+) -> Result<Vec<String>> {
+    let rows = sqlx::query("SELECT id FROM securables WHERE workspace_id = $1 AND kind = 'function' AND state = 'active' AND id > $2 ORDER BY id LIMIT 200")
+        .bind(workspace).bind(after).fetch_all(app.db.pool()).await?;
+    rows.iter()
+        .map(|row| row.try_get("id").map_err(Error::from))
+        .collect()
+}
