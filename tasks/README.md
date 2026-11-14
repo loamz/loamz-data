@@ -1,0 +1,17 @@
+# Task briefs
+
+One file per goal. The lead writes the brief; an agent is started with one line: `Do tasks/<name>.md.` Nothing else is pasted.
+
+## Rules for every task (the brief does not repeat them)
+
+- Work in your own worktree and branch: `git worktree add ../loamz-data-<name> -b task/<name> main`, then `make hooks`. Never merge, never push.
+- Decisions in the brief are final. Do not ask design questions. If something blocks you, write the exact command and its error at the top of
+  your todo file and stop; otherwise keep going.
+- **Keep a todo file** `notes/<name>-todo.md` with every deliverable as `- [ ]`. After every commit, re-read it and start the next unchecked line.
+  Ending your turn with an unchecked line is a failure of the task. Stop only when all lines are checked and the check below printed `PASS`.
+- **Builds are incremental. Never `touch`, `cargo clean` or build `--release`.** Work in a loop of small checks:
+  `scripts/heavy.sh cargo test --workspace --test it -- <subject>::` for the server, `cd web && pnpm test` for the console.
+- **Verify once, at the end:** `scripts/full-check.sh --quick` (or `scripts/full-check.sh` when the brief says so), then paste the file
+  `~/.cache/loamz/reports/<commit>.txt` whole. The e2e (`web/e2e/workflow.spec.mjs`) runs at most once, at the end, and only when the brief says so.
+- Commit subjects under 100 characters, no Co-Authored-By lines, no secrets, and never print `.dev/accounts.json` or passwords.
+- Do not paste any output you did not just run. Say plainly what you did not do.
