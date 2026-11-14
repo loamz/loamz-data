@@ -27,14 +27,17 @@ Explorer, tabs, search, terminal, Python and SQL support, any VS Code extension 
 
 ## Plan to a full Workspace
 
+Code is reused by importing: a `common/` package, project folders, a `utils.py`. For that, **the editor and compute must see the same files**, so code lives in a **volume** (governed like any object) and the editor works on a synced copy of it. A file kept only on the editor's own disk could not be imported by a job.
+
 | Stage | What | Open source used | We write | Done when |
 |---|---|---|---|---|
-| 1. Who you are | One editor per person; it knows the person and the workspace: `LOAMZ_URL`, a short-lived `LOAMZ_TOKEN` (renewed), git name and email set from the account. Behind the auth proxy (`forward_auth`), private network, own disk | OpenVSCode Server, Caddy, gVisor | the session route, the token handout, the per-person start/stop | `loamz whoami` in the editor's terminal says Ana; Bob cannot reach Ana's editor |
-| 2. Notebooks and scripts | `.ipynb` notebooks and `.py` scripts in the editor; a cell or file runs SQL on a chosen compute against the catalog and shows rows | Jupyter extension (Open VSX), `loamz` SDK, pandas | `compute=` on SDK `sql()`, a `%sql` magic, `loamz run file.py --compute`, a small **Loamz** editor extension: status-bar compute picker, catalog tree with a Query action | open a notebook, pick `this-machine`, `%sql SELECT * FROM nyc.main.trips LIMIT 10`, see a table |
-| 3. Settings | Three layers (below) | VS Code settings | admin defaults page, theme hand-off | theme follows the console, defaults apply to new editors |
-| 4. Git | Clone, branch, commit, push as the person; credentials never in files | git, a credential helper | a helper that reads the person's host token from OpenBao | push to a private repo with no token typed twice |
-| 5. Hardening | idle stop, disk quota, audit of start/stop and opens, resource limits | gVisor, cgroups | lifecycle manager | a stopped editor costs nothing and restarts with its files |
-| 6. Governed files (optional) | shared folders and run-from-volume | rclone mount or sync | the seam | a file in a shared folder can be scheduled |
+| 1. Who you are | One editor per person; it knows the person and the workspace: `LOAMZ_URL`, a short-lived `LOAMZ_TOKEN` (renewed), git name and email from the account. Behind the auth proxy (`forward_auth`), private network | OpenVSCode Server, Caddy, gVisor | the session route, the token handout, per-person start and stop | `loamz whoami` in the editor's terminal says Ana; Bob cannot reach Ana's editor |
+| 2. Shared code | Code folders live in a volume: a shared `common/` (everyone reads, contributors write) and a personal folder. The editor syncs them both ways. A run names `python_path` folders and imports from them | rclone (sync, with the person's scoped storage credentials) | `python_path` on jobs and the runner, the sync setup in the editor image | `from common.utils import clean` works in a script run on compute, and an edit in the editor shows in the next run |
+| 3. Notebooks and scripts | `.ipynb` and `.py` in the editor; a cell or file runs SQL on a chosen compute against the catalog and shows rows | Jupyter extension (Open VSX), `loamz` SDK, pandas | `compute=` on SDK `sql()`, a `%sql` magic, `loamz run file.py --compute`, a small **Loamz** extension: compute picker, catalog tree with Query | open a notebook, pick `this-machine`, `%sql SELECT * FROM nyc.main.trips LIMIT 10`, see a table |
+| 4. Environments | A named set of packages a run uses: requirements resolved to wheels in a volume (compute has no network), picked per job or notebook | pip (resolves and downloads), a wheel volume | environment object, the build step, `env=` on runs | `import sklearn` works in a job that names environment `ml` |
+| 5. Settings | Three layers (below) | VS Code settings | admin defaults page, theme hand-off | theme follows the console, defaults apply to new editors |
+| 6. Git | Clone, branch, commit, push as the person; a git folder is a code folder in a volume | git, a credential helper | a helper that reads the person's host token from OpenBao | push to a private repo with no token typed twice |
+| 7. Hardening | idle stop, disk quota, audit of start/stop and opens, limits | gVisor, cgroups | lifecycle manager | a stopped editor costs nothing and restarts with its files |
 
 ### Settings: three layers
 
