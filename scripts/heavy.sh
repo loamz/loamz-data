@@ -5,4 +5,7 @@
 #   scripts/heavy.sh cargo test -p loamz-data-server --test it -- compute::
 set -euo pipefail
 mkdir -p "$HOME/.cache/loamz"
+# Tests: SQLite databases in memory, not on disk, and not every core at once.
+[ -d /dev/shm ] && export TMPDIR="${TMPDIR:-/dev/shm}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
 exec flock "$HOME/.cache/loamz/heavy.lock" nice -n 10 "$@"

@@ -31,7 +31,7 @@ Checks come in tiers; each is faster and narrower than the one after it, and eac
 3. `make check`: format, Clippy, tests on SQLite, web types and tests. Run it before every commit.
 4. `make quick` (`scripts/full-check.sh --quick`): `check` plus the whole server suite on PostgreSQL, with a report file. About two minutes with a
    warm build (a change to the server crate costs about 45 seconds of compiling, the tests about 20).
-5. `make full` (`scripts/full-check.sh`): `quick` plus the release build, the SQL worker and `scripts/compute-smoke.py`. Before merging anything
+5. `make full` (`scripts/full-check.sh`): `quick` plus the SQL worker and `scripts/compute-smoke.py`, run on the debug binaries (no optimized build; about 4 minutes). Before merging anything
    that touches compute, storage or the AI gateway.
 6. CI (`.github/workflows/ci.yml`): all of that, plus the sandbox (gVisor), S3 compatibility, dependency audit, docs, SDK and browser tests.
    The `ci-ok` job is the one check a merge requires.

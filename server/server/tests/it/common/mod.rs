@@ -372,21 +372,75 @@ struct TestRateLimit {
     burst: u32,
 }
 
-/// A database of its own: a temporary `SQLite` file, or a throwaway `Postgres` database.
+/// A short fingerprint of the migration, so a prepared database is thrown away when the schema changes.
+fn schema_fingerprint() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in MIGRATIONS.iter() {
+        m.version.hash(&mut h);
+        m.checksum.hash(&mut h);
+    }
+    format!("{:016x}", h.finish())
+}
+
+/// A database of its own: a copy of one that already has the schema (a template, made once per schema), so a test does not run the
+/// 400-line migration again: a `SQLite` file, or a throwaway `Postgres` database.
 pub async fn fresh_db(postgres: bool) -> Db {
+    let fingerprint = schema_fingerprint();
     if postgres {
         let base = std::env::var("LOAMZ_TEST_POSTGRES_URL")
             .expect("set LOAMZ_TEST_POSTGRES_URL to run the Postgres tests");
+        let (head, _) = base.rsplit_once('/').unwrap();
         let admin = Db::connect(&base).await.unwrap();
+        let template = format!("t_tpl_{fingerprint}");
+        {
+            // One process makes the template; the others wait for it (a session lock, so on one connection).
+            let mut conn = admin.pool().acquire().await.unwrap();
+            sqlx::query("SELECT pg_advisory_lock(7461)")
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            let exists: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
+                    .bind(&template)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap();
+            if exists == 0 {
+                sqlx::query(&format!("CREATE DATABASE {template}"))
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
+                let made = Db::connect(&format!("{head}/{template}")).await.unwrap();
+                made.migrate(&MIGRATIONS).await.unwrap();
+                made.pool().close().await;
+            }
+            sqlx::query("SELECT pg_advisory_unlock(7461)")
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+        }
         let name = format!("t_{}", new_id().replace('-', ""));
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE {template}"))
             .execute(admin.pool())
             .await
             .unwrap();
-        let (head, _) = base.rsplit_once('/').unwrap();
         Db::connect(&format!("{head}/{name}")).await.unwrap()
     } else {
-        let file = std::env::temp_dir().join(format!("loamz-data-test-{}.db", new_id()));
+        let dir = std::env::temp_dir();
+        let template = dir.join(format!("loamz-data-template-{fingerprint}.db"));
+        if !template.exists() {
+            // Made beside it and moved into place, so two processes never see half a file.
+            let partial = dir.join(format!("loamz-data-template-{}.partial", new_id()));
+            let made = Db::connect(&format!("sqlite:{}?mode=rwc", partial.display()))
+                .await
+                .unwrap();
+            made.migrate(&MIGRATIONS).await.unwrap();
+            made.pool().close().await;
+            std::fs::rename(&partial, &template).unwrap();
+        }
+        let file = dir.join(format!("loamz-data-test-{}.db", new_id()));
+        std::fs::copy(&template, &file).unwrap();
         Db::connect(&format!("sqlite:{}?mode=rwc", file.display()))
             .await
             .unwrap()

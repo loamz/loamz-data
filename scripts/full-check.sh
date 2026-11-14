@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command for "is this tree good?": every stage, its time, its exit code, and a report that cannot be talked around.
-#   scripts/full-check.sh            lint, tests on SQLite and PostgreSQL, web, release build, worker, end-to-end smoke (about 6 minutes)
+#   scripts/full-check.sh            lint, tests on SQLite and PostgreSQL, web, worker, end-to-end smoke (about 3 minutes)
 #   scripts/full-check.sh --quick    lint, tests on SQLite and PostgreSQL, web (about 2 minutes, with a warm build)
 # The report goes to stdout and to ~/.cache/loamz/reports/<commit>.txt. Paste that file, whole, when you say a tree passes.
 # PostgreSQL: the dev instance from deploy/dev/compose.yml (LOAMZ_TEST_POSTGRES_URL overrides it). Stages stop at the first failure.
@@ -8,6 +8,9 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 quick=0; [ "${1:-}" = "--quick" ] && quick=1
 export LOAMZ_TEST_POSTGRES_URL="${LOAMZ_TEST_POSTGRES_URL:-postgres://data:data-dev-only@127.0.0.1:55434/data}"
+# The tests make hundreds of throwaway databases: keep the SQLite ones in memory, and keep the test run from taking every core at once.
+[ -d /dev/shm ] && export TMPDIR=/dev/shm
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-8}"
 mkdir -p "$HOME/.cache/loamz/reports"
 sha=$(git rev-parse --short HEAD); dirty=""; [ -n "$(git status --porcelain)" ] && dirty=" +uncommitted changes"
 report="$HOME/.cache/loamz/reports/$sha.txt"
@@ -36,9 +39,10 @@ stage test-sqlite scripts/heavy.sh cargo test --workspace; [ $failed = 0 ] && su
 stage test-postgres scripts/heavy.sh cargo test --workspace --test it -- --include-ignored; [ $failed = 0 ] && summary test-postgres
 stage web        bash -c 'cd web && pnpm exec tsc --noEmit && pnpm test'
 if [ $quick = 0 ]; then
-  stage build    scripts/heavy.sh cargo build --release -p loamz-data-server -p loamz-runner
-  stage worker   scripts/heavy.sh make worker
-  stage smoke    bash -c 'python3 deploy/dev/seed.py >/dev/null 2>&1; python3 scripts/compute-smoke.py'
+  # The smoke runs the debug binaries the tests already built (no slow optimized build); the SQL worker is built once and copied beside them.
+  stage build    scripts/heavy.sh cargo build -p loamz-data-server -p loamz-runner
+  stage worker   bash -c 'scripts/heavy.sh make worker && mkdir -p target/debug && cp target/release/loamz-worker target/release/libduckdb.so target/debug/'
+  stage smoke    bash -c 'python3 deploy/dev/seed.py >/dev/null 2>&1; LOAMZ_BIN_DIR=target/debug python3 scripts/compute-smoke.py'
   [ $failed = 0 ] && tail -1 "$log/smoke.log" | tee -a "$report"
 fi
 echo "result: $([ $failed = 0 ] && echo PASS || echo FAIL)  (full output: $log)" | tee -a "$report"

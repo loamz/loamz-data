@@ -13,6 +13,8 @@ import json, os, signal, subprocess, sys, tempfile, time, urllib.error, urllib.r
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 API = "http://127.0.0.1:18040"
+# The binaries to run: release by default; `LOAMZ_BIN_DIR=target/debug` runs the ones the tests built, which saves a slow optimized build.
+BIN_DIR = os.environ.get("LOAMZ_BIN_DIR", "target/release")
 work = tempfile.mkdtemp(prefix="loamz-smoke-")
 procs = []
 # RustFS and OpenBao from deploy/dev/compose.yml (throwaway development values): the bucket key goes into the vault, as the server expects.
@@ -68,7 +70,7 @@ try:
     env = {**os.environ, "LOAMZ_DATA_MLFLOW_URL": f"http://127.0.0.1:{MLFLOW_PORT}", "LOAMZ_DATA_LISTEN": "127.0.0.1:18040", "LOAMZ_DATA_DATABASE_URL": f"sqlite:{work}/d.db?mode=rwc",
            "LOAMZ_DATA_BUCKET": "loamz-data", "LOAMZ_DATA_BUCKET_ENDPOINT": S3, "LOAMZ_DATA_BUCKET_KEY_ID_REF": "loamz-data/bucket#key_id", "LOAMZ_DATA_BUCKET_SECRET_REF": "loamz-data/bucket#secret", "LOAMZ_DATA_BUCKET_STS_ENDPOINT": S3,
            "LOAMZ_DATA_FLIGHT_LISTEN": "127.0.0.1:18041", "LOAMZ_DATA_RATE_LIMIT_PER_MINUTE": "100000", "LOAMZ_DATA_RATE_LIMIT_BURST": "5000", "LOAMZ_DATA_STORAGE_ALLOW_PRIVATE": "true", "LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV": "true", "LOAMZ_DATA_OPENBAO_ADDR": BAO, "LOAMZ_DATA_OPENBAO_TOKEN_FILE": work + "/bao/token", "LOAMZ_DATA_OIDC_ISSUER": "http://127.0.0.1:8082/realms/loamz"}
-    procs.append(subprocess.Popen([os.path.join(ROOT, "target/release/loamz-data"), "serve"], env=env, stdout=open(f"{work}/server.log", "w"), stderr=subprocess.STDOUT))
+    procs.append(subprocess.Popen([os.path.join(ROOT, BIN_DIR, "loamz-data"), "serve"], env=env, stdout=open(f"{work}/server.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(100):
         try:
             urllib.request.urlopen(API + "/readyz", timeout=1)
@@ -109,7 +111,7 @@ try:
         cache = os.path.expanduser("~/.cache/loamz")
         aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": secret, "LOAMZ_RUNSC": f"{cache}/runsc", "LOAMZ_ROOTFS": f"{cache}/rootfs",
                 "LOAMZ_WORK": f"{work}/agent", "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace")}
-        procs.append(subprocess.Popen([os.path.join(ROOT, "target/release/loamz-runner"), "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
+        procs.append(subprocess.Popen([os.path.join(ROOT, BIN_DIR, "loamz-runner"), "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(150):
         time.sleep(0.2)
         if call("GET", f"{S}/compute/targets", ana)[1]["items"][0]["online"]:

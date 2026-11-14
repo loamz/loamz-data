@@ -8,7 +8,7 @@ help:
 	@echo "make test-web  web app: types and unit tests"
 	@echo "make check    lint + test (everything except the SQL worker)"
 	@echo "make quick    check + the PostgreSQL tests, with a report (about 2 minutes warm)"
-	@echo "make full     quick + release build, worker and the end-to-end smoke, with a report (about 6 minutes)"
+	@echo "make full     quick + worker and the end-to-end smoke on debug binaries, with a report (about 4 minutes)"
 	@echo "make hooks    install the git hooks (.githooks): secrets and format on commit, lint and web on push"
 	@echo "make test-clean  remove the databases the tests left behind"
 	@echo "make worker   build the SQL worker against DuckDB's prebuilt library (downloaded once) and put it beside the runner"
