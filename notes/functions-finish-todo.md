@@ -5,5 +5,5 @@
 - [ ] Enforce execution, output, scratch, argument and per-caller concurrency limits; audit atomically without argument values.
 - [ ] Add SQLite and PostgreSQL integration tests for permissions, injection, limits and audit.
 - [ ] Add SQL and Python function smoke, OpenAPI, generated API docs, docs site and product requirements.
-- [ ] Run focused tests and full `scripts/full-check.sh`; capture the complete report.
+- [ ] Run focused SQLite tests and `scripts/full-check.sh --quick`, or the brief’s SQLite fallback if PostgreSQL is blocked.
 - [ ] Write the handoff with decisions, limitations, risks and checks.
