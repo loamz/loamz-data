@@ -693,6 +693,7 @@ async function run() {
           kind: "function",
           parent_id,
           name,
+          definition: { language: "sql", description: "", parameters: [], body: "select 1", reads: [] },
         }),
       });
       if (!res.ok) throw new Error(await res.text());
