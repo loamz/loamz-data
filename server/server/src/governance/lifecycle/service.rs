@@ -145,7 +145,7 @@ fn definition_view(schedule: &Schedule) -> serde_json::Value {
     } else if let Some(plan) = saved.get("ingest") {
         serde_json::json!({"kind": "ingest", "ingest": plan})
     } else {
-        serde_json::json!({"kind": "job", "script": saved.get("script").cloned().unwrap_or_default(), "file": saved.get("file").cloned()})
+        serde_json::json!({"kind": "job", "script": saved.get("script").cloned().unwrap_or_default(), "file": saved.get("file").cloned(), "python_path": saved.get("python_path").cloned()})
     }
 }
 

@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 
 use super::{
     model::{
-        AGENT, DEFAULT_ROWS, LEASE_MS, Limits, MAX_OUTPUT, MAX_RESULT, MAX_ROWS, QUEUE_MS, Run,
-        RunFilter, SERVERLESS, Target, cap, hash_secret, is_final_report, is_terminal, job_title,
-        limits_for, mount_names, valid_target_name,
+        AGENT, DEFAULT_ROWS, LEASE_MS, Limits, MAX_OUTPUT, MAX_PYTHON_PATH, MAX_RESULT, MAX_ROWS,
+        QUEUE_MS, Run, RunFilter, SERVERLESS, Target, cap, hash_secret, is_final_report,
+        is_terminal, job_title, limits_for, mount_names, python_dir, valid_target_name,
     },
     sql, store,
 };
@@ -450,6 +450,14 @@ pub struct FileRef {
     pub path: String,
 }
 
+/// A folder of a volume the script may import from (`from common.clean import tidy`): the empty path is the volume's root.
+#[derive(Clone, Deserialize)]
+pub struct PythonDir {
+    pub volume: String,
+    #[serde(default)]
+    pub path: String,
+}
+
 /// The most a file that is run may be.
 const MAX_SCRIPT_FILE: usize = 256 * 1024;
 
@@ -470,6 +478,10 @@ pub struct JobRequest {
     /// (`loamz.path(name, file)` is an `s3://` address Polars, `DuckDB` and pyarrow read by range, on demand). Needs `READ` on each.
     #[serde(default)]
     pub reads: Vec<String>,
+    /// Folders of volumes the script imports from, in order, at most 8: each is put on `PYTHONPATH` in the sandbox (`/inputs/<name>/<path>`),
+    /// and only the files under that folder are fetched before it starts. Needs `READ` on each volume.
+    #[serde(default)]
+    pub python_path: Vec<PythonDir>,
     /// Commit what the script leaves in `/workspace/out` to a person's volume, under `threads/<thread>/runs/<run id>/`, each file with
     /// "create only" so nothing is overwritten. Needs `WRITE` on the volume. One such job runs per thread at a time. The run's result
     /// lists the files that were committed and the ones that were not.
@@ -1250,6 +1262,7 @@ pub async fn prepare_maintenance(
         script,
         inputs: Vec::new(),
         reads: Vec::new(),
+        python_path: Vec::new(),
         commit: None,
         output: String::new(),
         fetch: None,
@@ -1400,6 +1413,7 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
             Source::Address(_) => vec![],
         },
         reads: Vec::new(),
+        python_path: Vec::new(),
         commit: None,
         output: String::new(),
         table_writes: vec![req.target.clone()],
@@ -1582,8 +1596,70 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result
         read_entries.push((entry.id.clone(), entry.folder.clone()));
         reads.push(entry.id);
     }
+    // Folders to import from: each volume needs `READ` like an input and is mounted once, however many of its folders are named. A volume
+    // that is also an input is already there whole; any other has only the files under the named folders fetched.
+    if req.python_path.len() > MAX_PYTHON_PATH {
+        return Err(Error::Invalid(format!(
+            "a job imports from at most {MAX_PYTHON_PATH} folders"
+        )));
+    }
+    let mut code_volumes: Vec<String> = Vec::new();
+    let mut code_dirs: Vec<(String, String)> = Vec::new();
+    let mut fresh_code: Vec<String> = Vec::new();
+    for p in &req.python_path {
+        let dir = python_dir(&p.path).ok_or_else(|| {
+            Error::Invalid("a python_path folder must be a plain folder path (no `..`)".into())
+        })?;
+        let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, org, &p.volume).await?;
+        if entry.kind != Kind::Volume {
+            return Err(Error::Invalid(format!("{} is not a volume", entry.name)));
+        }
+        iam::require(
+            app,
+            ctx.identity,
+            org,
+            ctx.sides,
+            Privilege::ReadVolume,
+            &target,
+        )
+        .await?;
+        if entry.classification == "sealed" {
+            return Err(Error::Invalid(
+                "sealed data cannot be used by compute".into(),
+            ));
+        }
+        has_personal |= entry.classification == "personal";
+        if !code_volumes.contains(&entry.id) {
+            code_volumes.push(entry.id.clone());
+            if !inputs.iter().any(|(id, _)| *id == entry.id) {
+                names.push(entry.name.clone());
+                fresh_code.push(entry.id.clone());
+            }
+        }
+        code_dirs.push((entry.id, dir));
+    }
+    let input_ids: Vec<String> = inputs.iter().map(|(id, _)| id.clone()).collect();
     let mut mounts = mount_names(&names);
-    let read_names = mounts.split_off(inputs.len());
+    let mut rest = mounts.split_off(inputs.len());
+    let code_names = rest.split_off(read_entries.len());
+    let read_names = rest;
+    let python_specs: Vec<Value> = code_dirs
+        .iter()
+        .map(|(volume, dir)| {
+            let (name, mounted) = match input_ids.iter().position(|id| id == volume) {
+                Some(at) => (mounts[at].clone(), true),
+                None => (
+                    fresh_code
+                        .iter()
+                        .position(|id| id == volume)
+                        .map(|at| code_names[at].clone())
+                        .unwrap_or_default(),
+                    false,
+                ),
+            };
+            json!({"id": volume, "name": name, "path": dir, "mounted": mounted})
+        })
+        .collect();
     let inputs: Vec<Value> = inputs
         .iter()
         .zip(&mounts)
@@ -1636,7 +1712,7 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result
         ));
     }
     let mut policies = Vec::new();
-    for id in &req.inputs {
+    for id in req.inputs.iter().chain(&code_volumes) {
         policies.push(catalogs::compute_policy_of(app, org, id).await?);
     }
     for w in &table_writes {
@@ -1657,7 +1733,7 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result
     let limits = limits_for(&target, req.memory_mb, req.cpu_millis, req.timeout_s, 600)
         .map_err(Error::Invalid)?;
     let title = job_title(&req.title, &req.script);
-    let mut spec = json!({"as": As::of(ctx.identity), "script": req.script, "inputs": inputs, "reads": read_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    let mut spec = json!({"as": As::of(ctx.identity), "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
     if let Some(call) = &ctx.function_call {
         spec["function_args"] = call.arguments.clone();
         spec["function_id"] = json!(call.id);
@@ -2202,9 +2278,14 @@ async fn authorize_lease(app: &App, target: &Target, run: &Run, spec: &Value) ->
         ),
         _ => return Err(invalid()),
     };
-    // Volumes a job reads in place are checked like its inputs.
+    // Volumes a job reads in place, and the ones it imports code from, are checked like its inputs.
     let mut all: Vec<Value> = items.clone();
-    for r in spec["reads"].as_array().into_iter().flatten() {
+    for r in spec["reads"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(spec["python_path"].as_array().into_iter().flatten())
+    {
         all.push(json!({"id": r["id"], "kind": "volume"}));
     }
     let items = &all;
@@ -2487,6 +2568,12 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
     };
     // The tables a job declared it writes (see `add_write_scope`).
     add_write_scope(&spec, &mut reads, &mut writes);
+    // The volumes it imports code from: its token may fetch their files (the folders are filtered by the machine; the volume is the unit).
+    for id in strings(&spec["python_path"]) {
+        if !reads.contains(&id) {
+            reads.push(id);
+        }
+    }
     // A statement reads its tables with credentials, not with a token; only a job's files go through the API.
     let token = if run.kind == "sql" {
         String::new()

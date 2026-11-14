@@ -165,6 +165,27 @@ try:
     files = call("GET", f"{S}/volumes/{out}/files", ana)[1]["items"]
     summary = call("GET", f"{S}/volumes/{out}/files/{files[0]['path']}", ana)[1]
     step(f"and its file reached the results volume through the API: {files[0]['path'].split('/')[-1]} = {summary.decode()}")
+    # ---- shared code: a script imports from a folder of a volume (proposal 0010, python_path) ----
+    code = mk("volume", sch, "code")
+    call("PUT", f"{S}/volumes/{code}/files/common/clean.py", ana, raw=b"def tidy(text):\n    return ' '.join(text.split()).upper()\n")
+    call("PUT", f"{S}/volumes/{code}/files/elsewhere/other.py", ana, raw=b"RAISE = 'not on the path'\n")
+    shared = "from common.clean import tidy\nprint('imported:', tidy('  shared   code  works '))\ntry:\n    import elsewhere.other; print('LEAK')\nexcept ImportError: print('only the named folder')\n"
+    _, sj = call("POST", f"{S}/runs", ana, {"script": shared, "python_path": [{"volume": code, "path": ""}], "output": out, "timeout_s": 60})
+    for _ in range(300):
+        time.sleep(0.5)
+        sr = call("GET", f"{S}/runs/{sj['id']}", ana)[1]
+        if sr["state"] not in ("queued", "running"):
+            break
+    assert sr["state"] == "succeeded" and "imported: SHARED CODE WORKS" in sr["stdout"], sr
+    # A folder narrower than the volume's root puts only that folder on the path: `common` is then not a package of the path.
+    _, nj = call("POST", f"{S}/runs", ana, {"script": "import clean\nprint('imported:', clean.tidy(' a  b '))", "python_path": [{"volume": code, "path": "common"}], "output": out, "timeout_s": 60})
+    for _ in range(300):
+        time.sleep(0.5)
+        nr = call("GET", f"{S}/runs/{nj['id']}", ana)[1]
+        if nr["state"] not in ("queued", "running"):
+            break
+    assert nr["state"] == "succeeded" and "imported: A B" in nr["stdout"], nr
+    step(f"a script imported shared code from a volume ({sr['stdout'].strip().splitlines()[0]}), only the folders named were on its path, and a folder of the volume alone worked too")
     # ---- the write path (proposal 0005): a file is imported as a table through the two doors ----
     def wait_run(run_id, seconds=150):
         for _ in range(seconds * 2):

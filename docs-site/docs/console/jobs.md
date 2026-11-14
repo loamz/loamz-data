@@ -70,6 +70,21 @@ The **Tasks** tab renders the exact task definition returned by `GET /schedules`
 - **SQL queries** (`kind: "sql"`): The query statement.
 - **Table maintenance** (`kind: "maintenance"`): Automated compaction and snapshot expiration summary.
 
+### Importing shared code (`python_path`)
+
+A job, or a schedule's job definition, can name folders of volumes to import from, so a script can use a shared package:
+
+```json
+{"file": {"volume": "<code volume>", "path": "etl/daily.py"},
+ "python_path": [{"volume": "<code volume>", "path": "common"}],
+ "output": "<results volume>"}
+```
+
+- Each folder goes on `PYTHONPATH` in the sandbox, in the order given, so `common/clean.py` is imported as `import clean` when the folder is `common`, and as `from common.clean import tidy` when the folder is the volume's root (an empty `path`).
+- Needs READ on every volume. A volume the person cannot read is "not found", as for any input. At most 8 folders, with no `..` and no empty parts.
+- Only the files under the named folders are fetched before the script starts (at most 200). A volume that is also an input is already there whole.
+- The run's `spec.python_path` lists each folder as `{id, name, path, mounted}`.
+
 ---
 
 ## Flat Runs History & Run Page (`/runs/<id>`)

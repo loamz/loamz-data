@@ -199,6 +199,25 @@ pub fn mount_names(names: &[String]) -> Vec<String> {
     out
 }
 
+/// The most folders one run may import from.
+pub const MAX_PYTHON_PATH: usize = 8;
+
+/// A folder inside a volume that code may import from, made plain: no slash at either end, no empty part, no `.` or `..`, no
+/// backslash or control character, at most 200 characters. The empty answer is the volume's root. None: not a real folder path.
+#[must_use]
+pub fn python_dir(path: &str) -> Option<String> {
+    let path = path.trim_matches('/');
+    if path.len() > 200 || path.contains('\\') || path.chars().any(char::is_control) {
+        return None;
+    }
+    if path.is_empty() {
+        return Some(String::new());
+    }
+    path.split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..")
+        .then(|| path.to_owned())
+}
+
 /// What a job is called when nobody named it: the script's leading comment if it opens with one, else "Untitled job".
 #[must_use]
 pub fn job_title(given: &str, script: &str) -> String {
@@ -235,6 +254,18 @@ pub fn cap(text: &str, max: usize) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_folders_are_plain_or_refused() {
+        assert_eq!(python_dir("common"), Some("common".into()));
+        assert_eq!(python_dir("/lib/shared/"), Some("lib/shared".into()));
+        assert_eq!(python_dir(""), Some(String::new()));
+        assert_eq!(python_dir("/"), Some(String::new()));
+        for bad in ["..", "a/../b", "a//b", "./a", "a/.", "a\\b", "a\nb"] {
+            assert_eq!(python_dir(bad), None, "{bad:?}");
+        }
+        assert_eq!(python_dir(&"a/".repeat(101)), None);
+    }
 
     fn target() -> Target {
         Target {

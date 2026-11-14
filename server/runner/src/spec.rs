@@ -11,6 +11,8 @@ pub struct Sandbox {
     pub rootfs: PathBuf,
     /// Folders the code may read, mounted read-only at `/inputs/<name>`.
     pub inputs: Vec<(String, PathBuf)>,
+    /// Folders the code imports from, as paths inside the sandbox (under `/inputs/<name>`): put on `PYTHONPATH` in this order.
+    pub python_path: Vec<String>,
     /// The one folder the code may write, mounted at `/workspace`.
     pub workspace: PathBuf,
     /// Use a bounded temporary filesystem for a function call.
@@ -77,6 +79,18 @@ impl Sandbox {
                 ));
             }
         }
+        for dir in &self.python_path {
+            let inside = dir == "/inputs"
+                || dir.strip_prefix("/inputs/").is_some_and(|rest| {
+                    rest.split('/')
+                        .all(|p| !p.is_empty() && p != "." && p != "..")
+                });
+            if !inside || dir.contains(':') {
+                return Err(format!(
+                    "python path {dir:?} must be a folder under /inputs"
+                ));
+            }
+        }
         if !self.rootfs.is_absolute() || !self.workspace.is_absolute() {
             return Err("rootfs and workspace must be absolute paths".into());
         }
@@ -111,13 +125,23 @@ pub fn oci_config(s: &Sandbox) -> Result<Value, String> {
     for (name, path) in &s.inputs {
         mounts.push(bind(path, &format!("/inputs/{name}"), "ro"));
     }
+    let mut env = vec![
+        "PATH=/usr/local/bin:/usr/bin:/bin".to_owned(),
+        "HOME=/workspace".to_owned(),
+        "LANG=C.UTF-8".to_owned(),
+    ];
+    if !s.python_path.is_empty() {
+        // The inputs are read-only, so Python could not keep compiled files there anyway.
+        env.push(format!("PYTHONPATH={}", s.python_path.join(":")));
+        env.push("PYTHONDONTWRITEBYTECODE=1".to_owned());
+    }
     Ok(json!({
         "ociVersion": "1.0.2",
         "process": {
             "terminal": false,
             "user": {"uid": s.user.uid(), "gid": s.user.uid()},
             "args": s.args,
-            "env": ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/workspace", "LANG=C.UTF-8"],
+            "env": env,
             "cwd": "/workspace",
             "noNewPrivileges": true,
             "capabilities": {"bounding": [], "effective": [], "inheritable": [], "permitted": [], "ambient": []},
@@ -150,6 +174,7 @@ mod tests {
             rootfs: "/srv/rootfs".into(),
             inputs: vec![("sales".into(), "/data/sales".into())],
             function_workspace: false,
+            python_path: vec![],
             workspace: "/work/run1".into(),
             args: vec!["python3".into(), "analysis.py".into()],
             memory_bytes: 512 << 20,
@@ -212,6 +237,36 @@ mod tests {
         assert!(opts("/inputs/sales").contains(&"ro".to_owned()));
         assert!(opts("/workspace").contains(&"rw".to_owned()));
         assert!(opts("/workspace").contains(&"noexec".to_owned()));
+    }
+
+    #[test]
+    fn python_path_is_set_in_order_and_only_for_folders_under_inputs() {
+        let env = |s: &Sandbox| -> Vec<String> {
+            oci_config(s).unwrap()["process"]["env"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert!(!env(&sandbox()).iter().any(|e| e.starts_with("PYTHONPATH")));
+        let mut s = sandbox();
+        s.python_path = vec!["/inputs/code/common".into(), "/inputs/sales".into()];
+        let set = env(&s);
+        assert!(set.contains(&"PYTHONPATH=/inputs/code/common:/inputs/sales".to_owned()));
+        assert!(set.contains(&"PYTHONDONTWRITEBYTECODE=1".to_owned()));
+        for bad in [
+            "/etc",
+            "inputs/x",
+            "/inputs/../etc",
+            "/inputs//x",
+            "/inputs/a:/etc",
+            "/inputs/x/./y",
+        ] {
+            let mut s = sandbox();
+            s.python_path = vec![bad.into()];
+            assert!(oci_config(&s).is_err(), "{bad}");
+        }
     }
 
     #[test]

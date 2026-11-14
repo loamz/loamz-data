@@ -2612,6 +2612,136 @@ async fn a_job_may_read_a_volume_in_place_only_with_read_on_it(s: Server) {
 }
 both!(a_job_may_read_a_volume_in_place_only_with_read_on_it);
 
+async fn a_job_may_import_from_folders_of_volumes_it_can_read(s: Server) {
+    let l = lab(&s).await;
+    let (secret, _) = attach(&s).await;
+    s.assign(&l.ws, &[&bob()]).await;
+    s.put(
+        &format!("/api/v1/workspaces/{}/entitlements", l.ws),
+        &ana(),
+        json!({"principal": "user:bob", "entitlement": "compute-create"}),
+    )
+    .await;
+    let code = s.make(&l.ws, &ana(), "volume", &l.schema, "code").await;
+    let hidden = s.make(&l.ws, &ana(), "volume", &l.schema, "hidden").await;
+    for (volume, path, body) in [
+        (
+            &code,
+            "common/clean.py",
+            "def tidy(x):\n    return x.strip()\n",
+        ),
+        (&hidden, "lib/secret.py", "KEY = 1\n"),
+    ] {
+        assert_eq!(
+            s.upload(&l.ws, volume, path, &ana(), body.as_bytes())
+                .await
+                .status,
+            201
+        );
+    }
+    let url = format!("/api/v1/workspaces/{}/runs", l.ws);
+    let job = |dirs: Value| json!({"script": "from common.clean import tidy\nprint(tidy(' x '))", "python_path": dirs, "output": l.out, "timeout_s": 30});
+
+    // Accepted: the folders are made plain, kept in order, and the run's spec says where each is mounted. A volume is mounted once.
+    let made = s
+        .post(
+            &url,
+            &ana(),
+            job(json!([{"volume": code, "path": "/common/"}, {"volume": code}])),
+        )
+        .await;
+    assert_eq!(made.status, 202, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let seen = s.get(&format!("{url}/{id}"), &ana()).await.json();
+    let dirs = seen["spec"]["python_path"].as_array().unwrap();
+    assert_eq!(dirs.len(), 2, "{seen}");
+    assert_eq!(dirs[0]["path"], "common");
+    assert_eq!(dirs[1]["path"], "");
+    assert_eq!(dirs[0]["id"], code);
+    assert_eq!(dirs[0]["name"], "code");
+    assert_eq!(dirs[1]["name"], "code", "one mount for one volume");
+    assert_eq!(dirs[0]["mounted"], false);
+
+    // The machine is handed those folders, and its job token may fetch that volume's files and no other volume's.
+    let lease = agent(&s, "POST", "/api/v1/agent/lease?wait_s=0", &secret, None).await;
+    assert_eq!(lease.status, 200, "{}", lease.text());
+    let lease = lease.json();
+    assert_eq!(lease["run"]["spec"]["python_path"][0]["name"], "code");
+    let jt = lease["token"].as_str().unwrap().to_owned();
+    let list = |volume: &str| {
+        let path = format!("/api/v1/workspaces/{}/volumes/{volume}/files", l.ws);
+        let (s, jt) = (&s, jt.clone());
+        async move { s.send("GET", &path, Some(&jt), Body::empty()).await }
+    };
+    let files = list(&code).await;
+    assert_eq!(files.status, 200, "{}", files.text());
+    assert!(files.text().contains("common/clean.py"), "{}", files.text());
+    assert_eq!(
+        list(&hidden).await.status,
+        404,
+        "any other volume is not there for it"
+    );
+
+    // A volume that is also an input is already there whole: its folder is on the path, and the run says so.
+    let mut inside = job(json!([{"volume": l.out, "path": "lib"}]));
+    inside["inputs"] = json!([l.out]);
+    let both = s.post(&url, &ana(), inside).await;
+    assert_eq!(both.status, 202, "{}", both.text());
+    let both = both.json();
+    let seen = s
+        .get(&format!("{url}/{}", both["id"].as_str().unwrap()), &ana())
+        .await
+        .json();
+    assert_eq!(seen["spec"]["python_path"][0]["mounted"], true, "{seen}");
+    assert_eq!(
+        seen["spec"]["python_path"][0]["name"],
+        seen["spec"]["inputs"][0]["name"]
+    );
+
+    // Refused: a path that climbs or is not plain, too many folders, something that is not a volume.
+    for bad in ["..", "a/../b", "a//b", "a/./b", "a\\b"] {
+        let r = s
+            .post(&url, &ana(), job(json!([{"volume": code, "path": bad}])))
+            .await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.text());
+    }
+    let many: Vec<Value> = (0..9)
+        .map(|i| json!({"volume": code, "path": format!("d{i}")}))
+        .collect();
+    assert_eq!(s.post(&url, &ana(), job(json!(many))).await.status, 400);
+    let table = s
+        .post(&url, &ana(), job(json!([{"volume": l.orders}])))
+        .await;
+    assert_eq!(table.status, 400, "{}", table.text());
+
+    // Someone who may not read the volume finds nothing, and so does a volume that is not there.
+    assert_eq!(
+        s.post(&url, &bob(), job(json!([{"volume": code}])))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        s.post(&url, &ana(), job(json!([{"volume": "no-such-volume"}])))
+            .await
+            .status,
+        404
+    );
+
+    // A schedule keeps the folders and shows them (each run is checked as the job is submitted, with the person's rights then).
+    let schedules = format!("/api/v1/workspaces/{}/schedules", l.ws);
+    let plan = json!({"name": "etl", "interval_seconds": 3600, "job": job(json!([{"volume": code, "path": "common"}]))});
+    let made = s.post(&schedules, &ana(), plan).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    assert_eq!(
+        made.json()["definition"]["python_path"][0]["path"],
+        "common",
+        "{}",
+        made.text()
+    );
+}
+both!(a_job_may_import_from_folders_of_volumes_it_can_read);
+
 async fn a_job_runs_a_file_from_a_volume_as_the_person_it_is_for(s: Server) {
     let l = lab(&s).await;
     let _ = attach(&s).await;
