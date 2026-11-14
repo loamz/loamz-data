@@ -653,6 +653,7 @@ async fn build_with_rate_limit(
         serverless_endpoint: Some("https://sql.example.test/run".into()),
         mlflow_url,
         ide_upstream: None,
+        ide_image: None,
         agent_clients: vec!["loamz-agents".into()],
         directory_client: "loamz-data-directory".into(),
         directory_secret: None,

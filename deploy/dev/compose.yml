@@ -82,14 +82,24 @@ services:
       keycloak:
         condition: service_healthy
 
-  # The Workspace editor: OpenVSCode Server (MIT), the VS Code of the browser with its own terminal and git. Development only: no sign-in
-  # and loopback only; production puts it behind the auth proxy (docs/proposals/0010-workspace-and-git.md).
-  ide:
-    image: gitpod/openvscode-server:latest
+  # The door in front of the Workspace editors (one container per person, started by the Data server from the image `loamz-ide:dev`,
+  # built by scripts/build-ide-image.sh). Shares the private network `loamz-ide` with the editors (nothing else reaches them) and reaches the Data server through the host gateway.
+  ide-door:
+    image: caddy:2
     ports:
-      - "127.0.0.1:3100:3000"
+      - "127.0.0.1:8099:8099"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      LOAMZ_API_UPSTREAM: ${LOAMZ_API_UPSTREAM:-host.docker.internal:8020}
+    networks:
+      - loamz-ide
     volumes:
-      - ../../.dev/ide/work:/home/workspace
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+
+networks:
+  loamz-ide:
+    name: loamz-ide
 
 volumes:
   rustfs-data:

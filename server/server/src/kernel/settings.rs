@@ -46,6 +46,9 @@ pub struct Settings {
     pub mlflow_url: Option<String>,
     /// The one code editor of a development machine (`LOAMZ_DATA_IDE_UPSTREAM`, such as `127.0.0.1:3100`). None: no editor is set up here.
     pub ide_upstream: Option<String>,
+    /// An image to start one editor per person from (`LOAMZ_DATA_IDE_IMAGE`), with where the editor reaches this API (`LOAMZ_DATA_IDE_API_URL`) and the console
+    /// (`LOAMZ_DATA_IDE_CONSOLE_URL`). Needs the Docker command line: development and the first beta host.
+    pub ide_image: Option<(String, String, String)>,
     /// Keycloak clients that act for people (the agents server): a person's token issued to one is that agent acting for them.
     pub agent_clients: Vec<String>,
     /// The Keycloak service-account client the server uses to create organizations and people, and its secret by reference.
@@ -435,6 +438,15 @@ impl Settings {
             serverless_endpoint: var("LOAMZ_DATA_SERVERLESS_ENDPOINT"),
             mlflow_url: var("LOAMZ_DATA_MLFLOW_URL"),
             ide_upstream: var("LOAMZ_DATA_IDE_UPSTREAM"),
+            ide_image: var("LOAMZ_DATA_IDE_IMAGE").map(|image| {
+                (
+                    image,
+                    var("LOAMZ_DATA_IDE_API_URL")
+                        .unwrap_or_else(|| "http://host.docker.internal:8020".to_owned()),
+                    var("LOAMZ_DATA_IDE_CONSOLE_URL")
+                        .unwrap_or_else(|| "http://localhost:5180".to_owned()),
+                )
+            }),
             directory_client: var("LOAMZ_DATA_DIRECTORY_CLIENT")
                 .unwrap_or_else(|| "loamz-data-directory".into()),
             directory_secret: reference("LOAMZ_DATA_DIRECTORY_SECRET_REF")?,

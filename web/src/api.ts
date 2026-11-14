@@ -493,3 +493,11 @@ export const pauseSchedule = (ws: string, id: string) => none(send("PUT", `${W(w
 export const resumeSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/resume`, {}));
 export const deleteSchedule = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/schedules/${enc(id)}`));
 export const scheduleAlerts = async (ws: string, id: string) => (await json<{ items: ScheduleAlert[] }>(send("GET", `${W(ws)}/schedules/${enc(id)}/alerts`))).items;
+
+/** The caller's code editor in a workspace: opens or wakes it and sets the cookie that lets the page frame it. */
+export interface EditorSession {
+  state: "starting" | "running" | "failed";
+  expires_ms: number;
+  url: string;
+}
+export const openEditor = (ws: string) => json<EditorSession>(send("POST", `${W(ws)}/ide/session`, {}));

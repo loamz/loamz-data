@@ -1,0 +1,19 @@
+# The door in front of the Workspace editors, as in production: nobody reaches an editor without the Data server's say-so.
+# The console's dev server proxies /ide here; the Data server answers /api/v1/ide/auth and names that person's editor in X-Loamz-Editor.
+{
+	auto_https off
+	admin off
+}
+
+:8099 {
+	handle /ide/* {
+		forward_auth {$LOAMZ_API_UPSTREAM:host.docker.internal:8020} {
+			uri /api/v1/ide/auth
+			copy_headers X-Loamz-Editor
+		}
+		reverse_proxy {http.request.header.X-Loamz-Editor} {
+			flush_interval -1
+		}
+	}
+	respond 404
+}

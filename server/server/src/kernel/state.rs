@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 use super::{
     auth::Verifier,
     directory::Directory,
-    editors::{EditorHost, Fixed},
+    editors::{DockerCli, EditorHost, Fixed},
     secrets::SecretStore,
     settings::{Secrets, Settings},
 };
@@ -78,10 +78,13 @@ impl App {
             metrics: crate::metrics::Metrics::default(),
             metrics_token: secrets.metrics_token.clone(),
             directory: settings.directory(secrets)?,
-            editors: settings
-                .ide_upstream
-                .as_deref()
-                .map(|u| Arc::new(Fixed::new(u)) as Arc<dyn EditorHost>),
+            editors: match (&settings.ide_image, settings.ide_upstream.as_deref()) {
+                (Some((image, api, console)), _) => {
+                    Some(Arc::new(DockerCli::new(image, api, console)) as Arc<dyn EditorHost>)
+                }
+                (None, Some(u)) => Some(Arc::new(Fixed::new(u)) as Arc<dyn EditorHost>),
+                (None, None) => None,
+            },
             profiles: std::sync::Mutex::default(),
             metadata_cache: std::sync::Mutex::new(super::cache::BoundedCache::new(64 << 20)),
             credential_cache: std::sync::Mutex::default(),

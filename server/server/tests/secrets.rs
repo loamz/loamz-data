@@ -48,6 +48,7 @@ fn settings(storage: Storage) -> Settings {
         serverless_endpoint: None,
         mlflow_url: None,
         ide_upstream: None,
+        ide_image: None,
         agent_clients: vec![],
         directory_client: "loamz-data-directory".into(),
         directory_secret: Some("loamz-data/directory#secret".parse().unwrap()),

@@ -42,6 +42,8 @@ export LOAMZ_WORKER_BIN="$worker"
 
 pids=()
 stop() {
+  docker rm -f $(docker ps -aq --filter label=loamz.ide=1) >/dev/null 2>&1 || true
+  docker compose -f deploy/dev/compose.yml up -d --force-recreate ide-door >/dev/null 2>&1 || true
   for p in "${pids[@]}"; do kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null || true; done
   # Wait until each group is really gone (vite takes a moment), so the next run finds its ports free; then no mercy.
   for p in "${pids[@]}"; do
@@ -72,12 +74,19 @@ curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d
   || { echo "e2e: OpenBao is not running: docker compose -f deploy/dev/compose.yml up -d" >&2; exit 2; }
 curl -s --max-time 5 -o /dev/null -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "loamz-dev:loamz-dev-only" http://127.0.0.1:9000/loamz-data || { echo "e2e: RustFS is not running" >&2; exit 2; }
 
+# The editors' door asks THIS run's server who may come in; editors of an earlier run are removed (they hold that run's address and token).
+editors() { docker rm -f $(docker ps -aq --filter label=loamz.ide=1) >/dev/null 2>&1 || true; }
+editors
+LOAMZ_API_UPSTREAM=host.docker.internal:$api_port docker compose -f deploy/dev/compose.yml up -d --force-recreate ide-door >/dev/null 2>&1 \
+  || { echo "e2e: the editor door did not start: docker compose -f deploy/dev/compose.yml up -d ide-door" >&2; exit 2; }
+docker image inspect loamz-ide:dev >/dev/null 2>&1 || { echo "e2e: build the editor image first: scripts/build-ide-image.sh" >&2; exit 2; }
 MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --workers 1 >"$run/mlflow.log" 2>&1
-env LOAMZ_DATA_LISTEN=127.0.0.1:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
+env LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
   LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
   LOAMZ_DATA_BUCKET_STS_ENDPOINT=http://127.0.0.1:9000 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents LOAMZ_DATA_OPENBAO_ADDR=http://127.0.0.1:8200 \
   LOAMZ_DATA_OPENBAO_TOKEN_FILE="$run/bao/token" LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret \
   LOAMZ_DATA_DIRECTORY_SECRET_REF=loamz-data/directory#secret LOAMZ_DATA_OIDC_ISSUER=http://127.0.0.1:8082/realms/loamz \
+  LOAMZ_DATA_IDE_IMAGE=loamz-ide:dev LOAMZ_DATA_IDE_API_URL=http://host.docker.internal:$api_port \
   LOAMZ_DATA_STORAGE_ALLOW_HTTP_DEV=true LOAMZ_DATA_STORAGE_ALLOW_PRIVATE=true LOAMZ_DATA_RATE_LIMIT_PER_MINUTE=100000 LOAMZ_DATA_RATE_LIMIT_BURST=5000 \
   setsid "$BIN/loamz-data" serve >"$run/server.log" 2>&1 &
 pids+=($!)
@@ -89,7 +98,7 @@ cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}
 env LOAMZ_DATA_URL="$api" LOAMZ_AGENT_SECRET_FILE="$run/agent.secret" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="$cache/rootfs" LOAMZ_WORK="$run/agent" \
   LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" setsid "$BIN/loamz-runner" agent >"$run/agent.log" 2>&1 &
 pids+=($!)
-DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz VITE_IDE_URL="http://127.0.0.1:3100/?folder=/home/workspace" setsid pnpm --dir web exec vite --host localhost --port 5180 >"$run/vite.log" 2>&1 &
+DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pnpm --dir web exec vite --host localhost --port 5180 >"$run/vite.log" 2>&1 &
 pids+=($!)
 wait_for http://localhost:5180/ "${pids[-1]}" 60 "$run/vite.log" "the web app"
 export LOAMZ_E2E_DIR="$run"
