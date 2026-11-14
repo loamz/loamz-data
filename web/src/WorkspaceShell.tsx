@@ -40,6 +40,9 @@ import { KindList } from "./screens/ai/KindList";
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
+const MlflowExperiment = lazy(() => import("./screens/ai/Experiment").then((m) => ({ default: m.Experiment })));
+const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
+const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
 
 /**
  * One workspace, as a website of its own. Everything in it belongs to this workspace, and nothing links back out: not to Home, not to the
@@ -149,6 +152,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "sql" && <SqlEditor ws={ws} />}
                 {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
+                {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} tab={route.tab} traceId={route.traceId} />}
+                {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
+                {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
               </Suspense>
               {route.screen === "queries" && <Queries ws={ws} me={me} />}
               {route.screen === "jobs" && <Jobs ws={ws} initialTab="jobs" />}

@@ -425,7 +425,7 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
           </TabsContent>
         )}
         <TabsContent value="access">
-          <AccessList ws={ws} id={item.id} kind={item.kind} />
+          <AccessList ws={ws} id={item.id} kind={item.kind} parent={item.parent_id} />
         </TabsContent>
         <TabsContent value="audit">
           <ObjectAudit org={org} ws={ws} id={item.id} name={item.name} />

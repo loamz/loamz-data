@@ -27,9 +27,25 @@ function getMeaning(role: string, kind?: api.Kind): string {
   return "Owner: can also manage access and drop (MANAGE).";
 }
 
+/** What was given on the places above this one, which reaches it too: the answer to "who can see this?" is both lists. */
+function useAbove(ws: string, parent: string | undefined) {
+  return useLoad(async () => {
+    const out: { from: string; held: api.Held }[] = [];
+    let at = parent;
+    for (let i = 0; at && i < 4; i++) {
+      const [node, held] = await Promise.all([api.get(ws, at).catch(() => null), api.grants(ws, at).catch(() => [] as api.Held[])]);
+      if (!node) break;
+      held.forEach((h) => out.push({ from: node.name, held: h }));
+      at = node.parent_id || undefined;
+    }
+    return out;
+  }, `${ws}/${parent ?? "-"}/above`);
+}
+
 /** What a person, group or service principal holds on one thing (or on the whole metastore when `id` is "metastore"). Only people who manage it may see or change this. */
-export function AccessList({ ws, id, kind }: { ws: string; id: string; kind?: api.Kind }) {
+export function AccessList({ ws, id, kind, parent }: { ws: string; id: string; kind?: api.Kind; parent?: string }) {
   const held = useLoad(() => api.grants(ws, id), `${ws}/${id}`);
+  const above = useAbove(ws, parent);
   const [principal, setPrincipal] = useState("");
   const [role, setRole] = useState("reader");
   const [busy, setBusy] = useState(false);
@@ -79,7 +95,7 @@ export function AccessList({ ws, id, kind }: { ws: string; id: string; kind?: ap
       <div className="divide-y divide-border rounded-xl border border-border bg-background/40">
         {items.length === 0 && !held.loading && (
           <p className="px-4 py-6 text-center text-xs text-muted">
-            Nobody has been given access here directly. Access given on a place above it still reaches here.
+            Nobody has been given access here directly.{(above.data?.length ?? 0) > 0 ? "" : " Access given on a place above it still reaches here."}
           </p>
         )}
         {items.map((h) => (
@@ -124,6 +140,29 @@ export function AccessList({ ws, id, kind }: { ws: string; id: string; kind?: ap
           </div>
         ))}
       </div>
+
+      {(above.data?.length ?? 0) > 0 && (
+        <div className="space-y-2">
+          <h3 className="px-1 text-sm font-semibold">Also reaches here from above</h3>
+          <div className="divide-y divide-border rounded-xl border border-border bg-background/40">
+            {above.data?.map(({ from, held: h }) => (
+              <div key={`${from}/${h.principal}`} className="flex items-center gap-3 px-4 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <Principal id={h.principal} />
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {h.privileges.map((p) => (
+                      <Badge key={p} tone={p === "MANAGE" || p === "ALL_PRIVILEGES" ? "accent" : "neutral"}>
+                        {getPrivilegeLabel(p)}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+                <span className="shrink-0 text-xs text-muted">given on {from}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
