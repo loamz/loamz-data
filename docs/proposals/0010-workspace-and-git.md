@@ -8,7 +8,7 @@ Use **OpenVSCode Server** (MIT): VS Code in the browser with a file tree, tabs, 
 
 Rule behind it: if an open-source service under Apache-2.0 or a similar licence fits, use it (`CLAUDE.md`). We write the seam (sign-in, authorization, audit), not the editor and not a git client. An earlier plan to talk to GitHub's REST API from the server was dropped for this reason.
 
-Candidates looked at: code-server (MIT, same family, one editor per person: equal fit), Eclipse Theia (EPL-2.0, embeddable, more work to wire), Coder (AGPL-3.0; runs a fleet of workspaces for teams: heavy, and the licence needs the owner's OK; revisit past about 10 users), WEDE (too young), a CodeMirror editor of our own (what we had: single file, no git).
+Candidates looked at: code-server (MIT, same family, one editor per person: equal fit), Eclipse Theia (EPL-2.0, embeddable, more work to wire), Coder (AGPL-3.0; runs a fleet of workspaces for teams: heavy, and the licence needs the owner's OK; revisit past about 10 users), JupyterHub + JupyterLab (BSD-3; gives per-person hosting and Keycloak sign-in for free and is the best notebook tool, but a weaker editor for `.py`, `.sql` and project files, which most work is; VS Code runs notebooks too, through the Jupyter extension on Open VSX), WEDE (too young), a CodeMirror editor of our own (what we had: single file, no git).
 
 ## What a person gets
 
