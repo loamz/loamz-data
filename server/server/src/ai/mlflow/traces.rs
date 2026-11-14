@@ -1,4 +1,4 @@
-//! Traces through the gateway (proposal 0008): what the standard client sends for `@mlflow.trace` and what GenAI evaluation reads back.
+//! Traces through the gateway (proposal 0008): what the standard client sends for `@mlflow.trace` and what `GenAI` evaluation reads back.
 //!
 //! A trace belongs to an experiment and is private to the person who made it: reading one needs `SELECT` on its experiment **and** being
 //! its creator or holding `MANAGE` there. A trace can show what a program read, so until its source is known it is not for everyone
