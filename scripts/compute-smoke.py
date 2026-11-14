@@ -423,6 +423,33 @@ try:
         got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
         assert got["n"] >= 1 and got["name"] == "answer" and "six times seven" not in (got["inputs"] or "") and "content not kept" in (got["inputs"] or ""), got
         step(f"the stock MLflow client traced a function through the gateway: {got['n']} trace(s), span '{got['name']}', its input kept as '{got['inputs'][:40]}...'")
+        # The same through OpenTelemetry: any OTLP exporter can send spans to the gateway; they get the same cleaning and the same owner.
+        otel = (
+            "import json, os, time, mlflow\nfrom mlflow import MlflowClient\n"
+            "from opentelemetry.sdk.trace import TracerProvider\n"
+            "from opentelemetry.sdk.trace.export import SimpleSpanProcessor\n"
+            "from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter\n"
+            "exp = MlflowClient().get_experiment_by_name('shop.main.churn').experiment_id\n"
+            "ex = OTLPSpanExporter(endpoint=os.environ['MLFLOW_TRACKING_URI'] + '/v1/traces', headers={'Authorization': 'Bearer ' + os.environ['MLFLOW_TRACKING_TOKEN'], 'x-mlflow-experiment-id': exp})\n"
+            "tp = TracerProvider(); tp.add_span_processor(SimpleSpanProcessor(ex))\n"
+            "with tp.get_tracer('smoke').start_as_current_span('otel-answer') as sp:\n"
+            "    sp.set_attribute('mlflow.spanInputs', json.dumps('what is six times seven?'))\n"
+            "    sp.set_attribute('model', 'm1')\n"
+            "tp.shutdown()\n"
+            "found = []\n"
+            "for _ in range(20):\n"
+            "    found = [t for t in MlflowClient().search_traces(experiment_ids=[exp]) if any(s.name == 'otel-answer' for s in t.data.spans)]\n"
+            "    if found: break\n"
+            "    time.sleep(0.5)\n"
+            "span = [s for s in found[0].data.spans if s.name == 'otel-answer'][0] if found else None\n"
+            "print(json.dumps({'n': len(found), 'inputs': str(span.inputs) if span else None}))\n")
+        done = subprocess.run([MLFLOW_PY, "-c", otel], env=mlflow_env, capture_output=True, text=True)
+        if done.returncode:
+            print(open(f"{work}/server.log").read()[-800:])
+            sys.exit("an OTLP exporter could not send spans through the gateway: " + done.stderr[-1500:])
+        got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
+        assert got["n"] == 1 and "six times seven" not in (got["inputs"] or ""), got
+        step("a standard OpenTelemetry exporter sent a span to the gateway; it came back with its input not kept")
         # Prompts are registered models with a tag: here they are catalog objects, versioned and aliased, found by search, and gone from
         # MLflow when the catalog drops them.
         prompts = (
