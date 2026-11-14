@@ -5,6 +5,7 @@ import {
   Database,
   FileCode2,
   FlaskConical,
+  FolderTree,
   History,
   LayoutDashboard,
   LockKeyhole,
@@ -32,6 +33,7 @@ import { Queries } from "./screens/Queries";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
+import { WorkspaceOverview } from "./screens/WorkspaceOverview";
 import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
@@ -60,6 +62,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // Top
     { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "top" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
+    { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
 
     // SQL
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },
@@ -139,7 +142,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             </Page>
           ) : (
             <>
-              {route.screen === "workspace" && <Workspace ws={ws} me={me} />}
+              {route.screen === "workspace" && <WorkspaceOverview ws={ws} me={me} />}
+              {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
                 {route.screen === "sql" && <SqlEditor ws={ws} />}

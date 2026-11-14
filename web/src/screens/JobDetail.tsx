@@ -207,7 +207,8 @@ export function JobDetail({
       toast.success("Job run requested");
       reloadRuns();
     } catch (err) {
-      if (err instanceof api.ApiError && err.status === 409) {
+      const status = (err as any)?.status;
+      if (status === 409 || (err as Error)?.message?.includes("409") || (err as Error)?.message?.includes("already waiting")) {
         toast.error("A run of this schedule is already waiting");
       } else {
         toast.error("Could not run job", (err as Error).message);

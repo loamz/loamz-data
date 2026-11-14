@@ -20,6 +20,7 @@ export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "eras
 export type Route =
   | { screen: "home" }
   | { screen: "workspace"; ws: string }
+  | { screen: "files"; ws: string }
   | { screen: "sql"; ws: string }
   | { screen: "queries"; ws: string }
   | { screen: "history"; ws: string }
@@ -78,6 +79,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "functions") return { screen: "functions", ws };
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "catalog") return { screen: "catalog", ws, id: parts[1] && WS.test(parts[1]) ? parts[1] : null };
+    if (parts[0] === "workspace") return { screen: "files", ws };
     return { screen: "workspace", ws };
   }
   if (parts[0] === "account" && parts[1]) {
@@ -93,6 +95,8 @@ export function hrefOf(r: Route): string {
       return "/";
     case "workspace":
       return "/";
+    case "files":
+      return "/workspace";
     case "catalog":
       return `/catalog${r.id ? `/${r.id}` : ""}`;
     case "mlflow-experiment":

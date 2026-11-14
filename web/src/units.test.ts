@@ -13,6 +13,14 @@ import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
 import { relayTarget, siteOf } from "./site";
+import { buildFileTree, fileLanguage, isCodeFile, joinPath, parentPath } from "./workspaceTreeUtils";
+import {
+  deriveDefaultTableName,
+  formatIngestSchedule,
+  inferFormat,
+  parseTargetTable,
+  validateIngestRequest,
+} from "./ingestUtils";
 
 const id = "c480ec64-2a04-4f53-8b8d-e7daffddbed9";
 
@@ -691,5 +699,239 @@ describe("Console Shell: ListPattern & GlobalSearch utilities", () => {
     expect(flat[1]?.title).toBe("Recent bookings");
     expect(flat[2]?.title).toBe("Nightly ETL");
     expect(flat[3]?.title).toBe("churn_exp");
+  });
+});
+
+describe("workspace tree and file path utilities", () => {
+  it("joins paths safely with proper slash handling", () => {
+    expect(joinPath("", "file.py")).toBe("file.py");
+    expect(joinPath("folder", "file.py")).toBe("folder/file.py");
+    expect(joinPath("/folder/", "/file.py")).toBe("folder/file.py");
+    expect(joinPath("a/b", "c/d")).toBe("a/b/c/d");
+    expect(joinPath("folder", "")).toBe("folder");
+  });
+
+  it("determines parent directory paths correctly", () => {
+    expect(parentPath("file.py")).toBe("");
+    expect(parentPath("folder/file.py")).toBe("folder");
+    expect(parentPath("a/b/c/file.py")).toBe("a/b/c");
+    expect(parentPath("/a/b/file.py/")).toBe("a/b");
+  });
+
+  it("identifies code files and detects languages", () => {
+    expect(isCodeFile("script.py")).toBe(true);
+    expect(isCodeFile("query.sql")).toBe(true);
+    expect(isCodeFile("QUERY.SQL")).toBe(true);
+    expect(isCodeFile("data.csv")).toBe(false);
+    expect(isCodeFile("readme.md")).toBe(false);
+
+    expect(fileLanguage("pipeline.py")).toBe("python");
+    expect(fileLanguage("transform.sql")).toBe("sql");
+    expect(fileLanguage("notes.txt")).toBe("text");
+    expect(fileLanguage("config.json")).toBe("text");
+  });
+
+  it("builds hierarchical file trees from flat lists", () => {
+    const flatFiles = [
+      { path: "src/etl/extract.py", size: 1024, modified_ms: 1 },
+      { path: "src/etl/transform.sql", size: 512, modified_ms: 2 },
+      { path: "src/main.py", size: 256, modified_ms: 3 },
+      { path: "README.md", size: 128, modified_ms: 4 },
+    ];
+
+    const tree = buildFileTree(flatFiles);
+    // Top-level should have 1 folder ("src") and 1 file ("README.md"), sorted dirs first
+    expect(tree.length).toBe(2);
+    expect(tree[0]?.name).toBe("src");
+    expect(tree[0]?.isDir).toBe(true);
+    expect(tree[1]?.name).toBe("README.md");
+    expect(tree[1]?.isDir).toBe(false);
+
+    // Inside "src": folder "etl" and file "main.py"
+    const srcChildren = tree[0]?.children ?? [];
+    expect(srcChildren.length).toBe(2);
+    expect(srcChildren[0]?.name).toBe("etl");
+    expect(srcChildren[0]?.isDir).toBe(true);
+    expect(srcChildren[1]?.name).toBe("main.py");
+    expect(srcChildren[1]?.isDir).toBe(false);
+
+    // Inside "etl": extract.py and transform.sql
+    const etlChildren = srcChildren[0]?.children ?? [];
+    expect(etlChildren.length).toBe(2);
+    expect(etlChildren[0]?.name).toBe("extract.py");
+    expect(etlChildren[1]?.name).toBe("transform.sql");
+  });
+
+  it("respects openFolders sets in buildFileTree", () => {
+    const flatFiles = [
+      { path: "folder1/file1.py", size: 100, modified_ms: 1 },
+      { path: "folder2/file2.py", size: 200, modified_ms: 2 },
+    ];
+
+    // Only folder1 is open
+    const openSet = new Set(["folder1"]);
+    const tree = buildFileTree(flatFiles, openSet);
+
+    const f1 = tree.find((n) => n.name === "folder1");
+    const f2 = tree.find((n) => n.name === "folder2");
+
+    expect(f1?.children).toBeDefined();
+    expect(f1?.children?.length).toBe(1);
+    expect(f2?.children).toBeUndefined();
+  });
+});
+
+describe("dirty state tracking", () => {
+  const isDirty = (value: string, savedValue?: string): boolean => {
+    return savedValue !== undefined ? value !== savedValue : false;
+  };
+
+  it("marks as clean when value matches savedValue", () => {
+    expect(isDirty("print('hi')", "print('hi')")).toBe(false);
+  });
+
+  it("marks as dirty when value differs from savedValue", () => {
+    expect(isDirty("print('hi 2')", "print('hi')")).toBe(true);
+  });
+
+  it("treats undefined savedValue as clean (uninitialized / newly loaded)", () => {
+    expect(isDirty("print('hello')", undefined)).toBe(false);
+  });
+
+  it("clears dirty state once saved", () => {
+    let saved = "select 1;";
+    let current = "select 2;";
+    expect(isDirty(current, saved)).toBe(true);
+
+    // Simulate save
+    saved = current;
+    expect(isDirty(current, saved)).toBe(false);
+  });
+});
+
+describe("ingest wizard utilities", () => {
+  it("parses 3-level target table names strictly", () => {
+    expect(parseTargetTable("nyc.main.trips")).toEqual({
+      catalog: "nyc",
+      schema: "main",
+      table: "trips",
+    });
+    expect(parseTargetTable("dev.analytics.daily_users")).toEqual({
+      catalog: "dev",
+      schema: "analytics",
+      table: "daily_users",
+    });
+    expect(parseTargetTable("trips")).toBeNull();
+    expect(parseTargetTable("main.trips")).toBeNull();
+    expect(parseTargetTable("a.b.c.d")).toBeNull();
+    expect(parseTargetTable("nyc.main.invalid-table")).toBeNull();
+    expect(parseTargetTable("")).toBeNull();
+  });
+
+  it("infers file formats correctly", () => {
+    expect(inferFormat("data.parquet")).toBe("parquet");
+    expect(inferFormat("s3://bucket/path/file.PARQUET?token=xyz")).toBe("parquet");
+    expect(inferFormat("data.csv")).toBe("csv");
+    expect(inferFormat("https://example.com/data.csv#heading")).toBe("csv");
+    expect(inferFormat("unknown_file")).toBe("csv");
+  });
+
+  it("validates ingest requests correctly", () => {
+    // Valid on-demand volume ingest
+    expect(
+      validateIngestRequest({
+        sourceType: "volume",
+        volume: "vol-1",
+        folder: "incoming",
+        target: "nyc.main.trips",
+        mode: "append",
+      })
+    ).toEqual({ valid: true });
+
+    // Valid on-demand URL ingest
+    expect(
+      validateIngestRequest({
+        sourceType: "url",
+        url: "https://example.com/trips.csv",
+        target: "nyc.main.trips",
+        mode: "create",
+      })
+    ).toEqual({ valid: true });
+
+    // Invalid target
+    expect(
+      validateIngestRequest({
+        sourceType: "volume",
+        volume: "vol-1",
+        folder: "incoming",
+        target: "trips",
+      }).valid
+    ).toBe(false);
+
+    // Invalid URL (not https)
+    expect(
+      validateIngestRequest({
+        sourceType: "url",
+        url: "http://example.com/trips.csv",
+        target: "nyc.main.trips",
+      }).valid
+    ).toBe(false);
+
+    // Scheduled URL ingest should fail (scheduled ingest only supported on volume folders)
+    expect(
+      validateIngestRequest({
+        sourceType: "url",
+        url: "https://example.com/trips.csv",
+        target: "nyc.main.trips",
+        executionOption: "schedule",
+      }).valid
+    ).toBe(false);
+
+    // Valid scheduled volume ingest
+    expect(
+      validateIngestRequest({
+        sourceType: "volume",
+        volume: "vol-1",
+        folder: "incoming",
+        target: "nyc.main.trips",
+        executionOption: "schedule",
+        scheduleName: "nightly-trips-ingest",
+        cadence: "0 2 * * *",
+        maxFiles: 5,
+      })
+    ).toEqual({ valid: true });
+  });
+
+  it("formats ingest schedule definitions", () => {
+    const rawSchedule = {
+      id: "sched-1",
+      name: "ETL Ingest",
+      definition: {
+        kind: "ingest",
+        ingest: {
+          volume: "vol-abc",
+          folder: "raw/orders",
+          format: "parquet",
+          target: "prod.sales.orders",
+          max_files: 5,
+        },
+      },
+    };
+
+    const formatted = formatIngestSchedule(rawSchedule.definition);
+    expect(formatted).toEqual({
+      folder: "raw/orders",
+      target: "prod.sales.orders",
+      format: "parquet",
+    });
+
+    // Non-ingest definition returns null
+    expect(formatIngestSchedule({ kind: "sql", sql: "SELECT 1" })).toBeNull();
+  });
+
+  it("derives clean default table names from file paths or URLs", () => {
+    expect(deriveDefaultTableName("data/incoming/yellow_trips_2024.csv")).toBe("yellow_trips_2024");
+    expect(deriveDefaultTableName("https://example.com/files/daily-orders.parquet")).toBe("daily_orders");
+    expect(deriveDefaultTableName("123_invalid_lead.csv")).toBe("invalid_lead");
   });
 });

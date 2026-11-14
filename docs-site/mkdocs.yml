@@ -39,6 +39,7 @@ nav:
       - First Steps: start/first-steps.md
   - Console:
       - Overview & Shell: console/shell.md
+      - Workspace Files & Code: console/workspace.md
       - Data Catalog: console/catalog.md
       - Jobs & Pipelines: console/jobs.md
       - SQL Editor: console/sql.md
