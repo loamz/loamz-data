@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Kind = "catalog" | "schema" | "table" | "volume" | "view";
+export type Kind = "catalog" | "schema" | "table" | "volume" | "view" | "experiment" | "model" | "prompt" | "function";
 export type Role = "reader" | "contributor" | "owner";
 
 export interface OrgInfo {
