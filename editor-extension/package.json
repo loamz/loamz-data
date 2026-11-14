@@ -1,0 +1,110 @@
+{
+  "name": "loamz",
+  "displayName": "Loamz",
+  "description": "Loamz Data in the editor: attach compute, run SQL and files on it, browse the catalog, SQL notebooks.",
+  "version": "0.1.0",
+  "publisher": "loamz",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/loamz/loamz-data" },
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Data Science", "Notebooks", "Other"],
+  "extensionKind": ["workspace"],
+  "main": "./dist/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "loamz.selectCompute", "title": "Select Compute", "category": "Loamz", "icon": "$(zap)" },
+      { "command": "loamz.startCompute", "title": "Start Compute", "category": "Loamz", "icon": "$(debug-start)" },
+      { "command": "loamz.runSql", "title": "Run SQL on Loamz compute", "category": "Loamz", "icon": "$(play)" },
+      { "command": "loamz.runFile", "title": "Run on Loamz compute", "category": "Loamz", "icon": "$(play)" },
+      { "command": "loamz.selectOutputVolume", "title": "Select Output Volume", "category": "Loamz" },
+      { "command": "loamz.refreshRuns", "title": "Refresh Runs", "category": "Loamz", "icon": "$(refresh)" },
+      { "command": "loamz.openRunInConsole", "title": "Open in Console", "category": "Loamz", "icon": "$(link-external)" },
+      { "command": "loamz.cancelRun", "title": "Cancel Run", "category": "Loamz", "icon": "$(stop-circle)" },
+      { "command": "loamz.showRunOutput", "title": "Show Output", "category": "Loamz", "icon": "$(output)" },
+      { "command": "loamz.refreshCatalog", "title": "Refresh Catalog", "category": "Loamz", "icon": "$(refresh)" },
+      { "command": "loamz.searchCatalog", "title": "Search Catalog", "category": "Loamz", "icon": "$(search)" },
+      { "command": "loamz.insertName", "title": "Insert Full Name", "category": "Loamz", "icon": "$(insert)" },
+      { "command": "loamz.previewRows", "title": "Preview Rows", "category": "Loamz", "icon": "$(table)" },
+      { "command": "loamz.copyName", "title": "Copy Full Name", "category": "Loamz" },
+      { "command": "loamz.newSqlNotebook", "title": "New SQL Notebook", "category": "Loamz", "icon": "$(notebook)" }
+    ],
+    "keybindings": [
+      { "command": "loamz.runSql", "key": "ctrl+enter", "mac": "cmd+enter", "when": "editorTextFocus && editorLangId == sql" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "loamz.openRunInConsole", "when": "false" },
+        { "command": "loamz.cancelRun", "when": "false" },
+        { "command": "loamz.showRunOutput", "when": "false" },
+        { "command": "loamz.insertName", "when": "false" },
+        { "command": "loamz.previewRows", "when": "false" },
+        { "command": "loamz.copyName", "when": "false" }
+      ],
+      "editor/title": [
+        { "command": "loamz.runSql", "when": "resourceLangId == sql", "group": "navigation@1" },
+        { "command": "loamz.runFile", "when": "resourceLangId == python", "group": "navigation@1" }
+      ],
+      "explorer/context": [
+        { "command": "loamz.runFile", "when": "resourceLangId == python", "group": "loamz@1" },
+        { "command": "loamz.runSql", "when": "resourceLangId == sql", "group": "loamz@1" }
+      ],
+      "view/title": [
+        { "command": "loamz.searchCatalog", "when": "view == loamz.catalog", "group": "navigation@1" },
+        { "command": "loamz.refreshCatalog", "when": "view == loamz.catalog", "group": "navigation@2" },
+        { "command": "loamz.refreshRuns", "when": "view == loamz.runs", "group": "navigation@1" }
+      ],
+      "view/item/context": [
+        { "command": "loamz.insertName", "when": "view == loamz.catalog && viewItem =~ /^(table|view|catalog|schema|volume|column)$/", "group": "inline@1" },
+        { "command": "loamz.previewRows", "when": "view == loamz.catalog && viewItem =~ /^(table|view)$/", "group": "inline@2" },
+        { "command": "loamz.copyName", "when": "view == loamz.catalog", "group": "9_cutcopypaste" },
+        { "command": "loamz.openRunInConsole", "when": "view == loamz.runs", "group": "inline@1" },
+        { "command": "loamz.cancelRun", "when": "view == loamz.runs && viewItem == running", "group": "inline@2" },
+        { "command": "loamz.showRunOutput", "when": "view == loamz.runs", "group": "navigation@1" }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [{ "id": "loamz", "title": "Loamz", "icon": "media/loamz.svg" }],
+      "panel": [{ "id": "loamz-results", "title": "Loamz Results", "icon": "media/loamz.svg" }]
+    },
+    "views": {
+      "loamz": [
+        { "id": "loamz.catalog", "name": "Catalog" },
+        { "id": "loamz.runs", "name": "Runs" }
+      ],
+      "loamz-results": [{ "type": "webview", "id": "loamz.results", "name": "Results" }]
+    },
+    "notebooks": [
+      {
+        "type": "loamz-sqlnb",
+        "displayName": "Loamz SQL notebook",
+        "selector": [{ "filenamePattern": "*.sqlnb" }]
+      }
+    ],
+    "configuration": {
+      "title": "Loamz",
+      "properties": {
+        "loamz.url": { "type": "string", "default": "", "description": "Address of the Loamz Data server. Empty: the LOAMZ_URL of the editor." },
+        "loamz.workspace": { "type": "string", "default": "", "description": "Workspace id. Empty: LOAMZ_WORKSPACE." },
+        "loamz.tokenFile": { "type": "string", "default": "", "description": "File holding the editor's token. Empty: LOAMZ_TOKEN_FILE. The file is read again for every request." },
+        "loamz.consoleUrl": { "type": "string", "default": "", "description": "Address of the console for this workspace, used by Open in Console. Empty: LOAMZ_CONSOLE_URL." },
+        "loamz.rowLimit": { "type": "number", "default": 1000, "minimum": 1, "maximum": 100000, "description": "Most rows a statement returns to the editor." }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "node esbuild.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license -o loamz.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.100.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

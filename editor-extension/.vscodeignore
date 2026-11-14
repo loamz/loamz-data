@@ -1,0 +1,10 @@
+src/**
+test/**
+node_modules/**
+*.config.ts
+esbuild.mjs
+tsconfig.json
+pnpm-lock.yaml
+dist/*.map
+**/*.ts
+loamz.vsix
