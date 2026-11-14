@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fills the development workspace Main with a believable day of work, through the real API, so the console can be judged with something in it:
-a second person with access to some of it, a catalog with a volume of files, saved queries, SQL and job runs (one failing), a schedule, and
+a second person with access to some of it, the nyc catalog with a volume of files, saved queries, SQL and job runs (one failing), a schedule, and
 MLflow experiments, runs, a trace, a model and a prompt. Development only; run it after scripts/dev.sh is up and scripts/e2e-seed.py has run.
   scripts/dev-sample.py [http://127.0.0.1:8020]"""
 import json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -44,34 +44,36 @@ mk = lambda kind, parent, name: find(parent, name) or call("POST", f"{S}/securab
 
 nyc = find("", "nyc")
 nyc_main = find(nyc, "main")
-sales = mk("catalog", "", "sales")
-raw = mk("schema", sales, "raw")
-uploads = mk("volume", raw, "uploads")
-results = mk("volume", raw, "results")
+uploads = mk("volume", nyc_main, "uploads")
+results = mk("volume", nyc_main, "results")
 call("PUT", f"{S}/securables/{nyc}/grants", ana, {"principal": f"user:{bob_id}", "role": "reader"})
-call("PUT", f"{S}/securables/{sales}/grants", ana, {"principal": f"user:{bob_id}", "role": "contributor"})
+call("PUT", f"{S}/securables/{nyc_main}/grants", ana, {"principal": f"user:{bob_id}", "role": "contributor"})
 
-orders = "order_id,customer,region,amount\n" + "\n".join(f"{i},c{i % 40},{['north', 'south', 'east', 'west'][i % 4]},{20 + (i * 7) % 180}.5" for i in range(1, 201)) + "\n"
-call("PUT", f"{S}/volumes/{uploads}/files/orders_2025-03.csv", ana, raw=orders.encode())
+# One more day of trips, as a file someone dropped into a volume (the columns of nyc.main.trips).
+rows = "\n".join(f"{1000 + i},2025-03-10 {i % 24:02d}:{(i * 7) % 60:02d}:00,{round(1.0 + (i % 17) * 0.7, 1)},{round(5.0 + (i % 23) * 1.3, 1)}" for i in range(200))
+call("PUT", f"{S}/volumes/{uploads}/files/trips_2025-03-10.csv", ana, raw=("trip_id,pickup_ts,distance,fare\n" + rows + "\n").encode())
 call("PUT", f"{S}/volumes/{uploads}/files/summary.py", ana, raw=b"import duckdb\nprint(duckdb.sql(\"select 42 as answer\").fetchall())\n")
-call("PUT", f"{S}/volumes/{uploads}/files/top_regions.sql", ana, raw=b"SELECT region, count(*) AS orders FROM sales.raw.orders GROUP BY region ORDER BY orders DESC;\n")
+call("PUT", f"{S}/volumes/{uploads}/files/busiest_hours.sql", ana, raw=b"SELECT hour(CAST(pickup_ts AS TIMESTAMP)) AS hour, count(*) AS trips FROM nyc.main.trips GROUP BY 1 ORDER BY trips DESC LIMIT 5;\n")
 call("PUT", f"{S}/volumes/{uploads}/files/broken.py", ana, raw=b"import duckdb\nprint(duckdb.sql('select * from missing_table'))\n")
 
+have = {q["name"] for q in call("GET", f"{S}/queries", ana)[1]["items"]}
 for name, sql in [
     ("Trips per hour", "SELECT date_trunc('hour', CAST(pickup_ts AS TIMESTAMP)) AS hour, count(*) AS trips FROM nyc.main.trips GROUP BY 1 ORDER BY 1"),
     ("Fare by distance", "SELECT round(distance) AS miles, avg(fare) AS avg_fare FROM nyc.main.trips GROUP BY 1 ORDER BY 1"),
     ("Longest trips", "SELECT * FROM nyc.main.trips ORDER BY distance DESC LIMIT 20"),
 ]:
-    call("POST", f"{S}/queries", ana, {"name": name, "sql": sql})
+    if name not in have:
+        call("POST", f"{S}/queries", ana, {"name": name, "sql": sql})
 
-call("POST", f"{S}/imports", ana, {"target": "sales.raw.orders", "volume": uploads, "path": "orders_2025-03.csv"})
+call("POST", f"{S}/imports", ana, {"target": "nyc.main.trips_mar10", "volume": uploads, "path": "trips_2025-03-10.csv"})
 time.sleep(8)
 for sql in ["SELECT count(*) FROM nyc.main.trips", "SELECT avg(fare) FROM nyc.main.trips WHERE distance > 5", "SELECT nope FROM nyc.main.trips"]:
     call("POST", f"{S}/sql/statements", ana, {"sql": sql, "wait_s": 30})
 call("POST", f"{S}/sql/statements", bob, {"sql": "SELECT count(*) FROM nyc.main.trips", "wait_s": 30}, ok=(200, 201, 202, 204, 403, 409))
 for f in ("summary.py", "broken.py"):
     call("POST", f"{S}/runs", ana, {"file": {"volume": uploads, "path": f}, "output": results, "timeout_s": 60})
-call("POST", f"{S}/schedules", ana, {"name": "Nightly trips summary", "cron": "0 2 * * *", "sql": "SELECT count(*) AS trips FROM nyc.main.trips"})
+if not any(x["name"] == "Nightly trips summary" for x in call("GET", f"{S}/schedules", ana)[1]["items"]):
+    call("POST", f"{S}/schedules", ana, {"name": "Nightly trips summary", "cron": "0 2 * * *", "sql": "SELECT count(*) AS trips FROM nyc.main.trips"})
 
 # MLflow, through the gateway, as the standard client would.
 M = f"{S}/mlflow/api/2.0/mlflow"
@@ -83,4 +85,4 @@ for n, (depth, lr) in enumerate([(3, 0.1), (5, 0.1), (5, 0.05), (8, 0.05)]):
                            "metrics": [{"key": "rmse", "value": round(4.1 - n * 0.35 - step * 0.05, 3), "step": step, "timestamp": int(time.time() * 1000)} for step in range(5)],
                            "tags": [{"key": "mlflow.source.name", "value": "train.py"}]})
     mlf("runs/update", {"run_id": run, "status": "FINISHED", "end_time": int(time.time() * 1000)})
-print(f"sample data in workspace Main ({ws}): second person, sales.raw.uploads with files, queries, runs, a schedule, an experiment with 4 runs")
+print(f"sample data in workspace Main ({ws}): second person, nyc.main.uploads with files, queries, runs, a schedule, an experiment with 4 runs")
