@@ -4,12 +4,14 @@ The goal is the most useful engineering work per unit of compute and per minute 
 Measured on this code: a real edit rebuilds in 3 to 5 seconds once a worktree is warm, and the server's whole test suite runs in about 15 seconds.
 What was slow was process, so the process is what this page fixes.
 
-## Roles: one area each
-- **Lead:** architecture, integration, anything cross-cutting or security critical (the gateway, authorization).
-- **Antigravity:** the console (`web/`) and the Loamz Agents side.
-- **Copilot:** tests, hostile review, release gates.
-- **Codex:** self-contained backend slices with a checklist, when it is running.
-Two agents never edit the same directory in one wave.
+## Lanes and owners
+- **Lane A, data engineering workspace** (files, environments, ingestion, scheduling, pipelines): Antigravity builds the console side (`tasks/workspace-files.md`);
+  the lead adds the server pieces it needs (a job or schedule that reads a file, an ingest schedule); Airflow pipelines (`tasks/workflows-airflow.md`) later.
+- **Lane B, the AI/ML pane** (MLflow: experiments, runs, traces, evals, prompts, models, agents): Copilot builds the screens and the gates
+  (`tasks/console-mlflow.md`, then `tasks/beta-gates.md`); the lead builds the backend that is missing (OTLP traces, evaluation runs).
+- **Lane C, core, governance, interop, the website and console shell, integration:** the lead. Codex takes self-contained backend work with a checklist
+  when it is running (now: `tasks/functions-finish.md`).
+Two people never edit the same directory in one wave.
 
 ## A wave
 1. The lead writes up to three goals as briefs in `tasks/`. An agent is started with one line: `Do tasks/<name>.md.`
