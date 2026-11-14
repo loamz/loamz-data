@@ -18,8 +18,8 @@ use prost::Message;
 
 use super::{
     guard,
-    service::{experiment_for, missing, send_bytes},
-    store, traces,
+    service::{experiment_for, send_bytes},
+    traces,
 };
 use crate::{
     governance::context::WsCtx,
