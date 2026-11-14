@@ -232,6 +232,13 @@ impl Places {
     }
 
     /// # Errors
+    /// As [`Store::publish`], or the folder's location cannot be reached.
+    pub async fn publish(&self, folder: &str, temp: &str, target: &str) -> Result<(), FileError> {
+        let s = self.spot(folder).await?;
+        s.store.publish(&s.rest, temp, target).await
+    }
+
+    /// # Errors
     /// As [`Store::open`], or the folder's location cannot be reached.
     pub async fn open(&self, folder: &str, rel: &str) -> Result<(Reading, u64), FileError> {
         let s = self.spot(folder).await?;

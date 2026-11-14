@@ -78,6 +78,33 @@ mod tests {
     }
 
     #[test]
+    fn table_and_volume_folders_do_not_cover_catalog_mlflow_prefix() {
+        let folders = vec![
+            "ws/catalog/table-id/".to_owned(),
+            "ws/catalog/volume-id/".to_owned(),
+        ];
+        let p = session_policy("data", &folders, false);
+        let artifact = "ws/catalog/mlflow/experiment/run/file";
+        let resource = format!("arn:aws:s3:::data/{artifact}");
+        for allowed in p["Statement"][0]["Resource"].as_array().expect("resources") {
+            let pattern = allowed.as_str().expect("pattern");
+            let prefix = pattern.strip_suffix('*').expect("suffix");
+            assert!(!resource.starts_with(prefix));
+        }
+        for allowed in p["Statement"][1]["Condition"]["StringLike"]["s3:prefix"]
+            .as_array()
+            .expect("prefixes")
+        {
+            let prefix = allowed
+                .as_str()
+                .expect("pattern")
+                .strip_suffix('*')
+                .expect("suffix");
+            assert!(!artifact.starts_with(prefix));
+        }
+    }
+
+    #[test]
     fn there_is_no_id_element() {
         assert!(
             session_policy("data", &folders(), false)

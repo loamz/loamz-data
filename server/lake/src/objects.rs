@@ -204,6 +204,21 @@ impl Store {
         }
     }
 
+    /// Publish a completed temporary object atomically at its destination.
+    ///
+    /// # Errors
+    /// The paths are invalid or the store cannot copy the object.
+    pub async fn publish(&self, volume: &str, temp: &str, target: &str) -> Result<(), FileError> {
+        match &self.inner {
+            StoreInner::Folder(v) => v.publish(volume, temp, target).await,
+            StoreInner::Bucket { s3, .. } => {
+                let source = self.key(volume, temp)?;
+                let destination = self.key(volume, target)?;
+                s3.copy(&source, &destination).await.map_err(io)
+            }
+        }
+    }
+
     /// Opens a file for reading, with its size.
     pub async fn open(&self, volume: &str, rel: &str) -> Result<(Reading, u64), FileError> {
         match &self.inner {

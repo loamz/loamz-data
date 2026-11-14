@@ -14,4 +14,11 @@ A bounded streaming gateway can count bytes and enforce per-file and per-run res
 
 The lead approved bounded streaming for uploads with durable per-run reservations and recovery. Downloads stream too unless storage can guarantee all three required response headers. A temporary upload must not replace the visible object until complete; quotas and recovery need to work across processes and crashes.
 
-The schema volume is a shared securable with its own grants, so direct volume routes and compute mounts must not become a bypass around experiment authorization. The gateway must isolate its internal files from ordinary volume access, including inherited grants and vended credentials, or fail closed.
+
+## Revised location
+
+Artifacts belong under the experiment catalog's `mlflow/<experiment>/<run>/` prefix, not in a volume. Only the gateway accesses this prefix. Table and volume credentials must be tested to cover only their distinct object folders.
+
+## Recovery work still needed
+
+The existing upload abstraction aborts a bucket multipart upload when dropped and removes a local temporary file on ordinary cancellation. A process crash can skip those destructors. Recovery must cover those provider multipart uploads and hidden local upload files as well as the database reservation and the completed staging key; a reservation sweep alone is insufficient. Do not expose the artifact routes until this and quota accounting are implemented and tested across crashes.

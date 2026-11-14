@@ -150,3 +150,39 @@ async fn removing_a_volume_removes_every_file_and_can_be_repeated() {
     assert!(!v.exists("vol-1").await.unwrap());
     v.remove_volume("vol-1").await.unwrap();
 }
+
+#[tokio::test]
+async fn publish_replaces_only_after_temporary_file_is_complete() {
+    let (v, _dir) = volumes();
+    put(&v, "vol-1", "run/result", b"old").await.unwrap();
+    let mut upload = v.begin_put("vol-1", "staging/new", 4).await.unwrap();
+    upload.write(b"new").await.unwrap();
+    assert_eq!(read(&v, "vol-1", "run/result").await, "old");
+    upload.commit().await.unwrap();
+    assert_eq!(read(&v, "vol-1", "run/result").await, "old");
+    v.publish("vol-1", "staging/new", "run/result")
+        .await
+        .unwrap();
+    assert_eq!(read(&v, "vol-1", "run/result").await, "new");
+    assert!(
+        v.publish("vol-1", "staging/missing", "run/result")
+            .await
+            .is_err()
+    );
+    assert_eq!(read(&v, "vol-1", "run/result").await, "new");
+}
+
+#[tokio::test]
+async fn publish_refuses_a_symlink_destination() {
+    let (v, dir) = volumes();
+    put(&v, "vol-1", "staging/new", b"new").await.unwrap();
+    let outside = dir.join("outside");
+    std::fs::write(&outside, b"outside").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("vol-1").join("link")).unwrap();
+    assert!(matches!(
+        v.publish("vol-1", "staging/new", "link").await,
+        Err(FileError::BadPath(_))
+    ));
+    assert_eq!(std::fs::read(&outside).unwrap(), b"outside");
+    assert_eq!(read(&v, "vol-1", "staging/new").await, "new");
+}

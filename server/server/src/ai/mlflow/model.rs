@@ -175,7 +175,10 @@ pub fn valid_artifact_path(path: &str) -> bool {
         if count > 8 || part.is_empty() || part.len() > 255 || part == "." || part == ".." {
             return false;
         }
-        if !part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' ')) {
+        if !part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' '))
+        {
             return false;
         }
     }
@@ -191,8 +194,86 @@ mod artifact_path_tests {
         for good in ["a.txt", "dir/file 1.json", "a/b/c/d/e/f/g/h"] {
             assert!(valid_artifact_path(good), "{good}");
         }
-        for bad in ["", ".", "..", "a/../b", "a/%2e%2e/b", "a\\b", "a\0b", "a//b", "/a", "a/", "a/b/c/d/e/f/g/h/i", &"a".repeat(256)] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/../b",
+            "a/%2e%2e/b",
+            "a\\b",
+            "a\0b",
+            "a//b",
+            "/a",
+            "a/",
+            "a/b/c/d/e/f/g/h/i",
+            &"a".repeat(256),
+        ] {
             assert!(!valid_artifact_path(bad), "{bad:?}");
+        }
+    }
+}
+
+/// An artifact address identifies both its experiment and run before naming any file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ArtifactPath<'a> {
+    pub experiment: &'a str,
+    pub run: &'a str,
+    pub path: &'a str,
+}
+
+/// Parse only the run artifact root. An empty relative path is allowed for a directory listing.
+#[must_use]
+pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
+    let (experiment, rest) = path.split_once('/')?;
+    let (run, rest) = rest.split_once('/')?;
+    let relative = if rest == "artifacts" {
+        ""
+    } else {
+        rest.strip_prefix("artifacts/")?
+    };
+    let safe_id = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    if !safe_id(experiment)
+        || !safe_id(run)
+        || (relative.is_empty() && !listing)
+        || (!relative.is_empty() && !valid_artifact_path(relative))
+    {
+        return None;
+    }
+    Some(ArtifactPath {
+        experiment,
+        run,
+        path: relative,
+    })
+}
+
+#[cfg(test)]
+mod artifact_address_tests {
+    use super::*;
+
+    #[test]
+    fn run_artifact_roots_are_explicit_and_bounded() {
+        assert_eq!(
+            artifact_path("123/run_1/artifacts/a.txt", false),
+            Some(ArtifactPath {
+                experiment: "123",
+                run: "run_1",
+                path: "a.txt"
+            })
+        );
+        assert!(artifact_path("123/run_1/artifacts", true).is_some());
+        for bad in [
+            "123/run_1/artifacts",
+            "123/run_1/other/a",
+            "../run/artifacts/a",
+            "123/run/artifacts/../a",
+            "123/run/artifacts/%2e%2e/a",
+        ] {
+            assert!(artifact_path(bad, false).is_none(), "{bad}");
         }
     }
 }

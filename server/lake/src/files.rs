@@ -137,6 +137,18 @@ impl Volumes {
         })
     }
 
+    /// Atomically replaces a file with a completed temporary file in the same folder.
+    pub async fn publish(&self, volume: &str, temp: &str, target: &str) -> Result<(), FileError> {
+        let source = self.resolve(volume, temp).await?;
+        let destination = self.resolve(volume, target).await?;
+        let parent = destination
+            .parent()
+            .ok_or(FileError::BadPath("component"))?;
+        fs::create_dir_all(parent).await?;
+        let destination = self.resolve(volume, target).await?;
+        fs::rename(source, destination).await.map_err(not_found)
+    }
+
     /// Opens a file for reading, with its size.
     pub async fn open(&self, volume: &str, rel: &str) -> Result<(fs::File, u64), FileError> {
         let path = self.resolve(volume, rel).await?;
