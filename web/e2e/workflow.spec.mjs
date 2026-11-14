@@ -28,7 +28,7 @@ if (!fs.existsSync(accountsFile)) {
 }
 
 const accounts = JSON.parse(fs.readFileSync(accountsFile, "utf-8"));
-console.log("Using accountsFile:", accountsFile, "ana password:", accounts.ana.password);
+console.log("Using accountsFile:", accountsFile);
 const SITE = process.env.LOAMZ_SITE || "http://localhost:5180";
 const WS_HOST_REGEX = /^http:\/\/w-[0-9a-f-]{36}\.localhost:5180/;
 
@@ -430,6 +430,18 @@ async function run() {
     await page.keyboard.type(`SELECT count(*) FROM nyc.main.${testImportTable}`);
 
     const sqlRunBtn = page.getByRole("button", { name: "Run", exact: true }).first();
+    if (await sqlRunBtn.isDisabled()) {
+      const computePicker = page.getByRole("combobox", { name: "Compute" }).first();
+      if (await computePicker.isVisible()) {
+        await computePicker.click();
+        await page.waitForTimeout(300);
+        const option = page.getByRole("option").filter({ hasText: "this-machine" }).or(page.getByRole("option").filter({ hasText: "dev-runner" })).or(page.getByRole("option").first());
+        if (await option.isVisible()) {
+          await option.click();
+        }
+      }
+    }
+    await page.waitForSelector('button:has-text("Run"):not([disabled])', { timeout: 15000 });
     await sqlRunBtn.click();
 
     await page.waitForSelector("tbody tr td", { timeout: 45000 });
@@ -613,6 +625,17 @@ async function run() {
     await page.keyboard.type(`SELECT count(*) FROM nyc.main.${testImportTable}`);
 
     const sqlRunBtn3 = page.getByRole("button", { name: "Run", exact: true }).first();
+    if (await sqlRunBtn3.isDisabled()) {
+      const computePicker = page.getByRole("combobox", { name: "Compute" }).first();
+      if (await computePicker.isVisible()) {
+        await computePicker.click();
+        await page.waitForTimeout(300);
+        const option = page.getByRole("option").filter({ hasText: "this-machine" }).or(page.getByRole("option").filter({ hasText: "dev-runner" })).or(page.getByRole("option").first());
+        if (await option.isVisible()) {
+          await option.click();
+        }
+      }
+    }
     await page.waitForSelector('button:has-text("Run"):not([disabled])', { timeout: 15000 });
     await sqlRunBtn3.click();
 
@@ -684,11 +707,13 @@ async function run() {
     const expandNyc4 = page.getByRole("button", { name: "Expand nyc" }).or(page.locator("button[aria-label='Expand nyc']")).first();
     await expandNyc4.waitFor({ state: "visible", timeout: 15000 });
     await expandNyc4.click();
+    await page.waitForTimeout(500);
 
     // Expand main schema
     const expandMain4 = page.getByRole("button", { name: "Expand main" }).or(page.locator("button[aria-label='Expand main']")).first();
     await expandMain4.waitFor({ state: "visible", timeout: 15000 });
     await expandMain4.click();
+    await page.waitForTimeout(500);
 
     // In tree, under schema, we have groups: Tables, Volumes, Experiments, Models, Prompts, Functions
     // Check Functions group
@@ -732,6 +757,62 @@ async function run() {
     console.log("   Experiments empty state shows tracking address.");
 
     pass("Function created via API appears in tree, its grants page opens, and empty experiments group shows tracking address");
+
+    // =========================================================================
+    // Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page
+    // =========================================================================
+    console.log("\n--- Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page ---");
+
+    const schedName = `nightly_orders_${Date.now()}`;
+    const sched = await page.evaluate(async ({ ws, name }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/schedules`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+        body: JSON.stringify({
+          name,
+          cron: "0 9 * * 1-5",
+          sql: "SELECT 1",
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, name: schedName });
+    console.log(`   Created schedule via API: ${sched.name} (${sched.id})`);
+
+    // Open Jobs screen
+    await page.goto(`${wsOrigin}/jobs`);
+    await page.waitForSelector("h1:has-text('Jobs')", { timeout: 15000 });
+
+    // Confirm job definition and its plain-English trigger in the table
+    const jobRow = page.locator("tr").filter({ hasText: schedName }).first();
+    await jobRow.waitFor({ state: "visible", timeout: 15000 });
+    const jobRowText = await jobRow.innerText();
+    assert.ok(jobRowText.includes("Scheduled"), "Row should show Scheduled status");
+    assert.ok(jobRowText.includes("Every weekday at 09:00 UTC"), "Row should show plain-English cron trigger");
+    console.log("   Confirmed job definition and plain-English trigger on Jobs screen.");
+
+    // Click into /jobs/<id>
+    await jobRow.click();
+    await page.waitForURL(new RegExp(`/jobs/${sched.id}`), { timeout: 15000 });
+    await page.waitForSelector(`h1:has-text('${schedName}')`, { timeout: 15000 });
+    console.log("   Opened /jobs/<id> detail page.");
+
+    // Confirm Runs tab duration chart is visible
+    await page.waitForSelector("text='Duration history'", { timeout: 15000 });
+    console.log("   Runs duration chart visible.");
+
+    // Click Tasks tab and confirm code view
+    const tasksTab = page.getByRole("tab", { name: "Tasks" }).first();
+    await tasksTab.waitFor({ state: "visible", timeout: 15000 });
+    await tasksTab.click();
+    await page.waitForSelector("text='Task 1: Python script'", { timeout: 15000 });
+    console.log("   Tasks tab opened and code view visible.");
+
+    pass("Schedule created via API appears in Jobs list with plain-English trigger, opens /jobs/<id> with duration chart and Tasks tab");
 
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);

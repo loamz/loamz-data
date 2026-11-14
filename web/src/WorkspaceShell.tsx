@@ -9,6 +9,7 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
+import { JobDetail } from "./screens/JobDetail";
 import { Queries } from "./screens/Queries";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
@@ -32,7 +33,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   const places: { to: Route; label: string; icon: LucideIcon; active: boolean; show: boolean; group: "work" | "sql" | "admin" }[] = [
     { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "work" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "work" },
-    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: route.screen === "jobs" || route.screen === "run", show: true, group: "work" },
+    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: route.screen === "jobs" || route.screen === "job" || route.screen === "run", show: true, group: "work" },
     { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "work" },
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },
     { to: { screen: "queries", ws }, label: "Queries", icon: FileCode2, active: route.screen === "queries", show: true, group: "sql" },
@@ -99,6 +100,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             </Suspense>
             {route.screen === "queries" && <Queries ws={ws} />}
             {route.screen === "jobs" && <Jobs ws={ws} />}
+            {route.screen === "job" && <JobDetail ws={ws} id={route.id} me={me} />}
             {route.screen === "run" && <Run ws={ws} id={route.id} />}
             {route.screen === "settings" && <Settings ws={ws} tab={route.tab} me={me} />}
           </>
