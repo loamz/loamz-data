@@ -173,6 +173,14 @@ Order:
 - **After 3, in parallel:** 5 to 8.
 - **Before anyone but the owner uses it:** 11.
 
+### Stage 0 result (14 Nov)
+
+Proven locally with `gitpod/openvscode-server` and `caddy:2` on a private network (editor not published):
+- `--server-base-path /ide` works; Caddy `handle /ide/*` with `forward_auth` to a route that checks a cookie, then `reverse_proxy ide:3000`.
+- No cookie: 401. Wrong cookie: the workbench does not load and no WebSocket opens. Right cookie: the workbench loads and two WebSockets run through the proxy.
+- The editor needs no token of its own on a private network behind the gate (`--without-connection-token` is the image default).
+- Still to check in later stages: gVisor runtime, rclone against WebDAV, where VS Code web keeps user settings (the browser, so the theme hand-off needs the extension).
+
 ## Security
 
 | Risk | Control |
