@@ -373,3 +373,13 @@ CREATE TABLE mlflow_uploads (
     expires_ms   BIGINT NOT NULL
 );
 CREATE UNIQUE INDEX mlflow_uploads_target ON mlflow_uploads (workspace_id, run_id, path);
+
+-- Scheduled ingest (a schedule whose definition is `ingest`): the files of a volume folder that a schedule has already taken up, so each is imported once.
+-- A file counts as the same file while its path and size are the same.
+CREATE TABLE ingest_seen (
+    schedule_id TEXT   NOT NULL,
+    path        TEXT   NOT NULL,
+    size        BIGINT NOT NULL,
+    seen_ms     BIGINT NOT NULL,
+    PRIMARY KEY (schedule_id, path, size)
+);

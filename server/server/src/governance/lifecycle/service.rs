@@ -142,8 +142,10 @@ fn definition_view(schedule: &Schedule) -> serde_json::Value {
         serde_json::json!({"kind": "sql", "sql": sql})
     } else if saved.get("maintenance").is_some() {
         serde_json::json!({"kind": "maintenance"})
+    } else if let Some(plan) = saved.get("ingest") {
+        serde_json::json!({"kind": "ingest", "ingest": plan})
     } else {
-        serde_json::json!({"kind": "job", "script": saved.get("script").cloned().unwrap_or_default()})
+        serde_json::json!({"kind": "job", "script": saved.get("script").cloned().unwrap_or_default(), "file": saved.get("file").cloned()})
     }
 }
 
@@ -198,7 +200,25 @@ pub struct ScheduleDraft {
     pub sql: Option<String>,
     pub job: Option<serde_json::Value>,
     pub maintenance: Option<compute::ScheduledMaintenance>,
+    pub ingest: Option<IngestPlan>,
     pub webhook_ref: Option<String>,
+}
+
+/// A schedule that takes up the new files of a volume folder into a table, each file once.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub struct IngestPlan {
+    pub volume: String,
+    /// The folder inside the volume; empty is the whole volume.
+    #[serde(default)]
+    pub folder: String,
+    /// `csv` or `parquet`: the files taken up end with it.
+    pub format: String,
+    /// The table, `catalog.schema.table`: made from the first file, then appended to.
+    pub target: String,
+    /// New files taken up in one firing (1 to 10; the default is 1: files are imported one after another, never at once into one table).
+    #[serde(default)]
+    pub max_files: Option<usize>,
+    pub target_compute: Option<String>,
 }
 
 fn schedule_cadence(draft: &ScheduleDraft) -> Result<(&'static str, String)> {
@@ -217,13 +237,36 @@ fn schedule_cadence(draft: &ScheduleDraft) -> Result<(&'static str, String)> {
 }
 
 fn schedule_definition(draft: &ScheduleDraft) -> Result<(String, &'static str)> {
+    if let Some(plan) = &draft.ingest {
+        if draft.sql.is_some() || draft.job.is_some() || draft.maintenance.is_some() {
+            return Err(Error::Invalid(
+                "give exactly one of sql, job, maintenance or ingest".into(),
+            ));
+        }
+        if !matches!(plan.format.as_str(), "csv" | "parquet")
+            || plan.target.split('.').count() != 3
+            || plan.max_files.is_some_and(|n| !(1..=10).contains(&n))
+            || plan.folder.contains("..")
+        {
+            return Err(Error::Invalid(
+                "an ingest names a volume, a folder, csv or parquet, a target catalog.schema.table, and 1 to 10 files at a time".into(),
+            ));
+        }
+        return Ok((
+            serde_json::json!({"ingest": plan}).to_string(),
+            "compute-create",
+        ));
+    }
     match (&draft.sql, &draft.job, &draft.maintenance) {
         (Some(sql), None, None) if !sql.trim().is_empty() && sql.len() <= 100_000 => {
             Ok((serde_json::json!({"sql": sql}).to_string(), "sql-access"))
         }
         (None, Some(job), None) => {
-            let _: compute::JobRequest = serde_json::from_value(job.clone())
+            let request: compute::JobRequest = serde_json::from_value(job.clone())
                 .map_err(|_| Error::Invalid("the job definition is invalid".into()))?;
+            if request.script.trim().is_empty() == request.file.is_none() {
+                return Err(Error::Invalid("a job has a script or a file".into()));
+            }
             Ok((job.to_string(), "compute-create"))
         }
         (None, None, Some(maintenance)) => Ok((
@@ -668,6 +711,74 @@ fn scheduled_identity(schedule: &Schedule, subject: &str, groups: Vec<String>) -
     }
 }
 
+/// Takes up the new files of an ingest's folder, as the schedule's owner: each file is claimed first (so it is imported once, even if two
+/// servers fire together), then imported; a claim whose import could not be queued is given back. The first file makes the table, the
+/// rest append to it. A failed import is a failed run the person sees; its file is not tried again by itself.
+async fn ingest_new_files(
+    app: &App,
+    ctx: &compute::Ctx<'_>,
+    schedule_id: &str,
+    plan: &IngestPlan,
+) -> Result<()> {
+    let org = &ctx.workspace.org_id;
+    let (volume, target) = catalogs::target_in(app, &ctx.workspace.id, org, &plan.volume).await?;
+    if volume.kind != Kind::Volume {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        ctx.identity,
+        org,
+        ctx.sides,
+        Privilege::ReadVolume,
+        &target,
+    )
+    .await?;
+    let prefix = if plan.folder.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", plan.folder.trim_matches('/'))
+    };
+    let suffix = format!(".{}", plan.format);
+    let mut files = app.places.list(&volume.folder).await?;
+    files.retain(|f| f.path.starts_with(&prefix) && f.path.to_ascii_lowercase().ends_with(&suffix));
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let parts: Vec<String> = plan.target.split('.').map(str::to_owned).collect();
+    let mut exists = catalogs::resolve(app, &ctx.workspace.id, org, &parts)
+        .await
+        .is_ok();
+    let mut left = plan.max_files.unwrap_or(1);
+    for file in files {
+        if left == 0 {
+            break;
+        }
+        let size = i64::try_from(file.size).unwrap_or(i64::MAX);
+        let claimed = {
+            let mut conn = app.db.pool().acquire().await?;
+            store::claim_ingest_file(&mut conn, schedule_id, &file.path, size, now_ms()).await?
+        };
+        if !claimed {
+            continue;
+        }
+        let request = compute::ImportRequest {
+            target: plan.target.clone(),
+            volume: plan.volume.clone(),
+            path: file.path.clone(),
+            url: String::new(),
+            format: plan.format.clone(),
+            mode: if exists { "append" } else { "create" }.into(),
+            target_compute: plan.target_compute.clone(),
+        };
+        if let Err(error) = compute::submit_import(app, ctx, request).await {
+            store::release_ingest_file(app.db.pool(), schedule_id, &file.path, size).await?;
+            return Err(error);
+        }
+        exists = true;
+        left -= 1;
+    }
+    Ok(())
+}
+
 async fn run_schedule(app: &App, task: &Task) -> Result<()> {
     if store::run_for_schedule_task(app.db.pool(), &task.id)
         .await?
@@ -725,6 +836,10 @@ async fn run_schedule(app: &App, task: &Task) -> Result<()> {
             idempotency_key: None,
         };
         compute::submit_sql(app, &ctx, request).await.map(|_| ())
+    } else if let Some(plan) = definition.get("ingest") {
+        let plan: IngestPlan = serde_json::from_value(plan.clone())
+            .map_err(|_| Error::Internal("a saved ingest definition is invalid".into()))?;
+        ingest_new_files(app, &ctx, &schedule.id, &plan).await
     } else if let Some(maintenance) = definition.get("maintenance") {
         let request: compute::ScheduledMaintenance = serde_json::from_value(maintenance.clone())
             .map_err(|_| Error::Internal("a saved maintenance definition is invalid".into()))?;

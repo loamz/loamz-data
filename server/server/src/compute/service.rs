@@ -435,11 +435,26 @@ pub struct SaveTo {
     pub thread: String,
 }
 
+/// A file in a volume.
+#[derive(Clone, Deserialize)]
+pub struct FileRef {
+    pub volume: String,
+    pub path: String,
+}
+
+/// The most a file that is run may be.
+const MAX_SCRIPT_FILE: usize = 256 * 1024;
+
 #[derive(Deserialize)]
 pub struct JobRequest {
     #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub script: String,
+    /// A Python file in a volume to run instead of `script`, read when the job is submitted (so a schedule always runs the file as it is
+    /// then), as the person it runs for: needs `READ` on the volume. The volume is also read in place, so the file can use its neighbours.
+    #[serde(default)]
+    pub file: Option<FileRef>,
     /// Tables and volumes the script may read, by id. Each is mounted read-only at `/inputs/<name>`.
     #[serde(default)]
     pub inputs: Vec<String>,
@@ -1164,6 +1179,7 @@ pub async fn prepare_maintenance(
     });
     let script = MAINTENANCE_JOB.replace("__SPEC__", &hex_encode(spec.to_string().as_bytes()));
     Ok(JobRequest {
+        file: None,
         title: format!(
             "{} {}",
             if action == "compact" {
@@ -1320,6 +1336,7 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
     let job = JobRequest {
         title: format!("Import {} into {}", source.label(), req.target),
         script,
+        file: None,
         inputs: match &source {
             Source::Volume(_) => vec![req.volume.clone()],
             Source::Address(_) => vec![],
@@ -1364,8 +1381,74 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
 /// # Errors
 /// Not allowed, not valid, or no compute is answering.
 #[allow(clippy::too_many_lines)]
-pub async fn submit_job(app: &App, ctx: &Ctx<'_>, req: JobRequest) -> Result<Run> {
+/// The text of a file of a volume, if the person may read the volume. Missing, hidden and refused are one answer.
+async fn read_script_file(app: &App, ctx: &Ctx<'_>, file: &FileRef) -> Result<(String, String)> {
+    use futures_util::StreamExt;
+    let org = &ctx.workspace.org_id;
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, org, &file.volume).await?;
+    if entry.kind != Kind::Volume {
+        return Err(Error::Invalid(format!("{} is not a volume", entry.name)));
+    }
+    iam::require(
+        app,
+        ctx.identity,
+        org,
+        ctx.sides,
+        Privilege::ReadVolume,
+        &target,
+    )
+    .await?;
+    if entry.classification == "sealed" {
+        return Err(Error::Invalid(
+            "sealed data cannot be used by compute".into(),
+        ));
+    }
+    if !std::path::Path::new(&file.path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("py"))
+    {
+        return Err(Error::Invalid("a job runs a .py file".into()));
+    }
+    let (mut stream, size) =
+        app.places
+            .open(&entry.folder, &file.path)
+            .await
+            .map_err(|e| match e {
+                loamz_lake::files::FileError::BadPath(_) => Error::NotFound("no such file".into()),
+                other => other.into(),
+            })?;
+    if usize::try_from(size).map_or(true, |n| n > MAX_SCRIPT_FILE) {
+        return Err(Error::Invalid("the file is too large to run".into()));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        bytes.extend_from_slice(
+            &chunk.map_err(|_| Error::Internal("the file could not be read".into()))?,
+        );
+        if bytes.len() > MAX_SCRIPT_FILE {
+            return Err(Error::Invalid("the file is too large to run".into()));
+        }
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Error::Invalid("the file is not text (UTF-8)".into()))?;
+    Ok((text, entry.id))
+}
+
+pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result<Run> {
     entitled(app, ctx, "compute-create").await?;
+    if let Some(file) = req.file.clone() {
+        if !req.script.trim().is_empty() {
+            return Err(Error::Invalid("give a script or a file, not both".into()));
+        }
+        let (text, volume) = read_script_file(app, ctx, &file).await?;
+        req.script = text;
+        if req.title.is_empty() {
+            req.title = format!("Run {}", file.path);
+        }
+        if !req.reads.contains(&volume) && !req.inputs.contains(&volume) {
+            req.reads.push(volume);
+        }
+    }
     if req.script.trim().is_empty() || req.script.len() > 1_000_000 {
         return Err(Error::Invalid("the script is empty or too long".into()));
     }
@@ -1508,6 +1591,9 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, req: JobRequest) -> Result<Run
     let mut spec = json!({"as": As::of(ctx.identity), "script": req.script, "inputs": inputs, "reads": read_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
     if let Some(url) = &req.fetch {
         spec["fetch"] = json!({"url": url});
+    }
+    if let Some(file) = &req.file {
+        spec["file"] = json!({"volume": file.volume, "path": file.path});
     }
     let mut run = new_run(ctx, new_id(), "job", &title, &target, &spec);
     // A job that commits files holds its thread: the database lets only one be queued or running at a time.
