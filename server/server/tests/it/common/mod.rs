@@ -357,6 +357,7 @@ impl Directory for FakeDirectory {
     }
 }
 
+#[derive(Clone)]
 pub struct Server {
     pub app: Shared,
     pub directory: Arc<FakeDirectory>,
