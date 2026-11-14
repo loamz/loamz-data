@@ -80,3 +80,19 @@ On the individual Run detail page (`/runs/<id>`):
 - **Server import summaries**: For jobs created by the server to import files (identified by scripts starting with `# Brings one file in`), the console presents a clean summary card detailing what was imported, the source file path or URL, the destination table, and the total rows committed. The underlying Python script is tucked cleanly behind a "Show script" toggle.
 - **Person-authored jobs**: User-submitted scripts continue to be displayed directly in full.
 - **Schedule breadcrumbs**: When a run was fired by a schedule (`schedule_id` present), its top breadcrumb links directly to the parent job definition at `/jobs/<schedule_id>`.
+
+---
+
+## Ingest Wizard
+
+Alongside "New job", the Jobs screen features an **Ingest data** action for taking external files and volume data into Iceberg tables without writing boilerplate ETL code:
+
+- **Sources**: Select files or directories from a managed volume (`volume` source) or point to a public web dataset (`https://...` URL source).
+- **Target Table**: Specify destination table in standard 3-part `catalog.schema.table` notation.
+- **Ingestion Mode**:
+  - `create`: Materializes a fresh table from source schema.
+  - `append`: Loads additional rows into an existing table.
+  - `replace`: Overwrites target table data cleanly.
+- **Execution Options**:
+  - **Run now**: Triggers immediate import via `POST /workspaces/{ws}/imports`.
+  - **Keep ingesting**: Establishes a recurring ingest schedule (`POST /workspaces/{ws}/schedules` with `definition.kind: "ingest"`). The scheduler watches the volume folder, ingesting newly added files incrementally (the first file initializes the table schema, and subsequent files append). Ingest jobs appear in the Jobs directory marked with their source folder and target table.

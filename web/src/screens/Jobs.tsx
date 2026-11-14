@@ -1,4 +1,4 @@
-import { Briefcase, Calendar, MoreHorizontal, Play, Plus, Search } from "lucide-react";
+import { Briefcase, Calendar, MoreHorizontal, Play, Plus, Search, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Badge,
@@ -23,6 +23,7 @@ import {
   type Column,
 } from "@/design";
 import * as api from "@/api";
+import { IngestWizard } from "@/components/IngestWizard";
 import { NewJob } from "@/components/NewJob";
 import { StateBadge, span } from "@/components/RunBits";
 import { Principal } from "@/components/Principal";
@@ -88,9 +89,13 @@ function StatusDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
 /**
  * Jobs & Pipelines Screen: Databricks-style job definitions list and flat runs history.
  */
-export function Jobs({ ws }: { ws: string }) {
-  const [topTab, setTopTab] = useState<string>("jobs");
+export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jobs" | "runs" }) {
+  const [topTab, setTopTab] = useState<string>(initialTab);
+  useEffect(() => {
+    setTopTab(initialTab);
+  }, [initialTab]);
   const [creating, setCreating] = useState(false);
+  const [ingesting, setIngesting] = useState(false);
   const [nameFilter, setNameFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState<"all" | "mine">("all");
   const [runListFilter, setRunListFilter] = useState("");
@@ -191,11 +196,21 @@ export function Jobs({ ws }: { ws: string }) {
       key: "name",
       header: "Name",
       width: "fill",
-      cell: (s) => (
-        <span className="font-medium text-accent hover:underline">
-          {s.name}
-        </span>
-      ),
+      cell: (s) => {
+        const ingest = s.definition?.kind === "ingest" ? (s.definition.ingest ?? s.definition) : null;
+        return (
+          <div className="flex flex-col gap-0.5">
+            <span className="font-medium text-accent hover:underline">
+              {s.name}
+            </span>
+            {ingest && (
+              <span className="text-2xs text-muted">
+                Ingest: {ingest.folder || "/"} → {ingest.target}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "trigger",
@@ -301,9 +316,14 @@ export function Jobs({ ws }: { ws: string }) {
         icon={Briefcase}
         title="Jobs"
         actions={
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus /> New job
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setIngesting(true)}>
+              <Upload /> Ingest data
+            </Button>
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <Plus /> New job
+            </Button>
+          </div>
         }
       />
 
@@ -387,6 +407,15 @@ export function Jobs({ ws }: { ws: string }) {
           toast.success("Job started");
           reloadRuns();
           go({ screen: "run", ws, id: r.id });
+        }}
+      />
+      <IngestWizard
+        ws={ws}
+        open={ingesting}
+        onOpenChange={setIngesting}
+        onSuccess={() => {
+          reloadSchedules();
+          reloadRuns();
         }}
       />
     </Body>

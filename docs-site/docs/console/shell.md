@@ -1,0 +1,67 @@
+# Console Shell & Navigation
+
+The Loamz Data console provides an organized, high-density environment designed for data engineering and AI/ML workflows, modeled after modern cloud lakehouse interfaces.
+
+---
+
+## Sidebar Structure
+
+The primary sidebar organizes workspace tools into focused, small-caps sections:
+
+- **Top Navigation**:
+  - **Home**: Workspace overview and recent activity.
+  - **Catalog**: Unified Unity/Iceberg Catalog explorer for catalogs, schemas, tables, and volumes.
+- **SQL**:
+  - **SQL editor**: Interactive query editor with multi-tab support and CodeMirror syntax highlighting.
+  - **Queries**: Saved queries with search, owner filtering, and execution shortcuts.
+  - **Query history**: Complete audit of executed SQL statements with duration, execution engine, and result metrics.
+- **DATA ENGINEERING**:
+  - **Jobs**: Definitions and schedules for repeatable workloads with plain-English cron triggers.
+  - **Runs**: Flat workspace execution history across all scheduled and ad-hoc jobs.
+- **AI/ML**:
+  - **Experiments**: Workspace experiment tracking list across all catalogs (created with the MLflow client).
+  - **Models**: Registered model versions and artifacts.
+  - **Prompts**: Prompt templates and version history.
+  - **Functions**: Registered scalar and tabular functions.
+- **Compute**:
+  - **Compute & Runners**: Attached execution clusters, worker nodes, and sandbox configuration.
+- **Footer**:
+  - **Settings**: Workspace administration (Members, Service Principals, Storage, Entitlements).
+
+### Collapsible Sidebar
+
+The sidebar can be collapsed to icon-only mode using the toggle button on its outer edge or persisted via user settings. When collapsed, navigation icons remain fully interactive with hover tooltips.
+
+---
+
+## "New" Menu
+
+Located at the very top of the sidebar, the **+ New** button provides quick shortcuts to create workspace resources:
+
+- **SQL query**: Opens a blank query tab and navigates immediately to the SQL editor.
+- **Job**: Launches the New Job modal to configure an ad-hoc or scheduled script/SQL job.
+- **Ingest**: Opens the file import wizard to ingest data from web addresses (HTTPS) or attached storage volumes.
+- **Table**: Opens the import dialog configured for table creation from structured files.
+
+---
+
+## Global Search (`Ctrl+P` / `⌘P`)
+
+Centered in the top bar, Global Search allows rapid keyboard-driven navigation across the workspace:
+
+- **Shortcut**: Press <kbd>Ctrl</kbd>+<kbd>P</kbd> (or <kbd>⌘</kbd>+<kbd>P</kbd> on macOS) anywhere in the application.
+- **Grouped Results**: Matches are categorized by kind: Tables, Views, Volumes, Saved Queries, Jobs & Pipelines, Experiments, Models, Prompts, and Functions.
+- **Keyboard Navigation**: Use <kbd>↑</kbd> and <kbd>↓</kbd> arrows to cycle through results; press <kbd>Enter</kbd> to open the selected item immediately (or the first result if none is selected). Press <kbd>Esc</kbd> to dismiss.
+- **Empty State**: Displays plain helpful words directing the user to search tables, queries, jobs, and models.
+
+---
+
+## The List Pattern
+
+Object listings (Queries, Jobs, Experiments, Models, Prompts, Functions) share a consistent, high-density layout:
+
+- **Search & Filters**: Real-time name search, Owner filter (`All` vs `Owned by me`), and Type or Time-window filters.
+- **Sortable Columns**: Sort by Name (A–Z / Z–A), Owner, or Created/Modified timestamp.
+- **Principal Component**: Displays identity badges (person, service principal, or group) with names and icons rather than raw IDs.
+- **Density**: 32–36px row spacing keeping data compact and scan-friendly.
+- **Pagination**: 50 items per page with clear `Previous` and `Next` controls.

@@ -334,7 +334,17 @@ export const isRunning = (r: Pick<Run, "state">) => r.state === "queued" || r.st
 
 export const computeTargets = async (ws: string) => (await json<{ items: Compute[] }>(send("GET", `${W(ws)}/compute/targets`))).items;
 export const runStatement = (ws: string, sql: string, limit: number, waitS = 30, target?: string) => json<Run>(send("POST", `${W(ws)}/sql/statements`, { sql, limit, wait_s: waitS, ...(target ? { target } : {}) }));
-export const submitJob = (ws: string, b: { title: string; script: string; inputs: string[]; output: string; timeout_s?: number }) => json<Run>(send("POST", `${W(ws)}/runs`, b));
+export interface SubmitJobRequest {
+  title: string;
+  script?: string;
+  file?: { volume: string; path: string };
+  inputs?: string[];
+  reads?: string[];
+  output?: string;
+  target?: string;
+  timeout_s?: number;
+}
+export const submitJob = (ws: string, b: SubmitJobRequest) => json<Run>(send("POST", `${W(ws)}/runs`, b));
 export interface ImportFileRequest {
   target: string;
   volume?: string;
@@ -409,8 +419,9 @@ export type CadenceKind = "cron" | "interval";
 
 export type ScheduleDefinition =
   | { kind: "sql"; sql: string }
-  | { kind: "job"; script: string }
-  | { kind: "maintenance" };
+  | { kind: "job"; script?: string; file?: { volume: string; path: string } }
+  | { kind: "maintenance" }
+  | { kind: "ingest"; ingest?: { volume: string; folder?: string; format: "csv" | "parquet"; target: string; max_files?: number }; volume?: string; folder?: string; format?: "csv" | "parquet"; target?: string; max_files?: number };
 
 export interface Schedule {
   id: string;
@@ -444,10 +455,20 @@ export interface CreateScheduleRequest {
   sql?: string;
   job?: {
     title?: string;
-    script: string;
+    script?: string;
+    file?: { volume: string; path: string };
     inputs?: string[];
+    reads?: string[];
     output?: string;
+    target?: string;
     timeout_s?: number;
+  };
+  ingest?: {
+    volume: string;
+    folder?: string;
+    format: "csv" | "parquet";
+    target: string;
+    max_files?: number;
   };
   webhook_ref?: string;
 }

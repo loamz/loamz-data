@@ -1,7 +1,26 @@
-import { Briefcase, Cpu, Database, FileCode2, History, LayoutDashboard, LockKeyhole, Settings as Gear, TerminalSquare, type LucideIcon } from "lucide-react";
+import {
+  Box,
+  Briefcase,
+  Cpu,
+  Database,
+  FileCode2,
+  FlaskConical,
+  FolderTree,
+  History,
+  LayoutDashboard,
+  LockKeyhole,
+  MessageSquareQuote,
+  Play,
+  Settings as Gear,
+  TerminalSquare,
+  Variable,
+  type LucideIcon,
+} from "lucide-react";
 import { Suspense, lazy } from "react";
 import { Button, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn } from "@/design";
 import * as api from "./api";
+import { GlobalSearch } from "./components/GlobalSearch";
+import { NewMenu } from "./components/NewMenu";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
 import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
@@ -14,14 +33,13 @@ import { Queries } from "./screens/Queries";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
+import { WorkspaceOverview } from "./screens/WorkspaceOverview";
+import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
-const MlflowExperiment = lazy(() => import("./screens/ai/Experiment").then((m) => ({ default: m.Experiment })));
-const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
-const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
 
 /**
  * One workspace, as a website of its own. Everything in it belongs to this workspace, and nothing links back out: not to Home, not to the
@@ -33,16 +51,41 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   const me = who.data;
   const mine = me?.workspaces.find((w) => w.id === ws);
 
-  const places: { to: Route; label: string; icon: LucideIcon; active: boolean; show: boolean; group: "work" | "sql" | "admin" }[] = [
-    { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "work" },
-    { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "work" },
-    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: route.screen === "jobs" || route.screen === "job" || route.screen === "run", show: true, group: "work" },
-    { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "work" },
+  const places: {
+    to: Route;
+    label: string;
+    icon: LucideIcon;
+    active: boolean;
+    show: boolean;
+    group: "top" | "sql" | "data" | "ai" | "compute" | "admin";
+  }[] = [
+    // Top
+    { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "top" },
+    { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
+    { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
+
+    // SQL
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },
     { to: { screen: "queries", ws }, label: "Queries", icon: FileCode2, active: route.screen === "queries", show: true, group: "sql" },
     { to: { screen: "history", ws }, label: "Query history", icon: History, active: route.screen === "history", show: true, group: "sql" },
+
+    // Data engineering
+    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: route.screen === "jobs" || route.screen === "job", show: true, group: "data" },
+    { to: { screen: "runs", ws }, label: "Runs", icon: Play, active: route.screen === "runs" || route.screen === "run", show: true, group: "data" },
+
+    // AI/ML
+    { to: { screen: "experiments", ws }, label: "Experiments", icon: FlaskConical, active: route.screen === "experiments", show: true, group: "ai" },
+    { to: { screen: "models", ws }, label: "Models", icon: Box, active: route.screen === "models", show: true, group: "ai" },
+    { to: { screen: "prompts", ws }, label: "Prompts", icon: MessageSquareQuote, active: route.screen === "prompts", show: true, group: "ai" },
+    { to: { screen: "functions", ws }, label: "Functions", icon: Variable, active: route.screen === "functions", show: true, group: "ai" },
+
+    // Compute
+    { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
+
+    // Settings
     { to: { screen: "settings", ws, tab: "members" }, label: "Settings", icon: Gear, active: route.screen === "settings", show: Boolean(mine?.admin), group: "admin" },
   ];
+
   const shown = places.filter((p) => p.show);
   const item = (p: (typeof places)[number]) => (
     <SidebarItem key={p.label} icon={p.icon} active={p.active} href={hrefOf(p.to)} onClick={navigate(p.to)}>
@@ -52,67 +95,75 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
   return (
     <div className="workspace-shell h-full">
-    <Workbench
-      top={
-        <TopBar
-          left={
-            <span className="inline-flex items-center gap-2.5 text-lg font-extrabold text-foreground">
-              <Mark size={26} /> Loamz Data
-            </span>
-          }
-          right={
+      <Workbench
+        top={
+          <TopBar
+            left={
+              <span className="inline-flex items-center gap-2.5 text-lg font-extrabold text-foreground">
+                <Mark size={26} /> Loamz Data
+              </span>
+            }
+            center={<GlobalSearch ws={ws} />}
+            right={
+              <>
+                <ThemeButton />
+                {me && <WorkspaceSwitcher current={ws} all={me.workspaces} />}
+                <UserMenu me={me} note={mine ? `${mine.name} · ${mine.org_alias === "Personal" ? "your own space" : mine.org_alias}` : undefined} />
+              </>
+            }
+          />
+        }
+        side={
+          <Sidebar footer={shown.filter((p) => p.group === "admin").map(item)}>
+            <NewMenu ws={ws} />
+            <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
+            <SidebarGroup label="SQL">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
+            <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
+            <SidebarGroup label="AI/ML">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
+            <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
+          </Sidebar>
+        }
+      >
+        <nav aria-label="Pages" className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-start gap-1 overflow-x-auto border-t border-border bg-sidebar px-2 py-1 md:hidden">
+          {shown.map(({ to, label, icon: Icon, active }) => (
+            <Button key={label} asChild variant="ghost" size="icon" className={cn("shrink-0", active && "bg-accent/20 text-accent hover:bg-accent/20")}>
+              <Link to={to} aria-label={label} aria-current={active ? "page" : undefined}>
+                <Icon />
+              </Link>
+            </Button>
+          ))}
+        </nav>
+        <div className="h-full min-h-0 pb-12 md:pb-0">
+          {me && !mine ? (
+            <Page title="No access">
+              <PageEmpty icon={LockKeyhole} title="You are not part of this workspace">
+                Ask an admin of the workspace to add you, then sign in again.
+              </PageEmpty>
+            </Page>
+          ) : (
             <>
-              <ThemeButton />
-              {me && <WorkspaceSwitcher current={ws} all={me.workspaces} />}
-              <UserMenu me={me} note={mine ? `${mine.name} · ${mine.org_alias === "Personal" ? "your own space" : mine.org_alias}` : undefined} />
+              {route.screen === "workspace" && <WorkspaceOverview ws={ws} me={me} />}
+              {route.screen === "files" && <Workspace ws={ws} me={me} />}
+              {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
+              <Suspense fallback={null}>
+                {route.screen === "sql" && <SqlEditor ws={ws} />}
+                {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
+                {route.screen === "compute" && <Compute ws={ws} me={me} />}
+              </Suspense>
+              {route.screen === "queries" && <Queries ws={ws} me={me} />}
+              {route.screen === "jobs" && <Jobs ws={ws} initialTab="jobs" />}
+              {route.screen === "runs" && <Jobs ws={ws} initialTab="runs" />}
+              {route.screen === "job" && <JobDetail ws={ws} id={route.id} me={me} />}
+              {route.screen === "run" && <Run ws={ws} id={route.id} />}
+              {route.screen === "experiments" && <KindList ws={ws} kind="experiment" me={me} />}
+              {route.screen === "models" && <KindList ws={ws} kind="model" me={me} />}
+              {route.screen === "prompts" && <KindList ws={ws} kind="prompt" me={me} />}
+              {route.screen === "functions" && <KindList ws={ws} kind="function" me={me} />}
+              {route.screen === "settings" && <Settings ws={ws} tab={route.tab} me={me} />}
             </>
-          }
-        />
-      }
-      side={
-        <Sidebar footer={shown.filter((p) => p.group === "admin").map(item)}>
-          <SidebarGroup>{shown.filter((p) => p.group === "work").map(item)}</SidebarGroup>
-          <SidebarGroup label="SQL">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
-        </Sidebar>
-      }
-    >
-      <nav aria-label="Pages" className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-start gap-1 overflow-x-auto border-t border-border bg-sidebar px-2 py-1 md:hidden">
-        {shown.map(({ to, label, icon: Icon, active }) => (
-          <Button key={label} asChild variant="ghost" size="icon" className={cn("shrink-0", active && "bg-accent/20 text-accent hover:bg-accent/20")}>
-            <Link to={to} aria-label={label} aria-current={active ? "page" : undefined}>
-              <Icon />
-            </Link>
-          </Button>
-        ))}
-      </nav>
-      <div className="h-full min-h-0 pb-12 md:pb-0">
-        {me && !mine ? (
-          <Page title="No access">
-            <PageEmpty icon={LockKeyhole} title="You are not part of this workspace">
-              Ask an admin of the workspace to add you, then sign in again.
-            </PageEmpty>
-          </Page>
-        ) : (
-          <>
-            {route.screen === "workspace" && <Workspace ws={ws} me={me} />}
-            {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
-            <Suspense fallback={null}>
-              {route.screen === "sql" && <SqlEditor ws={ws} />}
-              {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
-              {route.screen === "compute" && <Compute ws={ws} me={me} />}
-              {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} tab={route.tab} traceId={route.traceId} />}
-              {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
-              {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
-            </Suspense>
-            {route.screen === "queries" && <Queries ws={ws} />}
-            {route.screen === "jobs" && <Jobs ws={ws} />}
-            {route.screen === "job" && <JobDetail ws={ws} id={route.id} me={me} />}
-            {route.screen === "run" && <Run ws={ws} id={route.id} />}
-            {route.screen === "settings" && <Settings ws={ws} tab={route.tab} me={me} />}
-          </>
-        )}
-      </div>
-    </Workbench>
+          )}
+        </div>
+      </Workbench>
     </div>
   );
 }

@@ -7,10 +7,20 @@ import { cadenceToEnglish, cronToEnglish, intervalToEnglish, triggerDescription 
 import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, when } from "./format";
 import { paginateRuns } from "./pagination";
 import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRuns";
+import { filterItems, paginateItems, sortItems } from "./listPatternUtils";
+import { flattenSearchGroups, groupSearchResults } from "./searchUtils";
 import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
 import { relayTarget, siteOf } from "./site";
+import { buildFileTree, fileLanguage, isCodeFile, joinPath, parentPath } from "./workspaceTreeUtils";
+import {
+  deriveDefaultTableName,
+  formatIngestSchedule,
+  inferFormat,
+  parseTargetTable,
+  validateIngestRequest,
+} from "./ingestUtils";
 
 const id = "c480ec64-2a04-4f53-8b8d-e7daffddbed9";
 
@@ -565,5 +575,363 @@ describe("job runs and schedules", () => {
     expect(parsed.format).toBe("parquet");
     expect(parsed.mode).toBe("replace");
     expect(parsed.rows).toBe(500);
+  });
+});
+
+describe("Console Shell: ListPattern & GlobalSearch utilities", () => {
+  interface MockItem {
+    id: string;
+    name: string;
+    owner: string;
+    type?: string;
+    created_ms: number;
+    extra?: string;
+  }
+
+  const sampleItems: MockItem[] = [
+    { id: "1", name: "Alpha", owner: "user:ana", type: "table", created_ms: 1000, extra: "dataset" },
+    { id: "2", name: "Beta", owner: "user:bob", type: "volume", created_ms: 2000, extra: "storage" },
+    { id: "3", name: "Gamma", owner: "user:ana", type: "table", created_ms: 3000, extra: "report" },
+    { id: "4", name: "Delta", owner: "sp:pipeline", type: "query", created_ms: 4000, extra: "daily" },
+  ];
+
+  it("filters items by name and extra text search", () => {
+    const res = filterItems(sampleItems, {
+      searchQuery: "gam",
+      getName: (i) => i.name,
+      getSearchableText: (i) => i.extra ?? "",
+    });
+    expect(res.map((r) => r.name)).toEqual(["Gamma"]);
+
+    const extraMatch = filterItems(sampleItems, {
+      searchQuery: "storage",
+      getName: (i) => i.name,
+      getSearchableText: (i) => i.extra ?? "",
+    });
+    expect(extraMatch.map((r) => r.name)).toEqual(["Beta"]);
+  });
+
+  it("filters items by owner ('all', 'mine', and specific)", () => {
+    const mine = filterItems(sampleItems, {
+      ownerFilter: "mine",
+      mySubject: "ana",
+      getOwner: (i) => i.owner,
+    });
+    expect(mine.map((r) => r.name)).toEqual(["Alpha", "Gamma"]);
+
+    const specific = filterItems(sampleItems, {
+      ownerFilter: "sp:pipeline",
+      getOwner: (i) => i.owner,
+    });
+    expect(specific.map((r) => r.name)).toEqual(["Delta"]);
+  });
+
+  it("filters items by type", () => {
+    const tables = filterItems(sampleItems, {
+      typeFilter: "table",
+      getType: (i) => i.type,
+    });
+    expect(tables.map((r) => r.name)).toEqual(["Alpha", "Gamma"]);
+  });
+
+  it("sorts items by string and numeric fields ascending and descending", () => {
+    const ascName = sortItems(sampleItems, (i) => i.name, "asc");
+    expect(ascName.map((i) => i.name)).toEqual(["Alpha", "Beta", "Delta", "Gamma"]);
+
+    const descName = sortItems(sampleItems, (i) => i.name, "desc");
+    expect(descName.map((i) => i.name)).toEqual(["Gamma", "Delta", "Beta", "Alpha"]);
+
+    const ascTime = sortItems(sampleItems, (i) => i.created_ms, "asc");
+    expect(ascTime.map((i) => i.name)).toEqual(["Alpha", "Beta", "Gamma", "Delta"]);
+
+    const descTime = sortItems(sampleItems, (i) => i.created_ms, "desc");
+    expect(descTime.map((i) => i.name)).toEqual(["Delta", "Gamma", "Beta", "Alpha"]);
+  });
+
+  it("paginates items into 50-item pages", () => {
+    const many = Array.from({ length: 125 }, (_, idx) => ({
+      id: String(idx),
+      name: `Item ${idx}`,
+      owner: "user:ana",
+      created_ms: idx,
+    }));
+
+    const page0 = paginateItems(many, 0, 50);
+    expect(page0.items.length).toBe(50);
+    expect(page0.startItem).toBe(1);
+    expect(page0.endItem).toBe(50);
+    expect(page0.totalPages).toBe(3);
+
+    const page1 = paginateItems(many, 1, 50);
+    expect(page1.items.length).toBe(50);
+    expect(page1.startItem).toBe(51);
+    expect(page1.endItem).toBe(100);
+
+    const page2 = paginateItems(many, 2, 50);
+    expect(page2.items.length).toBe(25);
+    expect(page2.startItem).toBe(101);
+    expect(page2.endItem).toBe(125);
+  });
+
+  it("groups search results across catalogs, queries, and schedules with kind precedence", () => {
+    const catalogHits = [
+      { id: "h1", kind: "table" as const, parent_id: "s1", name: "trips", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.trips" },
+      { id: "h2", kind: "experiment" as const, parent_id: "s1", name: "churn_exp", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.churn_exp" },
+    ];
+    const queries = [
+      { id: "q1", owner: "ana", name: "Recent bookings", sql: "SELECT * FROM trips", target_id: "", created_ms: 1, updated_ms: 2 },
+    ];
+    const schedules = [
+      { id: "s1", name: "Nightly ETL", state: "active" as const, cadence_kind: "cron" as const, cadence: "0 0 * * *", next_run_ms: 0, alerts_enabled: false, last_error: "", owner: "ana", created_ms: 1 },
+    ];
+
+    const groups = groupSearchResults(catalogHits, queries, schedules);
+    expect(groups.map((g) => g.groupTitle)).toEqual([
+      "Tables",
+      "Saved Queries",
+      "Jobs & Pipelines",
+      "Experiments",
+    ]);
+
+    const flat = flattenSearchGroups(groups);
+    expect(flat.length).toBe(4);
+    expect(flat[0]?.title).toBe("trips");
+    expect(flat[1]?.title).toBe("Recent bookings");
+    expect(flat[2]?.title).toBe("Nightly ETL");
+    expect(flat[3]?.title).toBe("churn_exp");
+  });
+});
+
+describe("workspace tree and file path utilities", () => {
+  it("joins paths safely with proper slash handling", () => {
+    expect(joinPath("", "file.py")).toBe("file.py");
+    expect(joinPath("folder", "file.py")).toBe("folder/file.py");
+    expect(joinPath("/folder/", "/file.py")).toBe("folder/file.py");
+    expect(joinPath("a/b", "c/d")).toBe("a/b/c/d");
+    expect(joinPath("folder", "")).toBe("folder");
+  });
+
+  it("determines parent directory paths correctly", () => {
+    expect(parentPath("file.py")).toBe("");
+    expect(parentPath("folder/file.py")).toBe("folder");
+    expect(parentPath("a/b/c/file.py")).toBe("a/b/c");
+    expect(parentPath("/a/b/file.py/")).toBe("a/b");
+  });
+
+  it("identifies code files and detects languages", () => {
+    expect(isCodeFile("script.py")).toBe(true);
+    expect(isCodeFile("query.sql")).toBe(true);
+    expect(isCodeFile("QUERY.SQL")).toBe(true);
+    expect(isCodeFile("data.csv")).toBe(false);
+    expect(isCodeFile("readme.md")).toBe(false);
+
+    expect(fileLanguage("pipeline.py")).toBe("python");
+    expect(fileLanguage("transform.sql")).toBe("sql");
+    expect(fileLanguage("notes.txt")).toBe("text");
+    expect(fileLanguage("config.json")).toBe("text");
+  });
+
+  it("builds hierarchical file trees from flat lists", () => {
+    const flatFiles = [
+      { path: "src/etl/extract.py", size: 1024, modified_ms: 1 },
+      { path: "src/etl/transform.sql", size: 512, modified_ms: 2 },
+      { path: "src/main.py", size: 256, modified_ms: 3 },
+      { path: "README.md", size: 128, modified_ms: 4 },
+    ];
+
+    const tree = buildFileTree(flatFiles);
+    // Top-level should have 1 folder ("src") and 1 file ("README.md"), sorted dirs first
+    expect(tree.length).toBe(2);
+    expect(tree[0]?.name).toBe("src");
+    expect(tree[0]?.isDir).toBe(true);
+    expect(tree[1]?.name).toBe("README.md");
+    expect(tree[1]?.isDir).toBe(false);
+
+    // Inside "src": folder "etl" and file "main.py"
+    const srcChildren = tree[0]?.children ?? [];
+    expect(srcChildren.length).toBe(2);
+    expect(srcChildren[0]?.name).toBe("etl");
+    expect(srcChildren[0]?.isDir).toBe(true);
+    expect(srcChildren[1]?.name).toBe("main.py");
+    expect(srcChildren[1]?.isDir).toBe(false);
+
+    // Inside "etl": extract.py and transform.sql
+    const etlChildren = srcChildren[0]?.children ?? [];
+    expect(etlChildren.length).toBe(2);
+    expect(etlChildren[0]?.name).toBe("extract.py");
+    expect(etlChildren[1]?.name).toBe("transform.sql");
+  });
+
+  it("respects openFolders sets in buildFileTree", () => {
+    const flatFiles = [
+      { path: "folder1/file1.py", size: 100, modified_ms: 1 },
+      { path: "folder2/file2.py", size: 200, modified_ms: 2 },
+    ];
+
+    // Only folder1 is open
+    const openSet = new Set(["folder1"]);
+    const tree = buildFileTree(flatFiles, openSet);
+
+    const f1 = tree.find((n) => n.name === "folder1");
+    const f2 = tree.find((n) => n.name === "folder2");
+
+    expect(f1?.children).toBeDefined();
+    expect(f1?.children?.length).toBe(1);
+    expect(f2?.children).toBeUndefined();
+  });
+});
+
+describe("dirty state tracking", () => {
+  const isDirty = (value: string, savedValue?: string): boolean => {
+    return savedValue !== undefined ? value !== savedValue : false;
+  };
+
+  it("marks as clean when value matches savedValue", () => {
+    expect(isDirty("print('hi')", "print('hi')")).toBe(false);
+  });
+
+  it("marks as dirty when value differs from savedValue", () => {
+    expect(isDirty("print('hi 2')", "print('hi')")).toBe(true);
+  });
+
+  it("treats undefined savedValue as clean (uninitialized / newly loaded)", () => {
+    expect(isDirty("print('hello')", undefined)).toBe(false);
+  });
+
+  it("clears dirty state once saved", () => {
+    let saved = "select 1;";
+    let current = "select 2;";
+    expect(isDirty(current, saved)).toBe(true);
+
+    // Simulate save
+    saved = current;
+    expect(isDirty(current, saved)).toBe(false);
+  });
+});
+
+describe("ingest wizard utilities", () => {
+  it("parses 3-level target table names strictly", () => {
+    expect(parseTargetTable("nyc.main.trips")).toEqual({
+      catalog: "nyc",
+      schema: "main",
+      table: "trips",
+    });
+    expect(parseTargetTable("dev.analytics.daily_users")).toEqual({
+      catalog: "dev",
+      schema: "analytics",
+      table: "daily_users",
+    });
+    expect(parseTargetTable("trips")).toBeNull();
+    expect(parseTargetTable("main.trips")).toBeNull();
+    expect(parseTargetTable("a.b.c.d")).toBeNull();
+    expect(parseTargetTable("nyc.main.invalid-table")).toBeNull();
+    expect(parseTargetTable("")).toBeNull();
+  });
+
+  it("infers file formats correctly", () => {
+    expect(inferFormat("data.parquet")).toBe("parquet");
+    expect(inferFormat("s3://bucket/path/file.PARQUET?token=xyz")).toBe("parquet");
+    expect(inferFormat("data.csv")).toBe("csv");
+    expect(inferFormat("https://example.com/data.csv#heading")).toBe("csv");
+    expect(inferFormat("unknown_file")).toBe("csv");
+  });
+
+  it("validates ingest requests correctly", () => {
+    // Valid on-demand volume ingest
+    expect(
+      validateIngestRequest({
+        sourceType: "volume",
+        volume: "vol-1",
+        folder: "incoming",
+        target: "nyc.main.trips",
+        mode: "append",
+      })
+    ).toEqual({ valid: true });
+
+    // Valid on-demand URL ingest
+    expect(
+      validateIngestRequest({
+        sourceType: "url",
+        url: "https://example.com/trips.csv",
+        target: "nyc.main.trips",
+        mode: "create",
+      })
+    ).toEqual({ valid: true });
+
+    // Invalid target
+    expect(
+      validateIngestRequest({
+        sourceType: "volume",
+        volume: "vol-1",
+        folder: "incoming",
+        target: "trips",
+      }).valid
+    ).toBe(false);
+
+    // Invalid URL (not https)
+    expect(
+      validateIngestRequest({
+        sourceType: "url",
+        url: "http://example.com/trips.csv",
+        target: "nyc.main.trips",
+      }).valid
+    ).toBe(false);
+
+    // Scheduled URL ingest should fail (scheduled ingest only supported on volume folders)
+    expect(
+      validateIngestRequest({
+        sourceType: "url",
+        url: "https://example.com/trips.csv",
+        target: "nyc.main.trips",
+        executionOption: "schedule",
+      }).valid
+    ).toBe(false);
+
+    // Valid scheduled volume ingest
+    expect(
+      validateIngestRequest({
+        sourceType: "volume",
+        volume: "vol-1",
+        folder: "incoming",
+        target: "nyc.main.trips",
+        executionOption: "schedule",
+        scheduleName: "nightly-trips-ingest",
+        cadence: "0 2 * * *",
+        maxFiles: 5,
+      })
+    ).toEqual({ valid: true });
+  });
+
+  it("formats ingest schedule definitions", () => {
+    const rawSchedule = {
+      id: "sched-1",
+      name: "ETL Ingest",
+      definition: {
+        kind: "ingest",
+        ingest: {
+          volume: "vol-abc",
+          folder: "raw/orders",
+          format: "parquet",
+          target: "prod.sales.orders",
+          max_files: 5,
+        },
+      },
+    };
+
+    const formatted = formatIngestSchedule(rawSchedule.definition);
+    expect(formatted).toEqual({
+      folder: "raw/orders",
+      target: "prod.sales.orders",
+      format: "parquet",
+    });
+
+    // Non-ingest definition returns null
+    expect(formatIngestSchedule({ kind: "sql", sql: "SELECT 1" })).toBeNull();
+  });
+
+  it("derives clean default table names from file paths or URLs", () => {
+    expect(deriveDefaultTableName("data/incoming/yellow_trips_2024.csv")).toBe("yellow_trips_2024");
+    expect(deriveDefaultTableName("https://example.com/files/daily-orders.parquet")).toBe("daily_orders");
+    expect(deriveDefaultTableName("123_invalid_lead.csv")).toBe("invalid_lead");
   });
 });
