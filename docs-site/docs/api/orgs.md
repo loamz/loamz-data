@@ -15,8 +15,8 @@ The first admin is made in the directory if new, with a temporary password shown
   **Fields:**
 
   - `alias` (`string`): 2 to 40 lower-case letters, digits or dashes.
-  - `admin_email` (`string`): 
-  - `admin_name` (`string`): 
+  - `admin_email` (`string`):
+  - `admin_name` (`string`):
 
 ### Responses
 
@@ -90,7 +90,7 @@ The first admin is made in the directory if new, with a temporary password shown
 
   **Fields:**
 
-  - `principal` (`string`): 
+  - `principal` (`string`):
 
 ### Responses
 
@@ -145,8 +145,8 @@ A person who already exists is only added. A new one is made with a temporary pa
 
   **Fields:**
 
-  - `email` (`string`): 
-  - `name` (`string`): 
+  - `email` (`string`):
+  - `name` (`string`):
 
 ### Responses
 
@@ -198,7 +198,7 @@ A person who already exists is only added. A new one is made with a temporary pa
 
   **Fields:**
 
-  - `name` (`string`): 
+  - `name` (`string`):
 
 ### Responses
 

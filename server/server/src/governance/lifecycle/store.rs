@@ -598,3 +598,14 @@ pub async fn finish_alert_lease<'e, E: Executor<'e, Database = Any>>(
         .await?;
     Ok(())
 }
+
+/// Whether a firing of this schedule is already waiting to run.
+pub async fn schedule_has_pending(c: &mut sqlx::AnyConnection, schedule_id: &str) -> Result<bool> {
+    let row = sqlx::query(
+        "SELECT id FROM tasks WHERE kind = 'schedule.run' AND subject = $1 AND state = 'pending' LIMIT 1",
+    )
+    .bind(schedule_id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.is_some())
+}

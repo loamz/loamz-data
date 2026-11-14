@@ -53,6 +53,8 @@ fn run_view(r: &Run, detail: bool) -> Value {
         "created_ms": r.created_ms, "started_ms": r.started_ms, "finished_ms": r.finished_ms,
         "error": if detail { &r.error } else { "" }, "exit_code": r.exit_code, "cancelling": r.cancel && !is_terminal(&r.state),
         "queued_ms": waited(r, true), "run_ms": waited(r, false),
+        "launched": if r.schedule_task_id.is_empty() { "manual" } else { "scheduler" },
+        "schedule_id": if r.schedule_id.is_empty() { Value::Null } else { json!(r.schedule_id) },
     });
     if detail {
         let mut spec = json_of(&r.spec);

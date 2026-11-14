@@ -645,6 +645,8 @@ fn new_run(
         started_ms: 0,
         finished_ms: 0,
         thread_key: String::new(),
+        schedule_task_id: String::new(),
+        schedule_id: String::new(),
     }
 }
 

@@ -166,7 +166,7 @@ def main() -> None:
     for group, content in pages.items():
         out_file = os.path.join(OUTPUT_DIR, f"{group}.md")
         with open(out_file, "w", encoding="utf-8") as f:
-            f.write(content)
+            f.write("\n".join(line.rstrip() for line in content.split("\n")))
         print(f"Generated {out_file}")
 
 

@@ -135,10 +135,25 @@ fn schedule_owner(identity: &Identity) -> String {
     format!("user:{}", identity.subject)
 }
 
+/// What a schedule runs, as a person may read it back: the statement or the script, never a webhook or an address a job fetches.
+fn definition_view(schedule: &Schedule) -> serde_json::Value {
+    let saved: serde_json::Value = serde_json::from_str(&schedule.definition).unwrap_or_default();
+    if let Some(sql) = saved.get("sql").and_then(serde_json::Value::as_str) {
+        serde_json::json!({"kind": "sql", "sql": sql})
+    } else if saved.get("maintenance").is_some() {
+        serde_json::json!({"kind": "maintenance"})
+    } else {
+        serde_json::json!({"kind": "job", "script": saved.get("script").cloned().unwrap_or_default()})
+    }
+}
+
 fn schedule_view(schedule: &Schedule) -> serde_json::Value {
     serde_json::json!({
         "id": schedule.id,
         "name": schedule.name,
+        "owner": schedule.owner,
+        "definition": definition_view(schedule),
+        "created_ms": schedule.created_ms,
         "state": schedule.state,
         "cadence_kind": schedule.cadence_kind,
         "cadence": schedule.cadence,
@@ -538,6 +553,61 @@ async fn remove_subtree(app: &App, org: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// The task that fires a schedule once, as its owner.
+fn firing_task(schedule: &Schedule, now: i64) -> Task {
+    let owner = schedule.owner.strip_prefix("user:").unwrap_or("");
+    Task {
+        id: new_id(),
+        org_id: schedule.org_id.clone(),
+        kind: TaskKind::ScheduleRun.as_str().into(),
+        subject: schedule.id.clone(),
+        requested_by: owner.to_owned(),
+        on_behalf_of: schedule.owner.clone(),
+        state: "pending".into(),
+        attempts: 0,
+        lease_until: 0,
+        created_ms: now,
+        last_error: String::new(),
+        alert_ref: schedule.webhook_ref.clone(),
+    }
+}
+
+/// Fires a schedule now, once, without moving its next time. It runs as its owner like any firing, so only the owner or a workspace admin
+/// may ask; a firing already waiting is not doubled.
+///
+/// # Errors
+/// No such schedule (for this caller), one is already waiting, or the owner is being erased.
+pub async fn run_schedule_now(app: &App, ctx: &WsCtx, id: &str) -> Result<String> {
+    let schedule = store::schedule(app.db.pool(), &ctx.workspace.id, id)
+        .await?
+        .filter(|schedule| can_manage_schedule(&ctx.identity, ctx.standing, schedule))
+        .ok_or_else(|| Error::NotFound("no such schedule".into()))?;
+    let task = firing_task(&schedule, now_ms());
+    let mut uow = Uow::begin(app).await?;
+    if !store::lock_org(&mut uow.tx, &schedule.org_id).await? {
+        return Err(Error::NotFound("no such schedule".into()));
+    }
+    if orgs::is_erasing_in(&mut uow.tx, &schedule.org_id, &schedule.owner).await? {
+        return Err(Error::Conflict("the schedule owner is being erased".into()));
+    }
+    if store::schedule_has_pending(&mut uow.tx, &schedule.id).await? {
+        return Err(Error::Conflict(
+            "a run of this schedule is already waiting".into(),
+        ));
+    }
+    store::insert(&mut *uow.tx, &task).await?;
+    uow.audit(
+        &schedule.org_id,
+        &Who::of(&ctx.identity),
+        "schedule.run_now",
+        &format!("schedule {}", schedule.id),
+        "ok",
+    )
+    .await?;
+    uow.commit().await?;
+    Ok(task.id)
+}
+
 async fn enqueue_due_schedule(app: &App, now: i64) -> Result<bool> {
     let Some(id) = store::due_schedule_id(app.db.pool(), now).await? else {
         return Ok(false);
@@ -557,21 +627,7 @@ async fn enqueue_due_schedule(app: &App, now: i64) -> Result<bool> {
         now,
     )
     .map_err(|message| Error::Internal(message.into()))?;
-    let owner = schedule.owner.strip_prefix("user:").unwrap_or("");
-    let task = Task {
-        id: new_id(),
-        org_id: schedule.org_id.clone(),
-        kind: TaskKind::ScheduleRun.as_str().into(),
-        subject: schedule.id.clone(),
-        requested_by: owner.to_owned(),
-        on_behalf_of: schedule.owner.clone(),
-        state: "pending".into(),
-        attempts: 0,
-        lease_until: 0,
-        created_ms: now,
-        last_error: String::new(),
-        alert_ref: schedule.webhook_ref.clone(),
-    };
+    let task = firing_task(&schedule, now);
     let mut uow = Uow::begin(app).await?;
     if !store::advance_schedule(&mut uow.tx, &schedule.id, schedule.next_run_ms, next).await? {
         return Ok(false);

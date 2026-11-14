@@ -14,11 +14,11 @@ Every workspace is its own website, and the identity provider only lets exact ad
 
   **Fields:**
 
-  - `grant_type` (`any`): 
-  - `code` (`string`): 
-  - `redirect_uri` (`string`): 
-  - `code_verifier` (`string`): 
-  - `refresh_token` (`string`): 
+  - `grant_type` (`any`):
+  - `code` (`string`):
+  - `redirect_uri` (`string`):
+  - `code_verifier` (`string`):
+  - `refresh_token` (`string`):
 
 ### Responses
 

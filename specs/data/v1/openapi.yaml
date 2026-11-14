@@ -1971,6 +1971,31 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/schedules/{id}/run:
+    post:
+      summary: Fire a schedule now, once. Its owner or a workspace admin.
+      description: >-
+        Queues one firing as if the schedule were due, without moving its next time; it runs as the schedule's owner, with the owner's
+        current rights. A firing that is already waiting is not doubled.
+      parameters:
+      - *id007
+      - *scheduleId
+      responses:
+        '202':
+          description: Queued; the body names the task.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/schedules/{id}/resume:
     put:
       summary: Resume a schedule from its next future firing. Its owner or a workspace admin.
