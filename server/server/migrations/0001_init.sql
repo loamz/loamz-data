@@ -364,3 +364,14 @@ CREATE TABLE mlflow_uploads (
     expires_ms   BIGINT NOT NULL
 );
 CREATE UNIQUE INDEX mlflow_uploads_target ON mlflow_uploads (workspace_id, run_id, path);
+
+-- Function bodies are private definitions of catalog function securables.
+CREATE TABLE function_defs (
+    securable_id TEXT PRIMARY KEY,
+    language TEXT NOT NULL,
+    body TEXT NOT NULL,
+    params TEXT NOT NULL,
+    reads TEXT NOT NULL,
+    updated_ms BIGINT NOT NULL,
+    FOREIGN KEY (securable_id) REFERENCES securables(id) ON DELETE CASCADE
+);
