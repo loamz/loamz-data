@@ -3,7 +3,9 @@ import { IDLE_STOP_MS, computeState, sizeLabel } from "./computeState";
 import { describe, expect, it } from "vitest";
 import { readError } from "./api";
 import { expiryOf } from "./auth";
+import { cadenceToEnglish, cronToEnglish, intervalToEnglish, triggerDescription } from "./cron";
 import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, when } from "./format";
+import { paginateRuns } from "./pagination";
 import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
@@ -61,6 +63,8 @@ describe("routes", () => {
     expect(parseRoute("/catalog", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
     expect(parseRoute(`/catalog/${id}`, "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id });
     expect(parseRoute("/catalog/<script>", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
+    expect(parseRoute("/jobs", "workspace", WS)).toEqual({ screen: "jobs", ws: WS });
+    expect(parseRoute("/jobs/job-123", "workspace", WS)).toEqual({ screen: "job", ws: WS, id: "job-123" });
     expect(parseRoute("/settings", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
     expect(parseRoute("/settings/catalogs", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" }); // no such tab any more
     expect(parseRoute("/settings/nonsense", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
@@ -79,6 +83,8 @@ describe("routes", () => {
       [{ screen: "settings", ws: WS, tab: "members" }, "workspace"],
       [{ screen: "settings", ws: WS, tab: "entitlements" }, "workspace"],
       [{ screen: "sql", ws: WS }, "workspace"],
+      [{ screen: "jobs", ws: WS }, "workspace"],
+      [{ screen: "job", ws: WS, id: "job-123" }, "workspace"],
       [{ screen: "compute", ws: WS }, "workspace"],
       [{ screen: "account", org: "acme", tab: "people" }, "account"],
     ] as const) {
@@ -262,5 +268,170 @@ describe("kinds and privileges", () => {
     expect(getPrivilegeLabel("ALL_PRIVILEGES")).toBe("All privileges");
     // Fallback formatting for unknown privileges
     expect(getPrivilegeLabel("CUSTOM_ACTION")).toBe("Custom action");
+  });
+});
+
+describe("cron in plain English", () => {
+  it("translates every minute", () => {
+    expect(cronToEnglish("* * * * *")).toBe("Every minute");
+    expect(cronToEnglish("*/1 * * * *")).toBe("Every minute");
+  });
+
+  it("translates hourly expressions", () => {
+    expect(cronToEnglish("0 * * * *")).toBe("Every hour");
+    expect(cronToEnglish("@hourly")).toBe("Every hour");
+    expect(cronToEnglish("15 * * * *")).toBe("Every hour at minute 15");
+  });
+
+  it("translates daily at HH:MM", () => {
+    expect(cronToEnglish("0 0 * * *")).toBe("Every day at 00:00 UTC");
+    expect(cronToEnglish("30 9 * * *")).toBe("Every day at 09:30 UTC");
+    expect(cronToEnglish("15 14 * * *")).toBe("Every day at 14:15 UTC");
+    expect(cronToEnglish("@daily")).toBe("Every day at 00:00 UTC");
+    expect(cronToEnglish("@midnight")).toBe("Every day at 00:00 UTC");
+  });
+
+  it("translates weekday mornings and weekdays", () => {
+    expect(cronToEnglish("0 9 * * 1-5")).toBe("Every weekday at 09:00 UTC");
+    expect(cronToEnglish("0 0 9 * * 1-5 *")).toBe("Every weekday at 09:00 UTC");
+    expect(cronToEnglish("0 8 * * MON-FRI")).toBe("Every weekday at 08:00 UTC");
+    expect(cronToEnglish("30 7 * * 1-5")).toBe("Every weekday at 07:30 UTC");
+  });
+
+  it("translates monthly expressions", () => {
+    expect(cronToEnglish("0 0 1 * *")).toBe("Every month on day 1 at 00:00 UTC");
+    expect(cronToEnglish("30 9 15 * *")).toBe("Every month on day 15 at 09:30 UTC");
+    expect(cronToEnglish("@monthly")).toBe("Every month on day 1 at 00:00 UTC");
+  });
+
+  it("translates every N hours and minutes", () => {
+    expect(cronToEnglish("*/5 * * * *")).toBe("Every 5 minutes");
+    expect(cronToEnglish("*/15 * * * *")).toBe("Every 15 minutes");
+    expect(cronToEnglish("*/30 * * * *")).toBe("Every 30 minutes");
+    expect(cronToEnglish("0 */2 * * *")).toBe("Every 2 hours UTC");
+    expect(cronToEnglish("0 */6 * * *")).toBe("Every 6 hours UTC");
+    expect(cronToEnglish("15 */2 * * *")).toBe("Every 2 hours at minute 15 UTC");
+  });
+
+  it("translates weekly expressions", () => {
+    expect(cronToEnglish("0 0 * * 0")).toBe("Every week on Sunday at 00:00 UTC");
+    expect(cronToEnglish("0 9 * * 1")).toBe("Every week on Monday at 09:00 UTC");
+    expect(cronToEnglish("@weekly")).toBe("Every week on Sunday at 00:00 UTC");
+  });
+
+  it("translates fixed intervals in seconds", () => {
+    expect(intervalToEnglish(60)).toBe("Every minute");
+    expect(intervalToEnglish(300)).toBe("Every 5 minutes");
+    expect(intervalToEnglish(3600)).toBe("Every hour");
+    expect(intervalToEnglish(7200)).toBe("Every 2 hours");
+    expect(intervalToEnglish(86400)).toBe("Every day");
+    expect(intervalToEnglish("172800")).toBe("Every 2 days");
+    expect(intervalToEnglish(45)).toBe("Every 45 seconds");
+  });
+
+  it("translates cadence with kind", () => {
+    expect(cadenceToEnglish("cron", "0 9 * * 1-5")).toBe("Every weekday at 09:00 UTC");
+    expect(cadenceToEnglish("interval", "3600")).toBe("Every hour");
+  });
+
+  it("formats trigger description with state", () => {
+    expect(
+      triggerDescription({
+        state: "active",
+        cadence_kind: "cron",
+        cadence: "0 9 * * 1-5",
+      })
+    ).toEqual({
+      status: "Scheduled",
+      cadenceText: "Every weekday at 09:00 UTC",
+      full: "Scheduled (Every weekday at 09:00 UTC)",
+    });
+
+    expect(
+      triggerDescription({
+        state: "paused",
+        cadence_kind: "cron",
+        cadence: "0 0 * * *",
+      })
+    ).toEqual({
+      status: "Paused - Scheduled",
+      cadenceText: "Every day at 00:00 UTC",
+      full: "Paused - Scheduled (Every day at 00:00 UTC)",
+    });
+  });
+});
+
+describe("pagination for runs table", () => {
+  const makeRuns = (count: number, baseMs = 1_700_000_000_000) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `run-${i + 1}`,
+      created_ms: baseMs + i * 60_000,
+      started_ms: baseMs + i * 60_000,
+    }));
+
+  it("handles empty items list", () => {
+    const res = paginateRuns([]);
+    expect(res).toEqual({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      totalItems: 0,
+      totalPages: 1,
+      hasNext: false,
+      hasPrev: false,
+      startIndex: 0,
+      endIndex: 0,
+    });
+  });
+
+  it("paginates with default 20 per page", () => {
+    const runs = makeRuns(45);
+    const page1 = paginateRuns(runs, { page: 1 });
+    expect(page1.items.length).toBe(20);
+    expect(page1.page).toBe(1);
+    expect(page1.pageSize).toBe(20);
+    expect(page1.totalItems).toBe(45);
+    expect(page1.totalPages).toBe(3);
+    expect(page1.hasPrev).toBe(false);
+    expect(page1.hasNext).toBe(true);
+    expect(page1.items[0].id).toBe("run-1");
+    expect(page1.items[19].id).toBe("run-20");
+
+    const page2 = paginateRuns(runs, { page: 2 });
+    expect(page2.items.length).toBe(20);
+    expect(page2.page).toBe(2);
+    expect(page2.hasPrev).toBe(true);
+    expect(page2.hasNext).toBe(true);
+    expect(page2.items[0].id).toBe("run-21");
+    expect(page2.items[19].id).toBe("run-40");
+
+    const page3 = paginateRuns(runs, { page: 3 });
+    expect(page3.items.length).toBe(5);
+    expect(page3.page).toBe(3);
+    expect(page3.hasPrev).toBe(true);
+    expect(page3.hasNext).toBe(false);
+    expect(page3.items[0].id).toBe("run-41");
+    expect(page3.items[4].id).toBe("run-45");
+  });
+
+  it("clamps out-of-bounds page numbers", () => {
+    const runs = makeRuns(25);
+    const below = paginateRuns(runs, { page: 0 });
+    expect(below.page).toBe(1);
+
+    const above = paginateRuns(runs, { page: 999 });
+    expect(above.page).toBe(2);
+  });
+
+  it("filters runs with startedBefore", () => {
+    const base = 1_700_000_000_000;
+    const runs = makeRuns(30, base);
+    // Cutoff after run-15 (base + 15 * 60_000)
+    const cutoff = base + 15 * 60_000;
+    const res = paginateRuns(runs, { startedBefore: cutoff, pageSize: 10 });
+    expect(res.totalItems).toBe(15);
+    expect(res.totalPages).toBe(2);
+    expect(res.items.length).toBe(10);
+    expect(res.items.every((r) => r.created_ms < cutoff)).toBe(true);
   });
 });

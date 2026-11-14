@@ -388,3 +388,58 @@ export const savedQuery = (ws: string, id: string) => json<SavedQuery>(send("GET
 export const saveQuery = (ws: string, d: QueryDraft) => json<SavedQuery>(send("POST", `${W(ws)}/queries`, d));
 export const changeQuery = (ws: string, id: string, d: QueryDraft) => json<SavedQuery>(send("PUT", `${W(ws)}/queries/${enc(id)}`, d));
 export const deleteQuery = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/queries/${enc(id)}`));
+
+// Schedules & Job definitions
+export type ScheduleState = "active" | "paused" | "deleted";
+export type CadenceKind = "cron" | "interval";
+
+export interface Schedule {
+  id: string;
+  name: string;
+  state: ScheduleState;
+  cadence_kind: CadenceKind;
+  cadence: string;
+  next_run_ms: number;
+  alerts_enabled: boolean;
+  last_error: string;
+  owner?: string;
+  tags?: string[];
+  description?: string;
+}
+
+export interface ScheduleAlert {
+  id: string;
+  run_id: string;
+  state: string;
+  created_ms: number;
+  sent_ms: number;
+  last_error: string;
+}
+
+export interface CreateScheduleRequest {
+  name: string;
+  cron?: string;
+  interval_seconds?: number;
+  sql?: string;
+  job?: {
+    title?: string;
+    script: string;
+    inputs?: string[];
+    output?: string;
+    timeout_s?: number;
+  };
+  webhook_ref?: string;
+}
+
+export const schedules = async (ws: string) => (await json<{ items: Schedule[] }>(send("GET", `${W(ws)}/schedules`))).items;
+export const schedule = async (ws: string, id: string) => {
+  const all = await schedules(ws);
+  const found = all.find((s) => s.id === id);
+  if (!found) throw new Error("no such schedule");
+  return found;
+};
+export const createSchedule = (ws: string, b: CreateScheduleRequest) => json<Schedule>(send("POST", `${W(ws)}/schedules`, b));
+export const pauseSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/pause`, {}));
+export const resumeSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/resume`, {}));
+export const deleteSchedule = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/schedules/${enc(id)}`));
+export const scheduleAlerts = async (ws: string, id: string) => (await json<{ items: ScheduleAlert[] }>(send("GET", `${W(ws)}/schedules/${enc(id)}/alerts`))).items;

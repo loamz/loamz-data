@@ -24,6 +24,7 @@ export type Route =
   | { screen: "queries"; ws: string }
   | { screen: "history"; ws: string }
   | { screen: "jobs"; ws: string }
+  | { screen: "job"; ws: string; id: string }
   | { screen: "run"; ws: string; id: string }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
@@ -41,7 +42,10 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "sql") return { screen: "sql", ws };
     if (parts[0] === "queries") return { screen: "queries", ws };
     if (parts[0] === "history") return { screen: "history", ws };
-    if (parts[0] === "jobs") return { screen: "jobs", ws };
+    if (parts[0] === "jobs") {
+      if (parts[1]) return { screen: "job", ws, id: parts[1] };
+      return { screen: "jobs", ws };
+    }
     if (parts[0] === "runs" && parts[1]) return { screen: "run", ws, id: parts[1] };
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "catalog") return { screen: "catalog", ws, id: parts[1] && WS.test(parts[1]) ? parts[1] : null };
@@ -72,6 +76,8 @@ export function hrefOf(r: Route): string {
       return "/history";
     case "jobs":
       return "/jobs";
+    case "job":
+      return `/jobs/${encodeURIComponent(r.id)}`;
     case "run":
       return `/runs/${encodeURIComponent(r.id)}`;
     case "compute":
