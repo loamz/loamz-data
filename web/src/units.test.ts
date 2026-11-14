@@ -5,7 +5,7 @@ import { readError } from "./api";
 import { expiryOf } from "./auth";
 import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, when } from "./format";
 import { titleOf } from "./sqlTabs";
-import { childKinds, shortId, validName } from "./kinds";
+import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
 import { relayTarget, siteOf } from "./site";
 
@@ -198,5 +198,69 @@ describe("elapsedText", () => {
     expect(elapsedText(420)).toBe("420 ms");
     expect(elapsedText(10_432)).toBe("10.4 s");
     expect(elapsedText(125_000)).toBe("2 min 5 s");
+  });
+});
+
+describe("kinds and privileges", () => {
+  it("labels every kind distinctly", () => {
+    expect(kindLabel.catalog).toBe("Catalog");
+    expect(kindLabel.schema).toBe("Schema");
+    expect(kindLabel.table).toBe("Table");
+    expect(kindLabel.volume).toBe("Volume");
+    expect(kindLabel.view).toBe("View");
+    expect(kindLabel.experiment).toBe("Experiment");
+    expect(kindLabel.model).toBe("Model");
+    expect(kindLabel.prompt).toBe("Prompt");
+    expect(kindLabel.function).toBe("Function");
+  });
+
+  it("provides an icon for every kind", () => {
+    const kinds = [
+      "catalog",
+      "schema",
+      "table",
+      "volume",
+      "view",
+      "experiment",
+      "model",
+      "prompt",
+      "function",
+    ] as const;
+    for (const k of kinds) {
+      expect(kindIcon[k]).toBeDefined();
+    }
+  });
+
+  it("groups schema children into categories including AI kinds and functions", () => {
+    expect(GROUPS.map((g) => g.label)).toEqual([
+      "Tables",
+      "Volumes",
+      "Experiments",
+      "Models",
+      "Prompts",
+      "Functions",
+    ]);
+    expect(GROUPS.find((g) => g.label === "Tables")?.kinds).toEqual(["table", "view"]);
+    expect(GROUPS.find((g) => g.label === "Volumes")?.kinds).toEqual(["volume"]);
+    expect(GROUPS.find((g) => g.label === "Experiments")?.kinds).toEqual(["experiment"]);
+    expect(GROUPS.find((g) => g.label === "Models")?.kinds).toEqual(["model"]);
+    expect(GROUPS.find((g) => g.label === "Prompts")?.kinds).toEqual(["prompt"]);
+    expect(GROUPS.find((g) => g.label === "Functions")?.kinds).toEqual(["function"]);
+  });
+
+  it("provides plain labels for privileges", () => {
+    expect(getPrivilegeLabel("CREATE_EXPERIMENT")).toBe("Create experiment");
+    expect(getPrivilegeLabel("CREATE_MODEL")).toBe("Create model");
+    expect(getPrivilegeLabel("CREATE_PROMPT")).toBe("Create prompt");
+    expect(getPrivilegeLabel("CREATE_FUNCTION")).toBe("Create function");
+    expect(getPrivilegeLabel("SELECT")).toBe("Select");
+    expect(getPrivilegeLabel("MODIFY")).toBe("Modify");
+    expect(getPrivilegeLabel("READ_VOLUME")).toBe("Read volume");
+    expect(getPrivilegeLabel("WRITE_VOLUME")).toBe("Write volume");
+    expect(getPrivilegeLabel("EXECUTE")).toBe("Execute");
+    expect(getPrivilegeLabel("MANAGE")).toBe("Manage");
+    expect(getPrivilegeLabel("ALL_PRIVILEGES")).toBe("All privileges");
+    // Fallback formatting for unknown privileges
+    expect(getPrivilegeLabel("CUSTOM_ACTION")).toBe("Custom action");
   });
 });

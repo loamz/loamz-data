@@ -1,6 +1,6 @@
-import { Copy, Database, RefreshCw, MoreHorizontal, Plus, TerminalSquare, Trash2, Upload, UserCog } from "lucide-react";
+import { Copy, Database, RefreshCw, MoreHorizontal, Plus, ScrollText, TerminalSquare, Trash2, Upload, UserCog } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Body, Button, DataTable, DetailBlock, DetailRow, Dialog, DialogContent, DialogFooter, Menu, MenuContent, MenuItem, MenuTrigger, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, TreePane, WithRail, confirmAction, toast, type Column } from "@/design";
+import { Body, Button, DataTable, DetailBlock, DetailRow, Dialog, DialogContent, DialogFooter, Menu, MenuContent, MenuItem, MenuTrigger, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, TreePane, WithRail, Badge, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
 import { go } from "@/route";
 import { openInEditor } from "@/sqlTabs";
@@ -13,12 +13,13 @@ import { ImportDialog } from "@/components/ImportDialog";
 import { NewDialog } from "@/components/NewDialog";
 import { PrincipalField } from "@/components/PrincipalField";
 import { Tree, TreeRow } from "@/components/Tree";
-import { when } from "@/format";
+import { describe, shortTarget, when } from "@/format";
 import { useLoad } from "@/hooks";
 import { Principal } from "@/components/Principal";
 import { Named } from "@/screens/Workspace";
 import { canContain, kindIcon, kindLabel } from "@/kinds";
 import { remember } from "@/recents";
+import { useNames } from "@/names";
 
 export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api.Me | undefined }) {
   const open = (to: string | null) => go({ screen: "catalog", ws, id: to });
@@ -123,7 +124,7 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
           ))}
         </ul>
       ) : (
-        <Tree byParent={children} expanded={expanded} selected={id} onToggle={toggle} onOpen={(s) => open(s.id)} />
+        <Tree ws={ws} byParent={children} expanded={expanded} selected={id} onToggle={toggle} onOpen={(s) => open(s.id)} />
       )}
     </TreePane>
   );
@@ -159,6 +160,7 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
           <Detail
             key={selected.data.id}
             ws={ws}
+            org={here.data?.org_id ?? ""}
             item={selected.data}
             children={children[selected.data.id]}
             load={load}
@@ -190,7 +192,7 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
   );
 }
 
-function Detail({ ws, item, children, load, onOpen, onNew, onDropped, onChanged }: { ws: string; item: api.Securable; children: api.Securable[] | undefined; load: (parent: string) => Promise<void>; onOpen: (id: string | null) => void; onNew: () => void; onDropped: (s: api.Securable) => void; onChanged: () => void }) {
+function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onChanged }: { ws: string; org: string; item: api.Securable; children: api.Securable[] | undefined; load: (parent: string) => Promise<void>; onOpen: (id: string | null) => void; onNew: () => void; onDropped: (s: api.Securable) => void; onChanged: () => void }) {
   const [handing, setHanding] = useState(false);
   const [heir, setHeir] = useState("");
   const [childFilter, setChildFilter] = useState("");
@@ -228,6 +230,31 @@ function Detail({ ws, item, children, load, onOpen, onNew, onDropped, onChanged 
     <DetailBlock title={`About this ${kindLabel[item.kind].toLowerCase()}`}>
       <DetailRow label="Owner"><Principal id={item.owner} /></DetailRow>
       <DetailRow label="Created">{when(item.created_ms)}</DetailRow>
+      {item.kind === "experiment" && (item.mlflow_id || item.upstream_id) && (
+        <DetailRow label="MLflow ID"><span className="font-mono">{item.mlflow_id || item.upstream_id}</span></DetailRow>
+      )}
+      {item.description && (
+        <DetailRow label="Description">{item.description}</DetailRow>
+      )}
+      {item.tags && (
+        <DetailRow label="Tags">
+          {Array.isArray(item.tags) ? (
+            <div className="flex flex-wrap gap-1">
+              {item.tags.map((t, idx) => (
+                <Badge key={idx} tone="neutral">{t}</Badge>
+              ))}
+            </div>
+          ) : typeof item.tags === "object" ? (
+            <div className="flex flex-wrap gap-1">
+              {Object.entries(item.tags).map(([k, v]) => (
+                <Badge key={k} tone="neutral">{k}: {v}</Badge>
+              ))}
+            </div>
+          ) : (
+            String(item.tags)
+          )}
+        </DetailRow>
+      )}
       <DetailRow label="Class">{item.classification}</DetailRow>
       <DetailRow label="Placement">{item.placement}</DetailRow>
       <DetailRow label="Writes">{item.consistency === "transaction" ? "all together or not at all" : "one writer at a time"}</DetailRow>
@@ -304,6 +331,12 @@ function Detail({ ws, item, children, load, onOpen, onNew, onDropped, onChanged 
           </>
         }
       />
+      {item.kind === "experiment" && (item.mlflow_id || item.upstream_id) && (
+        <div className="flex items-center gap-1.5 text-xs text-muted -mt-1 font-mono">
+          <span>MLflow ID:</span>
+          <span className="text-foreground">{item.mlflow_id || item.upstream_id}</span>
+        </div>
+      )}
       <Tabs defaultValue={isVolume ? "files" : "overview"} className="flex flex-col gap-3">
         <TabsList variant="line">
           {isVolume ? <TabsTrigger value="files">Files</TabsTrigger> : <TabsTrigger value="overview">Overview</TabsTrigger>}
@@ -311,6 +344,7 @@ function Detail({ ws, item, children, load, onOpen, onNew, onDropped, onChanged 
           {!isContainer && !isTable && <TabsTrigger value="details">Details</TabsTrigger>}
           {isTable && <TabsTrigger value="details">Details</TabsTrigger>}
           <TabsTrigger value="access">Permissions</TabsTrigger>
+          <TabsTrigger value="audit">Audit</TabsTrigger>
           {item.kind === "catalog" && <TabsTrigger value="compute">Compute</TabsTrigger>}
           {isTable && <TabsTrigger value="rules">Rules</TabsTrigger>}
           {isTable && <TabsTrigger value="history">History</TabsTrigger>}
@@ -332,18 +366,29 @@ function Detail({ ws, item, children, load, onOpen, onNew, onDropped, onChanged 
             </WithRail>
           </TabsContent>
         )}
+        {!isContainer && !isTable && !isVolume && (
+          <TabsContent value="overview">
+            <div className="max-w-xl space-y-4">
+              {item.description && <p className="text-sm text-foreground">{item.description}</p>}
+              {details}
+            </div>
+          </TabsContent>
+        )}
         {isTable && (
           <TabsContent value="sample">
             <SampleData ws={ws} full={fullName} />
           </TabsContent>
         )}
-        {(isVolume || isTable) && (
+        {!isContainer && (
           <TabsContent value="details">
             <WithRail rail={<></>}>{<div className="max-w-md">{details}</div>}</WithRail>
           </TabsContent>
         )}
         <TabsContent value="access">
-          <AccessList ws={ws} id={item.id} />
+          <AccessList ws={ws} id={item.id} kind={item.kind} />
+        </TabsContent>
+        <TabsContent value="audit">
+          <ObjectAudit org={org} ws={ws} id={item.id} name={item.name} />
         </TabsContent>
         {item.kind === "catalog" && (
           <TabsContent value="compute">
@@ -394,5 +439,62 @@ function Detail({ ws, item, children, load, onOpen, onNew, onDropped, onChanged 
         initialTarget={fullName ?? undefined}
       />
     </Body>
+  );
+}
+
+function ObjectAudit({ org, ws, id, name }: { org: string; ws: string; id: string; name: string }) {
+  const trail = useLoad(async () => {
+    if (!org) return [];
+    try {
+      const all = await api.audit(org, 200);
+      return all.filter((e) => e.target.includes(id) || e.target.includes(name));
+    } catch {
+      return [];
+    }
+  }, `${org}:${id}`);
+
+  const all = trail.data ?? [];
+  const names = useNames(ws, all.map((e) => e.target));
+
+  if (trail.loading && !trail.data) {
+    return <p className="py-4 text-xs text-muted">Loading audit entries…</p>;
+  }
+
+  if (all.length === 0) {
+    return (
+      <PageEmpty icon={ScrollText} title="No activity recorded">
+        Activity on this object will appear here.
+      </PageEmpty>
+    );
+  }
+
+  return (
+    <div className="divide-y divide-border rounded-xl border border-border bg-background/40">
+      {all.map((e) => (
+        <div key={e.seq} className="flex items-center gap-3 px-4 py-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm text-foreground">
+              <span className="font-medium" title={e.actor}>
+                {e.actor.length > 20 ? `${e.actor.slice(0, 8)}…` : e.actor}
+              </span>
+              {e.on_behalf_of && (
+                <span className="text-muted">
+                  {" "}for <span title={e.on_behalf_of}>{e.on_behalf_of.slice(0, 8)}…</span>
+                </span>
+              )}
+              <span className="text-muted"> · </span>
+              {describe(e.action, e.outcome)}
+            </p>
+            <p className="truncate text-xs text-muted" title={e.target}>
+              {shortTarget(e.target, names)}
+            </p>
+          </div>
+          {e.outcome !== "ok" && (
+            <Badge tone="danger">{e.outcome === "denied" ? "Refused" : e.outcome}</Badge>
+          )}
+          <span className="w-20 shrink-0 text-right text-xs tabular-nums text-muted">{when(e.at_ms)}</span>
+        </div>
+      ))}
+    </div>
   );
 }

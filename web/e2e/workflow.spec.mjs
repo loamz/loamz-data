@@ -1,7 +1,7 @@
 /**
  * End-to-end Playwright tests for Loamz Data web workflow.
  *
- * Verifies the 7 key user interactions against the live dev stack:
+ * Verifies the 8 key user interactions against the live dev stack:
  *  1. Sign in as ana through Keycloak.
  *  2. Run `SELECT count(*) FROM nyc.main.trips` in SQL screen and see the count number.
  *  3. Browse catalog hierarchy to the `nyc.main.trips` table.
@@ -9,6 +9,7 @@
  *  5. Create a service principal in workspace settings and see its token once.
  *  6. Add a compute target.
  *  7. Upload CSV to volume, import as new table, query in SQL, and append more rows.
+ *  8. AI kinds and function: create function through API, verify in tree, open grants, verify MLflow tracking address in empty experiments.
  */
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
@@ -151,7 +152,7 @@ async function run() {
       if (await computePicker.isVisible()) {
         await computePicker.click();
         await page.waitForTimeout(300);
-        const option = page.getByRole("option").filter({ hasText: "dev-runner" }).or(page.getByRole("option").first());
+        const option = page.getByRole("option").filter({ hasText: "this-machine" }).or(page.getByRole("option").filter({ hasText: "dev-runner" })).or(page.getByRole("option").first());
         if (await option.isVisible()) {
           await option.click();
         }
@@ -335,10 +336,47 @@ async function run() {
     // 7. Upload CSV to volume, import as new table, query in SQL, and append
     // -------------------------------------------------------------------------
     console.log("7. Testing volume file import to table (create and append)...");
-    const volumeId = "88888888-8888-8888-8888-888888888888";
+    await page.goto(`${wsOrigin}/catalog`);
+    const wsId7 = wsOrigin.match(/w-([0-9a-f-]+)\./)[1];
+    let volumeId = await page.evaluate(async (ws) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const h = tok ? { Authorization: `Bearer ${tok}` } : {};
+      const catsRes = await fetch(`/api/v1/workspaces/${ws}/securables`, { headers: h });
+      const cats = (await catsRes.json())?.items || [];
+      for (const cat of cats) {
+        const schemasRes = await fetch(`/api/v1/workspaces/${ws}/securables?parent_id=${cat.id}`, { headers: h });
+        const schemas = (await schemasRes.json())?.items || [];
+        for (const schema of schemas) {
+          const itemsRes = await fetch(`/api/v1/workspaces/${ws}/securables?parent_id=${schema.id}`, { headers: h });
+          const items = (await itemsRes.json())?.items || [];
+          const vol = items.find((i) => i.kind === "volume");
+          if (vol) return vol.id;
+        }
+      }
+      return null;
+    }, wsId7);
+    if (!volumeId) {
+      const createdVol = await page.evaluate(async (ws) => {
+        const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+        const h = tok ? { Authorization: `Bearer ${tok}` } : {};
+        const catsRes = await fetch(`/api/v1/workspaces/${ws}/securables`, { headers: h });
+        const cats = (await catsRes.json())?.items || [];
+        const nyc = cats.find((c) => c.name === "nyc") || cats[0];
+        const schemasRes = await fetch(`/api/v1/workspaces/${ws}/securables?parent_id=${nyc.id}`, { headers: h });
+        const schemas = (await schemasRes.json())?.items || [];
+        const main = schemas.find((s) => s.name === "main") || schemas[0];
+        const res = await fetch(`/api/v1/workspaces/${ws}/securables`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...h },
+          body: JSON.stringify({ kind: "volume", parent_id: main.id, name: "test_uploads" }),
+        });
+        return res.json();
+      }, wsId7);
+      volumeId = createdVol.id;
+    }
+    console.log(`   Using volume ID: ${volumeId}`);
     await page.goto(`${wsOrigin}/catalog/${volumeId}`);
-    await page.waitForSelector("text='Upload'", { timeout: 15000 });
-    await page.waitForSelector("text='Upload'", { timeout: 15000 });
+    await page.waitForSelector("button:has-text('Upload')", { timeout: 15000 });
 
     // Prepare temp CSV 1 (create mode)
     const testImportTable = `imported_orders_${Date.now()}`;
@@ -587,8 +625,116 @@ async function run() {
 
     pass(`Imported CSV into new table ${testImportTable} (2 rows), appended rows (3 rows), and replaced rows (1 row)`);
 
+    // -------------------------------------------------------------------------
+    // 8. AI kinds and function: create function through API, verify in tree,
+    //    open grants page, and check experiment empty state tracking address.
+    // -------------------------------------------------------------------------
+    console.log("8. Verifying function and AI catalog kinds...");
+    await page.goto(`${wsOrigin}/catalog`);
+    const wsId = wsOrigin.match(/w-([0-9a-f-]+)\./)[1];
+
+    // Find nyc catalog then main schema ID
+    const catalogs = await page.evaluate(async (ws) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables`, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      const data = await res.json();
+      return data.items || data;
+    }, wsId);
+    const nycCat = catalogs.find((c) => c.name === "nyc");
+    assert.ok(nycCat, "nyc catalog must exist");
+
+    const schemas = await page.evaluate(async ({ ws, parent_id }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables?parent_id=${parent_id}`, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      const data = await res.json();
+      return data.items || data;
+    }, { ws: wsId, parent_id: nycCat.id });
+    const mainSchema = schemas.find((s) => s.name === "main");
+    assert.ok(mainSchema, "main schema must exist");
+
+    // Create function through API
+    const fnName = `calc_${Date.now()}`;
+    const madeFn = await page.evaluate(async ({ ws, parent_id, name }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+        body: JSON.stringify({
+          kind: "function",
+          parent_id,
+          name,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, parent_id: mainSchema.id, name: fnName });
+    console.log(`   Created function via API: ${madeFn.name} (${madeFn.id})`);
+
+    // Reload catalog page to refresh tree
+    await page.goto(`${wsOrigin}/catalog`);
+
+    // Expand nyc catalog
+    const expandNyc4 = page.getByRole("button", { name: "Expand nyc" }).or(page.locator("button[aria-label='Expand nyc']")).first();
+    await expandNyc4.waitFor({ state: "visible", timeout: 15000 });
+    await expandNyc4.click();
+
+    // Expand main schema
+    const expandMain4 = page.getByRole("button", { name: "Expand main" }).or(page.locator("button[aria-label='Expand main']")).first();
+    await expandMain4.waitFor({ state: "visible", timeout: 15000 });
+    await expandMain4.click();
+
+    // In tree, under schema, we have groups: Tables, Volumes, Experiments, Models, Prompts, Functions
+    // Check Functions group
+    const fnGroup = page.locator("li[role='treeitem'] button").filter({ hasText: /^Functions \(\d+\)$/ }).first();
+    await fnGroup.waitFor({ state: "visible", timeout: 15000 });
+    const fnExpand = page.locator("button[aria-label*='Functions']").first();
+    if (await fnExpand.isVisible()) {
+      const label = await fnExpand.getAttribute("aria-label");
+      if (label && label.startsWith("Expand")) {
+        await fnExpand.click();
+      }
+    }
+
+    // Function appears in tree
+    const fnTreeItem = page.getByRole("button", { name: fnName, exact: true })
+      .or(page.locator("li[role='treeitem'] button").filter({ hasText: new RegExp(`^${fnName}$`) })).first();
+    await fnTreeItem.waitFor({ state: "visible", timeout: 15000 });
+    await fnTreeItem.click();
+
+    // Verify object page opens with function name
+    await page.waitForSelector(`h1:has-text('${fnName}')`, { timeout: 15000 });
+
+    // Open grants/permissions tab
+    const permsTab = page.getByRole("tab", { name: "Permissions" }).first();
+    await permsTab.waitFor({ state: "visible", timeout: 15000 });
+    await permsTab.click();
+
+    // Verify grants page content renders
+    await page.waitForSelector("button:has-text('Give access')", { timeout: 15000 });
+    console.log("   Grants/permissions page opened for function.");
+
+    // Check empty state for Experiments: expand Experiments group
+    const expRow = page.locator("li[role='treeitem'] button").filter({ hasText: /^Experiments \(0\)$/ }).first();
+    await expRow.waitFor({ state: "visible", timeout: 15000 });
+    await expRow.click();
+
+    await page.getByText("Made with the MLflow client").first().waitFor({ state: "visible", timeout: 15000 });
+    const treeText = await page.locator("body").innerText();
+    assert.ok(treeText.includes("/mlflow"), "Tree should display the MLflow tracking address in empty experiments group");
+    assert.ok(treeText.includes("Made with the MLflow client"), "Tree should show 'Made with the MLflow client.'");
+    console.log("   Experiments empty state shows tracking address.");
+
+    pass("Function created via API appears in tree, its grants page opens, and empty experiments group shows tracking address");
+
     console.log(`\n=================================================`);
-    console.log(`ALL 7 E2E WORKFLOW TESTS PASSED (${stepsPassed}/7)!`);
+    console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);
   } finally {
     await browser.close();

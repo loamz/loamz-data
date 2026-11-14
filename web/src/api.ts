@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Kind = "catalog" | "schema" | "table" | "volume" | "view";
+export type Kind = "catalog" | "schema" | "table" | "volume" | "view" | "experiment" | "model" | "prompt" | "function";
 export type Role = "reader" | "contributor" | "owner";
 
 export interface OrgInfo {
@@ -69,6 +69,10 @@ export interface Securable {
   placement: string;
   consistency: string;
   created_ms: number;
+  description?: string;
+  tags?: Record<string, string> | string[];
+  mlflow_id?: string;
+  upstream_id?: string;
 }
 export interface Held {
   principal: string;
