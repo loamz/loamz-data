@@ -401,6 +401,27 @@ paths:
       responses:
         '200': {description: Finished function run}
         '202': {description: Function run is pending}
+  /api/v1/workspaces/{ws}/people:
+    get:
+      summary: How to show people and service principals of the workspace (a name, and an email for a person).
+      description: >-
+        `ids` is a comma-separated list of principals (`user:<id>`, `sp:<id>`), at most 100. Anyone in the workspace may ask; only the
+        workspace's own members, its service principals and the caller are answered, so this does not search the organization. A principal that is
+        not answered is left out, and the caller shows its id.
+      parameters:
+      - *id002
+      - name: ids
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/members:
     get:
       summary: Who is assigned to the workspace, and as what. Workspace admins.

@@ -24,6 +24,13 @@ pub struct Person {
     pub created: bool,
 }
 
+/// What is shown for a person: a name to read and the email to tell two of the same name apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    pub email: String,
+}
+
 #[async_trait]
 pub trait Directory: Send + Sync {
     /// Makes the organization. One that already exists is fine: a retried request must be able to run again.
@@ -37,6 +44,9 @@ pub trait Directory: Send + Sync {
 
     /// Gets the person's current group paths from the identity provider.
     async fn groups(&self, subject: &str) -> Result<Vec<String>>;
+
+    /// How to show this person, or None when the directory does not know them.
+    async fn profile(&self, subject: &str) -> Result<Option<Profile>>;
 }
 
 /// Keycloak's admin API, reached as a service account (client credentials) that can manage users and organizations.
@@ -260,6 +270,54 @@ impl Directory for Keycloak {
                 })
             })
             .collect()
+    }
+
+    async fn profile(&self, subject: &str) -> Result<Option<Profile>> {
+        let reply = self
+            .http
+            .get(self.user_url(subject)?)
+            .bearer_auth(self.bearer().await?)
+            .send()
+            .await
+            .map_err(unreachable)?;
+        if matches!(reply.status().as_u16(), 400 | 404) {
+            return Ok(None);
+        }
+        let user: Value = reply
+            .error_for_status()
+            .map_err(unreachable)?
+            .json()
+            .await
+            .map_err(unreachable)?;
+        let text = |k: &str| user[k].as_str().unwrap_or("").trim().to_owned();
+        let name = format!("{} {}", text("firstName"), text("lastName"))
+            .trim()
+            .to_owned();
+        let email = text("email");
+        let name = if name.is_empty() {
+            let username = text("username");
+            if username.is_empty() {
+                email.clone()
+            } else {
+                username
+            }
+        } else {
+            name
+        };
+        Ok(Some(Profile { name, email }))
+    }
+}
+
+impl Keycloak {
+    fn user_url(&self, subject: &str) -> Result<reqwest::Url> {
+        let mut url = reqwest::Url::parse(&format!("{}/", self.admin))
+            .map_err(|e| Error::Internal(format!("the directory URL: {e}")))?;
+        url.path_segments_mut()
+            .map_err(|()| Error::Internal("the directory URL cannot hold path segments".into()))?
+            .pop_if_empty()
+            .push("users")
+            .push(subject);
+        Ok(url)
     }
 }
 

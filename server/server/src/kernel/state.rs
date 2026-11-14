@@ -22,6 +22,10 @@ pub struct App {
     pub metrics_token: Option<String>,
     /// The directory of people and organizations, where the installation's admin creates them. None: it is not connected.
     pub directory: Option<Arc<dyn Directory>>,
+    /// How people are shown (name and email), asked of the directory at most once in a few minutes. `None` is remembered too.
+    pub profiles: std::sync::Mutex<
+        std::collections::HashMap<String, (std::time::Instant, Option<super::directory::Profile>)>,
+    >,
     /// Table metadata files, which never change once written: read from the bucket once.
     pub metadata_cache: std::sync::Mutex<super::cache::BoundedCache>,
     /// Short-lived storage credentials already issued, by the folders and the access they open, while they still last nearly as long as wanted:
@@ -71,6 +75,7 @@ impl App {
             metrics: crate::metrics::Metrics::default(),
             metrics_token: secrets.metrics_token.clone(),
             directory: settings.directory(secrets)?,
+            profiles: std::sync::Mutex::default(),
             metadata_cache: std::sync::Mutex::new(super::cache::BoundedCache::new(64 << 20)),
             credential_cache: std::sync::Mutex::default(),
             queued: tokio::sync::Notify::new(),

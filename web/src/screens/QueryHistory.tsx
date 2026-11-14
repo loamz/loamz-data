@@ -2,7 +2,8 @@ import { History } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Body, Button, DataTable, DetailBlock, ObjectHeader, Select, type Column } from "@/design";
 import * as api from "@/api";
-import { RestrictedOutput, RunFacts, StateBadge, StopButton, Text, span, useRun, who } from "@/components/RunBits";
+import { Principal } from "@/components/Principal";
+import { RestrictedOutput, RunFacts, StateBadge, StopButton, Text, span, useRun } from "@/components/RunBits";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
 import { openInEditor } from "@/sqlTabs";
@@ -55,7 +56,7 @@ export function QueryHistory({ ws, me }: { ws: string; me: api.Me | undefined })
   const columns: Column<api.Run>[] = [
     { key: "state", header: "Status", cell: (r) => <StateBadge state={r.state} /> },
     { key: "title", header: "Statement", width: "fill", cell: (r) => <span className={r.kind === "sql" ? "font-mono text-xs" : ""}>{r.title}</span> },
-    { key: "by", header: "By", cell: (r) => who(r) },
+    { key: "by", header: "By", cell: (r) => <Principal id={`user:${r.on_behalf_of || r.requested_by}`} /> },
     { key: "on", header: "Compute", cell: (r) => name(r.target_id) },
     { key: "at", header: "Started", cell: (r) => when(r.created_ms) },
     { key: "took", header: "Duration", align: "right", cell: (r) => (r.run_ms >= 0 ? span(r.queued_ms + r.run_ms) : "") },

@@ -4,7 +4,6 @@ import { Badge, Button, DetailBlock, DetailRow, toast } from "@/design";
 import * as api from "@/api";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
-import { principalLabel } from "@/principals";
 import { Principal } from "@/components/Principal";
 
 export const stateTone = (s: api.RunState) => (s === "succeeded" ? "success" : s === "failed" || s === "timed_out" ? "danger" : s === "running" ? "accent" : "neutral");
@@ -20,8 +19,6 @@ export function span(ms: number): string {
 }
 
 export const StateBadge = ({ state }: { state: api.RunState }) => <Badge tone={stateTone(state)}>{stateWords(state)}</Badge>;
-
-export const who = (r: Pick<api.Run, "requested_by" | "on_behalf_of">) => principalLabel(`user:${r.on_behalf_of || r.requested_by}`);
 
 export function RestrictedOutput({ run }: { run: api.Run }) {
   if (run.result_access !== "restricted") return null;
@@ -82,8 +79,19 @@ export function Text({ title, text, danger }: { title: string; text: string; dan
   if (!text.trim()) return null;
   return (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-sm font-semibold">{title}</h2>
+      {title && <h2 className="text-sm font-semibold">{title}</h2>}
       <pre className={`scroll-area max-h-80 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs ${danger ? "text-danger" : "text-foreground"}`}>{text}</pre>
     </section>
   );
+}
+
+/** The line that says why a program failed: the last exception in its error output with what follows it, or null when there is none. */
+export function failureHeadline(stderr: string): string | null {
+  const lines = stderr.split("\n").map((l) => l.trimEnd());
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^(?:[\w.]+\.)?\w*(?:Error|Exception)\b.*:/.test(lines[i] ?? "")) {
+      return lines.slice(i).filter((l) => l.trim()).slice(0, 3).join("\n");
+    }
+  }
+  return null;
 }

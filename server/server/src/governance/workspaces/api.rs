@@ -93,6 +93,28 @@ async fn members(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
     Ok(Json(json!({"items": items})))
 }
 
+async fn people(
+    State(app): State<Shared>,
+    c: WsCtx,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>> {
+    let wanted: Vec<String> = q
+        .get("ids")
+        .map(|s| {
+            s.split(',')
+                .map(|i| i.trim().to_owned())
+                .filter(|i| !i.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let items: Vec<Value> = service::people(&app, &c.identity, &c.workspace.id, &wanted)
+        .await?
+        .into_iter()
+        .map(|p| json!({"principal": p.principal, "name": p.name, "email": p.email}))
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
 async fn assign(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<StatusCode> {
     let req: Assign = body_json(&body)?;
     let role = Role::parse(&req.role)
@@ -189,6 +211,7 @@ pub fn routes() -> Routes {
         .put("/api/v1/workspaces/{ws}", rename)
         .delete("/api/v1/workspaces/{ws}", delete)
         .get("/api/v1/workspaces/{ws}/members", members)
+        .get("/api/v1/workspaces/{ws}/people", people)
         .put("/api/v1/workspaces/{ws}/members", assign)
         .delete("/api/v1/workspaces/{ws}/members/{principal}", unassign)
         .get("/api/v1/workspaces/{ws}/entitlements", entitlements)

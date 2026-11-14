@@ -217,6 +217,13 @@ export const setCatalogCompute = (ws: string, catalog: string, compute: string[]
 export const workspace = (ws: string) => json<Workspace>(send("GET", W(ws)));
 export const renameWorkspace = (ws: string, name: string) => json<Workspace>(send("PUT", W(ws), { name }));
 export const deleteWorkspace = (ws: string) => none(send("DELETE", W(ws)));
+export interface Shown {
+  principal: string;
+  name: string;
+  email: string | null;
+}
+export const people = async (ws: string, ids: string[]) =>
+  (await json<{ items: Shown[] }>(send("GET", `${W(ws)}/people?ids=${encodeURIComponent(ids.join(","))}`))).items;
 export const members = async (ws: string) => (await json<{ items: Member[] }>(send("GET", `${W(ws)}/members`))).items;
 export const assignMember = (ws: string, principal: string, role: "admin" | "user") => none(send("PUT", `${W(ws)}/members`, { principal, role }));
 export const removeMember = (ws: string, principal: string) => none(send("DELETE", `${W(ws)}/members/${enc(principal)}`));

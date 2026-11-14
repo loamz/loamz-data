@@ -2850,3 +2850,34 @@ async fn functions_are_catalog_objects_and_the_mlflow_kinds_are_made_through_mlf
     assert_eq!(loose.status, 400, "{}", loose.text());
 }
 both!(functions_are_catalog_objects_and_the_mlflow_kinds_are_made_through_mlflow);
+
+async fn people_are_shown_by_name_only_inside_their_workspace(s: Server) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let url = |ids: &str| format!("/api/v1/workspaces/{ws}/people?ids={ids}");
+    let (a, b, c) = (ana().id(), bob().id(), cy().id());
+    // A member asks about members, and about herself: answered with a name and an email.
+    let r = s.get(&url(&format!("{a},{b}")), &bob()).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let got = items(&r);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got.iter()
+            .all(|p| p["name"].as_str().is_some_and(|n| n.starts_with("Person "))),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().all(|p| p["email"]
+            .as_str()
+            .is_some_and(|e| e.ends_with("@acme.test"))),
+        "{got:?}"
+    );
+    // Someone who is not in the workspace is not answered: this is not a search of the organization.
+    let r = s.get(&url(&format!("{b},{c}")), &bob()).await;
+    assert_eq!(items(&r).len(), 1, "{}", r.text());
+    // Groups and made-up services are left out, and nothing is asked of a non-member.
+    let r = s.get(&url("group:/finance,sp:nope,user:"), &bob()).await;
+    assert!(items(&r).is_empty(), "{}", r.text());
+    assert_eq!(s.get(&url(&a), &cy()).await.status, 404);
+}
+both!(people_are_shown_by_name_only_inside_their_workspace);

@@ -240,6 +240,81 @@ pub async fn members(app: &App, identity: &Identity, id: &str) -> Result<Vec<Mem
     store::members(app.db.pool(), id).await
 }
 
+/// A person or service as it is shown: a name to read, and an email for a person.
+pub struct Shown {
+    pub principal: String,
+    pub name: String,
+    pub email: Option<String>,
+}
+
+const PROFILE_LIFE: std::time::Duration = std::time::Duration::from_secs(300);
+
+async fn profile_of(app: &App, subject: &str) -> Option<crate::kernel::directory::Profile> {
+    {
+        let held = app.profiles.lock().ok()?;
+        if let Some((at, got)) = held.get(subject)
+            && at.elapsed() < PROFILE_LIFE
+        {
+            return got.clone();
+        }
+    }
+    let got = match app.directory.as_ref()?.profile(subject).await {
+        Ok(got) => got,
+        Err(e) => {
+            tracing::warn!(error = %e, "the directory could not say who a person is");
+            return None;
+        }
+    };
+    if let Ok(mut held) = app.profiles.lock() {
+        if held.len() > 5000 {
+            held.clear();
+        }
+        held.insert(subject.to_owned(), (std::time::Instant::now(), got.clone()));
+    }
+    got
+}
+
+/// How to show the people and services of this workspace, so a screen can say "Ana" and not an id. Anyone in the workspace may ask, but only
+/// its own members, its service principals and the asker are answered: this is not a way to search an organization.
+///
+/// # Errors
+/// Not part of the workspace.
+pub async fn people(
+    app: &App,
+    identity: &Identity,
+    id: &str,
+    wanted: &[String],
+) -> Result<Vec<Shown>> {
+    open(app, identity, id).await?;
+    let members = store::members(app.db.pool(), id).await?;
+    let services = store::service_principals(app.db.pool(), id).await?;
+    let me = format!("user:{}", identity.subject);
+    let mut shown = Vec::new();
+    for principal in wanted.iter().take(100) {
+        if let Some(subject) = principal.strip_prefix("user:") {
+            if *principal != me && !members.iter().any(|m| m.principal == *principal) {
+                continue;
+            }
+            if let Some(p) = profile_of(app, subject).await {
+                shown.push(Shown {
+                    principal: principal.clone(),
+                    name: p.name,
+                    email: Some(p.email).filter(|e| !e.is_empty()),
+                });
+            }
+        } else if let Some(sp) = principal.strip_prefix("sp:")
+            && let Some(found) = services.iter().find(|s| s.id == sp)
+        {
+            shown.push(Shown {
+                principal: principal.clone(),
+                name: found.name.clone(),
+                email: None,
+            });
+        }
+    }
+    Ok(shown)
+}
+
 /// Assigns a person, group or service principal to the workspace, or changes their role.
 ///
 /// # Errors

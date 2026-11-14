@@ -346,6 +346,16 @@ impl Directory for FakeDirectory {
         Ok(())
     }
 
+    async fn profile(
+        &self,
+        subject: &str,
+    ) -> KernelResult<Option<loamz_data_server::kernel::directory::Profile>> {
+        Ok(Some(loamz_data_server::kernel::directory::Profile {
+            name: format!("Person {subject}"),
+            email: format!("{subject}@acme.test"),
+        }))
+    }
+
     async fn groups(&self, subject: &str) -> KernelResult<Vec<String>> {
         Ok(self
             .groups

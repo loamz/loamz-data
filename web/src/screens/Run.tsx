@@ -2,7 +2,7 @@ import { Briefcase, Database } from "lucide-react";
 import { useState } from "react";
 import { Body, ObjectHeader, Page, PageEmpty, WithRail } from "@/design";
 import * as api from "@/api";
-import { RestrictedOutput, RunFacts, StopButton, Text, useRun } from "@/components/RunBits";
+import { RestrictedOutput, RunFacts, StopButton, Text, failureHeadline, useRun } from "@/components/RunBits";
 import { isImportJob, parseImportJob } from "@/jobRuns";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
@@ -50,10 +50,26 @@ export function Run({ ws, id }: { ws: string; id: string }) {
       <WithRail rail={<RunFacts run={r} computeName={(t) => computes.data?.find((c) => c.id === t)?.name ?? "removed"} />}>
         <div className="flex flex-col gap-3">
           <RestrictedOutput run={r} />
-          {r.error && <p className="whitespace-pre-wrap text-sm text-danger">{r.error}</p>}
+          {r.state === "failed" && (
+            <div className="rounded-lg border border-danger/40 bg-danger/10 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-danger">Why it failed</p>
+              <p className="mt-1 whitespace-pre-wrap font-mono text-sm text-foreground">{failureHeadline(r.stderr ?? "") ?? r.error}</p>
+              {failureHeadline(r.stderr ?? "") && r.error && <p className="mt-1 text-xs text-muted">{r.error}</p>}
+            </div>
+          )}
+          {r.state !== "failed" && r.error && <p className="whitespace-pre-wrap text-sm text-danger">{r.error}</p>}
           {r.kind === "job" && r.state === "succeeded" && r.result_access !== "restricted" && <p className="text-sm text-muted">Its files are in the output volume, under <span className="font-mono">runs/{r.id}/</span>.</p>}
           <Text title="Output" text={r.stdout ?? ""} />
-          <Text title="Errors" text={r.stderr ?? ""} danger />
+          {r.stderr ? (
+            r.state === "failed" && failureHeadline(r.stderr) ? (
+              <details className="rounded-lg border border-border bg-card">
+                <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Full error output</summary>
+                <Text title="" text={r.stderr} danger />
+              </details>
+            ) : (
+              <Text title="Errors" text={r.stderr} danger />
+            )
+          ) : null}
           {r.kind === "job" && (
             isImport && importInfo ? (
               <div className="rounded-lg border border-border bg-card p-4 space-y-3">

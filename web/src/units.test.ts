@@ -935,3 +935,15 @@ describe("ingest wizard utilities", () => {
     expect(deriveDefaultTableName("123_invalid_lead.csv")).toBe("invalid_lead");
   });
 });
+
+import { failureHeadline } from "./components/RunBits";
+
+describe("failureHeadline", () => {
+  it("picks the last exception and what follows it", () => {
+    const err = 'Traceback (most recent call last):\n  File "x.py", line 2\n    boom()\n_duckdb.CatalogException: Catalog Error: Table missing does not exist!\nDid you mean "pg_tables"?\n';
+    expect(failureHeadline(err)).toBe('_duckdb.CatalogException: Catalog Error: Table missing does not exist!\nDid you mean "pg_tables"?');
+  });
+  it("says nothing when there is no exception line", () => {
+    expect(failureHeadline("killed\n")).toBeNull();
+  });
+});
