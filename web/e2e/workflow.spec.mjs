@@ -9,7 +9,7 @@
  *  5. Create a service principal in workspace settings and see its token once.
  *  6. Add a compute target.
  *  7. Upload CSV to volume, import as new table, query in SQL, and append more rows.
- *  8. AI kinds and function: create function through API, verify in tree, open grants, verify MLflow tracking address in empty experiments.
+ *  8. AI kinds and function: create function and MLflow run through the API, verify the experiment console.
  */
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
@@ -677,8 +677,8 @@ async function run() {
     pass(`Imported CSV into new table ${testImportTable} (2 rows), appended rows (3 rows), and replaced rows (1 row)`);
 
     // -------------------------------------------------------------------------
-    // 8. AI kinds and function: create function through API, verify in tree,
-    //    open grants page, and check experiment empty state tracking address.
+    // 8. AI kinds and function: create function and MLflow run through API,
+    //    verify grants and the new experiment console.
     // -------------------------------------------------------------------------
     console.log("8. Verifying function and AI catalog kinds...");
     await page.goto(`${wsOrigin}/catalog`);
@@ -784,7 +784,64 @@ async function run() {
     assert.ok(treeText.includes("Made with the MLflow client"), "Tree should show 'Made with the MLflow client.'");
     console.log("   Experiments empty state shows tracking address.");
 
-    pass("Function created via API appears in tree, its grants page opens, and empty experiments group shows tracking address");
+    const experimentName = `console_mlflow_${Date.now()}`;
+    const createdExperiment = await page.evaluate(async ({ ws, name }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/mlflow/api/2.0/mlflow/experiments/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, name: `nyc.main.${experimentName}` });
+    const createdRun = await page.evaluate(async ({ ws, experimentId }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/mlflow/api/2.0/mlflow/runs/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({ experiment_id: experimentId, run_name: "console demo", start_time: Date.now() }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, experimentId: createdExperiment.experiment_id });
+    const runId = createdRun.run.info.run_id;
+    const logged = await page.evaluate(async ({ ws, runId }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/mlflow/api/2.0/mlflow/runs/log-batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({
+          run_id: runId,
+          metrics: [{ key: "accuracy", value: 0.91, step: 1, timestamp: Date.now() }],
+          params: [{ key: "depth", value: "3" }],
+          tags: [{ key: "source", value: "console-e2e" }],
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return true;
+    }, { ws: wsId, runId });
+    assert.ok(logged, "MLflow run data must be accepted");
+
+    const experimentObjects = await page.evaluate(async ({ ws, parentId }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables?parent_id=${parentId}`, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return (await res.json()).items;
+    }, { ws: wsId, parentId: mainSchema.id });
+    const createdSecurable = experimentObjects.find((entry) => entry.kind === "experiment" && entry.name === experimentName);
+    assert.ok(createdSecurable, "MLflow experiment must also be visible in the catalog");
+    await page.goto(`${wsOrigin}/catalog/${createdSecurable.id}`);
+    await page.getByRole("link", { name: "Open experiment" }).click();
+    await page.waitForURL(`${wsOrigin}/mlflow/experiments/${createdSecurable.id}`);
+    await page.getByRole("heading", { name: experimentName }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByText("console demo", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("img", { name: "accuracy metric history" }).waitFor({ state: "visible", timeout: 15000 });
+    assert.ok((await page.locator("body").innerText()).includes("depth"), "Run parameters should be visible");
+
+    pass("Function and MLflow run created through the API; experiment screen shows its run and metric history");
 
     // =========================================================================
     // Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page

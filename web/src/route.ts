@@ -28,6 +28,9 @@ export type Route =
   | { screen: "run"; ws: string; id: string }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
+  | { screen: "mlflow-experiment"; ws: string; id: string; tab: "runs" | "traces"; traceId?: string }
+  | { screen: "mlflow-prompt"; ws: string; id: string }
+  | { screen: "mlflow-model"; ws: string; id: string }
   | { screen: "settings"; ws: string; tab: SettingsTab }
   | { screen: "account"; org: string; tab: AccountTab };
 
@@ -38,6 +41,20 @@ const WS = /^[0-9a-f-]{8,64}$/;
 export function parseRoute(path: string, kind: "account" | "workspace", ws = ""): Route {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   if (kind === "workspace") {
+    if (parts[0] === "mlflow") {
+      if (parts[1] === "experiments" && parts[2]) {
+        const traces = parts[3] === "traces";
+        return {
+          screen: "mlflow-experiment",
+          ws,
+          id: parts[2],
+          tab: traces ? "traces" : "runs",
+          ...(traces && parts[4] ? { traceId: parts[4] } : {}),
+        };
+      }
+      if (parts[1] === "prompts" && parts[2]) return { screen: "mlflow-prompt", ws, id: parts[2] };
+      if (parts[1] === "models" && parts[2]) return { screen: "mlflow-model", ws, id: parts[2] };
+    }
     if (parts[0] === "settings") return { screen: "settings", ws, tab: SETTINGS_TABS.find((t) => t === parts[1]) ?? "members" };
     if (parts[0] === "sql") return { screen: "sql", ws };
     if (parts[0] === "queries") return { screen: "queries", ws };
@@ -66,6 +83,12 @@ export function hrefOf(r: Route): string {
       return "/";
     case "catalog":
       return `/catalog${r.id ? `/${r.id}` : ""}`;
+    case "mlflow-experiment":
+      return `/mlflow/experiments/${encodeURIComponent(r.id)}${r.tab === "traces" ? `/traces${r.traceId ? `/${encodeURIComponent(r.traceId)}` : ""}` : ""}`;
+    case "mlflow-prompt":
+      return `/mlflow/prompts/${encodeURIComponent(r.id)}`;
+    case "mlflow-model":
+      return `/mlflow/models/${encodeURIComponent(r.id)}`;
     case "settings":
       return r.tab === "members" ? "/settings" : `/settings/${r.tab}`;
     case "sql":

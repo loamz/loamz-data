@@ -87,10 +87,26 @@ describe("routes", () => {
       [{ screen: "jobs", ws: WS }, "workspace"],
       [{ screen: "job", ws: WS, id: "job-123" }, "workspace"],
       [{ screen: "compute", ws: WS }, "workspace"],
+      [{ screen: "mlflow-experiment", ws: WS, id, tab: "runs" }, "workspace"],
+      [{ screen: "mlflow-experiment", ws: WS, id, tab: "traces" }, "workspace"],
+      [{ screen: "mlflow-experiment", ws: WS, id, tab: "traces", traceId: "tr-1" }, "workspace"],
+      [{ screen: "mlflow-prompt", ws: WS, id }, "workspace"],
+      [{ screen: "mlflow-model", ws: WS, id }, "workspace"],
       [{ screen: "account", org: "acme", tab: "people" }, "account"],
     ] as const) {
       expect(parseRoute(hrefOf(r), kind, WS)).toEqual(r);
     }
+  });
+  it("reads MLflow object and trace addresses", () => {
+    expect(parseRoute(`/mlflow/experiments/${id}/traces/tr-1`, "workspace", WS)).toEqual({
+      screen: "mlflow-experiment",
+      ws: WS,
+      id,
+      tab: "traces",
+      traceId: "tr-1",
+    });
+    expect(parseRoute(`/mlflow/prompts/${id}`, "workspace", WS)).toEqual({ screen: "mlflow-prompt", ws: WS, id });
+    expect(parseRoute(`/mlflow/models/${id}`, "workspace", WS)).toEqual({ screen: "mlflow-model", ws: WS, id });
   });
 });
 
