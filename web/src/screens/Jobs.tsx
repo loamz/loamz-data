@@ -24,7 +24,8 @@ import {
 } from "@/design";
 import * as api from "@/api";
 import { NewJob } from "@/components/NewJob";
-import { StateBadge, span, who } from "@/components/RunBits";
+import { StateBadge, span } from "@/components/RunBits";
+import { Principal } from "@/components/Principal";
 import { cadenceToEnglish, triggerDescription } from "@/cron";
 import { shortId } from "@/kinds";
 import { when } from "@/format";
@@ -114,12 +115,13 @@ export function Jobs({ ws }: { ws: string }) {
     return () => clearInterval(t);
   }, [live, reloadRuns]);
 
-  // Group runs by title for the last-5 status dots
-  const runsByTitle = new Map<string, api.Run[]>();
+  // Group runs by schedule_id for the last-5 status dots
+  const runsByScheduleId = new Map<string, api.Run[]>();
   for (const r of allRuns) {
-    const list = runsByTitle.get(r.title);
+    if (!r.schedule_id) continue;
+    const list = runsByScheduleId.get(r.schedule_id);
     if (list) list.push(r);
-    else runsByTitle.set(r.title, [r]);
+    else runsByScheduleId.set(r.schedule_id, [r]);
   }
 
   // Filtered schedules for the Jobs tab
@@ -128,7 +130,8 @@ export function Jobs({ ws }: { ws: string }) {
       return false;
     }
     if (ownerFilter === "mine" && me) {
-      if (s.owner && s.owner !== me.subject && !s.owner.includes(me.subject)) {
+      const myUser = `user:${me.subject}`;
+      if (s.owner && s.owner !== me.subject && s.owner !== myUser) {
         return false;
       }
     }
@@ -137,29 +140,16 @@ export function Jobs({ ws }: { ws: string }) {
 
   const handleRunNow = async (s: api.Schedule, e: React.MouseEvent) => {
     e.stopPropagation();
-    const runsForJob = runsByTitle.get(s.name) ?? [];
-    const latest = runsForJob[0];
     try {
-      if (latest) {
-        const detail = await api.run(ws, latest.id);
-        if (detail.spec?.script) {
-          const newRun = await api.submitJob(ws, {
-            title: s.name,
-            script: detail.spec.script,
-            inputs: detail.spec.inputs?.map((i) => i.id) ?? [],
-            output: detail.spec.output ?? "",
-            timeout_s: detail.spec.timeout_s ?? 300,
-          });
-          toast.success("Job started");
-          reloadRuns();
-          go({ screen: "run", ws, id: newRun.id });
-          return;
-        }
-      }
-      toast.info("Triggered schedule run requested");
+      await api.runSchedule(ws, s.id);
+      toast.success("Job run requested");
       reloadRuns();
     } catch (err) {
-      toast.error("Could not run job", (err as Error).message);
+      if (err instanceof api.ApiError && err.status === 409) {
+        toast.error("A run of this schedule is already waiting");
+      } else {
+        toast.error("Could not run job", (err as Error).message);
+      }
     }
   };
 
@@ -227,11 +217,7 @@ export function Jobs({ ws }: { ws: string }) {
     {
       key: "owner",
       header: "Run as",
-      cell: (s) => (
-        <span className="text-xs">
-          {s.owner ? who({ requested_by: s.owner, on_behalf_of: "" }) : me?.subject ?? "Workspace owner"}
-        </span>
-      ),
+      cell: (s) => <Principal id={s.owner} />,
     },
     {
       key: "tags",
@@ -245,7 +231,7 @@ export function Jobs({ ws }: { ws: string }) {
     {
       key: "recent_runs",
       header: "Last 5 runs",
-      cell: (s) => <StatusDots runs={runsByTitle.get(s.name) ?? []} ws={ws} />,
+      cell: (s) => <StatusDots runs={runsByScheduleId.get(s.id) ?? []} ws={ws} />,
     },
     {
       key: "actions",
@@ -288,7 +274,13 @@ export function Jobs({ ws }: { ws: string }) {
       width: "fill",
       cell: (r) => <span className="font-medium text-accent">{r.title}</span>,
     },
-    { key: "by", header: "By", cell: (r) => who(r) },
+    {
+      key: "by",
+      header: "By",
+      cell: (r) => (
+        <Principal id={r.requested_by.includes(":") ? r.requested_by : `user:${r.requested_by}`} />
+      ),
+    },
     {
       key: "on",
       header: "Sandbox on",

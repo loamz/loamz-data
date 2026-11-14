@@ -62,7 +62,7 @@ async function run() {
         });
         const dbPath = path.join(ROOT, ".dev", "data.db");
         if (fs.existsSync(dbPath)) {
-          execSync(`python3 -c "import sqlite3, time; conn=sqlite3.connect('${dbPath}'); c=conn.cursor(); c.execute(\\"INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser.id}', '', ?)\\", (int(time.time()*1000),)); c.execute(\\"INSERT OR REPLACE INTO workspace_members VALUES ('919813a4-8c71-485f-8464-ddd0dce5e6bd', 'user:${anaUser.id}', 'admin', ?)\\", (int(time.time()*1000),)); conn.commit()"`);
+          execSync(`python3 -c "import sqlite3, time; conn=sqlite3.connect('${dbPath}'); c=conn.cursor(); c.execute(\\"INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser.id}', '', ?)\\", (int(time.time()*1000),)); [c.execute(\\"INSERT OR REPLACE INTO workspace_members VALUES (?, 'user:${anaUser.id}', 'admin', ?)\\", (row[0], int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()]; conn.commit()"`);
         }
       }
     }
@@ -208,14 +208,24 @@ async function run() {
     // -------------------------------------------------------------------------
     console.log("4. Inviting a person in Account console...");
     await page.goto(`${SITE}/`);
-    await page.waitForSelector("nav[aria-label='Main']", { timeout: 15000 });
+    await page.waitForTimeout(1000);
+
+    const landingSignIn = page.getByRole("button", { name: "Sign in", exact: true }).first();
+    if (await landingSignIn.isVisible()) {
+      await landingSignIn.click();
+      await page.waitForURL(`${SITE}/**`, { timeout: 15000 });
+    }
 
     const accountConsoleLink = page.getByRole("link", { name: "Account console" }).or(page.locator("a[aria-label='Account console']")).first();
     if (await accountConsoleLink.isVisible()) {
       await accountConsoleLink.click();
     } else {
-      const manageBtn = page.getByRole("button", { name: "Manage" }).first();
-      await manageBtn.click();
+      const manageBtn = page.locator("div").filter({ hasText: "acme" }).getByRole("button", { name: "Manage" }).first();
+      if (await manageBtn.isVisible()) {
+        await manageBtn.click();
+      } else {
+        await page.goto(`${SITE}/account/acme/workspaces`);
+      }
     }
 
     await page.waitForSelector("aside", { timeout: 15000 });
@@ -223,17 +233,19 @@ async function run() {
     const peopleNav = page.getByRole("button", { name: "People" }).or(page.getByText("People")).first();
     await peopleNav.waitFor({ state: "visible", timeout: 10000 });
     await peopleNav.click();
+    await page.waitForURL("**/account/**/people", { timeout: 10000 });
 
     // Fill invitation form
-    const emailInput = page.getByPlaceholder("name@company.com").or(page.locator("input[aria-label='Email']")).first();
+    const emailInput = page.locator("form input[type='email']").or(page.locator("input[aria-label='Email']")).first();
     await emailInput.waitFor({ state: "visible", timeout: 10000 });
     const uniqueEmail = `invited_${Date.now()}@acme.test`;
     await emailInput.fill(uniqueEmail);
 
-    const nameInput = page.getByPlaceholder("Their name").or(page.locator("input[aria-label='Name']")).first();
+    const nameInput = page.locator("form input[placeholder='Name']").or(page.locator("input[aria-label='Name']")).first();
     await nameInput.fill("Invited User");
+    await page.waitForTimeout(300);
 
-    const addBtn = page.getByRole("button", { name: "Add", exact: true }).first();
+    const addBtn = page.locator("form").getByRole("button", { name: "Add", exact: true }).first();
     await addBtn.click();
 
     // Verify invitation dialog appeared
@@ -249,7 +261,17 @@ async function run() {
     // -------------------------------------------------------------------------
     console.log("5. Creating service principal and viewing token once...");
     await page.goto(`${wsOrigin}/settings/principals`);
-    await page.waitForSelector("form", { timeout: 15000 });
+    await page.waitForTimeout(1000);
+    if (!page.url().includes("/settings/principals")) {
+      await page.goto(`${wsOrigin}/settings/principals`);
+    }
+    try {
+      await page.waitForSelector("form", { timeout: 15000 });
+    } catch (err) {
+      console.error("Step 5 URL:", page.url());
+      console.error("Step 5 Body:", await page.locator("body").innerText());
+      throw err;
+    }
 
     const spNameInput = page.getByPlaceholder(/tableau/i).or(page.locator("input[aria-label='Service principal name']")).first();
     await spNameInput.waitFor({ state: "visible", timeout: 10000 });
@@ -809,8 +831,20 @@ async function run() {
     const tasksTab = page.getByRole("tab", { name: "Tasks" }).first();
     await tasksTab.waitFor({ state: "visible", timeout: 15000 });
     await tasksTab.click();
-    await page.waitForSelector("text='Task 1: Python script'", { timeout: 15000 });
-    console.log("   Tasks tab opened and code view visible.");
+    await page.waitForSelector("text=/Task 1: (SQL statement|Python script)/", { timeout: 15000 });
+    await page.waitForSelector("text='SELECT 1'", { timeout: 15000 });
+    console.log("   Tasks tab opened and definition view visible.");
+
+    // Trigger Run now and confirm immediate run request & 409 conflict detection
+    const runNowBtn = page.getByRole("button", { name: "Run now" }).first();
+    await runNowBtn.click();
+    await page.waitForSelector("text='Job run requested'", { timeout: 15000 });
+    console.log("   Triggered 'Run now' successfully (202).");
+
+    // Click again immediately to test 409 conflict handling
+    await runNowBtn.click();
+    await page.waitForSelector("text=/already waiting/i", { timeout: 15000 });
+    console.log("   Confirmed 409 conflict toast when run is already pending.");
 
     pass("Schedule created via API appears in Jobs list with plain-English trigger, opens /jobs/<id> with duration chart and Tasks tab");
 

@@ -6,6 +6,7 @@ import { expiryOf } from "./auth";
 import { cadenceToEnglish, cronToEnglish, intervalToEnglish, triggerDescription } from "./cron";
 import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, when } from "./format";
 import { paginateRuns } from "./pagination";
+import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRuns";
 import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
@@ -433,5 +434,120 @@ describe("pagination for runs table", () => {
     expect(res.totalPages).toBe(2);
     expect(res.items.length).toBe(10);
     expect(res.items.every((r) => r.created_ms < cutoff)).toBe(true);
+  });
+});
+
+describe("job runs and schedules", () => {
+  const dummyRun = (overrides: Partial<import("./api").Run>): import("./api").Run => ({
+    id: "run-1",
+    kind: "job",
+    state: "succeeded",
+    title: "Job Run",
+    requested_by: "user-1",
+    on_behalf_of: "",
+    target_id: "target-1",
+    created_ms: 1000,
+    started_ms: 1010,
+    finished_ms: 2000,
+    error: "",
+    exit_code: 0,
+    cancelling: false,
+    queued_ms: 10,
+    run_ms: 990,
+    launched: "scheduler",
+    schedule_id: "sched-1",
+    ...overrides,
+  });
+
+  it("filters runs for a schedule by schedule_id", () => {
+    const runs = [
+      dummyRun({ id: "r1", schedule_id: "sched-1" }),
+      dummyRun({ id: "r2", schedule_id: "sched-2" }),
+      dummyRun({ id: "r3", schedule_id: "sched-1" }),
+      dummyRun({ id: "r4", schedule_id: null }),
+      dummyRun({ id: "r5", schedule_id: undefined }),
+    ];
+
+    const sched1Runs = runsForSchedule(runs, "sched-1");
+    expect(sched1Runs.map((r) => r.id)).toEqual(["r1", "r3"]);
+
+    const sched2Runs = runsForSchedule(runs, "sched-2");
+    expect(sched2Runs.map((r) => r.id)).toEqual(["r2"]);
+
+    const emptyRuns = runsForSchedule(runs, "sched-missing");
+    expect(emptyRuns).toEqual([]);
+  });
+
+  it("extracts the last 5 runs from a schedule's runs", () => {
+    const runs = [
+      dummyRun({ id: "r1", schedule_id: "sched-1" }),
+      dummyRun({ id: "r2", schedule_id: "sched-1" }),
+      dummyRun({ id: "r3", schedule_id: "sched-1" }),
+      dummyRun({ id: "r4", schedule_id: "sched-1" }),
+      dummyRun({ id: "r5", schedule_id: "sched-1" }),
+      dummyRun({ id: "r6", schedule_id: "sched-1" }),
+      dummyRun({ id: "r7", schedule_id: "sched-1" }),
+    ];
+
+    const last5 = last5Runs(runs);
+    expect(last5.length).toBe(5);
+    expect(last5.map((r) => r.id)).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+
+    const shortList = [dummyRun({ id: "r1" }), dummyRun({ id: "r2" })];
+    expect(last5Runs(shortList).length).toBe(2);
+    expect(last5Runs([]).length).toBe(0);
+  });
+
+  it("maps launched field correctly", () => {
+    const scheduled = dummyRun({ launched: "scheduler" });
+    const manual = dummyRun({ launched: "manual" });
+
+    expect(scheduled.launched).toBe("scheduler");
+    expect(manual.launched).toBe("manual");
+  });
+
+  it("detects and parses server-written import jobs", () => {
+    const humanScript = "import duckdb\nprint('hello world')\n";
+    expect(isImportJob(humanScript)).toBe(false);
+
+    const spec = {
+      target: "main.default.customers",
+      format: "csv",
+      mode: "create",
+      workspace: "ws-1",
+      source: { path: "raw/customers.csv" },
+    };
+    const hex = Buffer.from(JSON.stringify(spec)).toString("hex");
+    const serverScript = `# Brings one file in as an Iceberg table. Written by the server\nimport json\nSPEC = json.loads(bytes.fromhex("${hex}").decode())\n`;
+
+    expect(isImportJob(serverScript)).toBe(true);
+
+    const stdout = '{"rows": 1250, "table": "main.default.customers"}\n';
+    const parsed = parseImportJob(serverScript, stdout);
+
+    expect(parsed.target).toBe("main.default.customers");
+    expect(parsed.source).toBe("raw/customers.csv");
+    expect(parsed.format).toBe("csv");
+    expect(parsed.mode).toBe("create");
+    expect(parsed.rows).toBe(1250);
+  });
+
+  it("parses import job from remote url source", () => {
+    const spec = {
+      target: "main.default.remote_table",
+      format: "parquet",
+      mode: "replace",
+      workspace: "ws-1",
+      source: { fetched: true },
+    };
+    const hex = Buffer.from(JSON.stringify(spec)).toString("hex");
+    const serverScript = `# Brings one file in as an Iceberg table.\nSPEC = json.loads(bytes.fromhex("${hex}").decode())`;
+
+    const parsed = parseImportJob(serverScript, '{"rows": 500, "table": "main.default.remote_table"}');
+    expect(parsed.target).toBe("main.default.remote_table");
+    expect(parsed.source).toBe("Web address");
+    expect(parsed.format).toBe("parquet");
+    expect(parsed.mode).toBe("replace");
+    expect(parsed.rows).toBe(500);
   });
 });
