@@ -47,6 +47,7 @@ fn settings(storage: Storage) -> Settings {
         serverless_token: Some("loamz-data/serverless#token".parse().unwrap()),
         serverless_endpoint: None,
         mlflow_url: None,
+        ide_upstream: None,
         agent_clients: vec![],
         directory_client: "loamz-data-directory".into(),
         directory_secret: Some("loamz-data/directory#secret".parse().unwrap()),

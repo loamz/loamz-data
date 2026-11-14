@@ -58,6 +58,45 @@ impl ServicePrincipal {
 /// What a service principal's token starts with, so a request can tell it from a person's.
 pub const TOKEN_PREFIX: &str = "lsp_";
 
+/// What an editor token starts with (`et_…`): a person's code editor speaking for them in one workspace.
+pub const EDITOR_TOKEN_PREFIX: &str = "et_";
+
+/// One person's open code editor in one workspace. Only hashes of the cookie and the token are kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorSession {
+    pub id_hash: String,
+    pub org_id: String,
+    pub workspace_id: String,
+    pub person: String,
+    /// The person as they were when the session was opened (name, email, groups), as JSON.
+    pub identity: String,
+    pub created_ms: i64,
+    pub expires_ms: i64,
+    pub last_seen_ms: i64,
+}
+
+/// The workspace a site address belongs to: a workspace is its own site, `w-<id>.<base>` (a port may follow). The first of several
+/// forwarded hosts is the one the browser used.
+#[must_use]
+pub fn workspace_of_host(host: &str) -> Option<String> {
+    let first = host.split(',').next()?.trim();
+    let name = first.split(':').next()?;
+    let label = name.split('.').next()?.to_ascii_lowercase();
+    let id = label.strip_prefix("w-")?.to_owned();
+    (!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .then_some(id)
+}
+
+/// An editor token's row joined with its session: when the token ends, and who it is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorTokenRow {
+    pub org_id: String,
+    pub workspace_id: String,
+    pub identity: String,
+    pub token_expires_ms: i64,
+    pub session_expires_ms: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub principal: String,
@@ -91,6 +130,22 @@ pub fn best_role(members: &[Member], principals: &[String]) -> Option<Role> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_address_names_its_workspace() {
+        assert_eq!(
+            workspace_of_host("w-1EC9.data.loamz.com").as_deref(),
+            Some("1ec9")
+        );
+        assert_eq!(
+            workspace_of_host("w-ab-12.localhost:5180, proxy.internal").as_deref(),
+            Some("ab-12")
+        );
+        assert_eq!(workspace_of_host("data.loamz.com"), None);
+        assert_eq!(workspace_of_host("w-.data.loamz.com"), None);
+        assert_eq!(workspace_of_host("w-zz.data.loamz.com"), None);
+        assert_eq!(workspace_of_host(""), None);
+    }
 
     #[test]
     fn a_service_principal_is_named_sp_and_its_id() {

@@ -5,6 +5,7 @@ pub mod auth;
 pub mod authz;
 pub mod cache;
 pub mod directory;
+pub mod editors;
 pub mod error;
 pub mod http;
 pub mod places;

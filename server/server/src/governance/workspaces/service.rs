@@ -327,7 +327,7 @@ pub async fn assign(
     role: Role,
 ) -> Result<()> {
     let (w, standing) = open(app, identity, id).await?;
-    if !standing.is_admin() {
+    if !standing.is_admin() || identity.is_editor() {
         return Err(deny(app, identity, &w, "assign to a workspace").await);
     }
     if !crate::governance::orgs::model::valid_principal(principal) {
@@ -355,7 +355,7 @@ pub async fn assign(
 /// Not an admin, not assigned, or the last admin.
 pub async fn unassign(app: &App, identity: &Identity, id: &str, principal: &str) -> Result<()> {
     let (w, standing) = open(app, identity, id).await?;
-    if !standing.is_admin() {
+    if !standing.is_admin() || identity.is_editor() {
         return Err(deny(app, identity, &w, "unassign from a workspace").await);
     }
     let mut uow = Uow::begin(app).await?;
@@ -383,7 +383,14 @@ pub async fn unassign(app: &App, identity: &Identity, id: &str, principal: &str)
         "ok",
     )
     .await?;
-    uow.commit().await
+    // Their editor session and its token go with the assignment, in the same transaction.
+    let had_editor =
+        super::editor::end_in(&mut uow, &w.org_id, &Who::of(identity), id, principal).await?;
+    uow.commit().await?;
+    if had_editor && let Some(person) = principal.strip_prefix("user:") {
+        super::editor::stop_host(app, person, id).await;
+    }
+    Ok(())
 }
 
 /// What each assigned principal is entitled to, as `(principal, entitlement)`.
@@ -415,7 +422,7 @@ pub async fn set_entitlement(
     on: bool,
 ) -> Result<()> {
     let (w, standing) = open(app, identity, id).await?;
-    if !standing.is_admin() {
+    if !standing.is_admin() || identity.is_editor() {
         return Err(deny(app, identity, &w, "change entitlements").await);
     }
     if !super::model::ENTITLEMENTS.contains(&entitlement) {
@@ -500,7 +507,8 @@ pub async fn entitled(
 /// # Errors
 /// The database could not be written.
 pub async fn forget_principal(uow: &mut Uow<'_>, org: &str, principal: &str) -> Result<()> {
-    store::forget_principal(&mut uow.tx, org, principal).await
+    store::forget_principal(&mut uow.tx, org, principal).await?;
+    super::editor::forget_person(uow, principal).await
 }
 
 /// How many workspace assignments a principal still has (the erase check).

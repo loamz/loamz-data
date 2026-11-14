@@ -11,7 +11,8 @@ use axum::{
 use super::{
     orgs::{model::personal_id, service as orgs},
     workspaces::{
-        model::{TOKEN_PREFIX, Workspace},
+        editor,
+        model::{EDITOR_TOKEN_PREFIX, TOKEN_PREFIX, Workspace},
         principals, service as workspaces,
         service::Standing,
     },
@@ -26,7 +27,8 @@ use crate::{
     },
 };
 
-/// Who a bearer token stands for: a person or a client by their `OpenID Connect` token, or a service principal by its own token.
+/// Who a bearer token stands for: a person or a client by their `OpenID Connect` token, a service principal by its own token, or a
+/// person's code editor by its `et_…` token.
 /// What every door (the HTTP API, the BI connection) uses, so a token means the same everywhere.
 ///
 /// # Errors
@@ -53,6 +55,10 @@ pub async fn identity_of(app: &Shared, token: &str) -> Result<Identity, Error> {
             scope: None,
             confined_to: Some(sp.workspace_id),
         });
+    }
+    // A person's code editor speaks as that person, in one workspace (proposal 0010).
+    if token.starts_with(EDITOR_TOKEN_PREFIX) {
+        return editor::authenticate(app, token).await;
     }
     match app.verifier.verify(token) {
         Ok(caller) => Ok(caller),

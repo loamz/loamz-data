@@ -295,10 +295,12 @@ pub async fn admins(app: &App, identity: &Identity, org: &str) -> Result<Vec<Str
 /// Not an admin.
 pub async fn require_admin(app: &App, identity: &Identity, org: &str) -> Result<()> {
     get(app, identity, org).await?;
-    if sides(app, identity, org)
-        .await?
-        .iter()
-        .all(|s| s.account_admin)
+    // A person's code editor never manages the account, whatever the person may do from their own browser.
+    if !identity.is_editor()
+        && sides(app, identity, org)
+            .await?
+            .iter()
+            .all(|s| s.account_admin)
     {
         return Ok(());
     }

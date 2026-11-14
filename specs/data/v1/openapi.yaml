@@ -422,6 +422,56 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/ide/session:
+    post:
+      summary: Open the caller's code editor in the workspace (a session), or renew it.
+      description: >-
+        The caller must be a person in the workspace. Replaces any session the caller had here: a new cookie and a new editor token
+        (`et_…`, the person's rights in this workspace alone, 12 hours, handed to the editor and never returned). Sets the cookie
+        `loamz_ide` (HttpOnly, Secure, SameSite=Strict, path `/ide/`) that the proxy's sign-in check reads. Answers `state`
+        (`starting`, `running` or `failed`), `expires_ms` and `url` (`/ide/` on the same site). An editor token cannot open a session.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: The session, and the cookie
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          description: The editor is not set up on this server
+    delete:
+      summary: Stop the caller's code editor and end the session.
+      description: Fine when there is none. Clears the cookie.
+      parameters:
+      - *id002
+      responses:
+        '204':
+          description: Stopped
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/ide/auth:
+    get:
+      summary: The proxy's sign-in check for `/ide/` (Caddy `forward_auth`).
+      description: >-
+        Reads the cookie `loamz_ide` and the site in `X-Forwarded-Host` (a workspace's own site, `w-<id>.<base>`). Answers 200 with
+        `X-Loamz-Person`, `X-Loamz-Workspace` and `X-Loamz-Editor` (the private address of that person's editor), 401 (no live
+        session, or the person has left the workspace: the session is ended), 404 (the cookie is for another workspace's site), or
+        503 (the editor is starting). Every answer of 200 records that the editor was in use.
+      responses:
+        '200':
+          description: Reachable
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          description: The editor is starting or not set up
   /api/v1/workspaces/{ws}/members:
     get:
       summary: Who is assigned to the workspace, and as what. Workspace admins.

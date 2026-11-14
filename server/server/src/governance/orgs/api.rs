@@ -28,7 +28,8 @@ async fn me(State(app): State<Shared>, identity: Identity) -> Result<Json<Value>
         }
         let mut mine = workspaces::mine(&app, &identity, &m.id).await?;
         // A person's own space, and an organization its admin has just set up, always have somewhere to work.
-        if mine.is_empty() && (m.kind == "personal" || m.admin) {
+        // (Never from a person's code editor: it sees its one workspace and makes nothing.)
+        if mine.is_empty() && !identity.is_editor() && (m.kind == "personal" || m.admin) {
             let name = if m.kind == "personal" {
                 "Personal"
             } else {
