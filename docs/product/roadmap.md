@@ -1,65 +1,25 @@
 # Roadmap
 
-Where Loamz Data is going: six big goals, what each means for a person, and where it stands. Small tasks live in `tasks/` and the
-proposals; this page stays at the level of "what can people do". What each feature means: [requirements](requirements.md). How each is
-built: [design](../design/), [proposals](../proposals/).
+Six big goals to the first beta. Small tasks live in `tasks/` and the [proposals](../proposals/); features in
+[requirements](requirements.md); how each is built in [design](../design/).
 
-## The first beta
+**Beta:** the owner and fewer than three invited customers use it for real work, on their own bucket and machines. We run governance
+only; billing is by hand. It is reached when every goal below is at "someone can rely on it".
 
-The owner and fewer than three invited customers use it for real work, on their own bucket and their own machines (or Modal account).
-We run governance only. Billing is by hand, and lives in the private Loamz Cloud behind `Entitlements` and `UsageSink`.
-Beta is reached when all six goals below are at "someone can rely on it".
+| # | Goal | A person can | Built | Left | State |
+|---|---|---|---|---|---|
+| 1 | Console that fits the job | do each of five journeys (set up and invite, find a table and query it, schedule a job and see why it failed, compare runs and promote a model, ask who can see this) without help | every screen exists | review each journey step by step; redo the worst screens | 🛠️ |
+| 2 | Governed, provably | trust that only the right people see anything, and check the record | grants, 404s, audit chain, masks, erase | grants on storage and compute; one `Principal` type | ✅ |
+| 3 | Data in, fast | turn a file into a table, query it fast, connect BI and notebooks | import, append, replace, compaction, Arrow results, BI connection | import from S3; streamed results; published benchmark | ✅ |
+| 4 | AI under governance | track experiments, models, prompts, traces, evaluations; give agents functions as tools | MLflow gateway, console screens, OpenTelemetry, evaluation, functions | Loamz Agents connected; agent sandboxes; evaluation datasets; outside judges | 🛠️ |
+| 5 | Work runs by itself | schedule jobs, ingest new files, get alerts, chain steps | jobs, schedules, run-now, ingest, alerts | multi-step workflows; failures explained in plain words | 🛠️ |
+| 6 | Safe for other people | run it for customers | deploy roles written | beta gates and hostile review; real deploy and restore proof; docs | 📅 |
 
-## Six goals
+**Needs the owner:** a real server and DNS, the Keycloak realm, the AWS account, the first customers' storage providers, mail.
 
-### 1. A person can do their job without help
-The console is built around what people come to do, not around our object model. Five journeys decide every screen: an admin sets up a
-workspace and invites someone; an analyst finds a table and gets an answer; a data engineer schedules a job and finds out why it failed;
-an ML engineer compares runs and promotes a model; anyone asks "who can see this?". Each journey is walked with real data, step by step,
-and fixed where it stalls.
-**Stands:** every screen exists (catalog, SQL, jobs, runs, compute, MLflow, workspace files, settings). They follow Databricks' layout but
-have not been reviewed against the journeys. Next: write the journeys, review every step, redo the worst.
-
-### 2. Data is governed, and the proof is checkable
-Grants and ownership as in Unity Catalog, 404 for what you may not see, every refusal audited, row filters and column masks, erase that
-really erases, a tamper-evident audit chain.
-**Stands:** built and tested. Left: grants on storage and compute, and one `Principal` type.
-
-### 3. Data comes in easily and answers fast
-A file becomes a table in a click or one command; queries are fast on the customer's own compute; BI tools and notebooks connect.
-**Stands:** import, append, replace, compaction, Arrow results and the BI connection (Flight SQL) work. Left: import from S3, results
-streamed without waiting for the whole answer, and a published speed benchmark.
-
-### 4. AI sits under the same governance
-Experiments, models, prompts, traces and evaluations through the standard MLflow client; functions that agents can call as tools; agent
-sandboxes with a governed way to read data; Loamz Agents connected to all of it.
-**Stands:** the MLflow gateway is built (experiments, runs, models, prompts, files, traces, OpenTelemetry, evaluation with code
-scorers), with console screens, and functions are merged. Left: Loamz Agents connected (traces out, prompts by alias, evaluation jobs),
-agent sandboxes, evaluation datasets, and judges that call outside models (needs a safe egress path).
-
-### 5. Work runs by itself and tells you when it breaks
-Jobs, schedules, ingest of new files, maintenance, alerts, and workflows made of several steps.
-**Stands:** jobs, schedules, run-now, scheduled ingest and failure alerts work. Left: multi-step workflows (the Airflow-style design),
-and a run page that explains a failure in plain words.
-
-### 6. It is safe to run for other people
-Deployed from `loamz-deploy` with backups and a proven restore, secrets in OpenBao, limits an admin sets, a hostile security review of
-what is built, docs a customer can follow, and tests that prove each promise.
-**Stands:** deployment roles are written (including MLflow), nothing is deployed to a real server yet, and the beta gates review has not
-started. Needs the owner: a real server and DNS, the Keycloak realm, the AWS account, the first customers' storage providers, mail.
-
-## The way there
-
-1. **Make the console right** (goal 1) while the remaining console work lands.
-2. **Prove what is built** (goals 2, 4, 6): the beta gates checklist and the hostile review, then fix what they find.
-3. **Connect Loamz Agents and build workflows** (goals 4, 5).
-4. **Deploy once, for real**, and rehearse a whole customer day on it as the owner (goal 6).
-5. **Invite the first customers.**
-
-## After the beta
-
-Bigger bets, in no fixed order: lineage, enterprise identity (SCIM, enforced MFA), more compute providers, personal-data tooling, the
-hosted Loamz Cloud with billing, and a marketplace of functions and prompts. Decided by what the first customers ask for.
+**Order:** console by journeys, then prove what is built (beta gates, review), then Loamz Agents and workflows, then one real deploy
+and a rehearsal, then invite customers. **After the beta:** lineage, enterprise identity, more compute providers, personal-data tools,
+hosted Loamz Cloud with billing.
 
 > **Note:** this roadmap is a plan, not a promise. Built features are marked in the Today column.
 
