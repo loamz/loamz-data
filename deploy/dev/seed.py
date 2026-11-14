@@ -7,11 +7,16 @@
 Made: organization "acme" (alias acme) with ana (holds the Keycloak role account-admin), bob and cyd; group /finance/analysts
 with cyd in it; and one person with no organization, pia. Development only.
 """
-import json, os, secrets, stat, sys, urllib.error, urllib.parse, urllib.request
+import json, os, stat, sys, urllib.error, urllib.parse, urllib.request
 
 BASE = os.environ.get("KEYCLOAK_URL", "http://127.0.0.1:8082")
 REALM = "loamz"
-OUT = os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")
+# One file for every checkout and worktree: Keycloak is shared, so a password file per worktree made each run reset the others' passwords.
+SHARED = os.path.expanduser("~/.config/loamz/dev-accounts.json")
+LINK = os.path.join(os.path.dirname(__file__), "..", "..", ".dev", "accounts.json")
+OUT = SHARED
+# Development only: every seeded person gets this password (override with LOAMZ_DEV_PASSWORD). Refused for any Keycloak but a local one.
+DEV_PASSWORD = os.environ.get("LOAMZ_DEV_PASSWORD", "loamz-dev-only")  # pragma: allowlist secret
 
 
 def call(method, path, data=None, form=None, token=None, ok=(200, 201, 204, 409)):
@@ -40,11 +45,17 @@ def main():
     admin = t["access_token"]
     api = lambda m, p, d=None, **k: call(m, f"/admin/realms/{REALM}{p}", data=d, token=admin, **k)
 
-    accounts = json.load(open(OUT)) if os.path.exists(OUT) else {}
+    if urllib.parse.urlparse(BASE).hostname not in ("127.0.0.1", "localhost"):
+        sys.exit("seed.py gives everyone a fixed password and runs only against a local Keycloak")
+    os.makedirs(os.path.dirname(SHARED), exist_ok=True)
+    os.makedirs(os.path.dirname(LINK), exist_ok=True)
+    # The first run after this change adopts the file this checkout already had.
+    if not os.path.exists(SHARED) and os.path.isfile(LINK) and not os.path.islink(LINK):
+        os.replace(LINK, SHARED)
+    accounts = json.load(open(SHARED)) if os.path.exists(SHARED) else {}
     people = {"ana": True, "bob": False, "cyd": False, "pia": False}
     for name in people:
-        if name not in accounts:
-            accounts[name] = {"password": secrets.token_urlsafe(18)}
+        accounts[name] = {**accounts.get(name, {}), "password": DEV_PASSWORD}
     uid = {}
     for name in people:
         api("POST", "/users", {"username": name, "email": f"{name}@acme.test", "firstName": name.capitalize(), "lastName": "Test", "enabled": True, "emailVerified": True,
@@ -84,7 +95,10 @@ def main():
     with open(OUT, "w") as f:
         json.dump(accounts, f, indent=2)
     os.chmod(OUT, stat.S_IRUSR | stat.S_IWUSR)
-    print(f"seeded {', '.join(people)} and the organization acme; details in .dev/accounts.json")
+    if os.path.lexists(LINK):
+        os.remove(LINK)
+    os.symlink(SHARED, LINK)
+    print(f"seeded {', '.join(people)} and the organization acme; details in ~/.config/loamz/dev-accounts.json (also .dev/accounts.json)")
 
 
 main()

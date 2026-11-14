@@ -61,6 +61,7 @@ impl Lab {
             rootfs: self.rootfs.clone(),
             inputs: vec![],
             workspace: ws.clone(),
+            function_workspace: false,
             args: vec!["python3".into(), "-c".into(), code.into()],
             memory_bytes: memory,
             pids_max: pids,

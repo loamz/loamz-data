@@ -127,6 +127,19 @@ try:
             break
     step("the agent connected out and the compute shows as online")
 
+    # Functions are tools that run as the caller on the same governed compute.
+    definition = {"language": "sql", "description": "Add one", "parameters": [{"name": "x", "type": "integer", "required": True, "description": "number"}], "body": "SELECT :x + 1 AS answer", "reads": []}
+    _, sql_fn = call("POST", f"{S}/securables", ana, {"kind": "function", "parent_id": sch, "name": "add_one", "definition": definition}, ok=(201,))
+    definition = {"language": "python", "description": "Double", "parameters": [{"name": "x", "type": "integer", "required": True, "description": "number"}], "body": "import json\na = json.load(open('/workspace/args.json'))\nprint(json.dumps({'answer': a['x'] * 2}))", "reads": []}
+    _, python_fn = call("POST", f"{S}/securables", ana, {"kind": "function", "parent_id": sch, "name": "double", "definition": definition}, ok=(201,))
+    _, tools = call("GET", f"{S}/functions", ana)
+    assert {"shop.main.add_one", "shop.main.double"}.issubset({t["name"] for t in tools["items"]}), tools
+    _, sql_answer = call("POST", f"{S}/functions/{sql_fn['id']}/call", ana, {"arguments": {"x": 41}, "wait_s": 60}, ok=(200,))
+    assert sql_answer["state"] == "succeeded" and sql_answer["result"]["rows"] == [[42]], sql_answer
+    _, python_answer = call("POST", f"{S}/functions/{python_fn['id']}/call", ana, {"arguments": {"x": 21}, "wait_s": 60}, ok=(200,))
+    assert python_answer["state"] == "succeeded" and python_answer["result"] == {"answer": 42}, python_answer
+    step("listed and called SQL and Python functions as the caller")
+
     t0 = time.time()
     code, r = call("POST", f"{S}/sql/statements", ana, {"sql": "SELECT region, count(*) AS orders, sum(amount) AS total FROM shop.main.orders GROUP BY region ORDER BY total DESC", "wait_s": 60})
     step(f"the query came back {code} {r['state']} in {time.time() - t0:.1f} s (a cold sandbox, one process, one query)")
@@ -450,6 +463,31 @@ try:
         got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
         assert got["n"] == 1 and "six times seven" not in (got["inputs"] or ""), got
         step("a standard OpenTelemetry exporter sent a span to the gateway; it came back with its input not kept")
+        # An evaluation: the stock client's mlflow.genai.evaluate with code scorers (no outside judge) runs a function over a small dataset;
+        # each row is a trace with its scores attached as assessments, and the run keeps the metrics.
+        evaluate = (
+            "import json, mlflow\nfrom mlflow import MlflowClient\nfrom mlflow.genai.scorers import scorer\n"
+            "mlflow.set_experiment('shop.main.churn')\n"
+            "@scorer\ndef exact(outputs, expectations):\n    return outputs == expectations['expected_response']\n"
+            "@scorer\ndef short(outputs) -> bool:\n    return len(outputs) < 50\n"
+            "def predict(question):\n    return '42' if 'six' in question else 'no'\n"
+            "data = [{'inputs': {'question': 'six times seven?'}, 'expectations': {'expected_response': '42'}},\n"
+            "        {'inputs': {'question': 'other?'}, 'expectations': {'expected_response': 'yes'}}]\n"
+            "r = mlflow.genai.evaluate(data=data, predict_fn=predict, scorers=[exact, short])\n"
+            "mlflow.flush_trace_async_logging()\n"
+            "run = MlflowClient().get_run(r.run_id)\n"
+            "traces = mlflow.search_traces(run_id=r.run_id, return_type='list')\n"
+            "names = sorted({a.name for t in traces for a in t.info.assessments})\n"
+            "inputs = sorted({str(s.inputs) for t in traces for s in t.data.spans})\n"
+            "print(json.dumps({'metrics': {k: float(v) for k, v in r.metrics.items()}, 'run_metrics': dict(run.data.metrics), 'traces': len(traces), 'assessments': names, 'inputs': inputs}))\n")
+        done = subprocess.run([MLFLOW_PY, "-c", evaluate], env=mlflow_env, capture_output=True, text=True)
+        if done.returncode:
+            print(open(f"{work}/server.log").read()[-1500:])
+            sys.exit("mlflow.genai.evaluate failed through the gateway: " + done.stderr[-2500:])
+        got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
+        assert got["metrics"] == {"exact/mean": 0.5, "short/mean": 1.0} and got["run_metrics"].get("exact/mean") == 0.5 and got["traces"] == 2 and {"exact", "short"} <= set(got["assessments"]), got
+        assert not any("six times seven" in i for i in got["inputs"]), got
+        step(f"mlflow.genai.evaluate ran two code scorers over two rows through the gateway: {got['metrics']}, {got['traces']} traces with scores attached, row content not kept")
         # Prompts are registered models with a tag: here they are catalog objects, versioned and aliased, found by search, and gone from
         # MLflow when the catalog drops them.
         prompts = (

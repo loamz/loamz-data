@@ -263,6 +263,14 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
   const isVolume = item.kind === "volume";
   const isTable = item.kind === "table";
   const isContainer = canContain(item.kind);
+  const mlflowPage =
+    item.kind === "experiment"
+      ? { href: `/mlflow/experiments/${encodeURIComponent(item.id)}`, label: "Open experiment" }
+      : item.kind === "prompt"
+        ? { href: `/mlflow/prompts/${encodeURIComponent(item.id)}`, label: "Open prompt" }
+        : item.kind === "model"
+          ? { href: `/mlflow/models/${encodeURIComponent(item.id)}`, label: "Open model" }
+          : null;
   // A table is named in full in SQL: catalog.schema.table.
   const fullName = names.length === 2 ? `${names.join(".")}.${item.name}` : null;
   const kids = (children ?? []).filter((c) => c.name.includes(childFilter.trim().toLowerCase()));
@@ -319,6 +327,11 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
         }
         actions={
           <>
+            {mlflowPage && (
+              <Button asChild variant="primary">
+                <a href={mlflowPage.href}>{mlflowPage.label}</a>
+              </Button>
+            )}
             {isTable && fullName && (
               <>
                 <Button variant="secondary" onClick={() => setImporting(true)}>

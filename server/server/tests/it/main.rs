@@ -7,6 +7,7 @@ mod adversarial;
 mod api;
 mod compute;
 mod erase;
+mod functions;
 mod limits;
 mod mlflow;
 mod schedules;

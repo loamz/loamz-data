@@ -43,10 +43,12 @@ nav:
       - Jobs & Pipelines: console/jobs.md
       - SQL Editor: console/sql.md
       - Compute & Runners: console/compute.md
+      - MLflow: console/mlflow.md
       - Workspace Settings: console/settings.md
   - Connect:
       - Bring Data In: connect/bring-data-in.md
       - Large Results: connect/large-results.md
+      - Functions: connect/functions.md
       - DuckDB: connect/duckdb.md
       - Python SDK & CLI: connect/python.md
       - Compute & Runners: connect/compute.md

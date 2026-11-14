@@ -75,6 +75,50 @@ Endpoints under `/api/v1/workspaces`.
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/functions
+
+**List callable functions**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Visible functions the caller may execute |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/functions/{id}/call
+
+**Call a function as the caller**
+
+Requires EXECUTE and the caller's own rights on every input. Arguments are limited to 64 KiB; at most eight calls per caller may be active.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Finished function run |
+| `202` | Function run is pending |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/members
 
 **Who is assigned to the workspace, and as what. Workspace admins.**
@@ -614,7 +658,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ## `POST` /api/v1/workspaces/{ws}/securables
 
-**Create a catalog, schema, table, volume or view. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
+**Create a catalog, schema, table, volume, view or function. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
 
 ### Parameters
 
@@ -629,6 +673,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
   **Fields:**
 
   - `kind` (`any`):
+  - `definition` (`object`): Required for functions; SQL reads are derived from the statement.
   - `parent_id` (`string`):
   - `name` (`string`): Lower case letters, digits and underscores, starting with a letter.
   - `classification` (`any`):
@@ -1958,7 +2003,7 @@ Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (
 
 **The MLflow tracking address of a workspace (write and search calls).**
 
-As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`. Searches return only what the caller may see, with no total and no next-page token for experiments. `v1/traces` takes OpenTelemetry spans (`OTEL_EXPORTER_OTLP_ENDPOINT`): `application/x-protobuf`, uncompressed, header `x-mlflow-experiment-id`, needs MODIFY on the experiment, 4 MiB and 10,000 spans at most. A credential anywhere refuses the request; span content is replaced by a note unless the experiment keeps it; each trace belongs to the person who first sent spans for it. The answer is an empty protobuf export response.
+As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`. Searches return only what the caller may see, with no total and no next-page token for experiments. `v1/traces` takes OpenTelemetry spans (`OTEL_EXPORTER_OTLP_ENDPOINT`): `application/x-protobuf`, uncompressed, header `x-mlflow-experiment-id`, needs MODIFY on the experiment, 4 MiB and 10,000 spans at most. A credential anywhere refuses the request; span content is replaced by a note unless the experiment keeps it; each trace belongs to the person who first sent spans for it. The answer is an empty protobuf export response. Traces and evaluation (`mlflow.genai.evaluate` with code scorers): `api/3.0/mlflow/traces` (a trace's record; needs MODIFY on the experiment), `traces/search`, `traces/<id>/assessments` (the scores of an evaluation), `traces/<id>/tags`, `link-to-run` and `delete-traces` name traces only. A trace belongs to the first person who sends spans or a record for its id, and is private to them and to anyone with MANAGE on its experiment; naming another person's trace id answers 404. Evaluation datasets (`api/3.0/mlflow/datasets/…`), registered scorers and outside judges are not served.
 
 ### Parameters
 

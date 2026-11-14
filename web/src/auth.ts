@@ -149,7 +149,7 @@ async function begin(): Promise<void> {
   const workspace = site.kind === "workspace";
   const redirect = workspace ? `${centralOrigin}/relay` : `${location.origin}/`;
   const state = workspace ? `${random(16)}.${btoa(location.origin).replace(/\+/g, "-").replace(/\//g, "_")}` : random(16);
-  sessionStorage.setItem(FLOW, JSON.stringify({ verifier, state, redirect, back: location.pathname + location.search }));
+  saveFlow({ verifier, state, redirect, back: location.pathname + location.search });
   const { authorization_endpoint } = await endpoints();
   const q = new URLSearchParams({
     client_id: clientId,
@@ -179,6 +179,45 @@ export function relayIfNeeded(): boolean {
   return true;
 }
 
+interface Flow {
+  verifier: string;
+  state: string;
+  redirect: string;
+  back: string;
+}
+const FLOW_LIFE_MS = 10 * 60 * 1000;
+
+/** What a sign-in in progress needs when Keycloak sends the person back. Kept by its `state`, in storage every tab of this site shares, so a
+ * second tab, a second click or a reload cannot replace it, and the return is matched to the sign-in that asked for it. */
+function saveFlow(f: Flow): void {
+  try {
+    const now = Date.now();
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(FLOW + ":")) {
+        const at = Number(JSON.parse(localStorage.getItem(k) ?? "{}").at ?? 0);
+        if (now - at > FLOW_LIFE_MS) localStorage.removeItem(k);
+      }
+    }
+    localStorage.setItem(`${FLOW}:${f.state}`, JSON.stringify({ ...f, at: now }));
+  } catch {
+    /* storage blocked: the sign-in cannot be matched, and says so when it returns */
+  }
+}
+
+function takeFlow(state: string): Flow | null {
+  try {
+    const key = `${FLOW}:${state}`;
+    const raw = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    if (!state || !raw) return null;
+    const f = JSON.parse(raw) as Flow & { at: number };
+    return Date.now() - f.at <= FLOW_LIFE_MS ? f : null;
+  } catch {
+    return null;
+  }
+}
+
 let finishing: Promise<boolean> | null = null;
 
 /** Back from Keycloak with `?code=…`: trades it for a session. Returns false if this page load was not a sign-in return. The code
@@ -196,11 +235,10 @@ async function complete(): Promise<boolean> {
   }
   const code = p.get("code");
   if (!code || !authority) return false;
-  const saved = JSON.parse(sessionStorage.getItem(FLOW) ?? "null") as { verifier: string; state: string; redirect: string; back: string } | null;
-  sessionStorage.removeItem(FLOW);
-  if (!saved || saved.state !== p.get("state")) {
+  const saved = takeFlow(p.get("state") ?? "");
+  if (!saved) {
     history.replaceState(null, "", "/");
-    throw new Error("The sign-in did not match this tab. Try again.");
+    throw new Error("This sign-in has expired or was already used. Try again.");
   }
   const r = await exchange({ grant_type: "authorization_code", code, redirect_uri: saved.redirect, code_verifier: saved.verifier });
   history.replaceState(null, "", saved.back && saved.back !== "/" ? saved.back : "/");
@@ -226,8 +264,19 @@ export async function signOut(): Promise<void> {
   try {
     const { end_session_endpoint } = await endpoints();
     if (end_session_endpoint) {
+      // Without `id_token_hint` Keycloak cannot tell a real request from a forged one and asks "Do you want to log out?" on a page with no
+      // way back. A session that has lost its ID token gets a new one from its refresh token first.
+      let hint = s?.id;
+      if (!hint && s?.refresh) {
+        try {
+          const r = await exchange({ grant_type: "refresh_token", refresh_token: s.refresh });
+          if (r.ok) hint = ((await r.json()) as TokenAnswer).id_token;
+        } catch {
+          /* no hint: Keycloak asks, and still signs out */
+        }
+      }
       const q = new URLSearchParams({ client_id: clientId, post_logout_redirect_uri: centralOrigin + "/" });
-      if (s?.id) q.set("id_token_hint", s.id);
+      if (hint) q.set("id_token_hint", hint);
       location.assign(`${end_session_endpoint}?${q}`);
     }
   } catch {

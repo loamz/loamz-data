@@ -40,8 +40,12 @@ binaries. Both write a report to `~/.cache/loamz/reports/<commit>.txt`.
 - Everything heavy runs through `scripts/heavy.sh` (one lock; it says who holds it). The browser test, `scripts/e2e-run.sh`, takes the same lock and always
   stops what it started. A command that starts servers does not keep the lock.
 - Builds are incremental. Never `touch`, `cargo clean` or build `--release` "to be sure": it throws the cache away and costs minutes of every core.
-- No fixed ports in tests or the smoke: each run picks free ports. The one exception is the dev stack for the browser test (Keycloak knows
+- No fixed ports in tests or the smoke: each run picks free ports. The one exception is the web app of the browser test (Keycloak knows
   `localhost:5180`), which is why only one browser test runs at a time.
+- The browser test is hermetic: `scripts/e2e-run.sh` works from any worktree (it needs the dev containers and `deploy/dev/seed.py` run once, and
+  `loamz-worker` built once in the main checkout). It makes its own server, database, MLflow and runner in a per-run folder, seeds them through the
+  API (`scripts/e2e-seed.py`: workspace Main, `nyc.main.trips`, one compute), runs `web/e2e/workflow.spec.mjs` (about 1 minute) and removes everything.
+  It stops itself after 5 minutes so it can never hold the lock for long. `KEEP_RUN=1` keeps the run folder with its logs.
 - One worktree per task; close the others in the editor.
 
 ## Done means

@@ -19,6 +19,7 @@ fn ctx(c: &WsCtx) -> Ctx<'_> {
         standing: c.standing,
         sides: &c.sides,
         schedule_task_id: None,
+        function_call: None,
     }
 }
 

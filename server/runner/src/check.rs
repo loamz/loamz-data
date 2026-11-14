@@ -75,8 +75,17 @@ pub fn verify(config: &Value, user: User) -> Result<(), Vec<String>> {
         .iter()
         .filter(|m| m["type"] == "bind" && !has(m, "ro"))
         .collect();
+    let workspace_tmpfs = mounts.iter().any(|m| {
+        m["destination"] == "/workspace"
+            && m["type"] == "tmpfs"
+            && has(m, "size=1006632960")
+            && has(m, "noexec")
+            && has(m, "nosuid")
+            && has(m, "nodev")
+    });
     need(
-        writable_binds.len() == 1 && writable_binds[0]["destination"] == "/workspace",
+        (writable_binds.len() == 1 && writable_binds[0]["destination"] == "/workspace")
+            || (writable_binds.is_empty() && workspace_tmpfs),
         "there must be exactly one writable folder, /workspace",
     );
     for m in mounts
@@ -99,6 +108,7 @@ mod tests {
         oci_config(&Sandbox {
             rootfs: "/r".into(),
             inputs: vec![("in".into(), "/d".into())],
+            function_workspace: false,
             workspace: "/w".into(),
             args: vec!["true".into()],
             memory_bytes: 1 << 28,

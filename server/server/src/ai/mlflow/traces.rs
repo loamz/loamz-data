@@ -189,6 +189,31 @@ pub(super) async fn handle(
     }
 }
 
+/// Makes a trace the caller's, or confirms it already is: the first person to send anything for a trace id (its spans over OTLP, or its
+/// record) owns it, and the same person may keep adding to it. Another person, or another experiment, is told it is not there.
+pub(super) async fn claim(app: &App, ctx: &WsCtx, id: &str, securable: &str) -> Result<()> {
+    let pool = app.db.pool();
+    if store::insert_new(
+        pool,
+        &ctx.workspace.id,
+        "trace",
+        id,
+        securable,
+        &ctx.identity.subject,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let by = store::created_by(pool, &ctx.workspace.id, "trace", id).await?;
+    let at = store::securable_of(pool, &ctx.workspace.id, "trace", id).await?;
+    if by.as_deref() == Some(ctx.identity.subject.as_str()) && at.as_deref() == Some(securable) {
+        Ok(())
+    } else {
+        Err(missing())
+    }
+}
+
 /// The experiment a new trace says it belongs to, with the caller's right to write there.
 async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let info = &body["trace"]["trace_info"];
@@ -202,6 +227,11 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let scrubbed = guard::scrub(&bytes, keep).map_err(|r| Error::Invalid(r.0.into()))?;
     let clean: Value =
         serde_json::from_slice(&scrubbed).map_err(|_| Error::Invalid("not JSON".into()))?;
+    // The trace is the caller's before upstream hears of it: spans may have come first (the client sends them over OTLP, then the
+    // record), and nobody else's trace may be overwritten by naming its id.
+    if let Some(id) = info["trace_id"].as_str() {
+        claim(app, ctx, model::trace_id(id).ok_or_else(missing)?, &sec.id).await?;
+    }
     let made = send(
         app,
         Method::POST,
@@ -215,15 +245,7 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
         .and_then(model::trace_id)
         .ok_or_else(|| Error::Internal("MLflow made a trace without an id".into()))?
         .to_owned();
-    store::insert(
-        app.db.pool(),
-        &ctx.workspace.id,
-        "trace",
-        &id,
-        &sec.id,
-        &ctx.identity.subject,
-    )
-    .await?;
+    claim(app, ctx, &id, &sec.id).await?;
     Ok(made)
 }
 

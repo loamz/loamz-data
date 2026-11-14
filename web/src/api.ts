@@ -164,6 +164,16 @@ export const task = (org: string, id: string) => json<Task>(send("GET", `/api/v1
 
 // A workspace
 const W = (ws: string) => `/api/v1/workspaces/${enc(ws)}`;
+export function mlflowRequest(
+  ws: string,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  query: Record<string, string> = {},
+  body?: BodyInit | object,
+): Promise<Response> {
+  const search = new URLSearchParams(query).toString();
+  return send(method, `${W(ws)}/mlflow/${path}${search ? `?${search}` : ""}`, body);
+}
 export interface ServicePrincipal {
   id: string;
   name: string;

@@ -39,7 +39,7 @@ Status: **Built** is in the code today; **Planned** names its proposal and task 
 | D3 | Tables are Apache Iceberg. Loamz Data is their Iceberg REST catalog; any Iceberg client reads them (tested with DuckDB). | Built |
 | D4 | A write commits through the catalog: the table pointer and its audit entry move in one transaction. | Built |
 | D5 | Volumes hold files of any format. | Built |
-| D6 | Functions (SQL or Python), also usable as agent tools. | Planned |
+| D6 | Functions (SQL or Python), also usable as agent tools; invoker rights, bounded execution and audited calls. | In progress |
 | D7 | MLflow: ML (experiments, models) and GenAI (traces, evals, prompts). The standard `mlflow` client works. | Planned |
 | D8 | Erase and drop are durable tasks: leased, retried, verified, audited. | Built |
 | D9 | Bring data in: upload files in the console, load from S3 or a URL, connect to a database. | Under consideration |

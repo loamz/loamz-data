@@ -2721,7 +2721,9 @@ async fn a_scheduled_ingest_takes_up_each_new_file_once(s: Server) {
     assert!(first[0].contains("a.csv"), "{first:?}");
     finish().await;
     assert!(run_once(&s.app, due + 60_000).await.unwrap());
-    let second = titles().await;
+    // Two runs made within the same millisecond have no order of their own (the id breaks the tie), so compare them by title.
+    let mut second = titles().await;
+    second.sort();
     assert_eq!(second.len(), 2, "{second:?}");
     assert!(second[1].contains("b.csv"), "{second:?}");
     finish().await;

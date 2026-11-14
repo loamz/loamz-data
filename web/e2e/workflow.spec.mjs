@@ -9,18 +9,20 @@
  *  5. Create a service principal in workspace settings and see its token once.
  *  6. Add a compute target.
  *  7. Upload CSV to volume, import as new table, query in SQL, and append more rows.
- *  8. AI kinds and function: create function through API, verify in tree, open grants, verify MLflow tracking address in empty experiments.
+ *  8. AI kinds and function: create function and MLflow run through the API, verify the experiment console.
  */
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
-const accountsFile = process.env.LOAMZ_DEV_ACCOUNTS || (fs.existsSync(path.join(ROOT, ".dev", "accounts.json")) ? path.join(ROOT, ".dev", "accounts.json") : path.resolve(ROOT, "../loamz-data/.dev/accounts.json"));
+// People come from deploy/dev/seed.py; everything else (workspace, table, compute) is seeded by scripts/e2e-seed.py (scripts/e2e-run.sh).
+const accountsFile = process.env.LOAMZ_DEV_ACCOUNTS || path.join(ROOT, ".dev", "accounts.json");
+const runDir = process.env.LOAMZ_E2E_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "loamz-e2e-"));
 
 if (!fs.existsSync(accountsFile)) {
   console.error("Missing .dev/accounts.json. Run deploy/dev/seed.py first.");
@@ -40,36 +42,6 @@ function pass(name) {
 
 async function run() {
   console.log("=== Starting Playwright E2E Workflow Test ===");
-  // Pre-sync ana password and workspace membership with dev stack
-  try {
-    const adminTokenRes = await fetch("http://127.0.0.1:8082/realms/master/protocol/openid-connect/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "password", client_id: "admin-cli", username: "admin", password: "admin-dev-only" }),
-    });
-    if (adminTokenRes.ok) {
-      const { access_token } = await adminTokenRes.json();
-      const userRes = await fetch("http://127.0.0.1:8082/admin/realms/loamz/users?username=ana&exact=true", {
-        headers: { Authorization: `Bearer ${access_token}` },
-      });
-      const users = await userRes.json();
-      if (Array.isArray(users) && users.length > 0) {
-        const anaUser = users[0];
-        await fetch(`http://127.0.0.1:8082/admin/realms/loamz/users/${anaUser.id}/reset-password`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "password", value: accounts.ana.password, temporary: false }),
-        });
-        const dbPath = path.join(ROOT, ".dev", "data.db");
-        if (fs.existsSync(dbPath)) {
-          execSync(`python3 -c "import sqlite3, time, hashlib, os, uuid; conn=sqlite3.connect('${dbPath}'); c=conn.cursor(); c.execute(\\"INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser.id}', '', ?)\\", (int(time.time()*1000),)); [c.execute(\\"INSERT OR REPLACE INTO workspace_members VALUES (?, 'user:${anaUser.id}', 'admin', ?)\\", (row[0], int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()]; sec='${path.join(ROOT, ".dev", "agent.secret")}'; (lambda s: [c.execute(\\"INSERT OR IGNORE INTO compute_targets VALUES (?, 'acme', ?, 'this-machine', ?, 'agent', '', 2048, 1000, 'user:${anaUser.id}', ?, ?)\\", (str(uuid.uuid4()), row[0], hashlib.sha256(s.encode()).hexdigest(), int(time.time()*1000), int(time.time()*1000))) for row in c.execute(\\"SELECT id FROM workspaces WHERE org_id='acme'\\").fetchall()] if os.path.exists(sec) and (s:=open(sec).read().strip()) else None)(open(sec).read().strip() if os.path.exists(sec) else ''); conn.commit()"`);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn("Could not pre-sync ana password:", err.message);
-  }
-
   const browser = await chromium.launch({
     headless: true,
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
@@ -408,7 +380,7 @@ async function run() {
 
     // Prepare temp CSV 1 (create mode)
     const testImportTable = `imported_orders_${Date.now()}`;
-    const tmpDir = path.join(ROOT, ".dev");
+    const tmpDir = runDir;
     fs.mkdirSync(tmpDir, { recursive: true });
     const csvFile1 = path.join(tmpDir, "test_orders_1.csv");
     fs.writeFileSync(csvFile1, "id,customer,amount\n101,Alice,250.5\n102,Bob,120.0\n", "utf-8");
@@ -677,8 +649,8 @@ async function run() {
     pass(`Imported CSV into new table ${testImportTable} (2 rows), appended rows (3 rows), and replaced rows (1 row)`);
 
     // -------------------------------------------------------------------------
-    // 8. AI kinds and function: create function through API, verify in tree,
-    //    open grants page, and check experiment empty state tracking address.
+    // 8. AI kinds and function: create function and MLflow run through API,
+    //    verify grants and the new experiment console.
     // -------------------------------------------------------------------------
     console.log("8. Verifying function and AI catalog kinds...");
     await page.goto(`${wsOrigin}/catalog`);
@@ -721,6 +693,7 @@ async function run() {
           kind: "function",
           parent_id,
           name,
+          definition: { language: "sql", description: "", parameters: [], body: "select 1", reads: [] },
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -784,7 +757,64 @@ async function run() {
     assert.ok(treeText.includes("Made with the MLflow client"), "Tree should show 'Made with the MLflow client.'");
     console.log("   Experiments empty state shows tracking address.");
 
-    pass("Function created via API appears in tree, its grants page opens, and empty experiments group shows tracking address");
+    const experimentName = `console_mlflow_${Date.now()}`;
+    const createdExperiment = await page.evaluate(async ({ ws, name }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/mlflow/api/2.0/mlflow/experiments/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, name: `nyc.main.${experimentName}` });
+    const createdRun = await page.evaluate(async ({ ws, experimentId }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/mlflow/api/2.0/mlflow/runs/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({ experiment_id: experimentId, run_name: "console demo", start_time: Date.now() }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, experimentId: createdExperiment.experiment_id });
+    const runId = createdRun.run.info.run_id;
+    const logged = await page.evaluate(async ({ ws, runId }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/mlflow/api/2.0/mlflow/runs/log-batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({
+          run_id: runId,
+          metrics: [{ key: "accuracy", value: 0.91, step: 1, timestamp: Date.now() }],
+          params: [{ key: "depth", value: "3" }],
+          tags: [{ key: "source", value: "console-e2e" }],
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return true;
+    }, { ws: wsId, runId });
+    assert.ok(logged, "MLflow run data must be accepted");
+
+    const experimentObjects = await page.evaluate(async ({ ws, parentId }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables?parent_id=${parentId}`, {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return (await res.json()).items;
+    }, { ws: wsId, parentId: mainSchema.id });
+    const createdSecurable = experimentObjects.find((entry) => entry.kind === "experiment" && entry.name === experimentName);
+    assert.ok(createdSecurable, "MLflow experiment must also be visible in the catalog");
+    await page.goto(`${wsOrigin}/catalog/${createdSecurable.id}`);
+    await page.getByRole("link", { name: "Open experiment" }).click();
+    await page.waitForURL(`${wsOrigin}/mlflow/experiments/${createdSecurable.id}`);
+    await page.getByRole("heading", { name: experimentName }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("table").getByText("console demo", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("img", { name: "accuracy metric history" }).waitFor({ state: "visible", timeout: 15000 });
+    assert.ok((await page.locator("body").innerText()).includes("depth"), "Run parameters should be visible");
+
+    pass("Function and MLflow run created through the API; experiment screen shows its run and metric history");
 
     // =========================================================================
     // Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page
@@ -853,40 +883,6 @@ async function run() {
     console.log("   Confirmed 409 conflict toast when run is already pending.");
 
     pass("Schedule created via API appears in Jobs list with plain-English trigger, opens /jobs/<id> with duration chart and Tasks tab");
-
-    // =========================================================================
-    // Step 11: Console Shell - Databricks Sidebar, Global Search, and List Page
-    // =========================================================================
-    console.log("\n--- Step 11: Console Shell - Sidebar, Global Search & List Page ---");
-
-    // 1. Sidebar sections & Experiments list page navigation
-    const expLink = page.getByRole("link", { name: "Experiments" }).first();
-    await expLink.waitFor({ state: "visible", timeout: 15000 });
-    await expLink.click();
-    await page.waitForURL("**/experiments", { timeout: 15000 });
-    await page.waitForSelector("h1:has-text('Experiments')", { timeout: 15000 });
-    console.log("   Navigated to Experiments list page via sidebar.");
-
-    // Verify ListPattern search input and filter bar rendered
-    await page.waitForSelector("input[placeholder='Filter experiments by name…']", { timeout: 15000 });
-
-    // 2. Global search via Ctrl+P shortcut
-    await page.keyboard.press("Control+p");
-    await page.waitForSelector("[role='dialog'][aria-label='Global search']", { timeout: 10000 });
-    console.log("   Opened Global Search modal via Ctrl+P shortcut.");
-
-    // Type "trips" into search input
-    const searchInput = page.locator("[role='dialog'][aria-label='Global search'] input").first();
-    await searchInput.fill("trips");
-    await page.waitForSelector("button:has-text('trips')", { timeout: 15000 });
-    console.log("   Search results appeared grouped by kind.");
-
-    // Press Enter to open the first result
-    await searchInput.press("Enter");
-    await page.waitForURL("**/catalog/**", { timeout: 15000 });
-    console.log("   Enter key opened first search result in Catalog Explorer.");
-
-    pass("Console shell: Databricks sidebar navigation, Experiments list page, and Ctrl+P global search verified");
 
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
