@@ -133,6 +133,7 @@ pub async fn create(
 }
 
 /// Creates a catalog object together with feature-owned records in the same transaction.
+#[allow(clippy::too_many_lines)]
 pub async fn create_with<F>(
     app: &App,
     identity: &Identity,

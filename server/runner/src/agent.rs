@@ -108,11 +108,16 @@ impl Agent {
         let stop = async move {
             let _ = stop_rx.wait_for(|stopped| *stopped).await;
         };
-        let mut report = if lease.run.kind == "sql" {
-            warm.execute(&lease, Box::pin(stop)).await
-        } else {
-            execute(&lease, &self.machine, &self.data_url, stop).await
-        };
+        let mut report =
+            if lease.run.spec["function_id"].is_string() && self.machine.gvisor.rootless {
+                crate::work::Report::failed(
+                    "functions require compute that enforces memory and process limits",
+                )
+            } else if lease.run.kind == "sql" {
+                warm.execute(&lease, Box::pin(stop)).await
+            } else {
+                execute(&lease, &self.machine, &self.data_url, stop).await
+            };
         // A whole result goes to the bucket the data is in, before the report says the run is done; if it cannot be put there, the run
         // has failed. The Data server never carries it.
         if let Some(path) = report.file.take() {

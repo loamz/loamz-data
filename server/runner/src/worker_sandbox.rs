@@ -87,6 +87,7 @@ async fn start_in(
         rootfs: machine.rootfs.clone(),
         inputs: vec![("worker".into(), binary_dir), ("broker".into(), broker_dir)],
         workspace,
+        function_workspace: false,
         args: vec!["/inputs/worker/loamz-worker".into()],
         memory_bytes: limits.memory_mb << 20,
         pids_max: 256,

@@ -673,6 +673,7 @@ fn new_run(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn queue(app: &App, ctx: &Ctx<'_>, run: &Run, action: &str) -> Result<()> {
     let mut uow = Uow::begin(app).await?;
     let org_full = store::has_capacity(&mut uow.tx, &run.org_id, app.max_active_runs).await?
@@ -926,6 +927,7 @@ async fn checked_save(app: &App, ctx: &Ctx<'_>, to: &SaveTo, personal: bool) -> 
 ///
 /// # Errors
 /// Not allowed, the statement is refused, or no compute is answering.
+#[allow(clippy::too_many_lines)]
 pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run> {
     entitled(app, ctx, "sql-access").await?;
     let requester = Who::of(ctx.identity).actor;
@@ -1002,7 +1004,7 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         req.target.as_deref(),
         None,
         None,
-        private,
+        private || ctx.function_call.is_some(),
         &policies,
     )
     .await?;
@@ -1014,7 +1016,10 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         if ctx.function_call.is_some() { 60 } else { 120 },
     )
     .map_err(Error::Invalid)?;
-    let spec = json!({"as": As::of(ctx.identity), "source_sql": req.sql, "sql": statement, "limit": limit, "tables": tables, "export": req.export || !save.is_null(), "export_format": if save.is_null() { "arrow" } else { "parquet" }, "save": save, "result_folder": result_folder, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    let mut spec = json!({"as": As::of(ctx.identity), "source_sql": req.sql, "sql": statement, "limit": limit, "tables": tables, "export": req.export || !save.is_null(), "export_format": if save.is_null() { "arrow" } else { "parquet" }, "save": save, "result_folder": result_folder, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    if let Some(call) = &ctx.function_call {
+        spec["function_id"] = json!(call.id);
+    }
     let run = new_run(ctx, run_id, "sql", &req.sql, &target, &spec);
     queue(app, ctx, &run, "sql.submit").await?;
     if let Some(key) = key
@@ -1487,6 +1492,7 @@ async fn read_script_file(app: &App, ctx: &Ctx<'_>, file: &FileRef) -> Result<(S
     Ok((text, entry.id))
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result<Run> {
     entitled(app, ctx, "compute-create").await?;
     if let Some(file) = req.file.clone() {
@@ -1714,6 +1720,11 @@ pub async fn require_detail(app: &App, ctx: &Ctx<'_>, run: &Run) -> Result<()> {
         ),
         _ => return Err(hidden()),
     };
+    let mut all = items.clone();
+    for read in spec["reads"].as_array().into_iter().flatten() {
+        all.push(json!({"id": read["id"], "kind": "volume"}));
+    }
+    let items = &all;
     let mut viewer = ctx.identity.clone();
     if viewer.kind == WhoKind::Person {
         let Some(directory) = &app.directory else {
@@ -1731,6 +1742,7 @@ pub async fn require_detail(app: &App, ctx: &Ctx<'_>, run: &Run) -> Result<()> {
     require_detail_with_identity(app, &viewer, run, &spec, items, entitlement).await
 }
 
+#[allow(clippy::too_many_lines)]
 async fn require_detail_with_identity(
     app: &App,
     identity: &Identity,
@@ -1753,6 +1765,25 @@ async fn require_detail_with_identity(
     let sides = orgs::sides(app, identity, &run.org_id)
         .await
         .map_err(|_| hidden())?;
+    if let Some(id) = spec["function_id"].as_str() {
+        let (entry, target) = catalogs::target_in(app, &workspace.id, &run.org_id, id)
+            .await
+            .map_err(|_| hidden())?;
+        if entry.kind != Kind::Function
+            || !iam::may(
+                app,
+                identity,
+                &run.org_id,
+                &sides,
+                Privilege::Execute,
+                &target,
+            )
+            .await
+            .map_err(|_| hidden())?
+        {
+            return Err(hidden());
+        }
+    }
     for item in items {
         let id = item["id"]
             .as_str()
@@ -2209,6 +2240,25 @@ async fn authorize_lease(app: &App, target: &Target, run: &Run, spec: &Value) ->
         return Err(Error::Unauthorized);
     }
     let sides = orgs::sides(app, &identity, &run.org_id).await?;
+    if let Some(function_id) = spec["function_id"].as_str() {
+        let (entry, target) =
+            catalogs::target_in(app, &workspace.id, &run.org_id, function_id).await?;
+        let mut owner = identity.clone();
+        owner.scope = None;
+        if entry.kind != Kind::Function
+            || !iam::may(
+                app,
+                &owner,
+                &run.org_id,
+                &sides,
+                Privilege::Execute,
+                &target,
+            )
+            .await?
+        {
+            return Err(Error::NotFound("not found".into()));
+        }
+    }
     let mut has_personal = false;
     for item in items {
         let id = item["id"].as_str().ok_or_else(invalid)?;
@@ -2628,7 +2678,35 @@ pub async fn identity_for_token(app: &App, token: &str) -> Result<(Identity, Str
         reads: ids(&row.reads),
         writes: ids(&row.writes),
     };
-    Ok((who.identity(&row.org_id, scope), row.workspace_id))
+    let mut identity = who.identity(&row.org_id, scope);
+    let spec: Value = serde_json::from_str(&run.spec).map_err(|_| Error::Unauthorized)?;
+    if let Some(id) = spec["function_id"].as_str() {
+        if identity.kind == WhoKind::Person {
+            if let Some(directory) = &app.directory {
+                identity.groups = directory.groups(&identity.subject).await?;
+            } else if !identity.groups.is_empty() {
+                return Err(Error::Unauthorized);
+            }
+        }
+        let sides = orgs::sides(app, &identity, &row.org_id).await?;
+        let (entry, target) = catalogs::target_in(app, &row.workspace_id, &row.org_id, id).await?;
+        let mut unscoped = identity.clone();
+        unscoped.scope = None;
+        if entry.kind != Kind::Function
+            || !iam::may(
+                app,
+                &unscoped,
+                &row.org_id,
+                &sides,
+                Privilege::Execute,
+                &target,
+            )
+            .await?
+        {
+            return Err(Error::Unauthorized);
+        }
+    }
+    Ok((identity, row.workspace_id))
 }
 
 // ---- keeping time ----------------------------------------------------------------------------------------------

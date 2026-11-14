@@ -79,6 +79,7 @@ pub fn validate(definition: &Definition) -> Result<(), &'static str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -154,6 +155,7 @@ pub fn validate_arguments(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod argument_tests {
     use super::*;
     use serde_json::json;

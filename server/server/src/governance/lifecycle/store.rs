@@ -218,6 +218,10 @@ pub async fn erase_person(
         .bind(principal)
         .execute(&mut *e)
         .await?;
+    sqlx::query("DELETE FROM function_calls WHERE caller = $1 AND run_id IN (SELECT id FROM runs WHERE org_id = $2)")
+        .bind(subject).bind(org).execute(&mut *e).await?;
+    sqlx::query("DELETE FROM function_callers WHERE caller = $1 AND NOT EXISTS (SELECT 1 FROM function_calls WHERE caller = $1)")
+        .bind(subject).execute(&mut *e).await?;
     sqlx::query("UPDATE runs SET requested_by = CASE WHEN requested_by = $3 THEN $4 ELSE requested_by END, on_behalf_of = CASE WHEN on_behalf_of = $3 THEN $4 ELSE on_behalf_of END, title = '', spec = '', result = '', stdout = '', stderr = '', error = '', cancel = CASE WHEN state IN ('queued','running') THEN 1 ELSE cancel END, finished_ms = CASE WHEN state IN ('queued','running') THEN $5 ELSE finished_ms END, state = CASE WHEN state IN ('queued','running') THEN 'cancelled' ELSE state END WHERE org_id = $1 AND (requested_by = $2 OR on_behalf_of = $2)")
             .bind(org)
             .bind(subject)

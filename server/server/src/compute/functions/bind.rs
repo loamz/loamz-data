@@ -80,6 +80,7 @@ pub fn bind(definition: &Definition, arguments: &Value) -> Result<String, String
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use serde_json::json;

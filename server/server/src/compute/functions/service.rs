@@ -276,7 +276,7 @@ pub async fn submit(
                     table_writes: vec![],
                     fetch: None,
                     target: None,
-                    memory_mb: Some(1024),
+                    memory_mb: None,
                     cpu_millis: None,
                     timeout_s: Some(60),
                 },
