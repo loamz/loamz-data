@@ -2634,7 +2634,7 @@ async fn the_routes_and_the_spec_agree() {
     for (path, item) in doc["paths"].as_mapping().unwrap() {
         for (method, _) in item.as_mapping().unwrap() {
             let m = method.as_str().unwrap();
-            if ["get", "put", "post", "delete"].contains(&m) {
+            if ["get", "put", "post", "delete", "patch"].contains(&m) {
                 in_spec.insert((m.to_uppercase(), path.as_str().unwrap().to_owned()));
             }
         }

@@ -99,3 +99,287 @@ pub async fn forget_securable<'e, E: Executor<'e, Database = Any>>(
         .await?;
     Ok(())
 }
+
+/// One upload that is on its way: its bytes count against the run's quota until it finishes or expires.
+#[derive(Clone, Debug)]
+pub struct Upload {
+    pub id: String,
+    pub org_id: String,
+    pub workspace_id: String,
+    pub run_id: String,
+    pub path: String,
+    pub folder: String,
+    pub temp: String,
+    pub bytes: i64,
+    pub state: String,
+    pub by_whom: String,
+}
+
+const UPLOAD: &str = "id, org_id, workspace_id, run_id, path, folder, temp, bytes, state, by_whom";
+
+fn upload_of(r: &sqlx::any::AnyRow) -> Result<Upload> {
+    Ok(Upload {
+        id: r.try_get("id")?,
+        org_id: r.try_get("org_id")?,
+        workspace_id: r.try_get("workspace_id")?,
+        run_id: r.try_get("run_id")?,
+        path: r.try_get("path")?,
+        folder: r.try_get("folder")?,
+        temp: r.try_get("temp")?,
+        bytes: r.try_get("bytes")?,
+        state: r.try_get("state")?,
+        by_whom: r.try_get("by_whom")?,
+    })
+}
+
+/// Takes the run's row for this transaction, so two servers checking its quota at once take turns.
+pub async fn lock_run(
+    conn: &mut sqlx::AnyConnection,
+    workspace: &str,
+    run_id: &str,
+) -> Result<bool> {
+    let done = sqlx::query(
+        "UPDATE mlflow_objects SET created_by = created_by WHERE workspace_id = $1 AND kind = 'run' AND upstream_id = $2",
+    )
+    .bind(workspace)
+    .bind(run_id)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// What a run holds: files, and bytes, counting the uploads that are on their way.
+pub async fn usage(
+    conn: &mut sqlx::AnyConnection,
+    workspace: &str,
+    run_id: &str,
+) -> Result<(i64, i64, i64)> {
+    let kept = sqlx::query(
+        "SELECT COUNT(*) AS n, CAST(COALESCE(SUM(bytes), 0) AS BIGINT) AS b FROM mlflow_artifacts WHERE workspace_id = $1 AND run_id = $2",
+    )
+    .bind(workspace)
+    .bind(run_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let coming = sqlx::query(
+        "SELECT COUNT(*) AS n, CAST(COALESCE(SUM(bytes), 0) AS BIGINT) AS b FROM mlflow_uploads WHERE workspace_id = $1 AND run_id = $2",
+    )
+    .bind(workspace)
+    .bind(run_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let (kn, kb): (i64, i64) = (kept.try_get("n")?, kept.try_get("b")?);
+    let (cn, cb): (i64, i64) = (coming.try_get("n")?, coming.try_get("b")?);
+    Ok((kn + cn, kb + cb, cn))
+}
+
+pub async fn insert_upload(
+    conn: &mut sqlx::AnyConnection,
+    u: &Upload,
+    now: i64,
+    until: i64,
+) -> Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO mlflow_uploads ({UPLOAD}, created_ms, expires_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
+    ))
+    .bind(&u.id)
+    .bind(&u.org_id)
+    .bind(&u.workspace_id)
+    .bind(&u.run_id)
+    .bind(&u.path)
+    .bind(&u.folder)
+    .bind(&u.temp)
+    .bind(u.bytes)
+    .bind(&u.state)
+    .bind(&u.by_whom)
+    .bind(now)
+    .bind(until)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_upload_state<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+    state: &str,
+    until: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE mlflow_uploads SET state = $2, expires_ms = $3 WHERE id = $1")
+        .bind(id)
+        .bind(state)
+        .bind(until)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_upload<'e, E: Executor<'e, Database = Any>>(e: E, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_uploads WHERE id = $1")
+        .bind(id)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+/// Uploads that were not finished by their time.
+pub async fn expired_uploads<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    now: i64,
+) -> Result<Vec<Upload>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {UPLOAD} FROM mlflow_uploads WHERE expires_ms < $1 ORDER BY created_ms LIMIT 50"
+    ))
+    .bind(now)
+    .fetch_all(e)
+    .await?;
+    rows.iter().map(upload_of).collect()
+}
+
+/// Every upload still on its way for these runs.
+pub async fn uploads_of_run<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    run_id: &str,
+) -> Result<Vec<Upload>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {UPLOAD} FROM mlflow_uploads WHERE run_id = $1"
+    ))
+    .bind(run_id)
+    .fetch_all(e)
+    .await?;
+    rows.iter().map(upload_of).collect()
+}
+
+/// A completed file: records it, replacing what was there under the same path.
+pub async fn put_artifact(
+    conn: &mut sqlx::AnyConnection,
+    u: &Upload,
+    key: &str,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM mlflow_artifacts WHERE workspace_id = $1 AND run_id = $2 AND path = $3",
+    )
+    .bind(&u.workspace_id)
+    .bind(&u.run_id)
+    .bind(&u.path)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO mlflow_artifacts (workspace_id, run_id, path, folder, key, bytes, updated_ms) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(&u.workspace_id)
+    .bind(&u.run_id)
+    .bind(&u.path)
+    .bind(&u.folder)
+    .bind(key)
+    .bind(u.bytes)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// A file as the listing and the cleanup know it.
+#[derive(Clone, Debug)]
+pub struct Artifact {
+    pub path: String,
+    pub folder: String,
+    pub key: String,
+    pub bytes: i64,
+}
+
+fn artifact_of(r: &sqlx::any::AnyRow) -> Result<Artifact> {
+    Ok(Artifact {
+        path: r.try_get("path")?,
+        folder: r.try_get("folder")?,
+        key: r.try_get("key")?,
+        bytes: r.try_get("bytes")?,
+    })
+}
+
+/// The files of a run under a folder (`""` is all of them), with the file named exactly by `under` counted too.
+pub async fn artifacts_under<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    run_id: &str,
+    under: &str,
+) -> Result<Vec<Artifact>> {
+    let like = format!(
+        "{}/%",
+        under
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let rows = sqlx::query(
+        "SELECT path, folder, key, bytes FROM mlflow_artifacts WHERE workspace_id = $1 AND run_id = $2 AND ($3 = '' OR path = $3 OR path LIKE $4 ESCAPE '\\') ORDER BY path",
+    )
+    .bind(workspace)
+    .bind(run_id)
+    .bind(under)
+    .bind(like)
+    .fetch_all(e)
+    .await?;
+    rows.iter().map(artifact_of).collect()
+}
+
+/// Every file of a run, in any workspace: for forgetting a securable.
+pub async fn artifacts_of_run<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    run_id: &str,
+) -> Result<Vec<Artifact>> {
+    let rows =
+        sqlx::query("SELECT path, folder, key, bytes FROM mlflow_artifacts WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_all(e)
+            .await?;
+    rows.iter().map(artifact_of).collect()
+}
+
+pub async fn delete_artifact(
+    conn: &mut sqlx::AnyConnection,
+    workspace: &str,
+    run_id: &str,
+    path: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM mlflow_artifacts WHERE workspace_id = $1 AND run_id = $2 AND path = $3",
+    )
+    .bind(workspace)
+    .bind(run_id)
+    .bind(path)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_artifacts_of_run(e: &sqlx::AnyPool, run_id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_artifacts WHERE run_id = $1")
+        .bind(run_id)
+        .execute(e)
+        .await?;
+    sqlx::query("DELETE FROM mlflow_uploads WHERE run_id = $1")
+        .bind(run_id)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+/// Whether an upload of this name is already on its way.
+pub async fn uploading(
+    conn: &mut sqlx::AnyConnection,
+    workspace: &str,
+    run_id: &str,
+    path: &str,
+) -> Result<bool> {
+    let row = sqlx::query(
+        "SELECT id FROM mlflow_uploads WHERE workspace_id = $1 AND run_id = $2 AND path = $3",
+    )
+    .bind(workspace)
+    .bind(run_id)
+    .bind(path)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
+}

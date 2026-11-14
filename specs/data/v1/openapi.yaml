@@ -2063,7 +2063,7 @@ paths:
       description: >-
         Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (`MLFLOW_TRACKING_URI`) with a Loamz access token
         (`MLFLOW_TRACKING_TOKEN`). Below it only the requests listed in docs/design/mlflow-contract.md exist, and only those marked as built:
-        experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`. An
+        experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`, and a run's files (`api/2.0/mlflow-artifacts/artifacts`: list with `?path=`, and `GET` of one file, which is sent as a download; needs SELECT). An
         experiment is named `catalog.schema.name` and is a catalog object: reading needs SELECT, writing MODIFY, creating CREATE_EXPERIMENT on
         the schema. Anything else answers 404. Errors are in MLflow's shape (`error_code`, `message`).
       parameters:
@@ -2112,6 +2112,84 @@ paths:
           description: MLflow error document
         '404':
           description: MLflow error document (also for what the caller may not see)
+        '503':
+          description: MLflow is not set up or did not answer
+    put:
+      summary: Upload a file of a run (MLflow artifacts).
+      description: >-
+        `api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>`: needs MODIFY on the experiment. The body is streamed and its `Content-Length` must be sent and be what arrives (256 MiB a file, 1 GiB and 2,000 files a run). The file is kept in the catalog's own storage under `mlflow/<experiment>/<run>/`.
+      parameters:
+      - *id002
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: MLflow's own answer, or `{}` for a file call
+        '400':
+          description: MLflow error document
+        '401':
+          description: MLflow error document
+        '404':
+          description: MLflow error document (also for what the caller may not see)
+        '413':
+          description: A file is larger than a file or a run may be
+        '503':
+          description: MLflow is not set up or did not answer
+    patch:
+      summary: The MLflow tracking address of a workspace (registry updates).
+      description: >-
+        `registered-models/update`, for registered models and prompts.
+      parameters:
+      - *id002
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: MLflow's own answer, or `{}` for a file call
+        '400':
+          description: MLflow error document
+        '401':
+          description: MLflow error document
+        '404':
+          description: MLflow error document (also for what the caller may not see)
+        '413':
+          description: A file is larger than a file or a run may be
+        '503':
+          description: MLflow is not set up or did not answer
+    delete:
+      summary: Delete a file of a run, or the registry's deletes.
+      description: >-
+        `api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY), `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.
+      parameters:
+      - *id002
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: MLflow's own answer, or `{}` for a file call
+        '400':
+          description: MLflow error document
+        '401':
+          description: MLflow error document
+        '404':
+          description: MLflow error document (also for what the caller may not see)
+        '413':
+          description: A file is larger than a file or a run may be
         '503':
           description: MLflow is not set up or did not answer
   /api/v1/workspaces/{ws}/runs/{id}/result:

@@ -54,6 +54,9 @@ async fn run(command: &str) -> Result<(), String> {
     tokio::spawn(lifecycle::work_forever(app.clone()));
     tokio::spawn(compute::service::work_forever(app.clone()));
     tokio::spawn(compute::serverless::serve_forever(app.clone()));
+    tokio::spawn(loamz_data_server::ai::mlflow::artifacts::sweep_forever(
+        app.clone(),
+    ));
     // The BI connection (Arrow Flight SQL) is off unless an address is given.
     if let Ok(addr) = std::env::var("LOAMZ_DATA_FLIGHT_LISTEN") {
         let addr: std::net::SocketAddr = addr

@@ -3,6 +3,7 @@
 //! the requests in [`model::route`] exist.
 
 pub mod api;
+pub mod artifacts;
 pub mod model;
 mod registry;
 pub mod service;

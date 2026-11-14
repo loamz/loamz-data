@@ -14,6 +14,7 @@ use axum::{
 };
 use common::{RIVAL, Server, Who, ana, bob, fresh_db, person};
 use serde_json::{Value, json};
+use sqlx::Row;
 
 /// A stand-in for an `MLflow` server: it keeps experiments and runs in memory and remembers every request it receives.
 #[derive(Default)]
@@ -529,6 +530,357 @@ async fn experiments_are_not_shared_between_workspaces_or_found_by_a_guessed_id(
     );
 }
 
+async fn put_file(
+    s: &Server,
+    l: &Lab,
+    who: &Who,
+    path: &str,
+    body: &[u8],
+    declared: Option<usize>,
+) -> common::Reply {
+    let url = l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{path}"));
+    let length = declared.unwrap_or(body.len()).to_string();
+    let extra = declared.is_some() || !body.is_empty();
+    s.send_with_header(
+        "PUT",
+        &format!(
+            "/api/v1/workspaces/{}/mlflow/{}",
+            l.ws,
+            url.rsplit_once("/mlflow/").unwrap().1
+        ),
+        Some(&common::token(who)),
+        axum::body::Body::from(body.to_vec()),
+        extra.then_some(("content-length", length.as_str())),
+    )
+    .await
+}
+
+async fn run_files_are_authorized_counted_and_kept_in_the_catalog(s: Server, fake: Shared) {
+    let _ = fake;
+    let l = lab(&s).await;
+    let exp = s
+        .post(
+            &l.url("api/2.0/mlflow/experiments/create"),
+            &ana(),
+            json!({"name": "ai.main.files"}),
+        )
+        .await
+        .json()["experiment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run = s
+        .post(
+            &l.url("api/2.0/mlflow/runs/create"),
+            &ana(),
+            json!({"experiment_id": exp}),
+        )
+        .await
+        .json()["run"]["info"]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let root = format!("{exp}/{run}/artifacts");
+    let listing = |path: String| {
+        let url = l.url(&format!("api/2.0/mlflow-artifacts/artifacts?path={path}"));
+        let s = &s;
+        async move { s.get(&url, &ana()).await }
+    };
+
+    // A file goes in, and is listed and read back as it was sent.
+    assert_eq!(
+        put_file(&s, &l, &ana(), &format!("{root}/a.txt"), b"hello", None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        put_file(
+            &s,
+            &l,
+            &ana(),
+            &format!("{root}/dir/b.bin"),
+            b"12345678",
+            None
+        )
+        .await
+        .status,
+        200
+    );
+    let top = listing(root.clone()).await;
+    assert_eq!(top.status, 200, "{}", top.text());
+    let files = top.json()["files"].as_array().unwrap().clone();
+    assert!(
+        files.contains(&json!({"path": "a.txt", "is_dir": false, "file_size": 5})),
+        "{files:?}"
+    );
+    assert!(
+        files.contains(&json!({"path": "dir", "is_dir": true})),
+        "{files:?}"
+    );
+    let inner = listing(format!("{root}/dir")).await.json();
+    assert_eq!(
+        inner["files"],
+        json!([{"path": "b.bin", "is_dir": false, "file_size": 8}])
+    );
+    let got = s
+        .get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/a.txt")),
+            &ana(),
+        )
+        .await;
+    assert_eq!((got.status, got.bytes.as_slice()), (200, &b"hello"[..]));
+    assert_eq!(got.content_type, "application/octet-stream");
+    // It is in the catalog's own folder, and nowhere an upload left a temporary file.
+    let folder = sqlx::query(
+        "SELECT folder, key FROM mlflow_artifacts WHERE run_id = $1 AND path = 'a.txt'",
+    )
+    .bind(&run)
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap();
+
+    assert_eq!(
+        folder.get::<String, _>("key"),
+        format!("mlflow/{exp}/{run}/a.txt")
+    );
+    assert!(
+        s.app
+            .places
+            .open(
+                &folder.get::<String, _>("folder"),
+                &format!("mlflow/{exp}/{run}/a.txt")
+            )
+            .await
+            .is_ok()
+    );
+    let held: i64 = sqlx::query("SELECT COUNT(*) AS n FROM mlflow_uploads")
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(held, 0, "no upload is left holding quota");
+
+    // A second upload replaces the first, and the size is the new one.
+    assert_eq!(
+        put_file(&s, &l, &ana(), &format!("{root}/a.txt"), b"hi", None)
+            .await
+            .status,
+        200
+    );
+    let files = listing(root.clone()).await.json()["files"].clone();
+    assert!(
+        files
+            .as_array()
+            .unwrap()
+            .contains(&json!({"path": "a.txt", "is_dir": false, "file_size": 2}))
+    );
+
+    // Someone with no grant on the experiment finds nothing: no list, no read, no write, no delete.
+    for r in [
+        s.get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts?path={root}")),
+            &bob(),
+        )
+        .await,
+        s.get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/a.txt")),
+            &bob(),
+        )
+        .await,
+        put_file(&s, &l, &bob(), &format!("{root}/c.txt"), b"x", None).await,
+        s.delete(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/a.txt")),
+            &bob(),
+        )
+        .await,
+    ] {
+        mlflow_error(&r, 404, "RESOURCE_DOES_NOT_EXIST");
+    }
+
+    // A path that is not plain, an experiment and run that do not go together, and ids nobody made.
+    for bad in [
+        format!("{root}/../x"),
+        format!("{root}/%2e%2e/x"),
+        format!("{root}//x"),
+        format!("{exp}/{run}/elsewhere/x"),
+        format!("999/{run}/artifacts/x"),
+        format!("{exp}/nosuchrun/artifacts/x"),
+    ] {
+        let r = put_file(&s, &l, &ana(), &bad, b"x", None).await;
+        assert!(r.status == 404, "{bad}: {} {}", r.status, r.text());
+    }
+    // Multipart and any other artifact address do not exist.
+    let r = s
+        .post(
+            &l.url("api/2.0/mlflow-artifacts/mpu/create/1/2/artifacts/x"),
+            &ana(),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 404);
+
+    // The size must be said, may not be over the limit, and must be what arrives. A refused upload leaves nothing and holds nothing.
+    let r = put_file(&s, &l, &ana(), &format!("{root}/nolen.txt"), b"", None).await;
+    mlflow_error(&r, 400, "INVALID_PARAMETER_VALUE");
+    let r = put_file(
+        &s,
+        &l,
+        &ana(),
+        &format!("{root}/big.bin"),
+        b"x",
+        Some(300 * 1024 * 1024),
+    )
+    .await;
+    assert_eq!(r.status, 413, "{}", r.text());
+    let r = put_file(
+        &s,
+        &l,
+        &ana(),
+        &format!("{root}/short.bin"),
+        b"123",
+        Some(10),
+    )
+    .await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    let r = put_file(
+        &s,
+        &l,
+        &ana(),
+        &format!("{root}/long.bin"),
+        b"123456",
+        Some(3),
+    )
+    .await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    let names: Vec<String> = listing(root.clone()).await.json()["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names.len(), 2, "only a.txt and dir: {names:?}");
+    let held: i64 = sqlx::query("SELECT COUNT(*) AS n FROM mlflow_uploads")
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(held, 0, "refused uploads released their quota");
+
+    // A crash: a reservation that was never finished is cleaned up by the sweep, and one that was published is finished.
+    let stale = |id: &str, state: &str, path: &str, temp: &str| {
+        let (id, state, path, temp) = (
+            id.to_owned(),
+            state.to_owned(),
+            path.to_owned(),
+            temp.to_owned(),
+        );
+        let (run, ws, folder) = (run.clone(), l.ws.clone(), folder.get::<String, _>("folder"));
+        let pool = s.app.db.pool().clone();
+        async move {
+            sqlx::query("INSERT INTO mlflow_uploads (id, org_id, workspace_id, run_id, path, folder, temp, bytes, state, by_whom, created_ms, expires_ms) VALUES ($1, 'acme', $2, $3, $4, $5, $6, 3, $7, 'ana', 0, 1)")
+                .bind(id).bind(ws).bind(run).bind(path).bind(folder).bind(temp).bind(state)
+                .execute(&pool).await.unwrap();
+        }
+    };
+    let folder_of = folder.get::<String, _>("folder");
+    let mut up = s
+        .app
+        .places
+        .begin_put(&folder_of, &format!("mlflow/_uploads/u1/{exp}"), 3)
+        .await
+        .unwrap();
+    up.write(b"abc").await.unwrap();
+    up.commit().await.unwrap();
+    stale(
+        "u1",
+        "publishing",
+        "crash.txt",
+        &format!("mlflow/_uploads/u1/{exp}"),
+    )
+    .await;
+    stale(
+        "u2",
+        "reserved",
+        "never.txt",
+        &format!("mlflow/_uploads/u2/{exp}"),
+    )
+    .await;
+    assert_eq!(
+        loamz_data_server::ai::mlflow::artifacts::sweep(&s.app)
+            .await
+            .unwrap(),
+        2
+    );
+    let after = listing(root.clone()).await.json()["files"].clone();
+    let after = after.as_array().unwrap();
+    assert!(
+        after.contains(&json!({"path": "crash.txt", "is_dir": false, "file_size": 3})),
+        "{after:?}"
+    );
+    assert!(!after.iter().any(|f| f["path"] == "never.txt"));
+    let got = s
+        .get(
+            &l.url(&format!(
+                "api/2.0/mlflow-artifacts/artifacts/{root}/crash.txt"
+            )),
+            &ana(),
+        )
+        .await;
+    assert_eq!(got.bytes, b"abc");
+    assert!(
+        s.app
+            .places
+            .open(&folder_of, &format!("mlflow/_uploads/u1/{exp}"))
+            .await
+            .is_err(),
+        "the temporary key is gone"
+    );
+
+    // Delete: one file, then a folder; the experiment's drop takes the rest.
+    let gone = s
+        .delete(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/a.txt")),
+            &ana(),
+        )
+        .await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(
+        s.get(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/a.txt")),
+            &ana()
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        s.delete(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/dir")),
+            &ana()
+        )
+        .await
+        .status,
+        200
+    );
+    assert!(
+        s.app
+            .places
+            .open(&folder_of, &format!("mlflow/{exp}/{run}/dir/b.bin"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        s.delete(
+            &l.url(&format!("api/2.0/mlflow-artifacts/artifacts/{root}/dir")),
+            &ana()
+        )
+        .await
+        .status,
+        404
+    );
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -557,6 +909,7 @@ macro_rules! with_fake {
 }
 
 with_fake!(the_gateway_decides_for_every_request);
+with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(experiments_are_not_shared_between_workspaces_or_found_by_a_guessed_id);
 
 #[tokio::test]

@@ -29,6 +29,7 @@ pub enum Op {
     RunDeleteTag,
     RunSearch,
     MetricHistory,
+    LoggedModelSearch,
     RegisteredModelCreate,
     RegisteredModelGet,
     RegisteredModelUpdate,
@@ -82,6 +83,7 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
         ("POST", _, Some("runs/delete-tag")) => Op::RunDeleteTag,
         ("POST", _, Some("runs/search")) => Op::RunSearch,
         ("GET", _, Some("metrics/get-history")) => Op::MetricHistory,
+        ("POST", _, Some("logged-models/search")) => Op::LoggedModelSearch,
         ("POST", _, Some("registered-models/create")) => Op::RegisteredModelCreate,
         ("GET", _, Some("registered-models/get")) => Op::RegisteredModelGet,
         ("PATCH", _, Some("registered-models/update")) => Op::RegisteredModelUpdate,
@@ -98,6 +100,33 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
         ("POST", _, Some("model-versions/set-tag")) => Op::ModelVersionSetTag,
         _ => return None,
     })
+}
+
+/// A request for a run's files, which the gateway serves itself: `MLflow` never sees it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ArtifactCall<'a> {
+    List,
+    Get(&'a str),
+    Put(&'a str),
+    Delete(&'a str),
+}
+
+const ARTIFACT_ROOT: &str = "api/2.0/mlflow-artifacts/artifacts";
+
+/// The files request a method and a path stand for, if it is one. Multipart, presigned and every other artifact address are not.
+#[must_use]
+pub fn artifact_route<'a>(method: &str, path: &'a str) -> Option<ArtifactCall<'a>> {
+    let rest = path.strip_prefix(ARTIFACT_ROOT)?;
+    if rest.is_empty() {
+        return (method == "GET").then_some(ArtifactCall::List);
+    }
+    let file = rest.strip_prefix('/')?;
+    match method {
+        "GET" => Some(ArtifactCall::Get(file)),
+        "PUT" => Some(ArtifactCall::Put(file)),
+        "DELETE" => Some(ArtifactCall::Delete(file)),
+        _ => None,
+    }
 }
 
 /// An experiment is named `catalog.schema.name`, as a table is: three plain names.
@@ -338,5 +367,40 @@ mod artifact_address_tests {
         ] {
             assert!(artifact_path(bad, false).is_none(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod artifact_route_tests {
+    use super::*;
+
+    #[test]
+    fn only_listing_reading_writing_and_deleting_files_exist() {
+        let root = "api/2.0/mlflow-artifacts/artifacts";
+        assert_eq!(artifact_route("GET", root), Some(ArtifactCall::List));
+        assert_eq!(
+            artifact_route("PUT", &format!("{root}/1/r/artifacts/a.txt")),
+            Some(ArtifactCall::Put("1/r/artifacts/a.txt"))
+        );
+        assert_eq!(
+            artifact_route("DELETE", &format!("{root}/1/r/artifacts/a")),
+            Some(ArtifactCall::Delete("1/r/artifacts/a"))
+        );
+        for (m, p) in [
+            ("POST", root.to_owned()),
+            ("PUT", root.to_owned()),
+            ("POST", format!("{root}/mpu/create/1/r/artifacts/a")),
+            ("GET", "api/2.0/mlflow-artifacts/other".to_owned()),
+            ("GET", format!("{root}x/1")),
+        ] {
+            // Anything reached must still fail the address check.
+            if let Some(ArtifactCall::Get(f) | ArtifactCall::Put(f) | ArtifactCall::Delete(f)) =
+                artifact_route(m, &p)
+            {
+                assert!(artifact_path(f, false).is_none(), "{m} {p}");
+            }
+        }
+        assert_eq!(artifact_route("POST", root), None);
+        assert_eq!(artifact_route("GET", &format!("{root}x")), None);
     }
 }

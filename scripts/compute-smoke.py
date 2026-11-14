@@ -365,6 +365,33 @@ try:
         _, listing = call("GET", f"{S}/securables?parent_id={sch}", ana)
         assert any(i["kind"] == "experiment" and i["name"] == "churn" for i in listing["items"]), listing
         step(f"the stock MLflow client logged a run through the gateway and read it back ({got['param']}, {got['metric']}); the experiment shop.main.churn is a catalog object; user_id is {got['user']}")
+        # Files of a run: the stock client uploads, lists and downloads them through the gateway, which keeps them in the catalog's own
+        # storage; a path with a trick in it is refused.
+        files = (
+            "import json, os, tempfile, mlflow\nfrom mlflow import MlflowClient\n"
+            "mlflow.set_experiment('shop.main.churn')\n"
+            "c = MlflowClient()\n"
+            "with mlflow.start_run(run_name='files') as run:\n"
+            "    mlflow.log_text('hello', 'notes/a.txt')\n"
+            "    mlflow.log_dict({'k': [1, 2]}, 'conf.json')\n"
+            "    p = os.path.join(tempfile.mkdtemp(), 'big.bin'); open(p, 'wb').write(os.urandom(3 * 1024 * 1024))\n"
+            "    mlflow.log_artifact(p, 'blobs')\n"
+            "    rid = run.info.run_id\n"
+            "top = sorted((a.path, a.is_dir) for a in c.list_artifacts(rid))\n"
+            "inner = sorted((a.path, a.file_size) for a in c.list_artifacts(rid, 'blobs'))\n"
+            "text = open(c.download_artifacts(rid, 'notes/a.txt')).read()\n"
+            "conf = json.load(open(c.download_artifacts(rid, 'conf.json')))\n"
+            "size = os.path.getsize(c.download_artifacts(rid, 'blobs/big.bin'))\n"
+            "try:\n    mlflow.log_text('x', '../escape.txt'); refused = False\n"
+            "except Exception as e:\n    refused = True\n"
+            "print(json.dumps({'top': top, 'inner': inner, 'text': text, 'conf': conf, 'size': size, 'refused': refused}))\n")
+        done = subprocess.run([MLFLOW_PY, "-c", files], env=mlflow_env, capture_output=True, text=True)
+        if done.returncode:
+            print(open(f"{work}/server.log").read()[-800:])
+            sys.exit("the MLflow client could not use run files: " + done.stderr[-1500:])
+        got = json.loads([l for l in done.stdout.splitlines() if l.startswith("{")][-1])
+        assert got["top"] == [["blobs", True], ["conf.json", False], ["notes", True]] and got["inner"] == [["blobs/big.bin", 3 * 1024 * 1024]] and got["text"] == "hello" and got["conf"] == {"k": [1, 2]} and got["size"] == 3 * 1024 * 1024 and got["refused"], got
+        step("the stock MLflow client uploaded files of a run (text, JSON, a 3 MiB file), listed and downloaded them through the gateway, and a path with .. was refused")
         # Prompts are registered models with a tag: here they are catalog objects, versioned and aliased, found by search, and gone from
         # MLflow when the catalog drops them.
         prompts = (

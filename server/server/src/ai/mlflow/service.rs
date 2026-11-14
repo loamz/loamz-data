@@ -43,7 +43,7 @@ fn http() -> &'static reqwest::Client {
     })
 }
 
-fn missing() -> Error {
+pub(super) fn missing() -> Error {
     Error::NotFound("not found".into())
 }
 
@@ -351,6 +351,7 @@ pub async fn handle(
             send(app, Method::POST, &tracking(name), &[], Some(body)).await
         }
         Op::RunSearch => run_search(app, ctx, body).await,
+        Op::LoggedModelSearch => logged_model_search(app, ctx, body).await,
         _ => super::registry::handle(app, ctx, op, query, body).await,
     }
 }
@@ -565,6 +566,22 @@ async fn run_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     Ok(made)
 }
 
+/// The client lists a run's files with a search for logged models too. None can be made through the gateway yet, so the answer is an
+/// empty list, after the same check as for runs: every experiment named must be one the caller may read.
+async fn logged_model_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
+    let ids: Vec<&str> = body["experiment_ids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if ids.is_empty() || ids.len() > 100 {
+        return Err(Error::Invalid("name between 1 and 100 experiments".into()));
+    }
+    for id in &ids {
+        experiment_for(app, ctx, id, Privilege::Select).await?;
+    }
+    Ok(json!({"models": []}))
+}
+
 /// Runs of experiments the caller may read: every experiment named must be one, or the whole request is not there.
 async fn run_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let ids: Vec<&str> = body["experiment_ids"]
@@ -606,6 +623,13 @@ async fn run_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
 /// `MLflow` is needed and cannot be reached, or the database could not be written.
 pub async fn forget(app: &App, securable_id: &str) -> Result<()> {
     let held = store::of_securable(app.db.pool(), securable_id).await?;
+    // The files first: they are ours, and the retry of a failed task finds the map rows still there.
+    let runs: Vec<String> = held
+        .iter()
+        .filter(|(kind, _)| kind == "run")
+        .map(|(_, id)| id.clone())
+        .collect();
+    super::artifacts::forget_runs(app, &runs).await?;
     for (kind, upstream) in &held {
         let (path, body) = match kind.as_str() {
             "experiment" => (

@@ -4,14 +4,14 @@
 
 use axum::{
     Json,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{RawQuery, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 
-use super::{model, service};
+use super::{artifacts, model, service};
 use crate::{
     governance::context::WsCtx,
     kernel::{error::Error, http::Routes, state::Shared},
@@ -45,6 +45,11 @@ impl IntoResponse for Refused {
                 "PERMISSION_DENIED",
                 "you do not have permission to do that".to_owned(),
             ),
+            Error::TooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "INVALID_PARAMETER_VALUE",
+                "that is more than a run may keep".to_owned(),
+            ),
             Error::Conflict(m) => (
                 StatusCode::BAD_REQUEST,
                 "RESOURCE_ALREADY_EXISTS",
@@ -77,16 +82,8 @@ impl IntoResponse for Refused {
     }
 }
 
-async fn handle(
-    method: &'static str,
-    app: Shared,
-    c: WsCtx,
-    query: Option<String>,
-    body: Bytes,
-) -> Result<Response, Refused> {
-    let path = c.params.get("path").cloned().unwrap_or_default();
-    let op = model::route(method, &path).ok_or_else(|| Error::NotFound("not found".into()))?;
-    let query: Vec<(String, String)> = query
+fn pairs(query: Option<String>) -> Vec<(String, String)> {
+    query
         .map(|q| {
             reqwest::Url::parse(&format!("http://x/?{q}"))
                 .map(|u| {
@@ -96,7 +93,76 @@ async fn handle(
                 })
                 .unwrap_or_default()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// A file is sent as a download that a browser may not guess the type of: it is data, never a page.
+fn download(body: Body, size: u64) -> Response {
+    let mut res = Response::new(body);
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    res
+}
+
+/// A run's files: the gateway serves these itself, and the body is streamed, never held.
+async fn files(
+    call: model::ArtifactCall<'_>,
+    app: &Shared,
+    c: &WsCtx,
+    query: Option<String>,
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<Response, Refused> {
+    Ok(match call {
+        model::ArtifactCall::List => {
+            Json(artifacts::list(app, c, &pairs(query)).await?).into_response()
+        }
+        model::ArtifactCall::Get(path) => {
+            let (stream, size) = artifacts::get(app, c, path).await?;
+            download(stream, size)
+        }
+        model::ArtifactCall::Put(path) => {
+            let declared = headers
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok());
+            Json(artifacts::put(app, c, path, declared, body).await?).into_response()
+        }
+        model::ArtifactCall::Delete(path) => {
+            Json(artifacts::delete(app, c, path).await?).into_response()
+        }
+    })
+}
+
+async fn handle(
+    method: &'static str,
+    app: Shared,
+    c: WsCtx,
+    query: Option<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Refused> {
+    let path = c.params.get("path").cloned().unwrap_or_default();
+    if let Some(call) = model::artifact_route(method, &path) {
+        return files(call, &app, &c, query, &headers, body).await;
+    }
+    let op = model::route(method, &path).ok_or_else(|| Error::NotFound("not found".into()))?;
+    let body: Bytes = axum::body::to_bytes(body, service::MAX_BODY)
+        .await
+        .map_err(|_| Error::Invalid("the request is too large".into()))?;
+    let query = pairs(query);
     let json: Value = if body.is_empty() {
         Value::Null
     } else {
@@ -119,14 +185,42 @@ pub fn routes() -> Routes {
     Routes::new()
         .get(
             base,
-            |State(app): State<Shared>, c: WsCtx, RawQuery(q): RawQuery, body: Bytes| async move {
-                handle("GET", app, c, q, body).await
-            },
+            |State(app): State<Shared>,
+             c: WsCtx,
+             RawQuery(q): RawQuery,
+             h: HeaderMap,
+             body: Body| async move { handle("GET", app, c, q, h, body).await },
         )
         .post(
             base,
-            |State(app): State<Shared>, c: WsCtx, RawQuery(q): RawQuery, body: Bytes| async move {
-                handle("POST", app, c, q, body).await
-            },
+            |State(app): State<Shared>,
+             c: WsCtx,
+             RawQuery(q): RawQuery,
+             h: HeaderMap,
+             body: Body| async move { handle("POST", app, c, q, h, body).await },
+        )
+        .put(
+            base,
+            |State(app): State<Shared>,
+             c: WsCtx,
+             RawQuery(q): RawQuery,
+             h: HeaderMap,
+             body: Body| async move { handle("PUT", app, c, q, h, body).await },
+        )
+        .patch(
+            base,
+            |State(app): State<Shared>,
+             c: WsCtx,
+             RawQuery(q): RawQuery,
+             h: HeaderMap,
+             body: Body| async move { handle("PATCH", app, c, q, h, body).await },
+        )
+        .delete(
+            base,
+            |State(app): State<Shared>,
+             c: WsCtx,
+             RawQuery(q): RawQuery,
+             h: HeaderMap,
+             body: Body| async move { handle("DELETE", app, c, q, h, body).await },
         )
 }

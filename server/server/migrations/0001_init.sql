@@ -336,3 +336,31 @@ CREATE TABLE mlflow_objects (
 );
 CREATE INDEX mlflow_objects_securable ON mlflow_objects (workspace_id, kind, securable_id);
 
+
+-- MLflow artifacts kept by the gateway (proposal 0008): one row per file that is complete, and one per upload that is on its way. A
+-- file is counted here before anyone can list it, and an upload holds its bytes in the run's quota until it finishes or expires.
+CREATE TABLE mlflow_artifacts (
+    workspace_id TEXT   NOT NULL,
+    run_id       TEXT   NOT NULL,
+    path         TEXT   NOT NULL,
+    folder       TEXT   NOT NULL,
+    key          TEXT   NOT NULL,
+    bytes        BIGINT NOT NULL,
+    updated_ms   BIGINT NOT NULL,
+    PRIMARY KEY (workspace_id, run_id, path)
+);
+CREATE TABLE mlflow_uploads (
+    id           TEXT   PRIMARY KEY,
+    org_id       TEXT   NOT NULL,
+    workspace_id TEXT   NOT NULL,
+    run_id       TEXT   NOT NULL,
+    path         TEXT   NOT NULL,
+    folder       TEXT   NOT NULL,
+    temp         TEXT   NOT NULL,
+    bytes        BIGINT NOT NULL,
+    state        TEXT   NOT NULL,
+    by_whom      TEXT   NOT NULL,
+    created_ms   BIGINT NOT NULL,
+    expires_ms   BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX mlflow_uploads_target ON mlflow_uploads (workspace_id, run_id, path);
