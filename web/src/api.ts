@@ -71,8 +71,6 @@ export interface Securable {
   created_ms: number;
   description?: string;
   tags?: Record<string, string> | string[];
-  mlflow_id?: string;
-  upstream_id?: string;
 }
 export interface Held {
   principal: string;

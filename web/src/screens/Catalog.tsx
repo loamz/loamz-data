@@ -230,9 +230,6 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
     <DetailBlock title={`About this ${kindLabel[item.kind].toLowerCase()}`}>
       <DetailRow label="Owner"><Principal id={item.owner} /></DetailRow>
       <DetailRow label="Created">{when(item.created_ms)}</DetailRow>
-      {item.kind === "experiment" && (item.mlflow_id || item.upstream_id) && (
-        <DetailRow label="MLflow ID"><span className="font-mono">{item.mlflow_id || item.upstream_id}</span></DetailRow>
-      )}
       {item.description && (
         <DetailRow label="Description">{item.description}</DetailRow>
       )}
@@ -331,12 +328,6 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
           </>
         }
       />
-      {item.kind === "experiment" && (item.mlflow_id || item.upstream_id) && (
-        <div className="flex items-center gap-1.5 text-xs text-muted -mt-1 font-mono">
-          <span>MLflow ID:</span>
-          <span className="text-foreground">{item.mlflow_id || item.upstream_id}</span>
-        </div>
-      )}
       <Tabs defaultValue={isVolume ? "files" : "overview"} className="flex flex-col gap-3">
         <TabsList variant="line">
           {isVolume ? <TabsTrigger value="files">Files</TabsTrigger> : <TabsTrigger value="overview">Overview</TabsTrigger>}
