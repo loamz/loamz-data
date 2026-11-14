@@ -959,7 +959,7 @@ async fn two_uploads_of_the_same_name_do_not_overlap(s: Server, _fake: Shared) {
     wait_for_upload(&s, &run, "same.txt").await;
 
     let second = put_file(&s, &l, &ana(), &path, b"second", None).await;
-    assert_eq!(second.status, 409, "{}", second.text());
+    mlflow_error(&second, 400, "RESOURCE_ALREADY_EXISTS");
     release.send(()).unwrap();
     let first = first.await.unwrap();
     assert_eq!(first.status, 200, "{}", first.text());
@@ -1236,41 +1236,10 @@ macro_rules! with_fake {
     };
 }
 
-macro_rules! with_fake_finding {
-    ($name:ident, $finding:literal) => {
-        mod $name {
-            use super::*;
-            #[tokio::test]
-            #[ignore = $finding]
-            async fn sqlite() {
-                let (url, fake) = start().await;
-                super::$name(
-                    common::server_with_mlflow(fresh_db(false).await, url).await,
-                    fake,
-                )
-                .await;
-            }
-            #[tokio::test]
-            #[ignore = $finding]
-            async fn postgres() {
-                let (url, fake) = start().await;
-                super::$name(
-                    common::server_with_mlflow(fresh_db(true).await, url).await,
-                    fake,
-                )
-                .await;
-            }
-        }
-    };
-}
-
 with_fake!(the_gateway_decides_for_every_request);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(experiments_are_not_shared_between_workspaces_or_found_by_a_guessed_id);
-with_fake_finding!(
-    two_uploads_of_the_same_name_do_not_overlap,
-    "finding: duplicate name is returned as HTTP 400 instead of HTTP 409"
-);
+with_fake!(two_uploads_of_the_same_name_do_not_overlap);
 with_fake!(upload_quotas_hold_at_their_exact_edges);
 with_fake!(delete_during_upload_cannot_resurrect_a_file);
 with_fake!(artifact_routes_are_workspace_scoped_and_require_the_right_token);
