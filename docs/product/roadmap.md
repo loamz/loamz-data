@@ -1,54 +1,65 @@
 # Roadmap
 
-Where Loamz Data is going, in phases until the first beta; after the beta, in versions. Features may move between phases as we
-learn. What each feature means: [requirements](requirements.md). How each is built: [design](../design/). Each phase is planned in a
-proposal: phase 1 in [0002 foundation](../proposals/0002-foundation.md), phase 2 in [0001 fast data plane](../proposals/0001-fast-data-plane.md).
+Where Loamz Data is going: six big goals, what each means for a person, and where it stands. Small tasks live in `tasks/` and the
+proposals; this page stays at the level of "what can people do". What each feature means: [requirements](requirements.md). How each is
+built: [design](../design/), [proposals](../proposals/).
 
-## Phases to the first beta
+## The first beta
 
-### Phase 1: Foundation ([0002](../proposals/0002-foundation.md))
-The product's model in the code: catalogs owned by one workspace, service principals, storage set per workspace with credentials,
-locations and roots, any S3-compatible store through STS, and a first login with a default admin. A fresh checkout runs with nothing
-to configure, on RustFS.
+The owner and fewer than three invited customers use it for real work, on their own bucket and their own machines (or Modal account).
+We run governance only. Billing is by hand, and lives in the private Loamz Cloud behind `Entitlements` and `UsageSink`.
+Beta is reached when all six goals below are at "someone can rely on it".
 
-### Phase 2: Fast ([0001](../proposals/0001-fast-data-plane.md))
-Speed from design, measured: a benchmark first, then a warm engine with all cores, Arrow results streamed, files pruned by an index
-before reading and read by range, notifications instead of polling, and tables kept in shape by compaction.
+## Six goals
 
-### Phase 3: AI
-Data, ML and GenAI under one governance: functions as agent tools that run in our sandboxes, not in the caller; MLflow for ML
-(experiments, models) and GenAI (traces, evals, prompts) through the standard client; sandboxes for agents with a query path into
-the catalog; row filters and column masks.
+### 1. A person can do their job without help
+The console is built around what people come to do, not around our object model. Five journeys decide every screen: an admin sets up a
+workspace and invites someone; an analyst finds a table and gets an answer; a data engineer schedules a job and finds out why it failed;
+an ML engineer compares runs and promotes a model; anyone asks "who can see this?". Each journey is walked with real data, step by step,
+and fixed where it stalls.
+**Stands:** every screen exists (catalog, SQL, jobs, runs, compute, MLflow, workspace files, settings). They follow Databricks' layout but
+have not been reviewed against the journeys. Next: write the journeys, review every step, redo the worst.
 
-### Phase 4: Production, then beta
-Safe to run for others: secrets in OpenBao, data readable without our server, backups, network isolation, quotas and limits an
-admin sets (`Entitlements`), revocation rules, metrics and traces, and the production deployment. The first beta ships at the end of this phase. Under consideration for it: bring data in, access tokens with a CLI and SDK,
-a SQL connection for BI tools, job schedules and alerts, abuse protection, safe upgrades and user docs.
+### 2. Data is governed, and the proof is checkable
+Grants and ownership as in Unity Catalog, 404 for what you may not see, every refusal audited, row filters and column masks, erase that
+really erases, a tamper-evident audit chain.
+**Stands:** built and tested. Left: grants on storage and compute, and one `Principal` type.
 
-## The plan to the first beta (13 Nov)
+### 3. Data comes in easily and answers fast
+A file becomes a table in a click or one command; queries are fast on the customer's own compute; BI tools and notebooks connect.
+**Stands:** import, append, replace, compaction, Arrow results and the BI connection (Flight SQL) work. Left: import from S3, results
+streamed without waiting for the whole answer, and a published speed benchmark.
 
-**Beta means:** nearly every feature a customer needs, not a minimum. A customer signs in, points us at **their own bucket and their own
-machines (or Modal account)**, and pays for those themselves: we run governance only. They bring data in, query it fast, connect their
-tools, and trust that nobody else can see it. It runs in production with backups and docs, for the owner and fewer than three invited
-customers. Billing is by hand and invitation only (it lives in the private Loamz
-Cloud, behind `Entitlements` and `UsageSink`).
+### 4. AI sits under the same governance
+Experiments, models, prompts, traces and evaluations through the standard MLflow client; functions that agents can call as tools; agent
+sandboxes with a governed way to read data; Loamz Agents connected to all of it.
+**Stands:** the MLflow gateway is built (experiments, runs, models, prompts, files, traces, OpenTelemetry, evaluation with code
+scorers), with console screens, and functions are merged. Left: Loamz Agents connected (traces out, prompts by alias, evaluation jobs),
+agent sandboxes, evaluation datasets, and judges that call outside models (needs a safe egress path).
 
-| # | Milestone | Done when | State |
-|---|---|---|---|
-| M1 | Merge what exists | isolation tests, SDK and CLI, security (CI, SBOM, threat model) and the docs site are in `main`, `make check` green | done |
-| M2 | Fast | `bench/run.py 3` shows the machine column under 0.5 s with the same answers | done (14 Nov): 0.19 to 0.29 s warm in gVisor; Arrow results and file pruning still to do |
-| M3 | Data in | a CSV or Parquet file becomes a table with `loamz import` (straight to storage), or from the console, a volume file or an https address, on compute | done (14 Nov): create, append and replace proven in gVisor on RustFS; S3 source not built |
-| M4 | Governed | storage roots, row filters and column masks, erase with a provable audit chain | done; storage grants and one `Principal` type still to do |
-| M5 | Production | deployed from `loamz-deploy`, backups and WAL archiving running, restore check passes | in progress: roles written, OpenBao unseal and root revoke proven, agent install proven on a clean machine; the end-to-end deploy proof is not done |
-| M6 | Ready to show | docs site live, console screens for every feature, end-to-end browser tests, a hostile security review | in progress: import dialog and docs pages written; a first hostile review round is running |
+### 5. Work runs by itself and tells you when it breaks
+Jobs, schedules, ingest of new files, maintenance, alerts, and workflows made of several steps.
+**Stands:** jobs, schedules, run-now, scheduled ingest and failure alerts work. Left: multi-step workflows (the Airflow-style design),
+and a run page that explains a failure in plain words.
 
-**New for the beta (13 Nov decisions):** a store per storage location (the customer's own bucket: S3, R2, MinIO), a write-only API for
-their storage keys into OpenBao, external objects and storage grants, an installer for a customer's machine (runner, gVisor, worker),
-and a guide for pointing a Modal account at us.
+### 6. It is safe to run for other people
+Deployed from `loamz-deploy` with backups and a proven restore, secrets in OpenBao, limits an admin sets, a hostile security review of
+what is built, docs a customer can follow, and tests that prove each promise.
+**Stands:** deployment roles are written (including MLflow), nothing is deployed to a real server yet, and the beta gates review has not
+started. Needs the owner: a real server and DNS, the Keycloak realm, the AWS account, the first customers' storage providers, mail.
 
-**Built since 13 Nov:** a store per storage location (a catalog on a customer's bucket is read and written with that location's own credential, proven on RustFS), write-only credential custody in OpenBao, the write path on compute (import from a volume file or an https address, replace, compaction and snapshot expiry, all through two narrow doors in gVisor), job schedules and failure alerts, a statement's whole result as an Arrow file read by a signed address, a Parquet result saved in a person's volume with an idempotency key, the console's import dialog, and workspace catalog metadata and visibility-filtered search. **Written but not yet merged:** abuse limits and organization suspension, the agent installer, and the docs pages for schedules, maintenance and storage. **Next:** agent sandboxes that read data through the storage broker (proposal 0006), the BI connection, and the AI phase once its scope is confirmed.
+## The way there
 
-**Confirmed by the owner (14 Nov):** the AI phase is in the beta in full: functions as agent tools, agent sandboxes, MLflow for ML (experiments, models) and for GenAI (traces, evaluations, prompts), and Loamz Agents connected to all of it. Designed in [0008](../proposals/0008-ai-phase.md); still to confirm: which of BI connectors, network isolation and traces beyond the AI phase.
+1. **Make the console right** (goal 1) while the remaining console work lands.
+2. **Prove what is built** (goals 2, 4, 6): the beta gates checklist and the hostile review, then fix what they find.
+3. **Connect Loamz Agents and build workflows** (goals 4, 5).
+4. **Deploy once, for real**, and rehearse a whole customer day on it as the owner (goal 6).
+5. **Invite the first customers.**
+
+## After the beta
+
+Bigger bets, in no fixed order: lineage, enterprise identity (SCIM, enforced MFA), more compute providers, personal-data tooling, the
+hosted Loamz Cloud with billing, and a marketplace of functions and prompts. Decided by what the first customers ask for.
 
 > **Note:** this roadmap is a plan, not a promise. Built features are marked in the Today column.
 
