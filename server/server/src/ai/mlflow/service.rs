@@ -91,6 +91,41 @@ pub(super) async fn send(
     })
 }
 
+/// Passes bytes to the upstream as they are (the OTLP endpoint's cleaned request).
+pub(super) async fn send_bytes(
+    app: &App,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> Result<()> {
+    let base = app
+        .mlflow_url
+        .as_deref()
+        .ok_or_else(|| Error::Unavailable("MLflow is not set up on this server".into()))?;
+    let mut request = http()
+        .post(format!("{}/{path}", base.trim_end_matches('/')))
+        .body(body);
+    for (k, v) in headers {
+        request = request.header(*k, *v);
+    }
+    let reply = request.send().await.map_err(|e| {
+        tracing::warn!(error = %e, "MLflow did not answer");
+        Error::Unavailable("MLflow did not answer".into())
+    })?;
+    let status = reply.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(match status.as_u16() {
+        400 | 422 => Error::Invalid("MLflow refused the spans".into()),
+        404 => Error::NotFound("not found".into()),
+        _ => {
+            tracing::warn!(status = status.as_u16(), "MLflow failed a request");
+            Error::Unavailable("MLflow could not do that".into())
+        }
+    })
+}
+
 /// The experiment an `MLflow` id stands for in this workspace, with the caller's right to do `need` on it checked. An id that is not in
 /// the map (another workspace's, or never made here) and one the caller may not see answer the same.
 pub(super) async fn experiment_for(

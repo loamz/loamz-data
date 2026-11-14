@@ -114,5 +114,11 @@ The stock client's `@mlflow.trace` works through the gateway (`ai/mlflow/traces.
 credential in any shape the guard knows (private key, access key, bearer or basic header, JWT, connection string with a password, a key named like a
 secret) refuses the whole trace; and the content of spans (`mlflow.spanInputs`, `mlflow.spanOutputs`, the previews in the trace record) is replaced by
 a note unless the experiment has the tag `loamz.trace_content` = `true`. Search returns only what the caller may see, with no next-page token;
-deleting names its traces (never "all older than"). Still to build: the OTLP endpoint (`/v1/traces`, the way Loamz Agents exports), mirroring traces
-into tables, and evaluation runs.
+deleting names its traces (never "all older than").
+
+**OpenTelemetry** (`ai/mlflow/otlp.rs`): `POST …/mlflow/v1/traces` takes what an OTLP exporter sends (`OTEL_EXPORTER_OTLP_ENDPOINT`, header
+`x-mlflow-experiment-id`). Protobuf only, uncompressed (so what is checked is what is kept), 4 MiB and 10,000 spans at most. The caller needs `MODIFY` on
+the experiment; the same guard runs over every name, attribute, event, link and status message, and content attributes are replaced by the note unless
+the experiment keeps content; one credential refuses the whole request, and `MLflow` hears nothing. Each trace id is registered with the person who
+first sent spans for it: another person's spans for it, or the same id in another experiment, answer 404. Still to build: mirroring traces into tables,
+and evaluation runs.

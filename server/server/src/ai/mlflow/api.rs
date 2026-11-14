@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{artifacts, model, service};
+use super::{artifacts, model, otlp, service};
 use crate::{
     governance::context::WsCtx,
     kernel::{error::Error, http::Routes, state::Shared},
@@ -155,6 +155,10 @@ async fn handle(
     body: Body,
 ) -> Result<Response, Refused> {
     let path = c.params.get("path").cloned().unwrap_or_default();
+    if method == "POST" && path.trim_matches('/') == "v1/traces" {
+        otlp::ingest(&app, &c, &headers, body).await?;
+        return Ok(otlp::answer());
+    }
     if let Some(call) = model::artifact_route(method, &path) {
         return files(call, &app, &c, query, &headers, body).await;
     }

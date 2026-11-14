@@ -41,6 +41,7 @@ arrow-flight = { version = "60", features = ["flight-sql"] }
 arrow-array = "60"
 arrow-schema = "60"
 base64 = "0.22"
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
 
 [dev-dependencies]
 base64 = "0.22"

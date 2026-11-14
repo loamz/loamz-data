@@ -27,6 +27,28 @@ pub async fn insert<'e, E: Executor<'e, Database = Any>>(
     Ok(())
 }
 
+/// Remembers an object only if it is new; says whether it was (a second batch of spans for a trace is not).
+pub async fn insert_new<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    kind: &str,
+    upstream_id: &str,
+    securable_id: &str,
+    created_by: &str,
+) -> Result<bool> {
+    let done = sqlx::query(
+        "INSERT INTO mlflow_objects (workspace_id, kind, upstream_id, securable_id, created_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, kind, upstream_id) DO NOTHING",
+    )
+    .bind(workspace)
+    .bind(kind)
+    .bind(upstream_id)
+    .bind(securable_id)
+    .bind(created_by)
+    .execute(e)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// The securable an `MLflow` object of this workspace belongs to.
 pub async fn securable_of<'e, E: Executor<'e, Database = Any>>(
     e: E,

@@ -589,6 +589,19 @@ impl Server {
         body: Body,
         extra: Option<(&str, &str)>,
     ) -> Reply {
+        let extra: Vec<(&str, &str)> = extra.into_iter().collect();
+        self.send_with_headers(method, path, token, body, &extra)
+            .await
+    }
+
+    pub async fn send_with_headers(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Body,
+        extra: &[(&str, &str)],
+    ) -> Reply {
         let mut req =
             Request::builder()
                 .method(method)
@@ -599,8 +612,8 @@ impl Server {
         if let Some(t) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
         }
-        if let Some((name, value)) = extra {
-            req = req.header(name, value);
+        for (name, value) in extra {
+            req = req.header(*name, *value);
         }
         let res = self
             .router

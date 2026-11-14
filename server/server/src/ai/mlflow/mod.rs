@@ -6,6 +6,7 @@ pub mod api;
 pub mod artifacts;
 mod guard;
 pub mod model;
+mod otlp;
 mod registry;
 pub mod service;
 mod store;

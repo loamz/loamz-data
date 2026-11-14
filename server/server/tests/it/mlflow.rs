@@ -24,6 +24,8 @@ struct Fake {
     seen: Vec<(String, Value)>,
     traces: Vec<Value>,
     keeps_content: bool,
+    /// What the OTLP endpoint was sent: the experiment header and the bytes.
+    spans: Vec<(String, Vec<u8>)>,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -112,6 +114,14 @@ async fn start() -> (String, Shared) {
             post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
                 f.lock().unwrap().seen.push(("runs/search".into(), b));
                 Json(json!({"runs": []}))
+            }),
+        )
+        .route(
+            "/v1/traces",
+            post(|State(f): State<Shared>, h: axum::http::HeaderMap, b: axum::body::Bytes| async move {
+                let e = h["x-mlflow-experiment-id"].to_str().unwrap().to_owned();
+                f.lock().unwrap().spans.push((e, b.to_vec()));
+                ""
             }),
         )
         .route(
@@ -1249,6 +1259,201 @@ async fn artifact_routes_are_workspace_scoped_and_require_the_right_token(
     );
 }
 
+fn span(trace: u8, name: &str, attrs: &[(&str, &str)]) -> Vec<u8> {
+    use opentelemetry_proto::tonic::{
+        collector::trace::v1::ExportTraceServiceRequest,
+        common::v1::{AnyValue, KeyValue, any_value::Value},
+        trace::v1::{ResourceSpans, ScopeSpans, Span},
+    };
+    use prost::Message;
+    let attributes = attrs
+        .iter()
+        .map(|(k, v)| KeyValue {
+            key: (*k).to_owned(),
+            value: Some(AnyValue {
+                value: Some(Value::StringValue((*v).to_owned())),
+            }),
+            ..Default::default()
+        })
+        .collect();
+    ExportTraceServiceRequest {
+        resource_spans: vec![ResourceSpans {
+            scope_spans: vec![ScopeSpans {
+                spans: vec![Span {
+                    trace_id: vec![trace; 16],
+                    span_id: vec![trace; 8],
+                    name: name.to_owned(),
+                    attributes,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    }
+    .encode_to_vec()
+}
+
+async fn send_spans(
+    s: &Server,
+    l: &Lab,
+    who: &Who,
+    experiment: Option<&str>,
+    kind: &str,
+    body: Vec<u8>,
+) -> common::Reply {
+    let mut headers = vec![("content-type", kind)];
+    if let Some(e) = experiment {
+        headers.push(("x-mlflow-experiment-id", e));
+    }
+    s.send_with_headers(
+        "POST",
+        &format!("/api/v1/workspaces/{}/mlflow/v1/traces", l.ws),
+        Some(&common::token(who)),
+        axum::body::Body::from(body),
+        &headers,
+    )
+    .await
+}
+
+async fn spans_sent_by_opentelemetry_get_the_same_rules_as_logged_traces(s: Server, fake: Shared) {
+    use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+    use prost::Message;
+    let l = lab(&s).await;
+    s.assign(&l.ws, &[&cy()]).await;
+    s.grant(&l.ws, &ana(), &l.schema, "user:bob", "contributor")
+        .await;
+    s.grant(&l.ws, &ana(), &l.schema, "user:cy", "reader").await;
+    let exp = s
+        .post(
+            &l.url("api/2.0/mlflow/experiments/create"),
+            &ana(),
+            json!({"name": "ai.main.otel"}),
+        )
+        .await
+        .json()["experiment_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let proto = "application/x-protobuf";
+    let kept = |n: usize| fake.lock().unwrap().spans.len() == n;
+    let good = span(
+        1,
+        "answer",
+        &[
+            ("mlflow.spanInputs", "my private question"),
+            ("model", "m1"),
+        ],
+    );
+
+    // Bob may write there: the spans arrive, with what they saw replaced by a note.
+    let ok = send_spans(&s, &l, &bob(), Some(&exp), proto, good.clone()).await;
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    assert_eq!(ok.content_type, proto);
+    assert!(kept(1));
+    let (sent_to, bytes) = fake.lock().unwrap().spans[0].clone();
+    assert_eq!(sent_to, exp);
+    let seen = ExportTraceServiceRequest::decode(&bytes[..]).unwrap();
+    let text = format!("{seen:?}");
+    assert!(!text.contains("private"), "content must not pass: {text}");
+    assert!(
+        text.contains("content not kept") && text.contains("m1"),
+        "{text}"
+    );
+
+    // More spans for the same trace from the same person are fine; another person's are not, and neither does a reader write.
+    assert_eq!(
+        send_spans(&s, &l, &bob(), Some(&exp), proto, good.clone())
+            .await
+            .status,
+        200
+    );
+    mlflow_error(
+        &send_spans(&s, &l, &ana(), Some(&exp), proto, good.clone()).await,
+        404,
+        "RESOURCE_DOES_NOT_EXIST",
+    );
+    mlflow_error(
+        &send_spans(&s, &l, &cy(), Some(&exp), proto, span(2, "x", &[])).await,
+        403,
+        "PERMISSION_DENIED",
+    );
+    assert!(kept(2));
+
+    // A credential anywhere refuses everything in the request; the upstream hears nothing.
+    let leaky = span(
+        3,
+        "call",
+        &[("note", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz")],
+    );
+    mlflow_error(
+        &send_spans(&s, &l, &bob(), Some(&exp), proto, leaky).await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    let keyed = span(4, "call", &[("password", "hunter2")]);
+    mlflow_error(
+        &send_spans(&s, &l, &bob(), Some(&exp), proto, keyed).await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    // Not protobuf, no experiment, a stranger's experiment, garbage, compression: all refused.
+    mlflow_error(
+        &send_spans(
+            &s,
+            &l,
+            &bob(),
+            Some(&exp),
+            "application/json",
+            b"{}".to_vec(),
+        )
+        .await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    mlflow_error(
+        &send_spans(&s, &l, &bob(), None, proto, good.clone()).await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    mlflow_error(
+        &send_spans(&s, &l, &bob(), Some("999"), proto, good.clone()).await,
+        404,
+        "RESOURCE_DOES_NOT_EXIST",
+    );
+    mlflow_error(
+        &send_spans(&s, &l, &bob(), Some(&exp), proto, vec![0xff, 0xff, 0xff]).await,
+        400,
+        "INVALID_PARAMETER_VALUE",
+    );
+    // An empty export is valid and says nothing.
+    assert_eq!(
+        send_spans(&s, &l, &bob(), Some(&exp), proto, Vec::new())
+            .await
+            .status,
+        200
+    );
+    assert!(kept(2), "nothing refused may reach MLflow");
+
+    // When the experiment keeps content, content passes.
+    fake.lock().unwrap().keeps_content = true;
+    let keep = span(6, "answer", &[("mlflow.spanInputs", "my private question")]);
+    assert_eq!(
+        send_spans(&s, &l, &bob(), Some(&exp), proto, keep)
+            .await
+            .status,
+        200
+    );
+    let (_, bytes) = fake.lock().unwrap().spans[2].clone();
+    assert!(
+        format!(
+            "{:?}",
+            ExportTraceServiceRequest::decode(&bytes[..]).unwrap()
+        )
+        .contains("private")
+    );
+}
+
 async fn traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog(
     s: Server,
     fake: Shared,
@@ -1488,6 +1693,7 @@ macro_rules! with_fake {
 with_fake!(the_gateway_decides_for_every_request);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog);
+with_fake!(spans_sent_by_opentelemetry_get_the_same_rules_as_logged_traces);
 with_fake!(experiments_are_not_shared_between_workspaces_or_found_by_a_guessed_id);
 with_fake!(two_uploads_of_the_same_name_do_not_overlap);
 with_fake!(upload_quotas_hold_at_their_exact_edges);

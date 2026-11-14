@@ -57,6 +57,30 @@ pub fn scrub(bytes: &[u8], keep_content: bool) -> Result<Vec<u8>, Refused> {
     serde_json::to_vec(&doc).map_err(|_| Refused("a trace is a JSON document"))
 }
 
+/// Checks one string (a name, a value) for a credential.
+///
+/// # Errors
+/// It looks like one.
+pub fn text(s: &str) -> Result<(), Refused> {
+    looks_secret(s)
+}
+
+/// Whether a key names a credential (so a value under it is refused, whatever it looks like).
+#[must_use]
+pub fn secret_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    SECRET_KEYS.iter().any(|s| key == *s)
+}
+
+/// Whether a span attribute holds what the span saw or returned.
+#[must_use]
+pub fn content_key(key: &str) -> bool {
+    CONTENT_KEYS.contains(&key)
+}
+
+/// The most nesting a trace may have.
+pub const DEPTH: usize = MAX_DEPTH;
+
 fn drop_content(doc: &mut Value) {
     match doc {
         Value::Object(map) => {
