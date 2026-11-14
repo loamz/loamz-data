@@ -21,7 +21,6 @@ import { centralOrigin } from "./site";
 import { Button, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn } from "@/design";
 import * as api from "./api";
 import { GlobalSearch } from "./components/GlobalSearch";
-import { NewMenu } from "./components/NewMenu";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
 import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
@@ -64,9 +63,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     group: "top" | "sql" | "data" | "ai" | "compute" | "admin";
   }[] = [
     // Top
+    { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
     { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "top" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
-    { to: { screen: "files", ws }, label: "Files", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
 
     // SQL
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },
@@ -119,7 +118,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
         }
         side={
           <Sidebar footer={shown.filter((p) => p.group === "admin").map(item)}>
-            <NewMenu ws={ws} />
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
             <SidebarGroup label="SQL">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
             <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>

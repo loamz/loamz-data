@@ -996,7 +996,7 @@ conn.close()
     // =========================================================================
     console.log("\n--- Step 12: Workspace Files - Tree, Editor, Save & Run ---");
 
-    const wsLink = page.getByRole("link", { name: "Files" }).first();
+    const wsLink = page.getByRole("link", { name: "Workspace" }).first();
     await wsLink.waitFor({ state: "visible", timeout: 15000 });
     await wsLink.click();
     await page.waitForURL("**/workspace", { timeout: 15000 });

@@ -438,7 +438,7 @@ export function WorkspaceTree({
       <div className="flex flex-col gap-2 border-b border-border p-2.5">
         <div className="flex items-center justify-between gap-1">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Files
+            Workspace
           </span>
           <Button
             variant="ghost"
