@@ -226,8 +226,19 @@ export async function signOut(): Promise<void> {
   try {
     const { end_session_endpoint } = await endpoints();
     if (end_session_endpoint) {
+      // Without `id_token_hint` Keycloak cannot tell a real request from a forged one and asks "Do you want to log out?" on a page with no
+      // way back. A session that has lost its ID token gets a new one from its refresh token first.
+      let hint = s?.id;
+      if (!hint && s?.refresh) {
+        try {
+          const r = await exchange({ grant_type: "refresh_token", refresh_token: s.refresh });
+          if (r.ok) hint = ((await r.json()) as TokenAnswer).id_token;
+        } catch {
+          /* no hint: Keycloak asks, and still signs out */
+        }
+      }
       const q = new URLSearchParams({ client_id: clientId, post_logout_redirect_uri: centralOrigin + "/" });
-      if (s?.id) q.set("id_token_hint", s.id);
+      if (hint) q.set("id_token_hint", hint);
       location.assign(`${end_session_endpoint}?${q}`);
     }
   } catch {
