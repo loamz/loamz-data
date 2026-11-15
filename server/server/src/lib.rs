@@ -36,6 +36,7 @@ pub fn routes() -> Routes {
         .merge(compute::knowledge::api::routes())
         .merge(compute::pipelines::api::routes())
         .merge(compute::pipelines::door::routes())
+        .merge(work::superset::door::routes())
         .merge(work::queries::api::routes())
         .merge(ai::mlflow::api::routes())
         .merge(ai::mlflow::door::routes())

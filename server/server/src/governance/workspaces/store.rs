@@ -640,6 +640,15 @@ pub async fn ui_session_by_hash<'e, E: Executor<'e, Database = Any>>(
     r.as_ref().map(editor_session).transpose()
 }
 
+/// Forgets sessions and tool tokens that have ended.
+pub async fn purge_ui_sessions(c: &mut sqlx::AnyConnection, now: i64) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_ui_sessions WHERE expires_ms < $1")
+        .bind(now)
+        .execute(&mut *c)
+        .await?;
+    Ok(())
+}
+
 pub async fn delete_ui_session(c: &mut sqlx::AnyConnection, id_hash: &str) -> Result<()> {
     sqlx::query("DELETE FROM mlflow_ui_sessions WHERE id_hash = $1")
         .bind(id_hash)

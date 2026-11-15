@@ -19,6 +19,7 @@ with app.app_context():
         con = sqlite3.connect(path)
         con.execute(f"create table sales_{ws} (region text, amount integer)")
         con.executemany(f"insert into sales_{ws} values (?, ?)", rows)
+        con.execute(f"create table extra_{ws} (k text)")
         con.commit()
         con.close()
         database = Database(database_name=f"loamz-{ws}", sqlalchemy_uri=f"sqlite:///{path}", expose_in_sqllab=True, allow_dml=False)

@@ -25,6 +25,8 @@ pub const ACCOUNT_ADMIN_ROLE: &str = "account-admin";
 pub const PLATFORM_ADMIN_ROLE: &str = "platform-admin";
 /// The client an editor token (`et_…`) speaks as: a person, inside their code editor, for one workspace.
 pub const EDITOR_CLIENT: &str = "editor";
+/// The client a tool token (`bt_…`) speaks as: a person, through Superset's connection to the Data API, for one workspace.
+pub const BI_CLIENT: &str = "bi";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -111,11 +113,11 @@ impl Identity {
         self.actor.as_ref().map(|a| vec![format!("sp:{a}")])
     }
 
-    /// Whether this is a person's code editor speaking (an `et_…` token): it may work with data and run things as the person in one
+    /// Whether this is a person's code editor (an `et_…` token) or a tool working for them (a `bt_…` token) speaking: it may work with data and run things as the person in one
     /// workspace, but may never change who has access to what, or make tokens.
     #[must_use]
     pub fn is_editor(&self) -> bool {
-        self.client == EDITOR_CLIENT
+        self.client == EDITOR_CLIENT || self.client == BI_CLIENT
     }
 
     #[must_use]

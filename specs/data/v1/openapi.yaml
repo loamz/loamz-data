@@ -917,6 +917,147 @@ paths:
           description: Done
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/superset-ui/session:
+    post:
+      summary: Ask for a one-time ticket to open Superset's own screens (dashboards) in the workspace.
+      description: >-
+        The caller must be a person in the workspace. Answers `ticket` (works once, for a minute), `expires_ms` and `url`. The console hands the
+        ticket to Superset's own address (`s-<workspace id>.<base>`), which turns it into the cookie `loamz_su` there (`GET /superset-ui/exchange`).
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: The ticket
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: End all of the caller's sessions for Superset's screens here (sign-out).
+      parameters:
+      - *id002
+      responses:
+        '204':
+          description: Ended
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /superset-ui/exchange:
+    get:
+      summary: Turn a one-time ticket into a session cookie on Superset's own address, and go on to the page.
+      parameters:
+      - name: ticket
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: dark
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: quiet
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Renewed (quiet)
+        '303':
+          description: On to the page, with the cookie
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /superset-ui/:
+    get:
+      summary: Superset's own page, framed by the console.
+      description: Answers only to the cookie `loamz_su`, on the workspace's own site. Superset is given a short token for the person with the dashboards they may see, run and change; its own access manager believes nothing else.
+      responses:
+        '200':
+          description: The page
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /superset-ui/{path}:
+    get:
+      summary: A page file, or one of the API prefixes the page calls (`ui/`, `api/v2/`); documents, the worker interface and administrative routes are not passed.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: A call the framed page makes (starting a run, clearing a task).
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: A call the framed page makes.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      summary: A call the framed page makes (pausing a pipeline).
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: A call the framed page makes.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/people:
     get:
       summary: How to show people and service principals of the workspace (a name, and an email for a person).

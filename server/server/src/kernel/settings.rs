@@ -68,6 +68,11 @@ pub struct Settings {
     /// The passphrase `MLflow` encrypts the AI gateway's provider keys with (`LOAMZ_DATA_GATEWAY_KEK_REF`, the same value `MLflow` is started with as
     /// `MLFLOW_CRYPTO_KEK_PASSPHRASE`). Without it the gateway refuses to store a key: `MLflow` would use its published development passphrase.
     pub gateway_kek: Option<SecretRef>,
+    /// Superset (proposal 0019): its address (`LOAMZ_DATA_SUPERSET_URL`, reached only from this server), the address Superset reaches this server at
+    /// (`LOAMZ_DATA_SUPERSET_DATA_URL`) and the key the door signs people's identity with (`LOAMZ_DATA_SUPERSET_KEY_REF`, the file Superset verifies with).
+    pub superset_url: Option<String>,
+    pub superset_data_url: Option<String>,
+    pub superset_key: Option<SecretRef>,
     /// Airflow (proposal 0014): its address (`LOAMZ_DATA_AIRFLOW_URL`, reached only from this server), the folder its pipeline files are written to
     /// (`LOAMZ_DATA_AIRFLOW_DAGS_DIR`), the key that signs people's Airflow session (`LOAMZ_DATA_AIRFLOW_KEY_REF`, the `[api_auth] jwt_secret`
     /// it verifies with) and the key Airflow's operator asks for steps with (`LOAMZ_DATA_AIRFLOW_STEP_KEY_REF`). Without them there are no pipelines.
@@ -113,6 +118,7 @@ pub struct Secrets {
     pub airflow_key: Option<String>,
     pub airflow_step_key: Option<String>,
     pub gateway_kek: Option<String>,
+    pub superset_key: Option<String>,
 }
 
 /// The git hosts people may save a sign-in for, from the environment.
@@ -206,6 +212,13 @@ impl Settings {
                 return Err("the MLflow door key must be at least 32 characters".into());
             }
             out.mlflow_door_key = Some(k);
+        }
+        if let Some(r) = &self.superset_key {
+            let k = fetch(vault, r).await?;
+            if k.len() < 32 {
+                return Err("the Superset door key must be at least 32 characters".into());
+            }
+            out.superset_key = Some(k);
         }
         if let Some(r) = &self.gateway_kek {
             let k = fetch(vault, r).await?;
@@ -526,6 +539,9 @@ impl Settings {
             metrics_token: reference("LOAMZ_DATA_METRICS_TOKEN_REF")?,
             mlflow_door_key: reference("LOAMZ_DATA_MLFLOW_DOOR_KEY_REF")?,
             gateway_kek: reference("LOAMZ_DATA_GATEWAY_KEK_REF")?,
+            superset_url: var("LOAMZ_DATA_SUPERSET_URL"),
+            superset_data_url: var("LOAMZ_DATA_SUPERSET_DATA_URL"),
+            superset_key: reference("LOAMZ_DATA_SUPERSET_KEY_REF")?,
             airflow_url: var("LOAMZ_DATA_AIRFLOW_URL"),
             airflow_dags_dir: var("LOAMZ_DATA_AIRFLOW_DAGS_DIR").map(Into::into),
             airflow_key: reference("LOAMZ_DATA_AIRFLOW_KEY_REF")?,

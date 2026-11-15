@@ -560,6 +560,10 @@ export const savePipeline = (ws: string, id: string, definition: PipelineDefinit
 export const createPipeline = (ws: string, parent_id: string, name: string, definition: PipelineDefinition) =>
   json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "pipeline", parent_id, name, definition }));
 
+/** The same for Superset's own screens (dashboards). */
+export const openSupersetUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/superset-ui/session`, {}));
+export const closeSupersetUi = (ws: string) => send("DELETE", `${W(ws)}/superset-ui/session`).then(() => undefined, () => undefined);
+
 export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/session`).then(() => undefined, () => undefined);
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */

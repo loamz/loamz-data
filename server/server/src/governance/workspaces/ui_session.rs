@@ -11,7 +11,7 @@ use super::{
 use crate::{
     governance::audit::{model::Who, service::Uow},
     kernel::{
-        auth::Identity,
+        auth::{BI_CLIENT, Identity},
         error::{Error, Result},
         hash_secret, new_secret, now_ms,
         state::App,
@@ -175,5 +175,54 @@ pub async fn identity_of(app: &App, cookie: &str, forwarded_host: &str) -> Resul
         store::delete_ui_session(&mut conn, &hash).await?;
         return Err(Error::Unauthorized);
     }
+    Ok(who)
+}
+
+/// How long a tool token lasts.
+const TOOL_TOKEN_MS: i64 = 5 * 60 * 1000;
+
+/// A short token for a tool that asks the Data API for a person (Superset's connection, proposal 0019): `bt_…`, the same person and workspace,
+/// five minutes, kept only as a hash, with no authority to change who may do what (it is a tool token, see `Identity::is_editor`). The door
+/// makes one for each framed request and the tool hands it back on its own calls.
+///
+/// # Errors
+/// Not a person of the workspace.
+pub async fn tool_token(app: &App, identity: &Identity, workspace: &str) -> Result<String> {
+    let w = may_open(app, identity, workspace).await?;
+    let token = new_secret("bt_");
+    let now = now_ms();
+    let row = EditorSession {
+        id_hash: hash_secret(&token),
+        org_id: w.org_id.clone(),
+        workspace_id: w.id.clone(),
+        person: identity.subject.clone(),
+        identity: snapshot_json(identity)?,
+        created_ms: now,
+        expires_ms: now + TOOL_TOKEN_MS,
+        last_seen_ms: now,
+    };
+    let mut uow = Uow::begin(app).await?;
+    store::purge_ui_sessions(&mut uow.tx, now).await?;
+    store::insert_ui_session(&mut uow.tx, &row).await?;
+    uow.commit().await?;
+    Ok(token)
+}
+
+/// Who a tool token stands for: the person, confined to the one workspace, and still a member of it.
+///
+/// # Errors
+/// `Unauthorized`: no such token, it ended, or the person left the workspace.
+pub async fn authenticate_tool_token(app: &App, token: &str) -> Result<Identity> {
+    let row = store::ui_session_by_hash(app.db.pool(), &hash_secret(token))
+        .await?
+        .ok_or(Error::Unauthorized)?;
+    if row.expires_ms < now_ms() {
+        return Err(Error::Unauthorized);
+    }
+    let mut who = snapshot_of(&row)?.identity(&row.org_id, &row.workspace_id);
+    if open(app, &who, &row.workspace_id).await.is_err() {
+        return Err(Error::Unauthorized);
+    }
+    who.client = BI_CLIENT.into();
     Ok(who)
 }

@@ -80,6 +80,12 @@ s, _, _ = call("POST", "/api/v1/database/", ana, {"database_name": "mine", "sqla
 check("a person cannot add a database (the Data server does)", s in (401, 403), str(s))
 s, _, _ = call("POST", "/api/v1/dataset/", ana, {"database": made["wsb"]["database"], "table_name": "sales_wsb"})
 check("nor make a dataset on another workspace's database", s in (401, 403, 404, 422), str(s))
+s, body, _ = call("POST", "/api/v1/dataset/", ana, {"database": made["wsa"]["database"], "table_name": "extra_wsa"})
+check("a person can make a dataset on their own workspace's database", s == 201, f"{s} {str(body)[:200]}")
+s, body, _ = call("GET", "/api/v1/database/", ("loamz-data", "_service"))
+check("the Data server (and only it) is Superset's administrator for databases", s == 200 and len(body.get("result", [])) == 2, f"{s} {str(body)[:200]}")
+s, _, _ = call("GET", "/api/v1/database/", ("someone", "_service"))
+check("nobody else gets the service workspace", s in (401, 403), str(s))
 s, body, _ = call("POST", "/api/v1/chart/", ana, {"slice_name": "mine", "datasource_id": made["wsa"]["dataset"], "datasource_type": "table", "viz_type": "table", "params": "{}"})
 check("a person can make a chart on their own dataset", s == 201, f"{s} {str(body)[:200]}")
 chart = body.get("id") if isinstance(body, dict) else None

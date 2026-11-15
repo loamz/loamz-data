@@ -30,6 +30,10 @@ if TYPE_CHECKING:
     from flask import Request
 
 HEADER = "X-Loamz-Identity"
+SERVICE_PERSON = "loamz-data"
+SERVICE_WORKSPACE = "_service"
+# What a person may do with datasets beyond Gamma: make them on their workspace's own database (the role has no other database).
+_EXTRA = (("can_write", "Dataset"), ("can_duplicate", "Dataset"), ("can_get_or_create_dataset", "Dataset"))
 WINDOW_SECONDS = 120
 _SAFE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")
 
@@ -87,6 +91,8 @@ class LoamzSecurityManager(SupersetSecurityManager):
     # ---- the person and their workspace's role
 
     def _person(self, person: str, workspace: str) -> Any:
+        if workspace == SERVICE_WORKSPACE:
+            return self._service(person)
         username = f"{person}@{workspace}"[:64]
         user = self.find_user(username=username)
         if user is None:
@@ -94,6 +100,34 @@ class LoamzSecurityManager(SupersetSecurityManager):
             user = self.find_user(username=username)
         else:
             self._provision_database(workspace)
+        return user
+
+    def _service(self, person: str) -> Any:
+        """The Data server itself, to make a workspace's database: only it can sign for `loamz-data` in the workspace `_service`, and it is Superset's
+        administrator. Nobody else gets this role: a person's workspace id is a Loamz id, never `_service`."""
+        if person != SERVICE_PERSON:
+            return None
+        user = self.find_user(username=SERVICE_PERSON)
+        if user is None:
+            from sqlalchemy.exc import IntegrityError
+            from sqlalchemy.orm import Session
+            from werkzeug.security import generate_password_hash
+
+            from superset import db
+
+            with Session(db.engine) as session:
+                try:
+                    admin = session.query(self.role_model).filter_by(name="Admin").one()
+                    session.add(
+                        self.user_model(
+                            username=SERVICE_PERSON, first_name="Loamz", last_name="Data", email="loamz-data@loamz.invalid", active=True,
+                            roles=[admin], password=generate_password_hash(secrets.token_urlsafe(32)),
+                        )
+                    )
+                    session.commit()
+                except IntegrityError:
+                    session.rollback()  # two requests made it at once: the other won
+            user = self.find_user(username=SERVICE_PERSON)
         return user
 
     def _provision(self, username: str, person: str, workspace: str) -> None:
@@ -141,6 +175,16 @@ class LoamzSecurityManager(SupersetSecurityManager):
             role = self.role_model(name=name)
             base = session.query(self.role_model).filter(self.role_model.name.in_(["Gamma", "sql_lab"])).all()
             role.permissions = list({pv.id: pv for r in base for pv in r.permissions}.values())
+            for permission, view in _EXTRA:
+                pv = (
+                    session.query(self.permissionview_model)
+                    .join(self.permission_model)
+                    .join(self.viewmenu_model)
+                    .filter(self.permission_model.name == permission, self.viewmenu_model.name == view)
+                    .one_or_none()
+                )
+                if pv is not None and pv not in role.permissions:
+                    role.permissions.append(pv)
             session.add(role)
             session.flush()
         self._grant_database(session, role, workspace)

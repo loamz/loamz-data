@@ -11,6 +11,7 @@ import {
   Database,
   FlaskConical,
   Workflow,
+  LayoutDashboard,
   FolderTree,
   LockKeyhole,
   MessageSquareQuote,
@@ -48,6 +49,7 @@ const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ de
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
+const DashboardsView = lazy(() => import("./screens/DashboardsView").then((m) => ({ default: m.DashboardsView })));
 const AirflowView = lazy(() => import("./screens/AirflowView").then((m) => ({ default: m.AirflowView })));
 const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowView })));
 const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
@@ -116,6 +118,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
     // SQL
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: ["sql", "queries", "history"].includes(route.screen), show: true, group: "sql" },
+    { to: { screen: "dashboards", ws, to: "" }, label: "Dashboards", icon: LayoutDashboard, active: route.screen === "dashboards", show: true, group: "sql" },
 
     // Data engineering
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
@@ -206,6 +209,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
                 {route.screen === "pipelines" && <AirflowView ws={ws} to={route.to} />}
+                {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
               </Suspense>
