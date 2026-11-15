@@ -33,6 +33,14 @@ The editor is one container per person behind a door. MLflow is one shared serve
 4. **The frame.** A console screen that shows `/mlflow/…` for a given experiment, run, trace, model or prompt, without MLflow's own chrome, and the theme. "Open in MLflow" on our list and detail pages; our pages stay the entry.
 5. **Docs and upgrade check.** `docs-site` page; pin the MLflow version; the browser test opens a framed run and a trace and checks another workspace's names never appear.
 
+## Findings from stage 1 (details in 0011-spike-routes.md) and what they change
+
+- The UI makes 22 distinct read calls. Only 9 are semantic equivalents of routes the gateway already has; the rest (`artifacts/list`, `get-trace-artifact`, `traces/metrics`, `issues/search`, `datasets/search`, `scorers/list`, `GET traces`, `GET experiments/search`) each need their own workspace check. That is the real work of stage 3.
+- **GraphQL cannot be answered 404**: the run page and experiment page spin forever. It is read-only and the UI sends two operations. **Whitelist by the exact query text** (compare the normalized `query` to the two the UI sends, then check the `experimentId` or `runId` against the workspace), not by `operationName`: a body can carry any name over a different query.
+- **The frame is read-only.** The spike saw reads only; the UI also has buttons that write (edit tags, delete a run, create a version). Every write route stays denied (404 for what is not seen, 403 for what is seen but not allowed) until it has its own privilege check. Writes keep going through the client and our pages.
+- **Hiding MLflow's header and sidebar** is CSS on `<aside>`, with no query option. Stock Caddy has no response rewriting (`sub_filter` is nginx's), so the Data server serves the shell page itself (MLflow's `index.html` with the style added) and only static files go straight to MLflow.
+- `/users/current`, `/ui-telemetry` and `/assistant/*` answer 404 and the UI is fine.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.
