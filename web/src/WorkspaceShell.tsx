@@ -15,7 +15,6 @@ import {
   Play,
   Settings as Gear,
   TerminalSquare,
-  Variable,
   type LucideIcon,
 } from "lucide-react";
 import { Suspense, lazy } from "react";
@@ -120,7 +119,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // AI/ML
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
-    { to: { screen: "functions", ws }, label: "Functions", icon: Variable, active: route.screen === "functions", show: true, group: "ai" },
   ];
 
   const shown = places.filter((p) => p.show);
@@ -202,7 +200,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "experiments" && <KindList ws={ws} kind="experiment" me={me} />}
               {route.screen === "models" && <KindList ws={ws} kind="model" me={me} />}
               {route.screen === "prompts" && <KindList ws={ws} kind="prompt" me={me} />}
-              {route.screen === "functions" && <KindList ws={ws} kind="function" me={me} />}
               {route.screen === "settings" && <Settings ws={ws} tab={route.tab} me={me} />}
             </>
           )}

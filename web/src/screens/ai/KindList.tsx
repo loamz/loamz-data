@@ -15,13 +15,12 @@ import { useLoad } from "@/hooks";
 import { go } from "@/route";
 import { MlflowConnect } from "@/components/MlflowConnect";
 
-export type AIListKind = "experiment" | "model" | "prompt" | "function";
+export type AIListKind = "experiment" | "model" | "prompt";
 
 const KIND_EMPTY_HINTS: Record<AIListKind, string> = {
   experiment: "No experiments yet. Experiments are made with the MLflow client.",
   model: "No models yet. Models are logged with the MLflow client.",
   prompt: "No prompts yet. Prompts are created with the MLflow client.",
-  function: "No functions yet.",
 };
 
 export function KindList({
@@ -75,7 +74,7 @@ export function KindList({
       getCreated={(item) => item.created_ms}
       mySubject={me?.subject}
       searchPlaceholder={`Filter ${plural.toLowerCase()} by name…`}
-      emptyMessage={kind === "function" ? KIND_EMPTY_HINTS[kind] : <MlflowConnect ws={ws} hint={KIND_EMPTY_HINTS[kind]} />}
+      emptyMessage={<MlflowConnect ws={ws} hint={KIND_EMPTY_HINTS[kind]} />}
       extraColumns={[
         {
           key: "path",
