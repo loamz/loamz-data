@@ -718,3 +718,59 @@ export async function resumePipeline(ws: string, id: string): Promise<void> {
     throw err;
   }
 }
+
+// Data quality and lineage (contracts 0019, 0020)
+export type {
+  QualityExpect,
+  QualityLatestResult,
+  QualityCheckItem,
+  QualityHistoryItem,
+  TableQualityResponse,
+  LineageVia,
+  LineageNode,
+  LineageEdge,
+  LineageGraph,
+} from "./mocks/lineage";
+import {
+  isMockEnabled as isLineageMock,
+  getMockTableQuality,
+  getMockLineage,
+  type TableQualityResponse,
+  type LineageGraph,
+} from "./mocks/lineage";
+
+export async function getTableQuality(ws: string, tableId: string): Promise<TableQualityResponse> {
+  if (isLineageMock()) {
+    return getMockTableQuality(tableId);
+  }
+  try {
+    return await json<TableQualityResponse>(send("GET", `${W(ws)}/tables/${enc(tableId)}/quality`));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return getMockTableQuality(tableId);
+    }
+    throw err;
+  }
+}
+
+export async function getLineage(
+  ws: string,
+  id: string,
+  params?: { direction?: "up" | "down" | "both"; depth?: number },
+): Promise<LineageGraph> {
+  if (isLineageMock()) {
+    return getMockLineage(id, params);
+  }
+  const q = new URLSearchParams();
+  if (params?.direction) q.set("direction", params.direction);
+  if (params?.depth) q.set("depth", String(params.depth));
+  const query = q.toString() ? `?${q.toString()}` : "";
+  try {
+    return await json<LineageGraph>(send("GET", `${W(ws)}/securables/${enc(id)}/lineage${query}`));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return getMockLineage(id, params);
+    }
+    throw err;
+  }
+}
