@@ -26,3 +26,21 @@ export async function* ask(base: string, workspace: string, text: string, catalo
   if (signal) init.signal = signal;
   yield* eventsOf(await fetch(`${base}/api/v1/chat`, init));
 }
+
+// These types follow the Agents public API, not its implementation.
+export type Agent = { id: string; name: string; role: string; workspace_id: string; allowed_tools?: string[] | null; last_active?: string | null; thread_id?: string | null };
+export type AgentTrigger = { name: string; target_name: string; kind?: string; schedule?: string; event_type?: string };
+export type AgentRun = { run_id: string; status: string; duration_ms?: number | null; started_at?: string | null };
+
+export class AgentsError extends Error {
+  constructor(public status: number) { super(status === 404 ? "This item is not available to you." : "Could not load from Loamz Agents."); }
+}
+async function agentsGet<T>(base: string, path: string): Promise<T> {
+  const t = await token();
+  if (!t) throw new Error("Sign in to continue.");
+  const res = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${t}` } });
+  if (!res.ok) throw new AgentsError(res.status);
+  return res.json() as Promise<T>;
+}
+export const listAgents = async (base: string) => (await agentsGet<{ items: Agent[] }>(base, "/api/v1/agents")).items;
+export const listAgentRuns = async (base: string, thread: string) => (await agentsGet<{ items: AgentRun[] }>(base, `/api/v1/threads/${encodeURIComponent(thread)}/runs`)).items;

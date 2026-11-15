@@ -18,6 +18,7 @@ export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "en
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
 export type Route =
+  | { screen: "agents"; ws: string; id: string | null }
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "sql"; ws: string }
@@ -48,6 +49,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   if (kind === "workspace") {
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
+    if (parts[0] === "agents") return { screen: "agents", ws, id: parts[1] ?? null };
     if (parts[0] === "pipelines") return { screen: "pipelines", ws, to: parts[1] ?? "" };
     if (parts[0] === "mlflow-view") return { screen: "mlflow-view", ws, to: parts[1] ?? "" };
     if (parts[0] === "mlflow") {
@@ -83,6 +85,8 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
 
 export function hrefOf(r: Route): string {
   switch (r.screen) {
+    case "agents":
+      return `/agents${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "home":
       return "/";
     case "files":

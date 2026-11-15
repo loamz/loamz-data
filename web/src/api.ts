@@ -564,3 +564,7 @@ export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */
 export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/sync`, {}).then(() => undefined, () => undefined);
+
+// Function schemas visible and executable by the current caller.
+export type FunctionTool = { name: string; description: string; input_schema: unknown };
+export const functionTools = async (ws: string) => (await json<{ items: FunctionTool[] }>(send("GET", `${W(ws)}/functions`))).items;
