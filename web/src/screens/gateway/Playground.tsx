@@ -51,7 +51,7 @@ export function Playground({ ws }: { ws: string }) {
   }
   const opts = available.map((m) => ({ value: m.id, label: m.id }));
   return <Page title="Playground"><div className="flex max-w-5xl flex-col gap-4 p-4">
-    {loading ? <p>Loading models…</p> : available.length === 0 ? <p className="text-muted">No chat endpoints are available to you. Ask a workspace admin for access.</p> : <>
+    {loading ? <p>Loading models…</p> : available.length === 0 ? !error && <p className="text-muted">No chat endpoints are available to you. Ask a workspace admin for access.</p> : <>
       <div className="flex flex-wrap gap-2"><Select aria-label="Endpoint" value={model} onValueChange={setModel} options={opts} className="w-48" /><Button variant="secondary" onClick={() => setCompare(!compare)}>{compare ? "Stop comparing" : "Compare"}</Button>{compare && <Select aria-label="Compare endpoint" value={second} onValueChange={setSecond} options={opts} className="w-48" />}<Button variant="secondary" onClick={() => setShowTools(!showTools)}>Tools</Button><Button variant="ghost" onClick={() => setAnswers([])}>Clear thread</Button></div>
       {available.some((m) => m.budget_left_usd !== null && m.budget_left_usd <= 0) && <p>One of your endpoint budgets is exhausted.</p>}
       {showTools && <section className="flex flex-col gap-2 rounded-md border border-border p-3"><h2>Tools available to you</h2>{tools.length === 0 && <p className="text-muted">No functions are available.</p>}{tools.map((t) => <Checkbox key={t.name} label={`${t.name} — ${t.description}`} checked={enabled.includes(t.name)} onChange={(e) => setEnabled((v) => e.target.checked ? [...v, t.name] : v.filter((n) => n !== t.name))} />)}</section>}
