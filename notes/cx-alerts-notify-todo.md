@@ -4,4 +4,4 @@
 - [x] 2. Alerts: table, service (create, update, delete, pause, resume, check now, history), routes of the proposal, firing from the schedule worker's tick (a new task kind or its own loop in `work_forever`), ownership and sharing rules, rights rechecked at each check, pause on lost access.
 - [x] 3. State-change notifications only (ok to triggered); history rows with value and verdict.
 - [x] 4. Tests: condition operators, state change notification once, lost access pauses, webhook private address refused, email sent to the fake server.
-- [ ] 5. Spec, verification, and handoff document `notes/cx-alerts-notify-handoff.md` with WIRE list.
+- [x] 5. Spec, verification, and handoff document `notes/cx-alerts-notify-handoff.md` with WIRE list.
