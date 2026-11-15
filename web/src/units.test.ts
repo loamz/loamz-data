@@ -75,7 +75,7 @@ describe("routes", () => {
     expect(parseRoute("/mlflow-view", "workspace", WS)).toEqual({ screen: "mlflow-view", ws: WS, to: "" });
   });
   it("reads a workspace site's addresses", () => {
-    expect(parseRoute("/", "workspace", WS)).toEqual({ screen: "workspace", ws: WS });
+    expect(parseRoute("/", "workspace", WS)).toEqual({ screen: "files", ws: WS });
     expect(parseRoute("/catalog", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
     expect(parseRoute(`/catalog/${id}`, "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id });
     expect(parseRoute("/catalog/<script>", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
@@ -87,13 +87,13 @@ describe("routes", () => {
     expect(parseRoute("/sql", "workspace", WS)).toEqual({ screen: "sql", ws: WS });
     expect(parseRoute("/compute", "workspace", WS)).toEqual({ screen: "compute", ws: WS });
     expect(parseRoute("/account/acme/compute", "account")).toEqual({ screen: "account", org: "acme", tab: "workspaces" }); // compute is the workspace's now
-    expect(parseRoute("/account/acme", "workspace", WS)).toEqual({ screen: "workspace", ws: WS }); // a workspace site has no account console
+    expect(parseRoute("/account/acme", "workspace", WS)).toEqual({ screen: "files", ws: WS }); // a workspace site has no account console
   });
   it("writes the address it reads", () => {
     for (const [r, kind] of [
       [{ screen: "home" }, "account"],
       [{ screen: "account", org: "personal:abc", tab: "erase" }, "account"],
-      [{ screen: "workspace", ws: WS }, "workspace"],
+      [{ screen: "files", ws: WS }, "workspace"],
       [{ screen: "catalog", ws: WS, id: null }, "workspace"],
       [{ screen: "catalog", ws: WS, id }, "workspace"],
       [{ screen: "settings", ws: WS, tab: "members" }, "workspace"],

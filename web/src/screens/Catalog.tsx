@@ -16,7 +16,7 @@ import { Tree, TreeRow } from "@/components/Tree";
 import { describe, shortTarget, when } from "@/format";
 import { useLoad } from "@/hooks";
 import { Principal } from "@/components/Principal";
-import { Named } from "@/screens/WorkspaceOverview";
+import { Named } from "@/components/Named";
 import { canContain, kindIcon, kindLabel } from "@/kinds";
 import { remember } from "@/recents";
 import { useNames } from "@/names";

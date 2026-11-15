@@ -6,7 +6,6 @@ import {
   Database,
   FlaskConical,
   FolderTree,
-  LayoutDashboard,
   LockKeyhole,
   MessageSquareQuote,
   PanelLeft,
@@ -31,7 +30,6 @@ import { Queries } from "./screens/Queries";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
-import { WorkspaceOverview } from "./screens/WorkspaceOverview";
 import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
@@ -98,7 +96,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   }[] = [
     // Top
     { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
-    { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "top" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
 
     // Compute
@@ -174,7 +171,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             </Page>
           ) : (
             <>
-              {route.screen === "workspace" && <WorkspaceOverview ws={ws} me={me} />}
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
