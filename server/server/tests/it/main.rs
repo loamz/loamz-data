@@ -9,6 +9,7 @@ mod compute;
 mod erase;
 mod functions;
 mod ide;
+mod knowledge;
 mod limits;
 mod mlflow;
 mod mlflow_native;

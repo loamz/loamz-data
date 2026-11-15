@@ -1,0 +1,5 @@
+- [x] Add the knowledge-base catalog kind, privilege, definition/state migration, validation, routes, OpenAPI entries, and module wiring.
+- [x] Implement indexing as an owner-scoped job with declared source reads, incremental server-side persistence, and the server-written extraction script.
+- [x] Implement hybrid/tree/graph/auto search plus outline and section routes, filtering candidates by current source rights; stub tracing behind `TraceSink`.
+- [x] Add SQLite integration coverage with deterministic fake embeddings and principals with different source-volume rights. Postgres is unavailable in this environment.
+- [x] Finish `notes/cx-knowledge-handoff.md` with limitations, checks, and the `WIRE:` shared-file line; commit the task.
