@@ -1,6 +1,6 @@
 # 0014: Airflow in the console, the way MLflow is
 
-Status: proposed 15 Nov 2026; spike done the same day, **go** (below). Owner: the lead. Replaces the gateway-only design of [0009](0009-workflows.md) where they differ; the review
+Status: built 15 Nov 2026 (the spike said **go**, below; what is built is at the end). Owner: the lead. Replaces the gateway-only design of [0009](0009-workflows.md) where they differ; the review
 amendments of 0009 (data not code, authorize every dispatch, separate identities, durable cross-database operations, ceilings) all stay.
 
 ## What changed since 0009
@@ -88,3 +88,26 @@ pipeline each) with `deploy/airflow/loamz_airflow/auth_manager.py`, and checks t
   be reachable from outside; the door forwards only `/`, static assets, `/ui/*` and `/api/v2/*` (and not `/api/v2/{connections,variables,...}` anyway).
 - **Open questions for stage 3**: how the UI behaves with its cookie on the own origin under TLS (SameSite, as MLflow); task logs (the operator's
   lines only); a token renewal that does not reload the page; the YAML builder's `uses:` accepting any import path (we only write the file).
+
+## Built (15 Nov 2026)
+
+- **One Airflow, no teams.** The spike used `multi_team`; the build does not need it: a person's token lists the Dag ids they may see, run and change,
+  computed from catalog grants, and Airflow's list filters and by-id checks do the rest. One bundle (the Dag folder the server writes), one
+  Airflow for every workspace. Dag ids are `p_<catalog id without dashes>`, so they are unique across workspaces.
+- **The pipeline object:** kind `pipeline`, privilege `CREATE_PIPELINE`; definition in `pipeline_defs` (steps of kind `sql`, `job`, `import`, at most 50 steps
+  and 200 dependencies, cron of five fields, retries at most 5); `compute/pipelines/{model,store,service,api,door}.rs`. The file written for Airflow holds
+  structure only (a test checks that a statement never reaches it). `resync` writes every file again after a start or a restore; a drop removes the file first.
+- **Steps:** `deploy/airflow/loamz_airflow/operators.py` (`LoamzStep`) asks `POST /api/v1/airflow/steps` with the operator's one key; the server runs the
+  step as the pipeline's owner with their rights now (`dispatch`), the same key for the same try returns the same run, and `GET /api/v1/airflow/steps/{run}`
+  says how it went (only runs steps made). Python runs only as a Loamz job in gVisor.
+- **The door** (`pipelines/door.rs`): `a-<workspace id>.<base>`, the cookie `loamz_af`, a one-time ticket, the person's token (HS512, five minutes, grants read
+  at most once a minute), and a pass list: pages, `static/`, `ui/*`, `api/v2/*` except the administrative routes; documents, the worker interface and sign-in
+  are not passed. The bridge script follows the console's theme and address like MLflow's.
+- **Console:** sidebar item Pipelines (Data engineering), the framed page, a definition editor and **New pipeline** in the catalog.
+- **Dev and test:** `scripts/lib-airflow.sh` starts it in `scripts/dev.sh` and `scripts/e2e-run.sh` (when `~/.cache/loamz/airflow-venv` exists); the browser test
+  makes a pipeline, sees it in the frame, runs it and sees both steps succeed. `scripts/airflow-spike.sh` checks the isolation without the Data server.
+- **Deploy:** `loamz-deploy` `roles/airflow` (three services, loopback, its own Postgres database, two keys in OpenBao), Caddy and the data role wired. Not yet run
+  with Ansible.
+
+Still to do: alerts on a failed run (reuse the schedule webhook), drop and erase of a pipeline's Airflow history (today only the file goes), a trigger button of ours
+on the pipeline page, `loamz pipelines` in the SDK, and a hostile review round of the door and the access manager.
