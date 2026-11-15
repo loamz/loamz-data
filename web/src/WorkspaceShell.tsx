@@ -12,7 +12,6 @@ import {
   LockKeyhole,
   MessageSquareQuote,
   PanelLeft,
-  Play,
   Settings as Gear,
   TerminalSquare,
   type LucideIcon,
@@ -113,8 +112,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "history", ws }, label: "Query history", icon: History, active: route.screen === "history", show: true, group: "sql" },
 
     // Data engineering
-    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: route.screen === "jobs" || route.screen === "job", show: true, group: "data" },
-    { to: { screen: "runs", ws }, label: "Runs", icon: Play, active: route.screen === "runs" || route.screen === "run", show: true, group: "data" },
+    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // AI/ML
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
