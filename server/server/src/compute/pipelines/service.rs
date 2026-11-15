@@ -357,10 +357,103 @@ pub async fn dispatch(
     };
     let run = submit_step(app, &ctx, &place.name, &place.org_id, &step).await?;
     store::record_run(app.db.pool(), pipeline, run_key, &run.id).await?;
+    if step.kind == StepKind::Check {
+        store::record_pending_check(app.db.pool(), &run.id, pipeline, &step.id, run_key).await?;
+    }
     Ok(Dispatched {
         run_id: run.id,
         state: run.state,
     })
+}
+
+pub async fn evaluate_check(app: &App, run_id: &str) -> Result<()> {
+    let Some(pending) = store::get_pending_check(app.db.pool(), run_id).await? else {
+        return Ok(());
+    };
+    let Some(run) = crate::compute::store::run_by_id(app.db.pool(), run_id).await? else {
+        return Ok(());
+    };
+    if !is_terminal(&run.state) {
+        return Ok(());
+    }
+    let Some((definition, _)) = store::get(app.db.pool(), &pending.pipeline_id).await? else {
+        return Ok(());
+    };
+    let Some(step) = definition.steps.iter().find(|s| s.id == pending.step) else {
+        return Ok(());
+    };
+    let on_fail = step.on_fail.unwrap_or_default();
+
+    let (passed, actual, err_msg) = if run.state != "succeeded" {
+        (
+            false,
+            if run.error.is_empty() {
+                format!("run {}", run.state)
+            } else {
+                run.error.clone()
+            },
+            format!("query {}", run.state),
+        )
+    } else if let Some(expect) = &step.expect {
+        if let Ok(res_val) = serde_json::from_str::<Value>(&run.result) {
+            let cols: Vec<String> = res_val["columns"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|c| c["name"].as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let rows: Vec<Vec<Value>> = res_val["rows"]
+                .as_array()
+                .map(|arr| arr.iter().filter_map(|r| r.as_array().cloned()).collect())
+                .unwrap_or_default();
+            let (p, actual) = expect.evaluate(&cols, &rows);
+            let msg = if p {
+                String::new()
+            } else {
+                format!(
+                    "quality check '{}' failed: expected {} {} {}, got {}",
+                    step.id,
+                    expect.column,
+                    expect.op.as_str(),
+                    expect.value,
+                    actual
+                )
+            };
+            (p, actual, msg)
+        } else {
+            (
+                false,
+                "invalid result format".to_owned(),
+                "invalid result format".to_owned(),
+            )
+        }
+    } else {
+        (true, String::new(), String::new())
+    };
+
+    let mut conn = app.db.pool().acquire().await?;
+    store::finish_pending_check(
+        &mut conn,
+        run_id,
+        &pending.pipeline_id,
+        &pending.step,
+        &pending.run_key,
+        passed,
+        &actual,
+    )
+    .await?;
+
+    if !passed && on_fail == super::model::OnFail::Fail {
+        sqlx::query("UPDATE runs SET state = 'failed', error = $2 WHERE id = $1")
+            .bind(run_id)
+            .bind(&err_msg)
+            .execute(&mut *conn)
+            .await?;
+        app.finished.notify_waiters();
+    }
+    Ok(())
 }
 
 /// Makes the run one step asks for, through the same submission paths as a person's own request.
@@ -374,7 +467,7 @@ async fn submit_step(
     let workspace = ctx.workspace;
     let title = format!("{pipeline_name} · {}", step.id);
     Ok(match step.kind {
-        StepKind::Sql => {
+        StepKind::Sql | StepKind::Check => {
             let request = compute::SqlRequest {
                 sql: step.sql.clone(),
                 limit: None,
@@ -429,9 +522,15 @@ pub async fn status(app: &App, run_id: &str) -> Result<Value> {
     store::pipeline_of_run(app.db.pool(), run_id)
         .await?
         .ok_or_else(gone)?;
-    let run = crate::compute::store::run_by_id(app.db.pool(), run_id)
+    let mut run = crate::compute::store::run_by_id(app.db.pool(), run_id)
         .await?
         .ok_or_else(gone)?;
+    if is_terminal(&run.state) {
+        evaluate_check(app, run_id).await?;
+        if let Some(reloaded) = crate::compute::store::run_by_id(app.db.pool(), run_id).await? {
+            run = reloaded;
+        }
+    }
     Ok(
         json!({"run_id": run.id, "state": run.state, "finished": is_terminal(&run.state), "error": run.error, "exit_code": run.exit_code}),
     )

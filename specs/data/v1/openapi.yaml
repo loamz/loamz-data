@@ -3262,6 +3262,26 @@ paths:
       responses:
         '204':
           description: Pipeline resumed
+  # Data-quality check step (cx-quality-check-step)
+  /api/v1/workspaces/{ws}/tables/{id}/quality:
+    get:
+      summary: Quality checks that name this table with their latest result and history
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Quality checks and run history
+        '404':
+          description: Not found
 components:
   securitySchemes:
     bearer:
