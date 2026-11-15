@@ -582,6 +582,7 @@ pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Serv
         None,
         None,
         None,
+        None,
         TestRateLimit { per_minute, burst },
     )
     .await
@@ -608,6 +609,26 @@ pub async fn server_with_native_mlflow(db: Db, url: String, key: &str) -> Server
         None,
         Some(url),
         Some(key.to_owned()),
+        None,
+        TestRateLimit {
+            per_minute: 60_000,
+            burst: 1_000,
+        },
+    )
+    .await
+}
+
+/// A server whose pipelines talk to the Airflow at this address, signed with this key.
+pub async fn server_with_airflow(db: Db, url: String, key: &str) -> Server {
+    build_with_rate_limit(
+        db,
+        1024 * 1024,
+        32,
+        true,
+        None,
+        None,
+        None,
+        Some((url, key.to_owned())),
         TestRateLimit {
             per_minute: 60_000,
             burst: 1_000,
@@ -640,6 +661,7 @@ async fn build_with(
         issuer,
         mlflow_url,
         None,
+        None,
         TestRateLimit {
             per_minute: 60_000,
             burst: 1_000,
@@ -657,9 +679,14 @@ async fn build_with_rate_limit(
     issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
     mlflow_url: Option<String>,
     mlflow_door_key: Option<String>,
+    airflow: Option<(String, String)>,
     rate_limit: TestRateLimit,
 ) -> Server {
     let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
+    let (airflow_url, airflow_key) = match airflow {
+        Some((u, k)) => (Some(u), Some(k)),
+        None => (None, None),
+    };
     let settings = Settings {
         listen: "127.0.0.1:0".parse().unwrap(),
         database_url: String::new(),
@@ -686,7 +713,7 @@ async fn build_with_rate_limit(
         directory_secret: None,
         metrics_token: None,
         mlflow_door_key: None,
-        airflow_url: None,
+        airflow_url,
         airflow_dags_dir: Some(dir.join("airflow-dags")),
         airflow_key: None,
         airflow_step_key: None,
@@ -696,6 +723,7 @@ async fn build_with_rate_limit(
     let fake = Arc::new(FakeDirectory::default());
     let secrets = Secrets {
         mlflow_door_key,
+        airflow_key,
         airflow_step_key: Some(STEP_KEY.into()),
         ..Secrets::default()
     };

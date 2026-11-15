@@ -3218,6 +3218,50 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
+  # cx-pipelines-api
+  /api/v1/workspaces/{ws}/pipelines:
+    get:
+      summary: List pipelines in a workspace with their overview status
+      responses:
+        '200':
+          description: Pipelines list
+  /api/v1/workspaces/{ws}/pipelines/{id}/runs:
+    get:
+      summary: List runs of a pipeline with step details
+      responses:
+        '200':
+          description: Pipeline runs
+    post:
+      summary: Trigger a pipeline run
+      responses:
+        '202':
+          description: Run triggered
+        '409':
+          description: Pipeline is paused
+  /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel:
+    post:
+      summary: Cancel a pipeline run
+      responses:
+        '204':
+          description: Run cancelled
+  /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/steps/{step}/retry:
+    post:
+      summary: Retry a pipeline step
+      responses:
+        '204':
+          description: Step retried
+  /api/v1/workspaces/{ws}/pipelines/{id}/pause:
+    put:
+      summary: Pause a pipeline
+      responses:
+        '204':
+          description: Pipeline paused
+  /api/v1/workspaces/{ws}/pipelines/{id}/resume:
+    put:
+      summary: Resume a pipeline
+      responses:
+        '204':
+          description: Pipeline resumed
 components:
   securitySchemes:
     bearer:

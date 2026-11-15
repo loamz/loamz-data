@@ -72,7 +72,7 @@ struct Claims<'a> {
 
 /// A token for the person, from what the catalog lets them do with each pipeline now. Kept for a minute so a page that asks for dozens of
 /// things reads the grants once.
-async fn token_for(app: &Shared, ctx: &WsCtx) -> Result<String> {
+pub(crate) async fn token_for(app: &Shared, ctx: &WsCtx) -> Result<String> {
     static KEPT: OnceLock<Mutex<HashMap<String, (i64, String)>>> = OnceLock::new();
     let key = app
         .airflow_key

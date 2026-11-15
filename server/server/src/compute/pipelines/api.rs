@@ -9,7 +9,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{model::Definition, service};
+use super::{model::Definition, overview, service};
 use crate::{
     governance::context::WsCtx,
     kernel::{
@@ -25,9 +25,15 @@ async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
         .get("id")
         .ok_or_else(|| Error::NotFound("not found".into()))?;
     let (entry, definition) = service::get(&app, &ctx, id).await?;
-    Ok(Json(
-        json!({"id": entry.id, "name": entry.name, "owner": entry.owner, "definition": definition}),
-    ))
+    let paused = overview::is_paused(&app, &ctx, id).await.unwrap_or(false);
+    Ok(Json(json!({
+        "id": entry.id,
+        "name": entry.name,
+        "owner": entry.owner,
+        "schedule": definition.schedule,
+        "paused": paused,
+        "definition": definition
+    })))
 }
 
 async fn put(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Json<Value>> {
