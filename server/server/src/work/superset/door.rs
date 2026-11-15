@@ -43,11 +43,15 @@ const TOOL: Tool = Tool {
     prefix: "/superset-ui",
     host_prefix: "s-",
     theme_key: "superset-theme-mode",
-    theme_value: "d?'dark':'light'",
+    theme_value: "d?'dark':'default'",
     place: "path:location.pathname+location.search",
     place_listeners: "",
     on_start: "",
 };
+
+/// What the console already gives and Superset must not show a second time: its Settings and theme menus (its logo stays: it is their product) (the
+/// person is signed in by the console, and the console's light or dark is the one that counts).
+const HIDE: &str = "<style>#main-menu li:has(>[data-menu-id$='-settings']),#main-menu li:has(>[data-menu-id$='-theme-sub-menu']),#main-menu li:has(>[data-menu-id$='-language-submenu']){display:none!important}</style>";
 
 /// The person every service call to Superset is made as: it holds Superset's administrator role and only this server can sign for it.
 const SERVICE: &str = "loamz-data";
@@ -224,7 +228,11 @@ async fn exchange(
     headers: HeaderMap,
     axum::extract::Query(q): axum::extract::Query<Exchange>,
 ) -> Result<Response> {
-    let place = q.to.as_deref().unwrap_or("");
+    // The root redirects (to the welcome page) and a redirect drops the query that carries light or dark: land on the page itself.
+    let place =
+        q.to.as_deref()
+            .filter(|t| !t.is_empty())
+            .unwrap_or("superset/welcome/");
     let place = if passed(place, &Method::GET)
         && !place.starts_with('/')
         && !place.contains("//")
@@ -232,7 +240,7 @@ async fn exchange(
     {
         place
     } else {
-        ""
+        "superset/welcome/"
     };
     let dark = match q.dark.as_deref() {
         Some("true") => "?dark=true",
@@ -307,6 +315,8 @@ async fn through(
     body: Bytes,
 ) -> Result<Response> {
     let identity = tool_door::who(app, &TOOL, headers).await?;
+    // Superset puts its address in front of the logo's address twice when it is served under a prefix; one of them is dropped here.
+    let path = path.strip_prefix("superset-ui/").unwrap_or(path);
     if !passed(path, &method) {
         return Err(Error::NotFound("not found".into()));
     }
@@ -384,7 +394,7 @@ async fn through(
             status,
             String::from_utf8_lossy(&bytes).replacen(
                 "</head>",
-                &format!("{}</head>", tool_door::bridge(&TOOL)),
+                &format!("{HIDE}{}</head>", tool_door::bridge(&TOOL)),
                 1,
             ),
         )

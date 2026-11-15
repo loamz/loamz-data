@@ -6,8 +6,18 @@ import os
 from loamz_superset.security import LoamzSecurityManager
 
 CUSTOM_SECURITY_MANAGER = LoamzSecurityManager
-APP_ICON = "/superset-ui/static/assets/images/superset-logo-horiz.png"
+APP_ICON = "/static/assets/images/superset-logo-horiz.png"
 APP_NAME = "Dashboards"
+# Light and dark as the console's (web/src/design/tokens.css): its violet is the accent, its greys the surfaces. The console picks the mode.
+# Only what differs is said; the rest of Superset's own tokens stay (the page does not start without them).
+from superset.config import THEME_DARK as _DARK, THEME_DEFAULT as _LIGHT  # noqa: E402
+
+_BRAND = {"brandLogoUrl": APP_ICON, "colorPrimary": "#7c3aed", "colorLink": "#7c3aed", "fontFamily": "Inter, Helvetica, Arial, sans-serif"}
+THEME_DEFAULT = {**_LIGHT, "token": {**_LIGHT["token"], **_BRAND, "colorBgBase": "#ffffff", "colorBgLayout": "#f4f5f8"}}
+THEME_DARK = {
+    **_DARK,
+    "token": {**_DARK["token"], **_BRAND, "colorPrimary": "#a177f5", "colorLink": "#a177f5", "colorBgBase": "#171717", "colorBgLayout": "#171717"},
+}
 SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
 SQLALCHEMY_DATABASE_URI = os.environ["SUPERSET_DATABASE_URI"]
 # The door (not Superset) carries the person: every request has the signed header. A session cookie of Superset's own is not used, so the
