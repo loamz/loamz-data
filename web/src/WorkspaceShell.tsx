@@ -215,7 +215,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
                 {route.screen === "pipelines" && <AirflowView ws={ws} to={route.to} />}
-                {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} />}
+                {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} viewer={role === "viewer"} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
               </Suspense>
