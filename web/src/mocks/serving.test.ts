@@ -8,3 +8,25 @@ it("adds usable preview endpoint and feature definitions", () => {
   addFeature("demo", definition);
   expect(featureViews.at(-1)?.definition).toEqual(definition);
 });
+
+it("keeps preview grants and materialization history separate per object", async () => {
+  const mock = await import("./serving");
+  mock.setPreviewGrant("one", "Alice", "Contributor");
+  expect(mock.previewGrants("one")).toContainEqual({ principal: "Alice", role: "Contributor" });
+  expect(mock.previewGrants("two")).not.toContainEqual({ principal: "Alice", role: "Contributor" });
+  mock.removePreviewGrant("one", "Alice");
+  expect(mock.previewGrants("one")).not.toContainEqual({ principal: "Alice", role: "Contributor" });
+  mock.previewMaterialize("one");
+  expect(mock.previewHistory("one")[0].state).toBe("Queued");
+  expect(mock.previewHistory("two")).toEqual([]);
+});
+
+it("records a preview invocation and starts the stopped endpoint", async () => {
+  const mock = await import("./serving");
+  const endpoint = mock.endpoints[0];
+  const count = endpoint.requests_24h;
+  expect(mock.previewInvoke(endpoint.id)).toEqual({ predictions: [42] });
+  expect(endpoint.state).toBe("ready");
+  expect(endpoint.requests_24h).toBe(count + 1);
+  expect(mock.previewCalls(endpoint.id)[0].person).toBe("You");
+});
