@@ -257,6 +257,10 @@ export async function signOut(): Promise<void> {
   const s = memory ?? read();
   write(null);
   if (site.kind === "workspace") {
+    // MLflow's screens keep their own cookie for 12 hours: end it here, before this browser is handed to anyone else.
+    if (s?.access) {
+      await fetch(`/api/v1/workspaces/${site.ws}/mlflow-ui/session`, { method: "DELETE", headers: { Authorization: `Bearer ${s.access}` } }).catch(() => undefined);
+    }
     // Only the account site can end the whole session: it holds its own, and it is the address Keycloak sends people back to.
     location.assign(`${centralOrigin}/signout`);
     return;

@@ -118,9 +118,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "runs", ws }, label: "Runs", icon: Play, active: route.screen === "runs" || route.screen === "run", show: true, group: "data" },
 
     // AI/ML
-    { to: { screen: "experiments", ws }, label: "Experiments", icon: FlaskConical, active: route.screen === "experiments", show: true, group: "ai" },
-    { to: { screen: "models", ws }, label: "Models", icon: Box, active: route.screen === "models", show: true, group: "ai" },
-    { to: { screen: "prompts", ws }, label: "Prompts", icon: MessageSquareQuote, active: route.screen === "prompts", show: true, group: "ai" },
+    { to: { screen: "experiments", ws }, label: "Experiments", icon: FlaskConical, active: route.screen === "experiments" || route.screen === "mlflow-experiment" || route.screen === "mlflow-view", show: true, group: "ai" },
+    { to: { screen: "models", ws }, label: "Models", icon: Box, active: route.screen === "models" || route.screen === "mlflow-model", show: true, group: "ai" },
+    { to: { screen: "prompts", ws }, label: "Prompts", icon: MessageSquareQuote, active: route.screen === "prompts" || route.screen === "mlflow-prompt", show: true, group: "ai" },
     { to: { screen: "functions", ws }, label: "Functions", icon: Variable, active: route.screen === "functions", show: true, group: "ai" },
   ];
 

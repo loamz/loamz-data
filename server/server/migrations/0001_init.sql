@@ -455,7 +455,8 @@ CREATE TABLE run_secrets (
 );
 
 -- A person's browser session for MLflow's own screens, framed in the console at `/mlflow-ui/` (proposal 0011). The cookie is a random
--- secret kept only as a hash; it stands for the person in this one workspace. Like an editor session, and apart from it.
+-- secret kept only as a hash; it stands for the person in this one workspace. A person may hold a few at once (another tab or device); the
+-- oldest go when there are more than five.
 CREATE TABLE mlflow_ui_sessions (
     id_hash      TEXT PRIMARY KEY,
     org_id       TEXT NOT NULL,
@@ -466,4 +467,4 @@ CREATE TABLE mlflow_ui_sessions (
     expires_ms   BIGINT NOT NULL,
     last_seen_ms BIGINT NOT NULL
 );
-CREATE UNIQUE INDEX mlflow_ui_sessions_person ON mlflow_ui_sessions (workspace_id, person);
+CREATE INDEX mlflow_ui_sessions_person ON mlflow_ui_sessions (workspace_id, person);

@@ -669,3 +669,29 @@ pub async fn delete_ui_sessions_of_person(c: &mut sqlx::AnyConnection, person: &
         .await?;
     Ok(())
 }
+
+/// Keeps a person's newest `keep` sessions of `MLflow`'s screens in a workspace and ends the rest (and any that have run out).
+pub async fn trim_ui_sessions(
+    c: &mut sqlx::AnyConnection,
+    workspace: &str,
+    person: &str,
+    keep: i64,
+    now: i64,
+) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 AND expires_ms < $3")
+        .bind(workspace)
+        .bind(person)
+        .bind(now)
+        .execute(&mut *c)
+        .await?;
+    sqlx::query(
+        "DELETE FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 AND id_hash NOT IN \
+         (SELECT id_hash FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 ORDER BY created_ms DESC LIMIT $3)",
+    )
+    .bind(workspace)
+    .bind(person)
+    .bind(keep)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}

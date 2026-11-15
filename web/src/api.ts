@@ -533,4 +533,6 @@ export const saveRunSecret = (ws: string, name: string, value: string) => send("
 export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W(ws)}/run-secrets/${enc(name)}`).then(() => undefined);
 
 /** Opens the person's session for MLflow's own screens (a cookie for `/mlflow-ui/`), before they are framed. */
-export const openMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/session`, {}).then(() => undefined);
+export const openMlflowUi = async (ws: string) => ((await json<{ expires_ms: number }>(send("POST", `${W(ws)}/mlflow-ui/session`, {}))).expires_ms);
+/** Ends the person's MLflow sessions here (signing out), so the next person at this browser finds nothing open. Never fails the sign-out. */
+export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/session`).then(() => undefined, () => undefined);

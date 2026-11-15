@@ -1811,8 +1811,13 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
         "MLflow's own page"
     );
     assert!(
-        !page.text().contains("display:none"),
-        "nothing of ours is added to it"
+        page.text()
+            .contains("aside a[href*=\"#/gateway\"]{display:none!important}"),
+        "links to what is not governed yet are hidden"
+    );
+    assert!(
+        !page.text().contains("aside{display:none"),
+        "its sidebar is not hidden"
     );
     assert!(
         page.header("content-security-policy")
@@ -2232,6 +2237,56 @@ async fn the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more(
     assert_eq!(anon.status, 401);
 }
 
+async fn a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all(s: Server, _fake: Shared) {
+    let l = lab(&s).await;
+    let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
+    let host = format!("w-{}.data.test", l.ws);
+    let status = |cookie: String| {
+        let (s, host) = (&s, host.clone());
+        async move {
+            let cookie = format!("loamz_ml={cookie}");
+            s.send_with_headers(
+                "GET",
+                "/mlflow-ui/",
+                None,
+                axum::body::Body::empty(),
+                &[
+                    ("x-forwarded-host", host.as_str()),
+                    ("cookie", cookie.as_str()),
+                ],
+            )
+            .await
+            .status
+        }
+    };
+    // Another tab or device does not end the first one.
+    let first = ui_cookie(&s.post(&session, &ana(), json!({})).await);
+    let second = ui_cookie(&s.post(&session, &ana(), json!({})).await);
+    assert_ne!(first, second);
+    assert_eq!(status(first.clone()).await, 200);
+    assert_eq!(status(second.clone()).await, 200);
+    // Only the newest five are kept.
+    let mut all = vec![first.clone(), second.clone()];
+    for _ in 0..5 {
+        all.push(ui_cookie(&s.post(&session, &ana(), json!({})).await));
+    }
+    assert_eq!(status(first).await, 401, "the oldest went");
+    assert_eq!(status(second).await, 401);
+    assert_eq!(status(all[6].clone()).await, 200);
+    // Bob's are his own: signing out is for the person who signs out.
+    s.assign(&l.ws, &[&bob()]).await;
+    let bobs = ui_cookie(&s.post(&session, &bob(), json!({})).await);
+    assert_eq!(s.delete(&session, &ana()).await.status, 204);
+    for cookie in &all[2..] {
+        assert_eq!(
+            status(cookie.clone()).await,
+            401,
+            "signing out ended every one of Ana's"
+        );
+    }
+    assert_eq!(status(bobs).await, 200);
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -2261,6 +2316,7 @@ macro_rules! with_fake {
 
 with_fake!(the_gateway_decides_for_every_request);
 with_fake!(the_framed_page_answers_only_to_the_persons_cookie_on_their_site);
+with_fake!(a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all);
 with_fake!(the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog);

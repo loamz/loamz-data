@@ -47,26 +47,54 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
   // The frame is loaded once, where it was asked to be; after that MLflow moves itself and the address follows.
   const first = useMemo(() => to, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    // MLflow keeps its light or dark choice in this browser's storage, which this page shares with the frame: hand it the console's.
-    try {
-      localStorage.setItem("_mlflow_dark_mode_toggle_enabled", String(document.documentElement.classList.contains("dark")));
-    } catch {
-      /* storage blocked: MLflow stays light */
-    }
+    // MLflow keeps its light or dark choice in this browser's storage, which this page shares with the frame: hand it the console's, now and
+    // whenever the console changes.
+    const hand = () => {
+      try {
+        localStorage.setItem("_mlflow_dark_mode_toggle_enabled", String(document.documentElement.classList.contains("dark")));
+      } catch {
+        /* storage blocked: MLflow stays light */
+      }
+    };
+    hand();
+    // MLflow reads that choice once, when it starts: so when the console changes, the frame starts again, where it was.
+    let dark = document.documentElement.classList.contains("dark");
+    const watch = new MutationObserver(() => {
+      const now = document.documentElement.classList.contains("dark");
+      if (now === dark) return;
+      dark = now;
+      hand();
+      frame.current?.contentWindow?.location.reload();
+    });
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     let live = true;
+    let renew: ReturnType<typeof setTimeout> | undefined;
+    // The cookie lasts 12 hours: make a new one well before that, so a screen left open all day does not turn into spinners.
+    const open = (first: boolean) =>
+      api.openMlflowUi(ws).then(
+        (expires) => {
+          if (!live) return;
+          if (first) setState("ready");
+          renew = setTimeout(() => void open(false), Math.max(60_000, expires - Date.now() - 30 * 60_000));
+        },
+        (e: unknown) => {
+          if (first && live) setState({ error: e instanceof Error ? e.message : "MLflow could not be opened." });
+          else if (live) renew = setTimeout(() => void open(false), 60_000);
+        },
+      );
     setState("opening");
-    api.openMlflowUi(ws).then(
-      () => live && setState("ready"),
-      (e: unknown) => live && setState({ error: e instanceof Error ? e.message : "MLflow could not be opened." }),
-    );
+    void open(true);
     return () => {
       live = false;
+      clearTimeout(renew);
+      watch.disconnect();
     };
   }, [ws]);
 
   const follow = () => {
     const inner = frame.current?.contentWindow;
     if (!inner) return;
+    document.title = "MLflow · Loamz Data";
     const here = () => {
       const now = inner.location.hash.replace(/^#\/?/, "");
       history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: now }));
@@ -101,7 +129,7 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
               <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
             </div>
           ) : (
-            <iframe ref={frame} title="MLflow" src={`/mlflow-ui/#/${first}`} onLoad={follow} className="absolute inset-0 h-full w-full border-0 bg-white" />
+            <iframe ref={frame} title="MLflow" src={`/mlflow-ui/#/${first}`} onLoad={follow} className="absolute inset-0 h-full w-full border-0 bg-background" />
           )}
         </div>
       </div>

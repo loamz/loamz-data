@@ -21,6 +21,9 @@ use crate::{
 /// How long a session lasts.
 const LIFE_MS: i64 = 12 * 60 * 60 * 1000;
 
+/// How many a person may hold at once (another tab, another device). Renewing makes a new one, so this also keeps the table small.
+const MAX_SESSIONS: i64 = 5;
+
 /// What opening a session gave: when it ends and the cookie to set (shown once, never kept).
 pub struct Opened {
     pub expires_ms: i64,
@@ -47,8 +50,8 @@ pub async fn open_session(app: &App, identity: &Identity, workspace: &str) -> Re
         last_seen_ms: now,
     };
     let mut uow = Uow::begin(app).await?;
-    store::delete_ui_sessions_of(&mut uow.tx, &w.id, &identity.subject).await?;
     store::insert_ui_session(&mut uow.tx, &session).await?;
+    store::trim_ui_sessions(&mut uow.tx, &w.id, &identity.subject, MAX_SESSIONS, now).await?;
     uow.audit(
         &w.org_id,
         &Who::of(identity),
@@ -64,7 +67,7 @@ pub async fn open_session(app: &App, identity: &Identity, workspace: &str) -> Re
     })
 }
 
-/// Ends the caller's session. Fine when there is none.
+/// Ends all of the caller's sessions for `MLflow`'s screens here (signing out). Fine when there are none.
 ///
 /// # Errors
 /// Not part of the workspace.

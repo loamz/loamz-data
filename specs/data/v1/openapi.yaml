@@ -439,7 +439,7 @@ paths:
         '404':
           $ref: '#/components/responses/Problem'
     delete:
-      summary: End the caller's session for MLflow's screens. Fine when there is none. Clears the cookie.
+      summary: End all of the caller's sessions for MLflow's screens here (sign-out). Fine when there are none. Clears the cookie.
       parameters:
       - *id002
       responses:

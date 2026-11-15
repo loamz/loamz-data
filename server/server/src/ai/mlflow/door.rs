@@ -25,6 +25,29 @@ use crate::{
 /// The cookie the browser sends to `/mlflow-ui/`.
 pub const COOKIE: &str = "loamz_ml";
 
+/// The links of `MLflow`'s sidebar that lead to what we do not govern yet (its gateway, settings and docs, and the evaluation and dashboard
+/// features that answer empty). Hidden by a style added to its page, which changes nothing else; as each is governed, its line goes.
+const NOT_YET: [&str; 10] = [
+    "#/gateway",
+    "#/settings",
+    "mlflow.org",
+    "/issues",
+    "/dashboard",
+    "/chat-sessions",
+    "/judges",
+    "/review-queue",
+    "/datasets",
+    "/playground",
+];
+
+fn hide_ungoverned() -> String {
+    let rules: Vec<String> = NOT_YET
+        .iter()
+        .map(|part| format!("aside a[href*=\"{part}\"]{{display:none!important}}"))
+        .collect();
+    format!("<style>{}</style>", rules.join(""))
+}
+
 fn set_cookie(value: &str, max_age_s: i64) -> String {
     format!(
         "{COOKIE}={value}; Max-Age={max_age_s}; Path=/mlflow-ui/; HttpOnly; Secure; SameSite=Strict"
@@ -103,7 +126,11 @@ async fn shell(State(app): State<Shared>, headers: HeaderMap) -> Result<Response
     if status != 200 {
         return Err(Error::Unavailable("MLflow could not show its page".into()));
     }
-    let page = String::from_utf8_lossy(&bytes).into_owned();
+    let page = String::from_utf8_lossy(&bytes).replacen(
+        "</head>",
+        &format!("{}</head>", hide_ungoverned()),
+        1,
+    );
     let mut response = (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
