@@ -1,7 +1,7 @@
 import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
-import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, Tabs, TabsList, TabsTrigger, confirmAction, toast, type Column } from "@/design";
+import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, Select, Tabs, TabsList, TabsTrigger, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
 
 type Root = "home" | "shared";
@@ -16,6 +16,51 @@ interface Row {
   folder: boolean;
   path: string;
   size: number;
+}
+
+const lastKey = (ws: string) => `loamz.code.folder.${ws}`;
+const remembered = (ws: string): string => {
+  try {
+    return localStorage.getItem(lastKey(ws)) || "/home/workspace";
+  } catch {
+    return "/home/workspace";
+  }
+};
+const remember = (ws: string, folder: string) => {
+  try {
+    localStorage.setItem(lastKey(ws), folder);
+  } catch {
+    /* storage blocked: the next visit opens the home folder */
+  }
+};
+
+/** The folders a person may open in the editor: everything, My files, Shared, and every folder in them (to three levels). */
+function useFolders(ws: string): { value: string; label: string }[] {
+  const [options, setOptions] = useState<{ value: string; label: string }[]>([
+    { value: "/home/workspace", label: "Everything" },
+    { value: IN_EDITOR.home, label: ROOT_LABEL.home },
+    { value: IN_EDITOR.shared, label: ROOT_LABEL.shared },
+  ]);
+  useEffect(() => {
+    let live = true;
+    api.codePlaces(ws).then(async (places) => {
+      const out = [{ value: "/home/workspace", label: "Everything" }];
+      for (const root of ["home", "shared"] as Root[]) {
+        out.push({ value: IN_EDITOR[root], label: ROOT_LABEL[root] });
+        const dirs = new Set<string>();
+        for (const f of await api.files(ws, places[root].id).catch(() => [] as api.FileEntry[])) {
+          const parts = f.path.split("/").slice(0, -1);
+          for (let i = 1; i <= Math.min(parts.length, 3); i++) dirs.add(parts.slice(0, i).join("/"));
+        }
+        for (const d of [...dirs].sort()) out.push({ value: `${IN_EDITOR[root]}/${d}`, label: `${ROOT_LABEL[root]} / ${d.split("/").join(" / ")}` });
+      }
+      if (live) setOptions(out);
+    }, () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ws]);
+  return options;
 }
 
 /** Opening a session replaces the person's cookie, so two calls at once could leave the browser holding the older one. Calls that overlap
@@ -34,9 +79,10 @@ function openSession(ws: string): Promise<api.EditorSession> {
 export function Workspace({ ws }: { ws: string; me?: unknown }) {
   const [tab, setTab] = useState<"files" | "code">("files");
   const [codeStarted, setCodeStarted] = useState(false);
-  const [target, setTarget] = useState<{ folder: string; file?: string }>({ folder: "/home/workspace" });
+  const [target, setTarget] = useState<{ folder: string; file?: string }>(() => ({ folder: remembered(ws) }));
   const open = (folder: string, file?: string) => {
     setTarget({ folder, file });
+    remember(ws, folder);
     setCodeStarted(true);
     setTab("code");
   };
@@ -55,11 +101,28 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
           <Files ws={ws} onOpenInCode={open} />
         </div>
         {codeStarted && (
-          <div className={tab === "code" ? "h-full" : "hidden"}>
-            <Editor ws={ws} target={target} />
+          <div className={tab === "code" ? "flex h-full min-h-0 flex-col" : "hidden"}>
+            <FolderBar ws={ws} folder={target.folder} onPick={(f) => open(f)} />
+            <div className="min-h-0 flex-1">
+              <Editor ws={ws} target={target} />
+            </div>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Which folder the editor has open, and a way to open another: any folder of your files or the shared ones. */
+function FolderBar({ ws, folder, onPick }: { ws: string; folder: string; onPick: (folder: string) => void }) {
+  const options = useFolders(ws);
+  const choices = options.some((o) => o.value === folder) ? options : [...options, { value: folder, label: folder.replace("/home/workspace/", "").replace(/\//g, " / ") || "Everything" }];
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border px-6 py-1.5 text-sm">
+      <FolderOpen className="text-muted" aria-hidden />
+      <span className="text-muted">Open folder</span>
+      <Select className="w-72" aria-label="Folder to open in the editor" value={folder} onValueChange={onPick} options={choices} />
+      <span className="text-xs text-muted">Changing it reloads the editor on that folder.</span>
     </div>
   );
 }
