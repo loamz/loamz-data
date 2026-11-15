@@ -8,4 +8,5 @@ pub mod model;
 pub mod principals;
 pub mod service;
 mod store;
+pub mod tool_door;
 pub mod ui_session;

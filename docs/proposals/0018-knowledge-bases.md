@@ -41,3 +41,12 @@ Sidebar AI/ML: **Knowledge**: list (name, sources, strategies, last indexed, siz
 ## Not here
 
 Hosting the vector or graph database elsewhere (the index is tables in the customer's own storage), reranking models beyond the gateway's, per-document ACLs finer than the source's grant.
+
+## Amendment (15 Nov 2026): embeddings happen on the server, not in the sandbox
+
+The indexing job runs in gVisor with **no network**, so it cannot call the gateway. Indexing is two phases:
+1. **Extract (sandbox job, as the person):** reads the sources (`reads` on every volume), chunks and builds the outline and graph candidates, and writes `chunks.jsonl`, `outline.jsonl` (and `graph.jsonl` when a graph strategy is set) to the run's output folder. No embeddings, no network.
+2. **Embed and keep (server, after the run succeeds):** a task in the module reads those files, asks an `Embedder` for vectors in batches, and stores everything in **database tables** (not Iceberg): `kb_chunks(kb_id, chunk_id, source, path, section, text, tokens, embedding BLOB)`, `kb_outline`, `kb_graph_nodes`, `kb_graph_edges`, with `kb_state` for incremental runs. Hybrid search is keyword (a portable token-match score over `text`) plus cosine similarity computed in Rust over the vectors of the knowledge base (brute force, fine to about 100 000 chunks; pgvector is the later upgrade). Because the tables are the server's own, search needs no compute run and answers in milliseconds, and the grant filter is applied in the server per result.
+- **`Embedder` trait** in the module: `embed(texts) -> Vec<Vec<f32>>`. Two implementations: a deterministic fake (hashing words into a fixed-size vector; used by all tests and until the gateway lands) and the real one calling `POST /api/v1/workspaces/{ws}/gateway/v1/embeddings` on the server's own address as the person who started the index (the gateway door is built in track T-AI; until it exists the real one answers "no embedding endpoint is set up" and the fake is selectable by a definition field `"embedding": "fake"` for development).
+- Hybrid, tree and graph retrieval are otherwise as above; "outputs as Iceberg tables" and the DuckDB `fts`/`vss` extensions are dropped for the beta.
+- Nothing here needs `server/runner/` changes.
