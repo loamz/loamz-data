@@ -9,6 +9,18 @@ extensions and the **Source Control** panel: clone a repository, switch branches
 - Your files live in the editor's own storage for you, apart from volumes. To run a file on compute, use the `loamz` command line from the terminal.
 - Data stays governed: the editor holds code, and reading or writing tables and volumes goes through the API with your own sign-in.
 
+## Tabs
+
+One tab bar runs along the top. The first tab, **Files**, is always there: your files and the shared ones as folders to walk through. **Open in Code** on a folder or file, or **+** and a folder, opens an editor window on it as a tab of its own (the same folder again brings its tab forward). **Minimize** goes back to Files and keeps the window; **Close** asks first. All windows run in your one editor, which starts when you open the first one.
+
+`mlflow` works in the editor with nothing to set: it signs its requests with your editor token (the `loamz` request-auth provider of the SDK), so an experiment such as `nyc.main.my_experiment` is created in this workspace and shows in the console.
+
+An editor with no browser tab open for 30 minutes (`LOAMZ_DATA_IDE_IDLE_MINUTES`, 0 turns it off) is stopped, and costs nothing until you open the Workspace again; your files are kept.
+
+## Git
+
+On the Files tab, **Git access** saves a token for a git host (GitHub, GitLab or Bitbucket; an administrator can change the list with `LOAMZ_DATA_GIT_HOSTS`). Type it once: it goes to the vault, is never shown again, and only you can save or remove it. In your editor, `git clone` and `git push` over https then work with no password prompt: git asks the `git-credential-loamz` helper, which asks the server for your token with the editor's own token (every use is in the audit log). A token is only for your own editor: a service principal, an agent or a job cannot read it, and the editor cannot save or change one. Your commits carry your name and email from your account.
+
 If the page says the editor is not set up, an administrator has not started the editor service yet.
 
 ## How the editor knows who you are

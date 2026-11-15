@@ -181,6 +181,21 @@ Proven locally with `gitpod/openvscode-server` and `caddy:2` on a private networ
 - The editor needs no token of its own on a private network behind the gate (`--without-connection-token` is the image default).
 - Still to check in later stages: gVisor runtime, rclone against WebDAV, where VS Code web keeps user settings (the browser, so the theme hand-off needs the extension).
 
+### Built so far (15 Nov)
+
+| Stage | State |
+|---|---|
+| 0, 1, 2 | Done: per-person editor behind the door, editor token, code in volumes synced both ways. |
+| 3 | Done: Attach compute, `python_path`, `loamz run/runs/logs/compute/schedule`, the Loamz extension (status bar, Runs and Catalog views). Secrets for runs are not built. |
+| 4 | Partly: SQL notebooks, `%sql`, schema-aware completion. Kernel on compute (4b) is not built. |
+| 5 | Not built (environments). |
+| 6 | Git: `git-credential-loamz`, the token page (Files tab, "Git access"), commit identity from the account. Done. |
+| 7 | MLflow from the editor with no setup (`MLFLOW_TRACKING_AUTH=loamz`). Traces and functions as tools not yet checked from the editor. |
+| 8 | Not built (the MCP server and the allow-AI switch). People can install Claude Code or Codex from Open VSX today. |
+| 11 | Idle stop is built (no browser connected for 30 minutes). Disk quota, egress proxy, the `ide` role and a manager without the Docker socket are not. |
+
+The Workspace page is one tab bar: Files, then one tab per editor window.
+
 ## Security
 
 | Risk | Control |

@@ -1,0 +1,44 @@
+# 0011: MLflow in the console, framed where it is deep, ours where it is governance
+
+Status: proposed 15 Nov. Owner: the lead. Builds on 0008 (AI phase) and 0010 (the editor door).
+
+## Decision
+
+Use MLflow's own UI for the deep, fast-moving screens, and write our own pages only for what MLflow cannot know.
+
+| Framed (MLflow's UI) | Ours (console pages) |
+|---|---|
+| trace viewer and span detail, evaluation results, run comparison, model and prompt version detail | lists of experiments, models, prompts and functions (names, not ids; only what the person may see), first-run and empty states, links across the platform (run to job to code file to compute), functions as agent tools, Loamz Agents, usage and cost, who can see what |
+
+Why: it is Apache-2.0 and ships GenAI features every few weeks; rebuilding trace trees and eval tables is weeks of work and then a chase forever. This is the same shape as the editor: the engine is theirs, the door (sign-in, authorization, audit) is ours.
+
+## What is different from the editor
+
+The editor is one container per person behind a door. MLflow is one shared server for every workspace, and its UI talks to its API. So **the framing is only safe if every call the UI makes goes through our gateway**, which is deny-by-default (`server/server/src/ai/mlflow/model.rs`). The UI becomes one more client of the gateway.
+
+## Shape
+
+- The UI is served on the workspace's own site at `/mlflow/` (like `/ide/`), so the workspace is known from the host.
+- A cookie `loamz_ml` (HttpOnly, Secure, SameSite=Strict, path `/mlflow/`) is set by `POST /api/v1/workspaces/{ws}/mlflow/session`, as the editor's is. A Caddy `forward_auth` route checks it and turns it into the person's bearer token for the gateway.
+- Static files (the UI's JavaScript and CSS) come straight from MLflow: they hold no data. `ajax-api/*` calls go to the Data server's gateway as the person, never to MLflow.
+- MLflow runs with a fixed `--static-prefix /mlflow`.
+- The gateway gains the UI's routes, each with the checks the REST routes already have: workspace scoping, 404 for what the person may not see, trace privacy. A route the UI uses that we cannot govern (likely `graphql`) answers 404 and we check the UI still works without it.
+- The frame hides MLflow's own header and sidebar (a small patch of its served page in the door, kept tiny) and follows the console theme.
+
+## Stages (each ends with `make quick` green and a browser step)
+
+1. **Spike (1 to 2 days).** Run MLflow with `--static-prefix /mlflow` behind Caddy. Record every request the UI makes for: experiments list, a run page, run compare, a trace page, the model registry, a prompt, evaluation results. Write the list of routes and which the gateway already has. Say whether `graphql` is needed. Stop and report.
+2. **Session and door.** The session route, the cookie, the auth route, the Caddy block, in `deploy/dev` and the e2e script. Another workspace's cookie finds nothing; no cookie is 401.
+3. **Gateway routes for the UI.** Add each route from the spike, with tests on SQLite and Postgres: member sees own workspace only, outsider 404, trace privacy holds, unknown route 404.
+4. **The frame.** A console screen that shows `/mlflow/…` for a given experiment, run, trace, model or prompt, without MLflow's own chrome, and the theme. "Open in MLflow" on our list and detail pages; our pages stay the entry.
+5. **Docs and upgrade check.** `docs-site` page; pin the MLflow version; the browser test opens a framed run and a trace and checks another workspace's names never appear.
+
+## Not in scope
+
+Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.
+
+## Risks
+
+- The UI uses routes we cannot govern: stop at stage 1 and decide per route (allow with a filter, or leave it out).
+- The UI lists across experiments: the gateway must rewrite searches to this workspace's experiments, as it does for the client.
+- Upgrades break the small page patch: pinned version, and the browser test is the alarm.

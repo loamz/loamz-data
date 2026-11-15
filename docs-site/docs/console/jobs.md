@@ -85,6 +85,19 @@ A job, or a schedule's job definition, can name folders of volumes to import fro
 - Only the files under the named folders are fetched before the script starts (at most 200). A volume that is also an input is already there whole.
 - The run's `spec.python_path` lists each folder as `{id, name, path, mounted}`.
 
+### Secrets for jobs (`secrets`)
+
+A pipeline that needs a database password or an API key asks for it by name, so the code never holds it:
+
+```json
+{"file": {"volume": "<code volume>", "path": "etl/daily.py"}, "secrets": ["pg_password"], "output": "<results volume>"}
+```
+
+- A workspace admin saves the secret in **Settings, Secrets for jobs** (`PUT /api/v1/workspaces/{ws}/run-secrets/{name}`, in their own session, never from an editor). It is write-only: kept in the vault, never shown again. Names are lower-case words, digits and underscores.
+- In the job, `loamz.secret("pg_password")` is the value (it is the environment variable `LOAMZ_SECRET_PG_PASSWORD`). From the CLI: `loamz run file.py --secret pg_password`; `loamz secrets` lists the names.
+- A name that does not exist is refused when the job is submitted. The run's record holds only the name; the value is read from the vault when the run starts, and the machine replaces it with `***` in the output it reports.
+- Anyone who can run jobs in the workspace can name a secret (its code could print it to somewhere else, so give jobs only what the workspace's runners may use). At most 8 per job.
+
 ---
 
 ## Flat Runs History & Run Page (`/runs/<id>`)
