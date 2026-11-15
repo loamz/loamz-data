@@ -40,6 +40,7 @@ pub fn routes() -> Routes {
         .merge(ai::mlflow::door::routes())
         .merge(ai::gateway::door::routes())
         .merge(ai::gateway::endpoints::routes())
+        .merge(ai::gateway::api::routes())
 }
 
 /// The router, and the `(method, path)` pairs it serves.

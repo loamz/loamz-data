@@ -769,6 +769,63 @@ paths:
           description: Done
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/usage:
+    get:
+      summary: "Gateway usage by person, endpoint or day"
+      description: "Query `by` (person, endpoint, day), `since_ms`, `until_ms` (default the last 30 days). Workspace admins see everyone's; a member sees only their own. Counted once per call from MLflow's traces; cost is estimated from token counts with a price table (0 for a model with no price)."
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/traces:
+    get:
+      summary: "The newest gateway calls"
+      description: "Query `endpoint`, `person` (admins only), `limit` (up to 200). Admins see everyone's; a member only their own."
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/budgets:
+    get:
+      summary: "Budgets with what each has spent (workspace admins)"
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: "Create a budget, or replace it when `id` is given (workspace admins)"
+      description: "`{id?, scope: workspace|person|endpoint, target (user:<id> or an endpoint id), amount_usd, period: day|week|month, action: alert|reject}`. Spend is what the rollup counted, so it can lag about half a minute; `reject` answers 429 once the window's spend reaches the amount."
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/budgets/{id}:
+    delete:
+      summary: "Delete a budget (workspace admins)"
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/people:
     get:
       summary: How to show people and service principals of the workspace (a name, and an email for a person).

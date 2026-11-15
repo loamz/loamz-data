@@ -31,6 +31,8 @@ struct Fake {
     endpoints: Vec<(String, String, String, Vec<String>)>,
     /// `(person, path)` of every model call.
     calls: Vec<(String, String)>,
+    /// `(workspace, trace)` as `MLflow` would list them, one per call.
+    traces: Vec<(String, Value)>,
     counter: i64,
 }
 
@@ -85,7 +87,7 @@ async fn answer(State(f): State<Shared>, req: Request<Body>) -> impl IntoRespons
     };
     let endpoint_json = |f: &Fake, e: &(String, String, String, Vec<String>)| {
         let maps: Vec<Value> = e.3.iter().map(|d| json!({"model_definition_id": d, "model_definition": def_json(f, f.defs.iter().find(|x| &x.0 == d).unwrap()), "weight": 1.0, "linkage_type": "PRIMARY"})).collect();
-        json!({"endpoint_id": e.0, "name": e.1, "created_at": 2, "model_mappings": maps})
+        json!({"endpoint_id": e.0, "name": e.1, "created_at": 2, "experiment_id": "1", "model_mappings": maps})
     };
     // May this person call this endpoint? The admin role of the workspace, or USE on its id.
     let may_call = |f: &Fake, endpoint: &str| {
@@ -259,6 +261,16 @@ async fn answer(State(f): State<Shared>, req: Request<Body>) -> impl IntoRespons
             f.endpoints.retain(|e| e.0 != id);
             ok(json!({}))
         }
+        ("POST", "api/3.0/mlflow/traces/search") => {
+            let mut mine: Vec<Value> = f
+                .traces
+                .iter()
+                .filter(|t| t.0 == ws)
+                .map(|t| t.1.clone())
+                .collect();
+            mine.reverse();
+            ok(json!({"traces": mine}))
+        }
         ("POST", p)
             if p == "gateway/mlflow/v1/chat/completions"
                 || (p.starts_with("gateway/") && p.ends_with("/mlflow/invocations")) =>
@@ -284,11 +296,17 @@ async fn answer(State(f): State<Shared>, req: Request<Body>) -> impl IntoRespons
                 );
             }
             f.calls.push((person.clone(), p.to_owned()));
+            let trace = json!({"trace_id": format!("tr-{n}"), "request_time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true), "execution_duration": "0.5s", "state": "OK",
+                "trace_metadata": {"mlflow.auth.username": person, "mlflow.gateway.endpointId": e.0, "mlflow.trace.tokenUsage": "{\"input_tokens\": 1000, \"output_tokens\": 500, \"total_tokens\": 1500}"}});
+            f.traces.push((ws.clone(), trace));
             ok(
                 json!({"choices": [{"message": {"role": "assistant", "content": "fake answer"}}], "data": [{"embedding": [0.1, 0.2]}]}),
             )
         }
-        _ => missing(),
+        _ => {
+            eprintln!("fake MLflow: no route for {method} {path}");
+            missing()
+        }
     }
 }
 
@@ -563,3 +581,176 @@ async fn access_written_here_is_a_grant_there_and_a_call_is_made_as_the_person(
     assert_eq!(left, 0);
 }
 gateway!(access_written_here_is_a_grant_there_and_a_call_is_made_as_the_person);
+
+async fn usage_is_counted_once_per_call_and_budgets_refuse_at_the_amount(s: Server, _fake: Shared) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob(), &cy()]).await;
+    setup(&s, &ws).await;
+    let base = format!("/api/v1/workspaces/{ws}/gateway");
+    let id = s.get(&format!("{base}/endpoints"), &ana()).await.json()["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.put(
+        &format!("{base}/endpoints/{id}/access"),
+        &ana(),
+        json!({"principals": [{"principal": bob().id()}]}),
+    )
+    .await;
+    let chat = json!({"model": "chat", "messages": [{"role": "user", "content": "hello"}]});
+    assert_eq!(
+        s.post(&format!("{base}/v1/chat/completions"), &ana(), chat.clone())
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        s.post(&format!("{base}/v1/chat/completions"), &bob(), chat.clone())
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        loamz_data_server::ai::gateway::usage::sync_workspace(&s.app, &ws)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        loamz_data_server::ai::gateway::usage::sync_workspace(&s.app, &ws)
+            .await
+            .unwrap(),
+        0,
+        "a trace is counted once"
+    );
+
+    // Usage: an admin sees everyone, a member only themselves, someone who never called sees nothing.
+    let by_person = s.get(&format!("{base}/usage?by=person"), &ana()).await;
+    assert_eq!(by_person.status, 200, "{}", by_person.text());
+    assert_eq!(by_person.json()["items"].as_array().unwrap().len(), 2);
+    assert_eq!(by_person.json()["total"]["requests"], 2);
+    assert_eq!(by_person.json()["total"]["input_tokens"], 2000);
+    assert!((by_person.json()["total"]["cost_usd"].as_f64().unwrap() - 0.0009).abs() < 1e-9);
+    let own = s
+        .get(&format!("{base}/usage?by=person"), &bob())
+        .await
+        .json();
+    assert_eq!(own["items"].as_array().unwrap().len(), 1);
+    assert_eq!(own["items"][0]["key"], bob().id());
+    assert_eq!(
+        s.get(&format!("{base}/usage?by=person"), &cy())
+            .await
+            .json()["items"],
+        json!([])
+    );
+    assert_eq!(
+        s.get(&format!("{base}/usage?by=endpoint"), &ana())
+            .await
+            .json()["items"][0]["label"],
+        "chat"
+    );
+    assert_eq!(
+        s.get(&format!("{base}/usage?by=day"), &ana()).await.json()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        s.get(&format!("{base}/usage?by=year"), &ana()).await.status,
+        400
+    );
+    // The call list: everyone's for an admin, one's own for a member.
+    assert_eq!(
+        s.get(&format!("{base}/traces"), &ana()).await.json()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let mine = s
+        .get(&format!("{base}/traces?person=user:nobody"), &bob())
+        .await
+        .json();
+    assert_eq!(
+        mine["items"].as_array().unwrap().len(),
+        1,
+        "a member cannot ask for someone else's"
+    );
+
+    // Budgets belong to admins.
+    for (method, body) in [
+        ("GET", json!({})),
+        (
+            "PUT",
+            json!({"scope": "workspace", "amount_usd": 1.0, "period": "day", "action": "reject"}),
+        ),
+    ] {
+        assert_eq!(
+            s.call(method, &format!("{base}/budgets"), &bob(), Some(body))
+                .await
+                .status,
+            404
+        );
+    }
+    for bad in [
+        json!({"scope": "workspace", "amount_usd": 0.0, "period": "day", "action": "reject"}),
+        json!({"scope": "weekly", "amount_usd": 1.0, "period": "day", "action": "reject"}),
+        json!({"scope": "endpoint", "target": "e-none", "amount_usd": 1.0, "period": "day", "action": "reject"}),
+        json!({"scope": "person", "target": "bob", "amount_usd": 1.0, "period": "day", "action": "reject"}),
+        json!({"scope": "workspace", "amount_usd": 1.0, "period": "year", "action": "reject"}),
+    ] {
+        assert_eq!(
+            s.put(&format!("{base}/budgets"), &ana(), bad.clone())
+                .await
+                .status,
+            400,
+            "{bad}"
+        );
+    }
+    // A budget of bob's own, smaller than what one call costs (0.00045 USD): his next call is refused, anyone else's goes on.
+    let made = s.put(&format!("{base}/budgets"), &ana(), json!({"scope": "person", "target": bob().id(), "amount_usd": 0.0001, "period": "day", "action": "reject"})).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    assert!(made.json()["spent_usd"].as_f64().unwrap() > 0.0001);
+    let refused = s
+        .post(&format!("{base}/v1/chat/completions"), &bob(), chat.clone())
+        .await;
+    assert_eq!(refused.status, 429, "{}", refused.text());
+    assert!(refused.text().contains("budget"));
+    assert_eq!(
+        s.post(&format!("{base}/v1/chat/completions"), &ana(), chat.clone())
+            .await
+            .status,
+        200
+    );
+    // An alert budget never refuses; deleting the refusing one lets bob in again.
+    let alert = s.put(&format!("{base}/budgets"), &ana(), json!({"scope": "workspace", "amount_usd": 0.0001, "period": "month", "action": "alert"})).await;
+    assert_eq!(alert.status, 201);
+    assert_eq!(
+        s.get(&format!("{base}/budgets"), &ana()).await.json()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let budget_id = made.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        s.delete(&format!("{base}/budgets/{budget_id}"), &ana())
+            .await
+            .status,
+        204
+    );
+    assert_eq!(
+        s.delete(&format!("{base}/budgets/{budget_id}"), &ana())
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        s.post(&format!("{base}/v1/chat/completions"), &bob(), chat)
+            .await
+            .status,
+        200
+    );
+}
+gateway!(usage_is_counted_once_per_call_and_budgets_refuse_at_the_amount);

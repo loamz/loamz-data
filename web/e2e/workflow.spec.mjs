@@ -1078,7 +1078,14 @@ conn.close()
       const keys = await call("GET", "/secrets");
       const models = await call("GET", "/v1/models");
       const chat = await call("POST", "/v1/chat/completions", { model: "e2e-chat", messages: [{ role: "user", content: "hello" }] });
-      return { key, endpoint, keys, models, chat };
+      // The rollup copies MLflow's trace of the call (who, tokens) within a few seconds.
+      let usage = { status: 0, text: "" };
+      for (let i = 0; i < 30; i++) {
+        usage = await call("GET", "/usage?by=person");
+        if (usage.status === 200 && JSON.parse(usage.text).total.requests >= 1) break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      return { key, endpoint, keys, models, chat, usage };
     }, { ws: wsId, port: process.env.LOAMZ_E2E_PROVIDER_PORT });
     assert.equal(gw.key.status, 201, gw.key.text);
     assert.equal(gw.endpoint.status, 201, gw.endpoint.text);
@@ -1086,6 +1093,8 @@ conn.close()
     assert.ok(gw.models.text.includes("e2e-chat"), gw.models.text);
     assert.equal(gw.chat.status, 200, gw.chat.text);
     assert.ok(gw.chat.text.includes("fake answer"), gw.chat.text);
+    const used = JSON.parse(gw.usage.text);
+    assert.ok(used.total.requests >= 1 && used.total.input_tokens > 0, `usage is counted from MLflow's trace: ${gw.usage.text}`);
     pass("The AI gateway: an admin stores a provider key (never shown again), makes an endpoint, and a chat call is answered through the door");
 
     console.log(`\n=================================================`);

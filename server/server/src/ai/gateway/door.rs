@@ -109,10 +109,9 @@ async fn models(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
     Ok(Json(json!({"object": "list", "data": data})))
 }
 
-/// Room for budgets (the usage module checks the person's and the endpoint's before a call). Nothing is checked until it is wired.
-#[allow(clippy::unused_async)]
-async fn before_call(_app: &App, _c: &WsCtx, _endpoint: &str) -> Result<()> {
-    Ok(())
+/// Before a call: the budgets that cover it (the workspace's, the person's, the endpoint's) must not be used up.
+async fn before_call(app: &App, c: &WsCtx, endpoint_id: &str) -> Result<()> {
+    super::budgets::check(app, c, endpoint_id).await
 }
 
 /// Forwards one call. A refusal by MLflow of what the person may not use is "not found", as everywhere.
@@ -135,7 +134,7 @@ async fn forward(app: &App, c: &WsCtx, body: &Bytes, embedding: bool) -> Result<
         .find(|e| e["name"] == name.as_str())
         .ok_or_else(|| Error::NotFound("not found".into()))?;
     ensure_synced(app, c).await?;
-    before_call(app, c, &name).await?;
+    before_call(app, c, endpoint["endpoint_id"].as_str().unwrap_or_default()).await?;
     let stream = request["stream"].as_bool().unwrap_or(false);
     let (path, payload) = if embedding {
         let safe = name

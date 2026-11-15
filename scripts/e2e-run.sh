@@ -86,7 +86,7 @@ provider_port=$(free_port)
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$run/provider-key.pem" -out "$run/provider-cert.pem" 2>/dev/null
 setsid python3 scripts/fake_provider.py "$provider_port" "$run/provider-cert.pem" "$run/provider-key.pem" >/dev/null 2>&1 &
 pids+=($!)
-export SSL_CERT_FILE="$run/provider-cert.pem" REQUESTS_CA_BUNDLE="$run/provider-cert.pem" MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true LOAMZ_E2E_PROVIDER_PORT=$provider_port
+export SSL_CERT_FILE="$run/provider-cert.pem" REQUESTS_CA_BUNDLE="$run/provider-cert.pem" MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true LOAMZ_E2E_PROVIDER_PORT=$provider_port LOAMZ_DATA_GATEWAY_SYNC_SECONDS=3
 if "$MLFLOW_PY" -c "import flask_wtf" 2>/dev/null; then
   # MLflow with its own roles and workspaces, as in production (proposal 0013); the door's key goes to the vault and to the Data server by reference.
   source scripts/lib-mlflow.sh
