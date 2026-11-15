@@ -486,6 +486,22 @@ pub struct PythonDir {
 /// The most a file that is run may be.
 const MAX_SCRIPT_FILE: usize = 256 * 1024;
 
+/// An external connection a job declares access to.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct JobEgress {
+    pub connection: String,
+}
+
+/// Details of an egress door handed to the compute agent on lease.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LeaseEgress {
+    pub name: String,
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<i64>,
+    pub kind: String,
+}
+
 #[derive(Deserialize)]
 pub struct JobRequest {
     #[serde(default)]
@@ -521,6 +537,9 @@ pub struct JobRequest {
     /// on its schema). The sandbox reaches them through two narrow doors; see proposal 0005.
     #[serde(default)]
     pub table_writes: Vec<String>,
+    /// Egress connections the job reaches through Unix sockets.
+    #[serde(default)]
+    pub egress: Vec<JobEgress>,
     /// An address the runner downloads into `/inputs/fetched/data` before the sandbox starts. Set only by the server's own import.
     #[serde(skip)]
     pub fetch: Option<String>,
@@ -1377,6 +1396,7 @@ pub async fn prepare_maintenance(
         memory_mb: None,
         cpu_millis: None,
         timeout_s: Some(600),
+        egress: Vec::new(),
     })
 }
 
@@ -1532,6 +1552,7 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
         memory_mb: None,
         cpu_millis: None,
         timeout_s: Some(600),
+        egress: Vec::new(),
     };
     // Add and replace need the table to exist, and a create needs it not to: the person's mistake is better said now than by a
     // failed run.
@@ -1822,6 +1843,7 @@ async fn submit_job_inner(
         && table_writes.is_empty()
         && commit.is_null()
         && ctx.function_call.is_none()
+        && req.egress.is_empty()
     {
         return Err(Error::Invalid(
             "a job needs somewhere to leave its results: an output volume or a table to write"
@@ -1851,7 +1873,20 @@ async fn submit_job_inner(
         .map_err(Error::Invalid)?;
     let title = job_title(&req.title, &req.script);
     super::secrets::check_names(app, &ctx.workspace.id, &req.secrets).await?;
+    for e in &req.egress {
+        if !super::connections::service::connection_exists(app, &ctx.workspace.id, &e.connection)
+            .await?
+        {
+            return Err(Error::Invalid(format!(
+                "this workspace has no connection named {}",
+                e.connection
+            )));
+        }
+    }
     let mut spec = json!({"as": As::of(ctx.identity), "secrets": req.secrets, "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    if !req.egress.is_empty() {
+        spec["egress"] = json!(req.egress);
+    }
     if let Some(call) = &ctx.function_call {
         spec["function_args"] = call.arguments.clone();
         spec["function_id"] = json!(call.id);
@@ -2172,6 +2207,8 @@ pub struct Lease {
     pub storage: Option<Value>,
     /// The secrets the job asked for, as environment variable name to value: read from the vault now, never stored with the run.
     pub secrets: std::collections::BTreeMap<String, String>,
+    /// Egress connections the job reaches through Unix sockets.
+    pub egress: Vec<LeaseEgress>,
 }
 
 /// The tables a run reads, by id.
@@ -2800,12 +2837,26 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
             return Ok(None);
         }
     };
+    let egress_specs = spec["egress"].as_array();
+    let mut egress = Vec::new();
+    if let Some(arr) = egress_specs {
+        for item in arr {
+            if let Some(conn_name) = item["connection"].as_str()
+                && let Ok(Some(conn)) =
+                    super::connections::service::get_egress_info(app, &run.workspace_id, conn_name)
+                        .await
+            {
+                egress.push(conn);
+            }
+        }
+    }
     Ok(Some(Lease {
         run,
         token,
         limits,
         storage,
         secrets,
+        egress,
     }))
 }
 

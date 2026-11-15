@@ -273,6 +273,7 @@ pub async fn submit(
                     reads: prepared.volume_ids,
                     python_path: vec![],
                     secrets: vec![],
+                    egress: vec![],
                     commit: None,
                     output: String::new(),
                     table_writes: vec![],

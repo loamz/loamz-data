@@ -2972,6 +2972,121 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/connections:
+    get:
+      summary: List external connections without secrets. Workspace admins.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Connections
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Connection'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+    post:
+      summary: Create an external connection with write-only secrets. Workspace admins.
+      parameters:
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveConnection'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Connection'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/connections/{name}:
+    get:
+      summary: Get an external connection by name without secrets. Workspace admins.
+      parameters:
+      - *id002
+      - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Connection
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Connection'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+    put:
+      summary: Update an external connection. Workspace admins.
+      parameters:
+      - *id002
+      - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveConnection'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Connection'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+    delete:
+      summary: Delete an external connection. Workspace admins.
+      parameters:
+      - *id002
+      - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: Deleted
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/connections/{name}/test:
+    post:
+      summary: Test an external connection through egress door. Workspace admins.
+      parameters:
+      - *id002
+      - {name: name, in: path, required: true, schema: {type: string}}
+      - {name: wait_s, in: query, required: false, schema: {type: integer}}
+      responses:
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionTestResult'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/ingest:
+    post:
+      summary: Ingest external data through connection into Iceberg table.
+      parameters:
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IngestRequest'}
+      responses:
+        '202':
+          description: Ingestion job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
   /api/v1/workspaces/{ws}/runs:
     post:
       summary: 'Run a job: a Python script with read-only inputs and one output volume.'
@@ -4436,3 +4551,57 @@ components:
           description: A statement's rows, as JSON text.
         error:
           type: string
+    Connection:
+      type: object
+      required: [name, kind, host, secret, status]
+      properties:
+        name: {type: string}
+        kind: {type: string, enum: [postgres, mysql, http, s3, sheets]}
+        host: {type: string}
+        port: {type: integer}
+        database: {type: string}
+        username: {type: string}
+        secret: {type: string}
+        allowed_hosts: {type: array, items: {type: string}}
+        last_tested_ms: {type: integer}
+        status: {type: string}
+        used_by: {type: array, items: {type: string}}
+        created_ms: {type: integer}
+    SaveConnection:
+      type: object
+      required: [name, kind, host, secret]
+      properties:
+        name: {type: string}
+        kind: {type: string, enum: [postgres, mysql, http, s3, sheets]}
+        host: {type: string}
+        port: {type: integer}
+        database: {type: string}
+        username: {type: string}
+        secret: {}
+        allowed_hosts: {type: array, items: {type: string}}
+    ConnectionTestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean}
+        message: {type: string}
+        latency_ms: {type: integer}
+        tables: {type: array, items: {type: string}}
+        columns: {type: array, items: {type: string}}
+        rows: {type: array, items: {type: array}}
+        run_id: {type: string}
+    IngestRequest:
+      type: object
+      required: [connection, source, target]
+      properties:
+        connection: {type: string}
+        source:
+          type: object
+          properties:
+            tables: {type: array, items: {type: string}}
+            query: {type: string}
+            endpoint: {type: string}
+        target: {type: string}
+        mode: {type: string, enum: [create, append, replace, merge]}
+        key: {type: string}
+        target_compute: {type: string}

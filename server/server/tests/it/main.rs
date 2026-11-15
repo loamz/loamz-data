@@ -7,6 +7,7 @@ mod adversarial;
 mod alerts;
 mod api;
 mod compute;
+mod connections;
 mod erase;
 mod functions;
 mod gateway;
