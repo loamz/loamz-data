@@ -8,4 +8,4 @@
 - [ ] Run now: Agents API has no manual trigger endpoint.
 - [ ] Trace links and trigger names in runs: Agents API exposes neither field.
 - [ ] Agent-specific chat link and verified workspace ID mapping need a contract.
-- [ ] Verify against the Agents dev server, including phone, dark mode and real end-to-end flow.
+- [ ] Verify against the Agents dev server and real end-to-end flow.
