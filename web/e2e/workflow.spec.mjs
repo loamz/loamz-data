@@ -1013,7 +1013,7 @@ conn.close()
 
     // Workspace is one tab bar: the Files tab (folders) and editor windows; + opens a folder in the editor.
     await page.getByRole("button", { name: "Open a folder in the editor" }).click();
-    await page.getByRole("menuitem", { name: "Everything" }).click();
+    await page.getByRole("button", { name: "Everything" }).click();
     const editor = page.frameLocator("iframe[title^='Workspace editor']");
     await editor.locator(".monaco-workbench").waitFor({ state: "visible", timeout: 60000 });
     await editor.getByRole("tab", { name: /Source Control/ }).first().waitFor({ state: "visible", timeout: 30000 });

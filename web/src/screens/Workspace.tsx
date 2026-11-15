@@ -1,7 +1,7 @@
 import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Minus, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
-import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
+import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
 import { GitAccess } from "./GitAccess";
 import { Mark } from "@/Mark";
@@ -275,43 +275,93 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
   );
 }
 
-/** The folders a person may open in an editor window: everything, My files, Shared, and every folder in them (to three levels). */
-function useFolders(ws: string): { value: string; label: string }[] {
-  const [options, setOptions] = useState<{ value: string; label: string }[]>([
-    { value: "/home/workspace", label: "Everything" },
-    { value: IN_EDITOR.home, label: ROOT_LABEL.home },
-    { value: IN_EDITOR.shared, label: ROOT_LABEL.shared },
-  ]);
+/** Open folder, as in VS Code: walk through your files and the shared ones, and open the folder you are in. */
+function FolderPicker({ ws, onClose, onPick }: { ws: string; onClose: () => void; onPick: (folder: string) => void }) {
+  const [places, setPlaces] = useState<api.CodePlaces | null>(null);
+  const [root, setRoot] = useState<Root | null>(null);
+  const [path, setPath] = useState("");
+  const [entries, setEntries] = useState<api.FileEntry[] | null>(null);
   useEffect(() => {
+    api.codePlaces(ws).then(setPlaces, () => undefined);
+  }, [ws]);
+  const volume = root && places ? places[root].id : null;
+  useEffect(() => {
+    if (!volume) return;
     let live = true;
-    api.codePlaces(ws).then(
-      async (places) => {
-        const out = [{ value: "/home/workspace", label: "Everything" }];
-        for (const root of ["home", "shared"] as Root[]) {
-          out.push({ value: IN_EDITOR[root], label: ROOT_LABEL[root] });
-          const dirs = new Set<string>();
-          for (const f of await api
-            .files(ws, places[root].id)
-            .catch(() => [] as api.FileEntry[])) {
-            const parts = f.path.split("/").slice(0, -1);
-            for (let i = 1; i <= Math.min(parts.length, 3); i++)
-              dirs.add(parts.slice(0, i).join("/"));
-          }
-          for (const d of [...dirs].sort())
-            out.push({
-              value: `${IN_EDITOR[root]}/${d}`,
-              label: `${ROOT_LABEL[root]} / ${d.split("/").join(" / ")}`,
-            });
-        }
-        if (live) setOptions(out);
-      },
-      () => undefined,
+    setEntries(null);
+    api.files(ws, volume).then(
+      (e) => live && setEntries(e),
+      () => live && setEntries([]),
     );
     return () => {
       live = false;
     };
-  }, [ws]);
-  return options;
+  }, [ws, volume]);
+  const subfolders = useMemo(() => {
+    const here = path ? `${path}/` : "";
+    const names = new Set<string>();
+    for (const e of entries ?? []) {
+      if (!e.path.startsWith(here)) continue;
+      const rest = e.path.slice(here.length);
+      const slash = rest.indexOf("/");
+      if (slash > 0) names.add(rest.slice(0, slash));
+    }
+    return [...names].sort((x, y) => x.localeCompare(y));
+  }, [entries, path]);
+  const parts = path ? path.split("/") : [];
+  const chosen = root ? (path ? `${IN_EDITOR[root]}/${path}` : IN_EDITOR[root]) : "/home/workspace";
+  const crumb = (label: string, onClick: () => void, last: boolean) => (
+    <span key={label + onClick.toString().length} className="inline-flex items-center gap-1">
+      <button type="button" disabled={last} onClick={onClick} className={cn("max-w-40 truncate rounded px-1 py-0.5", last ? "font-medium text-foreground" : "cursor-pointer text-accent hover:underline")}>
+        {label}
+      </button>
+      {!last && <ChevronRight className="size-3.5 text-muted" aria-hidden />}
+    </span>
+  );
+  const rowClass = "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm hover:bg-card-hover";
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title="Open folder" description="Pick a folder to open in its own editor window.">
+        <div className="mt-3 flex min-h-6 flex-wrap items-center gap-0.5 text-sm" aria-label="Where you are">
+          {crumb("Workspace", () => { setRoot(null); setPath(""); }, !root)}
+          {root && crumb(ROOT_LABEL[root], () => setPath(""), parts.length === 0)}
+          {parts.map((name, i) => crumb(name, () => setPath(parts.slice(0, i + 1).join("/")), i === parts.length - 1))}
+        </div>
+        <div className="mt-2 h-64 overflow-auto rounded-md border border-border bg-card" role="listbox" aria-label="Folders">
+          {!places ? (
+            <p className="flex items-center gap-2 p-3 text-sm text-muted"><Loader2 className="animate-spin" aria-hidden /> Loading…</p>
+          ) : !root ? (
+            <>
+              <button type="button" className={rowClass} onClick={() => onPick("/home/workspace")}><FolderOpen className="text-muted" aria-hidden /> Everything <span className="ml-auto text-xs text-muted">open all of it</span></button>
+              {(["home", "shared"] as Root[]).map((r) => (
+                <button key={r} type="button" className={rowClass} onClick={() => setRoot(r)}>
+                  {r === "home" ? <Home className="text-muted" aria-hidden /> : <Users className="text-muted" aria-hidden />} {ROOT_LABEL[r]}
+                  <ChevronRight className="ml-auto text-muted" aria-hidden />
+                </button>
+              ))}
+            </>
+          ) : entries === null ? (
+            <p className="flex items-center gap-2 p-3 text-sm text-muted"><Loader2 className="animate-spin" aria-hidden /> Loading…</p>
+          ) : subfolders.length === 0 ? (
+            <p className="p-3 text-sm text-muted">No folders in here. You can open this one.</p>
+          ) : (
+            subfolders.map((name) => (
+              <button key={name} type="button" className={rowClass} onClick={() => setPath(path ? `${path}/${name}` : name)}>
+                <Folder className="text-muted" aria-hidden /> <span className="truncate">{name}</span>
+                <ChevronRight className="ml-auto text-muted" aria-hidden />
+              </button>
+            ))
+          )}
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="primary" disabled={!root} onClick={() => onPick(chosen)}>
+            Open {root ? (parts.length ? parts[parts.length - 1] : ROOT_LABEL[root]) : "a folder"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /** The person's own editor: opens or wakes it, and says how it is doing. One editor serves any number of windows. */
@@ -395,7 +445,7 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
   const [windows, setWindows] = useState(() => loadWindows(ws).windows);
   const [active, setActive] = useState(FILES);
   const { session, error, retry } = useEditor(ws, windows.length > 0);
-  const folders = useFolders(ws);
+  const [picking, setPicking] = useState(false);
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -438,6 +488,16 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
   const current = windows.find((w) => w.id === active);
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {picking && (
+        <FolderPicker
+          ws={ws}
+          onClose={() => setPicking(false)}
+          onPick={(folder) => {
+            setPicking(false);
+            open(folder);
+          }}
+        />
+      )}
       <div
         className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-card pl-3 pr-2"
         role="tablist"
@@ -463,26 +523,15 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
               <span className="truncate">{nameOf(w.folder)}</span>
             </TabButton>
           ))}
-          <Menu>
-            <MenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Open a folder in the editor"
-                title="Open a folder in a new editor window"
-                className="flex size-6 cursor-pointer items-center justify-center rounded-md bg-black/10 text-muted hover:bg-black/20 hover:text-foreground"
-              >
-                <Plus className="size-4" />
-              </button>
-            </MenuTrigger>
-            <MenuContent align="start">
-              <MenuLabel>Open in the editor</MenuLabel>
-              {folders.map((f) => (
-                <MenuItem key={f.value} onSelect={() => open(f.value)}>
-                  <FolderOpen /> {f.label}
-                </MenuItem>
-              ))}
-            </MenuContent>
-          </Menu>
+          <button
+            type="button"
+            aria-label="Open a folder in the editor"
+            title="Open a folder in a new editor window"
+            onClick={() => setPicking(true)}
+            className="flex size-6 cursor-pointer items-center justify-center rounded-md bg-black/10 text-muted hover:bg-black/20 hover:text-foreground"
+          >
+            <Plus className="size-4" />
+          </button>
         </div>
         {current && (
           <div className="flex shrink-0 items-center gap-1">
