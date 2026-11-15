@@ -124,7 +124,7 @@ export async function readError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, res.status >= 500 ? "Something went wrong on our side." : `The request failed (${res.status}).`);
 }
 
-async function send(method: string, path: string, body?: BodyInit | object, headers: Record<string, string> = {}): Promise<Response> {
+export async function send(method: string, path: string, body?: BodyInit | object, headers: Record<string, string> = {}): Promise<Response> {
   const t = await token();
   if (!t) {
     await signOut();

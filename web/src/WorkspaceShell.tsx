@@ -1,5 +1,7 @@
 import {
   Box,
+  MessageCircle,
+  Waypoints,
   Building2,
   Briefcase,
   Cpu,
@@ -34,6 +36,8 @@ import { Workspace } from "./screens/Workspace";
 import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
+const Playground = lazy(() => import("./screens/gateway/Playground").then((m) => ({ default: m.Playground })));
+const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ default: m.Gateway })));
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
@@ -111,6 +115,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "pipelines", ws, to: "" }, label: "Pipelines", icon: Workflow, active: route.screen === "pipelines", show: true, group: "data" },
 
     // AI/ML
+    { to: { screen: "playground", ws }, label: "Playground", icon: MessageCircle, active: route.screen === "playground", show: true, group: "ai" },
+    { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
   ];
@@ -177,6 +183,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
+                {route.screen === "playground" && <Playground ws={ws} />}
+                {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}
                 {route.screen === "sql" && <SqlEditor ws={ws} />}
                 {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
