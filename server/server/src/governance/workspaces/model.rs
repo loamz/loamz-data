@@ -95,10 +95,18 @@ pub fn workspace_of_airflow_host(host: &str) -> Option<String> {
     workspace_of_prefixed_host(host, "a-")
 }
 
-/// The workspace of either framed tool's own address (`m-` for `MLflow`, `a-` for Airflow): both sit on one kind of session.
+/// The workspace Superset's own address belongs to: `s-<id>.<base>` (proposal 0019).
+#[must_use]
+pub fn workspace_of_superset_host(host: &str) -> Option<String> {
+    workspace_of_prefixed_host(host, "s-")
+}
+
+/// The workspace of any framed tool's own address (`m-` for `MLflow`, `a-` for Airflow, `s-` for Superset): all sit on one kind of session.
 #[must_use]
 pub fn workspace_of_tool_host(host: &str) -> Option<String> {
-    workspace_of_mlflow_host(host).or_else(|| workspace_of_airflow_host(host))
+    workspace_of_mlflow_host(host)
+        .or_else(|| workspace_of_airflow_host(host))
+        .or_else(|| workspace_of_superset_host(host))
 }
 
 fn workspace_of_prefixed_host(host: &str, prefix: &str) -> Option<String> {

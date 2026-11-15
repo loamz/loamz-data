@@ -6,6 +6,8 @@ import os
 from loamz_superset.security import LoamzSecurityManager
 
 CUSTOM_SECURITY_MANAGER = LoamzSecurityManager
+APP_ICON = "/superset-ui/static/assets/images/superset-logo-horiz.png"
+APP_NAME = "Dashboards"
 SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
 SQLALCHEMY_DATABASE_URI = os.environ["SUPERSET_DATABASE_URI"]
 # The door (not Superset) carries the person: every request has the signed header. A session cookie of Superset's own is not used, so the

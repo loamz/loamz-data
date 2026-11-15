@@ -99,6 +99,17 @@ else
   MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --static-prefix /mlflow-ui --workers 1 >"$run/mlflow.log" 2>&1
 fi
 # Airflow, for pipelines (proposal 0014), when its venv is there: our access manager, the Dag folder the server writes, its steps asking this server.
+# Superset, for dashboards (proposal 0019), when its venv is there: the Data server is its door, connections are `loamz://`.
+superset_env=()
+if [ -x "$HOME/.cache/loamz/superset-venv/bin/superset" ]; then
+  source scripts/lib-superset.sh
+  superset_port=$(free_port)
+  superset_start "$run/superset" "$superset_port"
+  pids+=("$SUPERSET_PID")
+  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"key\": \"$(cat "$run/superset/key")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/superset \
+    || { echo "e2e: could not store the Superset key in OpenBao" >&2; exit 2; }
+  superset_env=(LOAMZ_DATA_SUPERSET_URL=http://127.0.0.1:$superset_port LOAMZ_DATA_SUPERSET_DATA_URL=$api LOAMZ_DATA_SUPERSET_KEY_REF=loamz-data/superset#key)
+fi
 airflow_env=()
 if [ -x "$HOME/.cache/loamz/airflow-venv/bin/airflow" ]; then
   source scripts/lib-airflow.sh
@@ -108,7 +119,7 @@ if [ -x "$HOME/.cache/loamz/airflow-venv/bin/airflow" ]; then
     || { echo "e2e: could not store the Airflow keys in OpenBao" >&2; exit 2; }
   airflow_env=(LOAMZ_DATA_AIRFLOW_URL=http://127.0.0.1:$airflow_port LOAMZ_DATA_AIRFLOW_DAGS_DIR="$run/airflow/dags" LOAMZ_DATA_AIRFLOW_KEY_REF=loamz-data/airflow#key LOAMZ_DATA_AIRFLOW_STEP_KEY_REF=loamz-data/airflow#step_key)
 fi
-env "${airflow_env[@]}" LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
+env "${airflow_env[@]}" "${superset_env[@]}" LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
   LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port/mlflow-ui LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
   LOAMZ_DATA_BUCKET_STS_ENDPOINT=http://127.0.0.1:9000 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents LOAMZ_DATA_OPENBAO_ADDR=http://127.0.0.1:8200 \
   LOAMZ_DATA_OPENBAO_TOKEN_FILE="$run/bao/token" LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret \

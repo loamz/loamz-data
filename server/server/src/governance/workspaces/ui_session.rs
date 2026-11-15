@@ -188,7 +188,8 @@ const TOOL_TOKEN_MS: i64 = 5 * 60 * 1000;
 /// # Errors
 /// Not a person of the workspace.
 pub async fn tool_token(app: &App, identity: &Identity, workspace: &str) -> Result<String> {
-    let w = may_open(app, identity, workspace).await?;
+    // `identity` is the person's framed session (an `editor`-client identity): it is still a member of the workspace or it is nobody.
+    let (w, _) = open(app, identity, workspace).await?;
     let token = new_secret("bt_");
     let now = now_ms();
     let row = EditorSession {

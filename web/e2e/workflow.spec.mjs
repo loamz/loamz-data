@@ -1097,6 +1097,28 @@ conn.close()
     assert.ok(used.total.requests >= 1 && used.total.input_tokens > 0, `usage is counted from MLflow's trace: ${gw.usage.text}`);
     pass("The AI gateway: an admin stores a provider key (never shown again), makes an endpoint, and a chat call is answered through the door");
 
+    // Step 17: Dashboards are Superset's own screens in a frame; a chart's query runs on the Data server as the viewer.
+    console.log("\n--- Step 17: Dashboards ---");
+    await page.getByRole("link", { name: "Dashboards" }).click();
+    const superset = page.frameLocator("iframe[title='Dashboards']");
+    await superset.getByRole("link", { name: "Datasets" }).first().waitFor({ state: "visible", timeout: 90000 });
+    pass("Dashboards open Superset's own screens in the frame, signed in as the person");
+    const sf = page.frames().find((f) => f.url().includes("/superset-ui/"));
+    const sup = (method, apiPath, body) =>
+      sf.evaluate(async ({ method, apiPath, body }) => {
+        const r = await fetch(`/superset-ui${apiPath}`, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+        return { status: r.status, text: await r.text() };
+      }, { method, apiPath, body });
+    const databases = await sup("GET", "/api/v1/database/?q=(columns:!(id,database_name))");
+    const databaseId = JSON.parse(databases.text).result[0].id;
+    const supSchemas = await sup("GET", `/api/v1/database/${databaseId}/schemas/`);
+    assert.ok(supSchemas.text.includes("nyc.main"), `the catalog is reflected: ${supSchemas.text}`);
+    const counted = await sup("POST", "/api/v1/sqllab/execute/", { database_id: databaseId, sql: "SELECT count(*) AS n FROM nyc.main.trips", runAsync: false, client_id: "e2e17" });
+    assert.equal(counted.status, 200, counted.text);
+    assert.equal(JSON.parse(counted.text).data[0].n, 300, "the statement ran on the Data server and counted the table");
+    assert.equal((await sup("GET", "/api/v1/security/users/")).status, 404, "the user and role administration is not passed");
+    pass("A query from Superset runs on the Data server as the viewer and reads governed data");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);
