@@ -190,55 +190,49 @@ export function gitStatus(items: { host: string; username: string }[]): { text: 
   return { text: `$(github) ${first.username}${more}`, tooltip: items.map((i) => `${i.username} on ${i.host}`).join("\n") + "\nGit uses these through Loamz; change them in the console." };
 }
 
-export type KernelState = "starting" | "running" | "idle" | "dead";
+export type KernelState = "starting" | "idle" | "busy" | "stopped";
 
 export interface Kernel {
   id: string;
-  name?: string;
+  workspace_id?: string;
+  compute: string;
+  compute_name?: string;
   state: KernelState;
-  compute?: string;
-  created_ms: number;
-  last_active_ms: number;
-  idle_seconds?: number;
+  created_at_ms?: number;
+  last_activity_ms?: number;
+  environment?: string;
 }
 
-export function formatIdleTime(idleSeconds: number): string {
-  if (idleSeconds < 60) return `${Math.max(0, Math.floor(idleSeconds))}s`;
-  const mins = Math.floor(idleSeconds / 60);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return `${hours}h ${remMins}m`;
-}
+export const kernelStateLabel: Record<KernelState, string> = {
+  starting: "Starting…",
+  idle: "Idle",
+  busy: "Busy",
+  stopped: "Stopped",
+};
 
-export function kernelStatusText(k: Kernel, now: number): { text: string; tooltip: string } {
-  const idleSecs = k.idle_seconds ?? Math.max(0, Math.floor((now - k.last_active_ms) / 1000));
-  const idleText = formatIdleTime(idleSecs);
-  const name = k.name || "Python 3";
+export const kernelStateIcon: Record<KernelState, string> = {
+  starting: "sync~spin",
+  idle: "notebook",
+  busy: "loading~spin",
+  stopped: "debug-stop",
+};
 
-  if (k.state === "starting") {
+export function kernelStatus(kernel: Kernel | undefined, computeName?: string, now = Date.now()): { text: string; tooltip: string } {
+  if (!kernel) {
     return {
-      text: `$(sync~spin) Kernel: starting…`,
-      tooltip: `${name}: starting · Compute: ${k.compute ?? "default"}`,
+      text: "$(notebook) Kernel: none",
+      tooltip: computeName
+        ? `No kernel running on ${computeName}. Click for actions to start one.`
+        : "No kernel running. Click to start a kernel or attach compute.",
     };
   }
-
-  if (k.state === "running") {
-    return {
-      text: `$(play) Kernel: ${name} (busy)`,
-      tooltip: `${name}: executing · Compute: ${k.compute ?? "default"}`,
-    };
-  }
-
-  if (k.state === "dead") {
-    return {
-      text: `$(circle-slash) Kernel: ${name} (dead)`,
-      tooltip: `${name}: terminated. Click to restart.`,
-    };
-  }
-
+  const name = kernel.compute_name ?? computeName ?? kernel.compute;
+  const label = kernelStateLabel[kernel.state] ?? kernel.state;
+  const icon = kernelStateIcon[kernel.state] ?? "notebook";
+  const idleMs = kernel.last_activity_ms ? Math.max(0, now - kernel.last_activity_ms) : undefined;
+  const idlePart = idleMs !== undefined && kernel.state === "idle" ? ` · idle ${span(idleMs)}` : "";
   return {
-    text: `$(clock) Kernel: ${name} (${idleText} idle)`,
-    tooltip: `${name}: idle (${idleText}) · Auto-stops after 30m idle. Click to manage.`,
+    text: `$(${icon}) Kernel: ${kernel.state} (${name})`,
+    tooltip: `Kernel ${kernel.id}\nCompute: ${name}\nState: ${label}${idlePart}\nClick for quick actions (restart, interrupt, switch compute).`,
   };
 }

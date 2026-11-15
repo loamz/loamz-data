@@ -4,6 +4,7 @@ import * as api from "@/api";
 import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
 import { GitAccess } from "./GitAccess";
+import { NotebookKernelBar } from "@/components/NotebookKernelBar";
 import { Mark } from "@/Mark";
 import { go } from "@/route";
 
@@ -62,7 +63,6 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
   const [filter, setFilter] = useState("");
   const [newFile, setNewFile] = useState<string | null>(null);
   const [newNotebook, setNewNotebook] = useState<string | null>(null);
-  const [startingKernel, setStartingKernel] = useState(false);
 
   useEffect(() => {
     api.codePlaces(ws).then(setPlaces, (e: unknown) => setError(e instanceof Error ? e.message : "Could not load your files."));
@@ -143,60 +143,20 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
   };
   const createNotebook = async () => {
     let name = (newNotebook ?? "").trim().replace(/^\/+/, "");
-    if (!name) return;
-    if (!name.toLowerCase().endsWith(".ipynb")) {
-      name = `${name}.ipynb`;
-    }
-    const targetRoot = root ?? "home";
-    const targetVol = places ? places[targetRoot].id : volume;
-    if (!targetVol) {
-      toast.error("Could not find workspace volume.");
-      return;
-    }
-
-    setStartingKernel(true);
+    const targetVolume = volume ?? (places ? places.home.id : null);
+    if (!targetVolume || !name) return;
+    if (!/\.ipynb$/i.test(name)) name = `${name}.ipynb`;
     try {
-      const starterNotebook = JSON.stringify(
-        {
-          cells: [
-            {
-              cell_type: "code",
-              execution_count: null,
-              metadata: {},
-              outputs: [],
-              source: [
-                "# Loamz Data Notebook\n",
-                "import loamz\n",
-                "\n",
-                "# Query governed tables:\n",
-                "# df = loamz.sql('SELECT 1').df()\n",
-              ],
-            },
-          ],
-          metadata: {
-            language_info: { name: "python" },
-            kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
-          },
-          nbformat: 4,
-          nbformat_minor: 2,
-        },
-        null,
-        2
-      );
-
-      const filePath = path ? `${path}/${name}` : name;
-      await api.upload(ws, targetVol, filePath, new Blob([starterNotebook], { type: "application/json" }));
-      const kernel = await api.startKernel(ws, { name });
-
-      toast.success(`Started kernel ${kernel.id.slice(0, 8)} and opened ${name}`);
+      const template = api.standardNotebookTemplate(name);
+      await api.upload(ws, targetVolume, path ? `${path}/${name}` : name, new Blob([template], { type: "application/json" }));
+      void api.startKernel(ws, "default").catch(() => undefined);
       setNewNotebook(null);
-      if (root) load();
-      const editorFolder = inEditor(path);
+      load();
+      const editorFolder = root ? inEditor(path) : IN_EDITOR.home;
       onOpenInCode(editorFolder, name.includes("/") ? undefined : name);
+      toast.success("Created notebook", name);
     } catch (e) {
-      toast.error("Could not start notebook", e instanceof Error ? e.message : "");
-    } finally {
-      setStartingKernel(false);
+      toast.error("Could not create the notebook", e instanceof Error ? e.message : "");
     }
   };
   const remove = async (r: Row) => {
@@ -285,8 +245,8 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
         </ol>
         <div className="flex items-center gap-2">
           <GitAccess ws={ws} />
-          <Button variant="secondary" size="sm" onClick={() => setNewNotebook("")}>
-            <BookOpen /> New notebook
+          <Button variant="primary" size="sm" onClick={() => setNewNotebook("")}>
+            <BookOpen className="size-4" /> New notebook
           </Button>
           {root && (
             <>
@@ -335,36 +295,13 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
         </DialogContent>
       </Dialog>
 
-      <Dialog open={newNotebook !== null} onOpenChange={(o) => !o && !startingKernel && setNewNotebook(null)}>
-        <DialogContent title="New notebook" description="Starts a Jupyter kernel on compute and opens the notebook in Code.">
+      <Dialog open={newNotebook !== null} onOpenChange={(o) => !o && setNewNotebook(null)}>
+        <DialogContent title="New notebook" description={`In ${root ? ROOT_LABEL[root] : "My files"}${path ? ` / ${path}` : ""}. Creates a standard .ipynb notebook template and opens in Code.`}>
           <form className="mt-4 space-y-4" onSubmit={(e) => { e.preventDefault(); void createNotebook(); }}>
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1">Notebook name</label>
-              <Input
-                autoFocus
-                value={newNotebook ?? ""}
-                onChange={(e) => setNewNotebook(e.target.value)}
-                placeholder="analysis.ipynb"
-                aria-label="Notebook name"
-                disabled={startingKernel}
-              />
-              <span className="text-2xs text-muted mt-1 block">
-                Created in {root ? `${ROOT_LABEL[root]}${path ? ` / ${path}` : ""}` : "My files (home)"}
-              </span>
-            </div>
+            <Input autoFocus value={newNotebook ?? ""} onChange={(e) => setNewNotebook(e.target.value)} placeholder="analysis.ipynb" aria-label="Notebook name" />
             <DialogFooter>
-              <Button type="button" variant="secondary" onClick={() => setNewNotebook(null)} disabled={startingKernel}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={!(newNotebook ?? "").trim() || startingKernel}>
-                {startingKernel ? (
-                  <>
-                    <Loader2 className="size-3.5 animate-spin" /> Starting kernel…
-                  </>
-                ) : (
-                  "Create notebook"
-                )}
-              </Button>
+              <Button type="button" variant="secondary" onClick={() => setNewNotebook(null)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!(newNotebook ?? "").trim()}>Create notebook</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -628,7 +565,8 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
           </button>
         </div>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {current && <NotebookKernelBar ws={ws} />}
         <div className={cn("h-full overflow-auto", current && "hidden")}>
           <Files ws={ws} onOpenInCode={open} />
         </div>
@@ -659,7 +597,7 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
                     title={`Workspace editor for ${ws}: ${nameOf(w.folder)}`}
                     src={`${session.url}?${editorQuery(w)}`}
                     className={cn(
-                      "absolute inset-0 h-full w-full border-0 bg-background",
+                      "h-full w-full flex-1 border-0 bg-background",
                       w.id !== active && "hidden",
                     )}
                     allow="clipboard-read; clipboard-write; fullscreen"

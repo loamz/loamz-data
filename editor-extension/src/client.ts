@@ -143,7 +143,17 @@ export class LoamzClient {
     return info.columns.map((c) => ({ name: c.name, type: typeof c.type === "string" ? c.type : JSON.stringify(c.type) }));
   };
 
+  /** Kernels on compute for notebooks and the Jupyter extension. */
   kernels = async (): Promise<Kernel[]> => (await this.call<{ items: Kernel[] }>("GET", "/kernels")).items;
-  startKernel = (req: { compute?: string; environment?: string; name?: string } = {}): Promise<Kernel> => this.call<Kernel>("POST", "/kernels", req);
+  getKernel = (id: string): Promise<Kernel> => this.call<Kernel>("GET", `/kernels/${enc(id)}`);
+  startKernel = (req: { compute: string; environment?: string }): Promise<Kernel> => this.call<Kernel>("POST", "/kernels", req);
   deleteKernel = (id: string): Promise<void> => this.call<void>("DELETE", `/kernels/${enc(id)}`);
+  interruptKernel = (id: string): Promise<void> => this.call<void>("POST", `/kernels/${enc(id)}/interrupt`, {});
+  restartKernel = (id: string): Promise<Kernel> => this.call<Kernel>("POST", `/kernels/${enc(id)}/restart`, {});
+  kernelGatewayUrl = (): string => `${this.cfg.baseUrl}/api/v1/workspaces/${enc(this.cfg.workspace)}/kernels`;
+  kernelChannelsWsUrl = (kernelId: string, token: string): string => {
+    const wsProto = this.cfg.baseUrl.startsWith("https") ? "wss" : "ws";
+    const host = this.cfg.baseUrl.replace(/^https?:\/\//, "");
+    return `${wsProto}://${host}/api/v1/workspaces/${enc(this.cfg.workspace)}/kernels/${enc(kernelId)}/channels?token=${enc(token)}`;
+  };
 }

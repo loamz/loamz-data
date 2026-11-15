@@ -1,82 +1,139 @@
-import { describe, expect, it } from "vitest";
-import { formatIdleTime, kernelStatusText, type Kernel } from "../src/model";
-import { buildRequest } from "../src/client";
+import { describe, expect, it, vi } from "vitest";
+import { LoamzClient } from "../src/client";
+import { kernelStatus, type Kernel } from "../src/model";
 
-describe("kernel helpers", () => {
-  it("formats idle time correctly", () => {
-    expect(formatIdleTime(0)).toBe("0s");
-    expect(formatIdleTime(45)).toBe("45s");
-    expect(formatIdleTime(60)).toBe("1m");
-    expect(formatIdleTime(240)).toBe("4m");
-    expect(formatIdleTime(3600)).toBe("1h 0m");
-    expect(formatIdleTime(3665)).toBe("1h 1m");
+const cfg = { baseUrl: "http://127.0.0.1:8020", workspace: "w-data" };
+const answer = (status: number, body: unknown) =>
+  new Response(status === 204 || body === null ? null : typeof body === "string" ? body : JSON.stringify(body), { status });
+
+function client(fetchImpl: typeof fetch, token = "tok") {
+  return new LoamzClient(cfg, { readToken: () => token, fetch: fetchImpl, timeoutMs: 200 });
+}
+
+describe("Kernel Client API", () => {
+  it("lists kernels and makes typed GET call", async () => {
+    const f = vi.fn(async (url: string | URL | Request) => {
+      expect(String(url)).toBe("http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels");
+      return answer(200, {
+        items: [
+          {
+            id: "k-1",
+            compute: "c-1",
+            compute_name: "prod-machine",
+            state: "idle",
+            last_activity_ms: Date.now() - 30_000,
+          },
+        ],
+      });
+    });
+
+    const c = client(f as unknown as typeof fetch);
+    const list = await c.kernels();
+    expect(list).toHaveLength(1);
+    expect(list[0]?.id).toBe("k-1");
+    expect(list[0]?.compute_name).toBe("prod-machine");
+    expect(list[0]?.state).toBe("idle");
   });
 
-  it("renders starting kernel status", () => {
-    const k: Kernel = {
-      id: "k-1",
-      name: "Python 3",
+  it("starts a kernel on compute with optional environment", async () => {
+    const f = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe("http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ compute: "c-1", environment: "uv-data" });
+      return answer(201, {
+        id: "k-new",
+        compute: "c-1",
+        compute_name: "prod-machine",
+        state: "starting",
+      });
+    });
+
+    const c = client(f as unknown as typeof fetch);
+    const k = await c.startKernel({ compute: "c-1", environment: "uv-data" });
+    expect(k.id).toBe("k-new");
+    expect(k.state).toBe("starting");
+  });
+
+  it("handles getKernel, restart, interrupt, and delete lifecycle", async () => {
+    const calls: { method?: string; url?: string }[] = [];
+    const f = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ method: init?.method, url: String(url) });
+      if (init?.method === "GET") return answer(200, { id: "k-1", state: "idle" });
+      if (init?.method === "POST" && String(url).endsWith("/restart"))
+        return answer(200, { id: "k-1", state: "idle" });
+      if (init?.method === "POST" && String(url).endsWith("/interrupt"))
+        return answer(200, {});
+      if (init?.method === "DELETE")
+        return answer(204, "");
+      return answer(200, {});
+    });
+
+    const c = client(f as unknown as typeof fetch);
+    const k = await c.getKernel("k-1");
+    expect(k.id).toBe("k-1");
+
+    const restarted = await c.restartKernel("k-1");
+    expect(restarted.state).toBe("idle");
+
+    await c.interruptKernel("k-1");
+    await c.deleteKernel("k-1");
+
+    expect(calls).toEqual([
+      { method: "GET", url: "http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels/k-1" },
+      { method: "POST", url: "http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels/k-1/restart" },
+      { method: "POST", url: "http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels/k-1/interrupt" },
+      { method: "DELETE", url: "http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels/k-1" },
+    ]);
+  });
+
+  it("builds gateway URL and websocket channels URL with token", () => {
+    const c = client(vi.fn() as unknown as typeof fetch);
+    expect(c.kernelGatewayUrl()).toBe("http://127.0.0.1:8020/api/v1/workspaces/w-data/kernels");
+    expect(c.kernelChannelsWsUrl("k-abc", "my-token")).toBe(
+      "ws://127.0.0.1:8020/api/v1/workspaces/w-data/kernels/k-abc/channels?token=my-token",
+    );
+
+    const secureClient = new LoamzClient(
+      { baseUrl: "https://data.loamz.com", workspace: "w-secure" },
+      { readToken: () => "tok" },
+    );
+    expect(secureClient.kernelChannelsWsUrl("k-xyz", "secret-tok")).toBe(
+      "wss://data.loamz.com/api/v1/workspaces/w-secure/kernels/k-xyz/channels?token=secret-tok",
+    );
+  });
+});
+
+describe("kernelStatus formatting", () => {
+  it("formats status when no kernel is running", () => {
+    const status = kernelStatus(undefined, "warehouse-1");
+    expect(status.text).toBe("$(notebook) Kernel: none");
+    expect(status.tooltip).toContain("warehouse-1");
+  });
+
+  it("formats status for starting, busy, idle, and stopped states", () => {
+    const now = 100_000;
+    const base: Kernel = {
+      id: "k-123",
+      compute: "c-1",
+      compute_name: "prod-box",
       state: "starting",
-      created_ms: Date.now(),
-      last_active_ms: Date.now(),
+      created_at_ms: now - 5000,
+      last_activity_ms: now - 5000,
     };
-    const s = kernelStatusText(k, Date.now());
-    expect(s.text).toContain("starting");
-    expect(s.text).toContain("sync~spin");
-  });
 
-  it("renders running kernel status", () => {
-    const k: Kernel = {
-      id: "k-2",
-      name: "PySpark",
-      state: "running",
-      compute: "modal-1",
-      created_ms: Date.now() - 60000,
-      last_active_ms: Date.now(),
-    };
-    const s = kernelStatusText(k, Date.now());
-    expect(s.text).toContain("PySpark (busy)");
-    expect(s.tooltip).toContain("executing");
-  });
+    expect(kernelStatus(base, undefined, now).text).toBe("$(sync~spin) Kernel: starting (prod-box)");
 
-  it("renders idle kernel status with elapsed idle time", () => {
-    const now = 1700000000000;
-    const k: Kernel = {
-      id: "k-3",
-      name: "Python 3",
-      state: "idle",
-      created_ms: now - 3600000,
-      last_active_ms: now - 300000, // 5 minutes ago
-    };
-    const s = kernelStatusText(k, now);
-    expect(s.text).toBe("$(clock) Kernel: Python 3 (5m idle)");
-    expect(s.tooltip).toContain("Auto-stops after 30m idle");
-  });
+    base.state = "busy";
+    expect(kernelStatus(base, undefined, now).text).toBe("$(loading~spin) Kernel: busy (prod-box)");
 
-  it("renders dead kernel status", () => {
-    const k: Kernel = {
-      id: "k-4",
-      name: "Python 3",
-      state: "dead",
-      created_ms: Date.now() - 3600000,
-      last_active_ms: Date.now() - 1800000,
-    };
-    const s = kernelStatusText(k, Date.now());
-    expect(s.text).toContain("dead");
-  });
+    base.state = "idle";
+    base.last_activity_ms = now - 65_000;
+    const idleStatus = kernelStatus(base, undefined, now);
+    expect(idleStatus.text).toBe("$(notebook) Kernel: idle (prod-box)");
+    expect(idleStatus.tooltip).toContain("idle 1 min 5 s");
+    expect(idleStatus.tooltip).toContain("Click for quick actions");
 
-  it("builds requests for kernel endpoints", () => {
-    const cfg = { baseUrl: "https://data.example.com", workspace: "ws-123" };
-    const getReq = buildRequest(cfg, "token-abc", "GET", "/kernels");
-    expect(getReq.url).toBe("https://data.example.com/api/v1/workspaces/ws-123/kernels");
-
-    const postReq = buildRequest(cfg, "token-abc", "POST", "/kernels", { compute: "vm-1" });
-    expect(postReq.url).toBe("https://data.example.com/api/v1/workspaces/ws-123/kernels");
-    expect(postReq.init.method).toBe("POST");
-    expect(postReq.init.body).toBe(JSON.stringify({ compute: "vm-1" }));
-
-    const delReq = buildRequest(cfg, "token-abc", "DELETE", "/kernels/k-1");
-    expect(delReq.url).toBe("https://data.example.com/api/v1/workspaces/ws-123/kernels/k-1");
-    expect(delReq.init.method).toBe("DELETE");
+    base.state = "stopped";
+    expect(kernelStatus(base, undefined, now).text).toBe("$(debug-stop) Kernel: stopped (prod-box)");
   });
 });

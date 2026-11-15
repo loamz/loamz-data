@@ -32,7 +32,13 @@
       { "command": "loamz.previewRows", "title": "Preview Rows", "category": "Loamz", "icon": "$(table)" },
       { "command": "loamz.copyName", "title": "Copy Full Name", "category": "Loamz" },
       { "command": "loamz.newSqlNotebook", "title": "New SQL Notebook", "category": "Loamz", "icon": "$(notebook)" },
-      { "command": "loamz.kernelAction", "title": "Manage Notebook Kernel", "category": "Loamz", "icon": "$(play-circle)" }
+      { "command": "loamz.kernelActions", "title": "Kernel Actions", "category": "Loamz", "icon": "$(notebook)" },
+      { "command": "loamz.restartKernel", "title": "Restart Kernel", "category": "Loamz", "icon": "$(refresh)" },
+      { "command": "loamz.interruptKernel", "title": "Interrupt Kernel", "category": "Loamz", "icon": "$(debug-pause)" },
+      { "command": "loamz.startKernel", "title": "Start Kernel", "category": "Loamz", "icon": "$(play)" },
+      { "command": "loamz.stopKernel", "title": "Stop Kernel", "category": "Loamz", "icon": "$(debug-stop)" },
+      { "command": "loamz.copyKernelGatewayUrl", "title": "Copy Kernel Gateway URL", "category": "Loamz" },
+      { "command": "loamz.copyKernelWsUrl", "title": "Copy Kernel Channels WebSocket URL", "category": "Loamz" }
     ],
     "keybindings": [
       { "command": "loamz.runSql", "key": "ctrl+enter", "mac": "cmd+enter", "when": "editorTextFocus && editorLangId == sql" }

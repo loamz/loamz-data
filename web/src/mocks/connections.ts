@@ -244,7 +244,7 @@ export async function getKernels(ws: string): Promise<Kernel[]> {
   const now = Date.now();
   return list.map((k) => ({
     ...k,
-    idle_seconds: Math.max(0, Math.floor((now - k.last_active_ms) / 1000)),
+    idle_seconds: Math.max(0, Math.floor((now - (k.last_active_ms ?? k.last_activity_ms ?? now)) / 1000)),
   }));
 }
 
