@@ -111,3 +111,22 @@ pipeline each) with `deploy/airflow/loamz_airflow/auth_manager.py`, and checks t
 
 Still to do: alerts on a failed run (reuse the schedule webhook), drop and erase of a pipeline's Airflow history (today only the file goes), a trigger button of ours
 on the pipeline page, `loamz pipelines` in the SDK, and a hostile review round of the door and the access manager.
+
+## Addendum: our own pipelines API and pages (contract, 15 Nov 2026)
+
+The framed Airflow stays as "Open in Airflow". People use our own pages for the daily work; they need these routes (new module `compute/pipelines/overview.rs`,
+reading Airflow through the same token the door mints, `service::access` for what the caller may see). All need a workspace member; a pipeline the caller may not see is 404.
+
+| Route | Needs | Answer |
+|---|---|---|
+| `GET /api/v1/workspaces/{ws}/pipelines?q=&state=&limit=` | SELECT on each | `{items:[{id, name, path:"catalog.schema.name", description, owner, schedule, paused, steps:3, last_run:{id, state, started_ms, duration_ms}|null, next_run_ms|null}]}` |
+| `GET /api/v1/workspaces/{ws}/pipelines/{id}/runs?limit=30&before_ms=` | SELECT | `{items:[{id, state:"queued|running|success|failed", trigger:"manual|schedule|api", started_ms, finished_ms, duration_ms, steps:[{id, state:"none|queued|running|success|failed|upstream_failed|skipped", loamz_run_id|null, tries, started_ms, finished_ms}]}]}` |
+| `POST /api/v1/workspaces/{ws}/pipelines/{id}/runs` | EXECUTE | 202 `{id}`; unpauses nothing; 409 if paused |
+| `POST .../pipelines/{id}/runs/{run}/cancel` | EXECUTE | 204 |
+| `POST .../pipelines/{id}/runs/{run}/steps/{step}/retry` | EXECUTE | 204 (clears that step and what depends on it) |
+| `PUT .../pipelines/{id}/pause`, `PUT .../pipelines/{id}/resume` | EXECUTE | 204 |
+| `GET .../pipelines/{id}` already exists (the definition) | SELECT | add `schedule`, `paused`, `owner` |
+
+A step's `loamz_run_id` is the Loamz run its dispatch made (`pipeline_step_runs`), so the console links the step to `/runs/{id}` with its logs, result and error: Airflow's own log
+view is not needed. Console: list (name, last run dots, schedule, owner, next run, Run now, Pause), page with tabs Runs, Graph (steps coloured by state, edges from `needs`),
+Definition (JSON editor today, a form later), Permissions, Audit; "Open in Airflow" opens the frame at that Dag. Agents (Loamz Agents triggers) start a run with the POST above.

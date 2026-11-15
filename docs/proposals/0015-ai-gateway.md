@@ -75,3 +75,22 @@ Findings that change the design:
   Without it MLflow uses a published development passphrase, so the Data server must refuse to start the gateway in native mode without one.
 
 Next: the door route for `gateway/v1/*` (stage 1 of the build table), then the console.
+
+## Contract for the lanes (15 Nov 2026)
+
+Routes the lead builds (door and MLflow proxy, `ai/gateway/`) and Codex/Antigravity use. All under `/api/v1/workspaces/{ws}/gateway`.
+
+| Route | Needs | Shape |
+|---|---|---|
+| `POST /v1/chat/completions`, `POST /v1/embeddings` | USE on the endpoint | OpenAI shape in and out, streaming with `stream:true`; `model` is the endpoint name; 429 with `{detail, budget:{scope,spent_usd,amount_usd}}` over budget |
+| `GET /v1/models` | member | `{data:[{id:"chat", provider:"openai", model:"gpt-4o-mini", kind:"chat|embedding", budget_left_usd|null}]}` only what the caller may use |
+| `GET /endpoints`, `POST /endpoints`, `DELETE /endpoints/{id}` | admin (list: member, as `/v1/models` plus ids) | `{id, name, description, kind, models:[{provider, model, secret, weight, fallback_order}], used_by, created_ms}`; POST `{name, description, kind, models:[{provider, model, secret, weight}]}` |
+| `GET /secrets`, `POST /secrets`, `PUT /secrets/{name}`, `DELETE /secrets/{name}` | admin | `{name, provider, api_base|null, created_ms, last_used_ms}`; the key is write-only (POST/PUT `{name, provider, api_key, api_base?}`), never returned |
+| `GET /endpoints/{id}/access`, `PUT /endpoints/{id}/access` | admin | `{principals:[{principal:"user:<id>|group:<name>", can:"use"}]}`; the lead syncs it to MLflow roles |
+| `GET /usage?by=person|endpoint|day&since_ms=&until_ms=` | admin: everyone's; member: own | `{items:[{key, label, requests, input_tokens, output_tokens, cost_usd}], total:{...}}` (Codex: `ai/gateway/usage.rs`, from traces) |
+| `GET /budgets`, `PUT /budgets`, `DELETE /budgets/{id}` | admin | `{items:[{id, scope:"workspace|person|endpoint", target|null, amount_usd, period:"day|week|month", action:"alert|reject", spent_usd, resets_ms}]}` (Codex enforces person and endpoint scopes; workspace scope also written to MLflow by the lead) |
+| `GET /traces?endpoint=&person=&limit=` | admin / own | `{items:[{id, endpoint, person, at_ms, input_tokens, output_tokens, cost_usd, latency_ms, status, mlflow_trace_id}]}` |
+
+Console (Antigravity): sidebar AI/ML gets **Playground** and **AI Gateway**; Playground (endpoint picker from `/v1/models`, chat with streaming, system prompt, temperature, tokens and cost under each
+answer, compare two endpoints side by side, "view trace"); AI Gateway has tabs Endpoints (table, create dialog, access dialog), Keys (write-only), Usage (by person, endpoint, day, with a small bar chart), Budgets, Traces.
+Tools in the Playground come from `GET /api/v1/workspaces/{ws}/functions` (the ones the caller may EXECUTE) and are called with `POST .../functions/{id}/call`.
