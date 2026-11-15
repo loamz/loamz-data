@@ -49,7 +49,7 @@ export function PipelineEditor({ ws, id, canEdit }: { ws: string; id: string; ca
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <Button variant="primary" onClick={() => go({ screen: "pipelines", ws, to: `dags/p_${id.replaceAll("-", "")}` })}>
+        <Button variant="primary" onClick={() => go({ screen: "pipelines-airflow", ws, to: `dags/p_${id.replaceAll("-", "")}` })}>
           <Play /> Open in Airflow
         </Button>
         {canEdit && (

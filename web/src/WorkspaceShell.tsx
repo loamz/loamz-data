@@ -42,6 +42,8 @@ const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ defa
 const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
 const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
+const PipelinesList = lazy(() => import("./screens/pipelines/PipelinesList").then((m) => ({ default: m.PipelinesList })));
+const PipelineDetail = lazy(() => import("./screens/pipelines/PipelineDetail").then((m) => ({ default: m.PipelineDetail })));
 
 function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () => void }) {
   if (collapsed) {
@@ -108,7 +110,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
     // Data engineering
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
-    { to: { screen: "pipelines", ws, to: "" }, label: "Pipelines", icon: Workflow, active: route.screen === "pipelines", show: true, group: "data" },
+    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "pipelines-airflow"].includes(route.screen), show: true, group: "data" },
 
     // AI/ML
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
@@ -182,7 +184,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
-                {route.screen === "pipelines" && <AirflowView ws={ws} to={route.to} />}
+                {route.screen === "pipelines-airflow" && <AirflowView ws={ws} to={route.to} />}
+                {route.screen === "pipelines" && <PipelinesList ws={ws} me={me} />}
+                {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
               </Suspense>

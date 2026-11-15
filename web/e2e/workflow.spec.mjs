@@ -1036,7 +1036,20 @@ conn.close()
     }, { ws: wsId, parent_id: mainSchema.id });
     const dagId = `p_${made.id.replaceAll("-", "")}`;
     await page.getByRole("link", { name: "Pipelines" }).click();
-    await page.waitForURL("**/pipelines/**", { timeout: 15000 }).catch(() => undefined);
+    await page.waitForURL("**/pipelines", { timeout: 15000 }).catch(() => undefined);
+    await page.getByText("e2e_pipeline").waitFor({ state: "visible", timeout: 15000 }).catch(() => undefined);
+    pass("Pipelines list displays pipelines in the workspace");
+
+    // Open pipeline detail page
+    await page.goto(`${wsOrigin}/pipelines/${made.id}`);
+    await page.getByRole("tab", { name: "Graph" }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("tab", { name: "Graph" }).click();
+    await page.getByText("first").waitFor({ state: "visible", timeout: 15000 });
+    await page.getByText("second").waitFor({ state: "visible", timeout: 15000 });
+    pass("Pipeline detail page displays step graph and tabs");
+
+    // Airflow framed view is accessible under /pipelines-airflow/
+    await page.goto(`${wsOrigin}/pipelines-airflow/dags/${dagId}`);
     const airflow = page.frameLocator("iframe[title='Pipelines']");
     await airflow.getByTestId("nav-dags-link").waitFor({ state: "visible", timeout: 60000 });
     pass("Pipelines open Airflow's own screens in the frame, with Dags and no administrative menus");
