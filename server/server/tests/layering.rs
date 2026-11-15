@@ -121,8 +121,8 @@ fn services_form_one_line_with_no_loop() {
         }
         checked += 1;
     }
-    // One service per name above, and those inside compute: functions, pipelines, knowledge and connections.
-    assert_eq!(checked, order.len() + 4);
+    // One service per name above, and those inside compute: functions, pipelines, knowledge, connections and kernels.
+    assert_eq!(checked, order.len() + 5);
 }
 
 /// Data works without Agents, and never depends on it: Agents is a customer of Data's public API. The only link is configuration

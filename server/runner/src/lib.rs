@@ -18,6 +18,7 @@ pub mod door;
 pub mod egress;
 pub mod exec;
 pub mod fetch;
+pub mod kernel;
 pub mod pool;
 pub mod spec;
 pub mod work;

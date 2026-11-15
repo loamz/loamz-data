@@ -35,6 +35,7 @@ pub fn routes() -> Routes {
         .merge(compute::api::routes())
         .merge(compute::connections::api::routes())
         .merge(compute::functions::api::routes())
+        .merge(compute::kernels::api::routes())
         .merge(compute::knowledge::api::routes())
         .merge(compute::pipelines::api::routes())
         .merge(compute::pipelines::door::routes())

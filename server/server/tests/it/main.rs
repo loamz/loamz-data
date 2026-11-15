@@ -12,6 +12,7 @@ mod erase;
 mod functions;
 mod gateway;
 mod ide;
+mod kernels;
 mod knowledge;
 mod limits;
 mod lineage;

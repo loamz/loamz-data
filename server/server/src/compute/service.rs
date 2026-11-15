@@ -72,6 +72,61 @@ pub(crate) async fn submit_knowledge_job(
     .await
 }
 
+pub(crate) async fn submit_kernel_run(
+    app: &App,
+    ctx: &Ctx<'_>,
+    target: &Target,
+    _kernel_id: &str,
+    name: &str,
+    spec: Value,
+) -> Result<Run> {
+    let limits = limits_for(
+        target,
+        None,
+        None,
+        Some(crate::compute::model::MAX_TIMEOUT_S),
+        crate::compute::model::MAX_TIMEOUT_S,
+    )
+    .map_err(Error::Invalid)?;
+    let mut run_spec = spec;
+    if let Some(obj) = run_spec.as_object_mut() {
+        obj.insert("memory_mb".into(), json!(limits.memory_mb));
+        obj.insert("cpu_millis".into(), json!(limits.cpu_millis));
+        obj.insert("timeout_s".into(), json!(limits.timeout_s));
+        obj.insert("as".into(), json!(As::of(ctx.identity)));
+    }
+    let title = format!("Kernel: {name}");
+    let run = new_run(ctx, new_id(), "kernel", &title, target, &run_spec);
+    queue(app, ctx, &run, "workspace.kernel.start", None).await?;
+    Ok(run)
+}
+
+pub(crate) async fn cancel_run_by_id(app: &App, run_id: &str) -> Result<()> {
+    let Some(run) = store::run_by_id(app.db.pool(), run_id).await? else {
+        return Ok(());
+    };
+    if is_terminal(&run.state) {
+        return Ok(());
+    }
+    let mut uow = Uow::begin(app).await?;
+    if run.state == "queued" {
+        store::fail(
+            &mut *uow.tx,
+            run_id,
+            "queued",
+            "cancelled",
+            "cancelled before it started",
+            now_ms(),
+        )
+        .await?;
+    } else {
+        store::request_cancel(&mut *uow.tx, run_id).await?;
+    }
+    uow.commit().await?;
+    app.finished.notify_waiters();
+    Ok(())
+}
+
 /// The workspace's admins manage its compute; a service principal never does. Returns the workspace's organization.
 async fn manage(
     app: &App,
@@ -2438,10 +2493,15 @@ async fn lease_storage(
 #[allow(clippy::too_many_lines)]
 async fn authorize_lease(app: &App, target: &Target, run: &Run, spec: &Value) -> Result<()> {
     let invalid = || Error::Internal("invalid queued run specification".into());
+    let empty_items = Vec::new();
     let (items, entitlement) = match run.kind.as_str() {
         "sql" => (spec["tables"].as_array().ok_or_else(invalid)?, "sql-access"),
         "job" => (
             spec["inputs"].as_array().ok_or_else(invalid)?,
+            "compute-create",
+        ),
+        "kernel" => (
+            spec["inputs"].as_array().unwrap_or(&empty_items),
             "compute-create",
         ),
         _ => return Err(invalid()),
@@ -2651,7 +2711,7 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
         refresh_groups(app, &mut who).await?;
         let items = match run.kind.as_str() {
             "sql" => spec["tables"].as_array(),
-            "job" => spec["inputs"].as_array(),
+            "job" | "kernel" => spec["inputs"].as_array(),
             _ => None,
         }
         .ok_or_else(|| Error::Internal("invalid queued run specification".into()))?;
@@ -3083,6 +3143,11 @@ pub async fn work_forever(app: crate::kernel::state::Shared) {
             && let Err(e) = finish_thread_deletions(&app, now_ms()).await
         {
             tracing::error!(error = %e, "deleted threads could not be finished");
+        }
+        if sweeps.is_multiple_of(12)
+            && let Err(e) = super::kernels::service::sweep_idle(&app).await
+        {
+            tracing::error!(error = %e, "idle kernels could not be swept");
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
