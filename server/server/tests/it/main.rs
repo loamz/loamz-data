@@ -4,6 +4,7 @@
 mod common;
 
 mod adversarial;
+mod alerts;
 mod api;
 mod compute;
 mod erase;
