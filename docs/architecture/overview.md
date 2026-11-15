@@ -22,6 +22,8 @@ first, gets short-lived access scoped to one object, then reads and writes the b
 | Data | the catalog tree, the Iceberg REST catalog, volumes | Apache Iceberg, Parquet | `governance/catalogs/`, `storage/` |
 | Compute | runs SQL statements and jobs | DuckDB in gVisor on machines; serverless on Modal | `compute/`, `server/runner`, `server/serverless` |
 | Storage | the bytes, and the credentials to reach them | any S3-compatible store (R2 today) | `server/lake` |
+| AI and ML | experiments, runs, traces, models, prompts, evaluation, the AI gateway | MLflow 3.18 with its own access control and workspaces; Loamz signs who the caller is and syncs grants (0013) | `ai/mlflow/` |
+| Editor | a code editor and terminal per person | OpenVSCode Server in a container, behind the Loamz door | `kernel/editors.rs`, `deploy/ide/` |
 | Secrets | every credential and token | OpenBao, read once at start (0002 task 6) | `kernel` settings |
 | Web console | catalog, SQL editor, history, compute, settings | React | `web/` |
 
@@ -39,6 +41,7 @@ flowchart LR
   data -- "metadata, grants, audit" --> pg[("Postgres")]
   data -- "metadata files" --> store[("Object store<br/>S3-compatible")]
   data -- "short-lived login, read secrets" --> vault[("Vault · OpenBao<br/>planned")]
+  data -- "signed identity, synced grants" --> mlflow["MLflow<br/>experiments, models, traces"]
   data -- "statements" --> sls["Serverless SQL<br/>Modal"]
   runner["Machines<br/>loamz-runner, gVisor"] -- "connect out, lease work" --> data
   runner -- "bytes, scoped credentials" --> store
