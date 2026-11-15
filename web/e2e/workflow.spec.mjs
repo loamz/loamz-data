@@ -964,16 +964,13 @@ conn.close()
     // =========================================================================
     console.log("\n--- Step 11: Console Shell - Sidebar, Global Search & List Page ---");
 
-    // 1. Sidebar sections & Experiments list page navigation
-    const expLink = page.getByRole("link", { name: "Experiments" }).first();
-    await expLink.waitFor({ state: "visible", timeout: 15000 });
-    await expLink.click();
-    await page.waitForURL("**/experiments", { timeout: 15000 });
-    await page.waitForSelector("h1:has-text('Experiments')", { timeout: 15000 });
-    console.log("   Navigated to Experiments list page via sidebar.");
-
-    // Verify ListPattern search input and filter bar rendered
-    await page.waitForSelector("input[placeholder='Filter experiments by name…']", { timeout: 15000 });
+    // 1. The AI/ML group has one entry, MLflow, which opens MLflow's own home (experiments, models, prompts, traces) in the frame.
+    const mlLink = page.getByRole("link", { name: "MLflow", exact: true }).first();
+    await mlLink.waitFor({ state: "visible", timeout: 15000 });
+    await mlLink.click();
+    await page.waitForURL("**/mlflow-view/**", { timeout: 15000 });
+    await page.frameLocator("iframe[title='MLflow']").locator("aside a", { hasText: "Experiments" }).first().waitFor({ state: "visible", timeout: 30000 });
+    console.log("   MLflow opened from the sidebar.");
 
     // 2. Global search via Ctrl+P shortcut
     await page.keyboard.press("Control+p");
@@ -991,7 +988,7 @@ conn.close()
     await page.waitForURL("**/catalog/**", { timeout: 15000 });
     console.log("   Enter key opened first search result in Catalog Explorer.");
 
-    pass("Console shell: Databricks sidebar navigation, Experiments list page, and Ctrl+P global search verified");
+    pass("Console shell: sidebar with MLflow, and Ctrl+P global search verified");
 
     // =========================================================================
     // Step 12: Workspace: the embedded editor service (VS Code in the browser) opens, with its git panel
