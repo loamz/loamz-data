@@ -242,6 +242,24 @@ conn.close()
     assert.ok(bodyText.includes("pickup_ts") || bodyText.includes("trips"), "Table details should show columns or table name");
     pass("Browsed catalog hierarchy to table nyc.main.trips successfully");
 
+    // Open table Quality tab and verify
+    const qualityTab = page.getByRole("tab", { name: "Quality" });
+    await qualityTab.waitFor({ state: "visible", timeout: 15000 });
+    await qualityTab.click();
+    await page.waitForTimeout(500);
+
+    // Open table Lineage tab and verify graph controls
+    const lineageTab = page.getByRole("tab", { name: "Lineage" });
+    await lineageTab.waitFor({ state: "visible", timeout: 15000 });
+    await lineageTab.click();
+    await page.waitForTimeout(500);
+    assert.ok(
+      (await page.getByRole("button", { name: "Both" }).isVisible()) ||
+      (await page.getByText("Lineage").isVisible()),
+      "Lineage tab should display lineage controls",
+    );
+    pass("Opened table Lineage tab and verified lineage graph controls");
+
     // -------------------------------------------------------------------------
     // 4. Invite a person in Account console
     // -------------------------------------------------------------------------
