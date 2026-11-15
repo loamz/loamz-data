@@ -13,9 +13,10 @@
   "activationEvents": ["onStartupFinished"],
   "icon": "media/icon.png",
   "contributes": {
-    "authentication": [{ "id": "loamz", "label": "Loamz" }],
+    "authentication": [{ "id": "loamz", "label": "Loamz" }, { "id": "loamz-git", "label": "Git (through Loamz)" }],
     "commands": [
       { "command": "loamz.account", "title": "Show Account", "category": "Loamz", "icon": "$(account)" },
+      { "command": "loamz.gitAccount", "title": "Show Git Accounts", "category": "Loamz", "icon": "$(github)" },
       { "command": "loamz.selectCompute", "title": "Select Compute", "category": "Loamz", "icon": "$(zap)" },
       { "command": "loamz.startCompute", "title": "Start Compute", "category": "Loamz", "icon": "$(debug-start)" },
       { "command": "loamz.runSql", "title": "Run SQL on Loamz compute", "category": "Loamz", "icon": "$(play)" },

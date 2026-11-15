@@ -120,6 +120,8 @@ export class LoamzClient {
 
   /** Who this editor's token is: the person, as the server knows them. */
   me = async (): Promise<{ subject: string; name: string; email: string }> => this.call("GET", "/api/v1/me");
+  /** The git hosts this person has saved a token for (hosts and user names, never tokens). */
+  gitSignIns = async (): Promise<{ host: string; username: string }[]> => (await this.call<{ items: { host: string; username: string }[] }>("GET", "/git-credentials")).items;
   computeTargets = async (): Promise<Compute[]> => (await this.call<{ items: Compute[] }>("GET", "/compute/targets")).items;
   startCompute = (id: string): Promise<void> => this.call<void>("POST", `/compute/targets/${enc(id)}/start`, {});
 

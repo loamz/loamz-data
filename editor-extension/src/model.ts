@@ -181,3 +181,11 @@ function lastLines(text: string, n: number): string {
     .slice(-n)
     .join("\n");
 }
+
+/** What the status bar says about the person's git sign-ins: who, on which host, or how to add one. */
+export function gitStatus(items: { host: string; username: string }[]): { text: string; tooltip: string } {
+  const first = items[0];
+  if (!first) return { text: "$(github) Git: not connected", tooltip: "No git token saved. Click to add one in the console, then git clone and push work without a password." };
+  const more = items.length > 1 ? ` +${items.length - 1}` : "";
+  return { text: `$(github) ${first.username}${more}`, tooltip: items.map((i) => `${i.username} on ${i.host}`).join("\n") + "\nGit uses these through Loamz; change them in the console." };
+}

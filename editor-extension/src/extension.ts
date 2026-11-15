@@ -2,6 +2,7 @@
 
 import * as vscode from "vscode";
 import { LoamzAccount } from "./account";
+import { GitAccounts } from "./gitAccount";
 import { CatalogView } from "./catalogView";
 import { ComputeAttach } from "./computeAttach";
 import { makeCatalogCache, registerCompletion } from "./completion";
@@ -23,6 +24,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     core,
     new LoamzAccount(core),
+    new GitAccounts(core),
     attach,
     runs,
     catalog,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveConfig, runUrl } from "../src/config";
 import { toCsv, toTsv } from "../src/csv";
 import { escapeHtml, resultTableHtml } from "../src/html";
-import { ageText, computeState, failureText, runIcon, runsLabel, sizeLabel } from "../src/model";
+import { ageText, computeState, failureText, gitStatus, runIcon, runsLabel, sizeLabel } from "../src/model";
 
 describe("toCsv", () => {
   it("quotes what needs quoting and doubles quotes", () => {
@@ -108,5 +108,16 @@ describe("resultTableHtml", () => {
     expect(html).toContain("5 rows, showing the first 3 in 1.2 s.");
     expect(html).toContain("row limit");
     expect((html.match(/<tr>/g) ?? []).length).toBe(1 + 3);
+  });
+});
+
+
+describe("gitStatus", () => {
+  it("says who is connected, or how to connect", () => {
+    expect(gitStatus([]).text).toBe("$(github) Git: not connected");
+    expect(gitStatus([{ host: "github.com", username: "ana" }]).text).toBe("$(github) ana");
+    const two = gitStatus([{ host: "github.com", username: "ana" }, { host: "gitlab.com", username: "ana2" }]);
+    expect(two.text).toBe("$(github) ana +1");
+    expect(two.tooltip).toContain("ana2 on gitlab.com");
   });
 });
