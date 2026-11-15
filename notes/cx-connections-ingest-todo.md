@@ -1,0 +1,4 @@
+- [x] 1. `connections` table (migration 0301) and routes in `server/server/src/compute/connections/` (admin only; secrets stored by reference in vault, never returned in API), `POST /connections/{name}/test`.
+- [x] 2. Egress interface in job spec: `egress: [{connection: name}]`; lease carries `egress: [{name, host, port, kind}]`.
+- [x] 3. `POST /ingest` and the pipeline step kind `ingest`: build a job from the request, run dlt with the destination writing parquet files that the job then registers as an Iceberg table through the existing table-write doors.
+- [x] 4. Tests with a fake egress (a local Unix socket server standing in for the door).

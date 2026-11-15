@@ -45,9 +45,18 @@ pub struct Step {
     /// `import`: the table to make or add to, `catalog.schema.table`.
     #[serde(default)]
     pub target: String,
-    /// `import`: `create` (default), `append` or `replace`.
+    /// `import`: `create` (default), `append` or `replace`. `ingest`: `create`, `append`, `replace` or `merge`.
     #[serde(default)]
     pub mode: String,
+    /// `ingest`: the connection name.
+    #[serde(default)]
+    pub connection: String,
+    /// `ingest`: the source specification.
+    #[serde(default)]
+    pub source: Option<crate::compute::connections::model::IngestSource>,
+    /// `ingest`: primary key for merge mode.
+    #[serde(default)]
+    pub key: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -56,6 +65,7 @@ pub enum StepKind {
     Sql,
     Job,
     Import,
+    Ingest,
 }
 
 fn valid_step_id(id: &str) -> bool {
@@ -103,6 +113,7 @@ pub fn split_object(value: &str) -> Option<Vec<String>> {
     .then_some(parts)
 }
 
+#[allow(clippy::too_many_lines)]
 fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
     if !valid_step_id(&step.id) {
         return Err(format!(
@@ -177,6 +188,43 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
             if !(step.sql.is_empty() && step.output.is_empty()) {
                 return Err(format!(
                     "step {}: an import step has only a file and a table",
+                    step.id
+                ));
+            }
+        }
+        StepKind::Ingest => {
+            if step.connection.is_empty() {
+                return Err(format!(
+                    "step {}: name the connection to ingest from",
+                    step.id
+                ));
+            }
+            if split_object(&step.target).is_none() {
+                return Err(format!(
+                    "step {}: name the table as catalog.schema.table",
+                    step.id
+                ));
+            }
+            if !step.mode.is_empty()
+                && !matches!(
+                    step.mode.as_str(),
+                    "create" | "append" | "replace" | "merge"
+                )
+            {
+                return Err(format!(
+                    "step {}: mode is create, append, replace or merge",
+                    step.id
+                ));
+            }
+            if step.source.is_none() {
+                return Err(format!(
+                    "step {}: specify the source for ingestion",
+                    step.id
+                ));
+            }
+            if !(step.sql.is_empty() && step.file.is_empty() && step.output.is_empty()) {
+                return Err(format!(
+                    "step {}: an ingest step has only connection, source, target, mode and key",
                     step.id
                 ));
             }
@@ -302,6 +350,9 @@ mod tests {
             output: String::new(),
             target: String::new(),
             mode: String::new(),
+            connection: String::new(),
+            source: None,
+            key: String::new(),
         }
     }
 
