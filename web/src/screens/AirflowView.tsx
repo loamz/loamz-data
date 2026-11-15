@@ -27,7 +27,7 @@ export function AirflowView({ ws, to }: { ws: string; to: string }) {
       const d = e.data as { loamz?: string; path?: string } | null;
       if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "airflow-place" || typeof d.path !== "string") return;
       document.title = "Pipelines · Loamz Data";
-      history.replaceState(history.state, "", hrefOf({ screen: "pipelines", ws, to: d.path.replace(/^\/airflow-ui\/?/, "") }));
+      history.replaceState(history.state, "", hrefOf({ screen: "pipelines-airflow", ws, to: d.path.replace(/^\/airflow-ui\/?/, "") }));
     };
     window.addEventListener("message", heard);
     let live = true;

@@ -878,3 +878,163 @@ describe("until", () => {
     expect(when(now + 9 * 3_600_000, now)).toBe("in 9 h");
   });
 });
+
+import { mockStore } from "./mocks/pipelines";
+import type { PipelineStep, SearchHit } from "./api";
+import { computeStepDepths } from "./components/pipelines/PipelineGraph";
+import {
+  pipelineDotColor,
+  pipelineRunColor,
+  pipelineScheduleToEnglish,
+  nextRunToEnglish,
+} from "./components/pipelines/PipelineBits";
+import { formatCatalogHit } from "./searchUtils";
+
+describe("pipeline DAG depth calculation", () => {
+  it("places steps with no dependencies at depth 0", () => {
+    const steps: PipelineStep[] = [
+      { id: "step_a", kind: "sql", sql: "SELECT 1" },
+      { id: "step_b", kind: "sql", sql: "SELECT 2" },
+    ];
+    const depths = computeStepDepths(steps);
+    expect(depths.get("step_a")).toBe(0);
+    expect(depths.get("step_b")).toBe(0);
+  });
+
+  it("computes depths correctly for linear dependencies", () => {
+    const steps: PipelineStep[] = [
+      { id: "load", kind: "import" },
+      { id: "transform", kind: "sql", needs: ["load"] },
+      { id: "report", kind: "job", needs: ["transform"] },
+    ];
+    const depths = computeStepDepths(steps);
+    expect(depths.get("load")).toBe(0);
+    expect(depths.get("transform")).toBe(1);
+    expect(depths.get("report")).toBe(2);
+  });
+
+  it("handles diamond dependencies with max depth", () => {
+    const steps: PipelineStep[] = [
+      { id: "raw", kind: "import" },
+      { id: "agg_a", kind: "sql", needs: ["raw"] },
+      { id: "agg_b", kind: "sql", needs: ["raw"] },
+      { id: "final", kind: "job", needs: ["agg_a", "agg_b"] },
+    ];
+    const depths = computeStepDepths(steps);
+    expect(depths.get("raw")).toBe(0);
+    expect(depths.get("agg_a")).toBe(1);
+    expect(depths.get("agg_b")).toBe(1);
+    expect(depths.get("final")).toBe(2);
+  });
+});
+
+describe("pipeline schedule and status formatting", () => {
+  it("formats cron schedules to plain English", () => {
+    expect(pipelineScheduleToEnglish(null)).toBe("Manual only");
+    expect(pipelineScheduleToEnglish(undefined)).toBe("Manual only");
+    expect(pipelineScheduleToEnglish("0 2 * * *")).toBe("Every day at 02:00 UTC");
+    expect(pipelineScheduleToEnglish("0 2 * * *", true)).toBe("Every day at 02:00 UTC (paused)");
+  });
+
+  it("formats next run timestamps relative to now", () => {
+    expect(nextRunToEnglish(null)).toBe("—");
+    expect(nextRunToEnglish(Date.now() + 100_000, true)).toBe("—");
+    expect(nextRunToEnglish(Date.now() - 1000)).toBe("Due now");
+    expect(nextRunToEnglish(Date.now() + 15 * 60_000)).toBe("in 15m");
+    expect(nextRunToEnglish(Date.now() + 3 * 3600_000)).toBe("in 3h");
+  });
+
+  it("maps pipeline states to consistent status colors", () => {
+    expect(pipelineDotColor("success")).toContain("emerald");
+    expect(pipelineDotColor("failed")).toContain("rose");
+    expect(pipelineDotColor("upstream_failed")).toContain("rose");
+    expect(pipelineDotColor("running")).toContain("sky");
+    expect(pipelineDotColor("queued")).toContain("amber");
+    expect(pipelineDotColor("skipped")).toContain("zinc");
+    expect(pipelineDotColor("none")).toContain("zinc");
+
+    expect(pipelineRunColor("success")).toContain("emerald");
+    expect(pipelineRunColor("failed")).toContain("rose");
+  });
+});
+
+describe("pipeline routes and search integration", () => {
+  it("parses pipelines routes correctly", () => {
+    expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
+    expect(parseRoute("/pipelines/p-123", "workspace", WS)).toEqual({ screen: "pipeline", ws: WS, id: "p-123" });
+    expect(parseRoute("/pipelines-airflow/dags/p_123", "workspace", WS)).toEqual({
+      screen: "pipelines-airflow",
+      ws: WS,
+      to: "dags/p_123",
+    });
+  });
+
+  it("generates hrefs for pipelines routes", () => {
+    expect(hrefOf({ screen: "pipelines", ws: WS })).toBe("/pipelines");
+    expect(hrefOf({ screen: "pipeline", ws: WS, id: "p-123" })).toBe("/pipelines/p-123");
+    expect(hrefOf({ screen: "pipelines-airflow", ws: WS, to: "dags/p_123" })).toBe("/pipelines-airflow/dags/p_123");
+  });
+
+  it("formats catalog search hit for pipeline to link to pipeline page", () => {
+    const hit: SearchHit = {
+      id: "p-ord-1",
+      parent_id: "sc-1",
+      kind: "pipeline",
+      name: "daily_orders",
+      description: "daily orders",
+      tags: [],
+      owner: "usr_1",
+      classification: "none",
+      placement: "none",
+      consistency: "strong",
+      created_ms: 0,
+      path: "nyc.main.daily_orders",
+    };
+    const res = formatCatalogHit(hit);
+    expect(res.groupTitle).toBe("Pipelines");
+    expect(res.path).toBe("/pipelines/p-ord-1");
+    expect(res.href).toBe("/pipelines/p-ord-1");
+  });
+});
+
+describe("pipeline mock store", () => {
+  it("lists, filters, and manages pipeline lifecycle", () => {
+    mockStore.reset();
+    const all = mockStore.list();
+    expect(all.length).toBeGreaterThanOrEqual(3);
+
+    const filtered = mockStore.list("orders");
+    expect(filtered.length).toBe(1);
+    expect(filtered[0].name).toBe("daily_orders");
+
+    const p = mockStore.get("p-daily-orders-001");
+    expect(p).not.toBeNull();
+    expect(p?.definition.steps.length).toBe(4);
+
+    const runs = mockStore.getRuns("p-daily-orders-001");
+    expect(runs.length).toBe(5);
+
+    // Pause / Resume
+    mockStore.pause("p-daily-orders-001");
+    expect(mockStore.get("p-daily-orders-001")?.paused).toBe(true);
+
+    // Running a paused pipeline throws 409
+    expect(() => mockStore.run("p-daily-orders-001")).toThrow(/paused/);
+
+    mockStore.resume("p-daily-orders-001");
+    expect(mockStore.get("p-daily-orders-001")?.paused).toBe(false);
+
+    // Running an active pipeline creates a run
+    const { id: newRunId } = mockStore.run("p-daily-orders-001");
+    expect(newRunId).toBeTruthy();
+
+    const updatedRuns = mockStore.getRuns("p-daily-orders-001");
+    expect(updatedRuns[0].id).toBe(newRunId);
+    expect(updatedRuns[0].state).toBe("running");
+
+    // Cancel run
+    mockStore.cancel("p-daily-orders-001", newRunId);
+    const cancelledRuns = mockStore.getRuns("p-daily-orders-001");
+    expect(cancelledRuns[0].state).toBe("failed");
+  });
+});

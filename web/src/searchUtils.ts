@@ -22,6 +22,7 @@ const KIND_PRECEDENCE: Record<string, number> = {
   volume: 3,
   query: 4,
   job: 5,
+  pipeline: 5.5,
   experiment: 6,
   model: 7,
   prompt: 8,
@@ -36,6 +37,7 @@ const KIND_GROUP_NAMES: Record<string, string> = {
   volume: "Volumes",
   query: "Saved Queries",
   job: "Jobs & Pipelines",
+  pipeline: "Pipelines",
   experiment: "Experiments",
   model: "Models",
   prompt: "Prompts",
@@ -47,14 +49,15 @@ const KIND_GROUP_NAMES: Record<string, string> = {
 /** Formats a catalog search hit into a normalized search result item. */
 export function formatCatalogHit(hit: SearchHit): SearchResultItem {
   const group = KIND_GROUP_NAMES[hit.kind] ?? "Catalog Objects";
+  const path = hit.kind === "pipeline" ? `/pipelines/${encodeURIComponent(hit.id)}` : `/catalog/${encodeURIComponent(hit.id)}`;
   return {
     id: hit.id,
     kind: hit.kind,
     groupTitle: group,
     title: hit.name,
     subtitle: hit.path && hit.path !== hit.name ? hit.path : undefined,
-    path: `/catalog/${encodeURIComponent(hit.id)}`,
-    href: `/catalog/${encodeURIComponent(hit.id)}`,
+    path,
+    href: path,
   };
 }
 

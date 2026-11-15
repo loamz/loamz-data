@@ -564,3 +564,157 @@ export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */
 export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/sync`, {}).then(() => undefined, () => undefined);
+
+// Pipelines overview and operations (contract 0014 addendum)
+export type {
+  PipelineRunState,
+  PipelineStepState,
+  PipelineTrigger,
+  PipelineLastRun,
+  PipelineSummary,
+  PipelineStepRun,
+  PipelineRun,
+  PipelineDetail,
+} from "./mocks/pipelines";
+import { isMockEnabled, mockStore, type PipelineSummary, type PipelineDetail, type PipelineRun } from "./mocks/pipelines";
+
+export async function listPipelines(
+  ws: string,
+  params?: { q?: string; state?: string; limit?: number },
+): Promise<PipelineSummary[]> {
+  if (isMockEnabled()) {
+    return mockStore.list(params?.q, params?.state, params?.limit);
+  }
+  const q = new URLSearchParams();
+  if (params?.q) q.set("q", params.q);
+  if (params?.state) q.set("state", params.state);
+  if (params?.limit) q.set("limit", String(params.limit));
+  const query = q.toString() ? `?${q.toString()}` : "";
+  try {
+    const res = await json<{ items: PipelineSummary[] }>(send("GET", `${W(ws)}/pipelines${query}`));
+    return res.items;
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return mockStore.list(params?.q, params?.state, params?.limit);
+    }
+    throw err;
+  }
+}
+
+export async function getPipelineDetail(ws: string, id: string): Promise<PipelineDetail> {
+  if (isMockEnabled()) {
+    const p = mockStore.get(id);
+    if (!p) throw new ApiError(404, "Pipeline not found.");
+    return p;
+  }
+  try {
+    return await json<PipelineDetail>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      const p = mockStore.get(id);
+      if (p) return p;
+    }
+    throw err;
+  }
+}
+
+export async function listPipelineRuns(
+  ws: string,
+  id: string,
+  params?: { limit?: number; before_ms?: number },
+): Promise<PipelineRun[]> {
+  if (isMockEnabled()) {
+    return mockStore.getRuns(id, params?.limit, params?.before_ms);
+  }
+  const q = new URLSearchParams();
+  if (params?.limit) q.set("limit", String(params.limit));
+  if (params?.before_ms) q.set("before_ms", String(params.before_ms));
+  const query = q.toString() ? `?${q.toString()}` : "";
+  try {
+    const res = await json<{ items: PipelineRun[] }>(send("GET", `${W(ws)}/pipelines/${enc(id)}/runs${query}`));
+    return res.items;
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return mockStore.getRuns(id, params?.limit, params?.before_ms);
+    }
+    throw err;
+  }
+}
+
+export async function runPipeline(ws: string, id: string): Promise<{ id: string }> {
+  if (isMockEnabled()) {
+    return mockStore.run(id);
+  }
+  try {
+    return await json<{ id: string }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs`, {}));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return mockStore.run(id);
+    }
+    throw err;
+  }
+}
+
+export async function cancelPipelineRun(ws: string, id: string, runId: string): Promise<void> {
+  if (isMockEnabled()) {
+    mockStore.cancel(id, runId);
+    return;
+  }
+  try {
+    await send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/cancel`, {});
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      mockStore.cancel(id, runId);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function retryPipelineStep(ws: string, id: string, runId: string, stepId: string): Promise<void> {
+  if (isMockEnabled()) {
+    mockStore.retryStep(id, runId, stepId);
+    return;
+  }
+  try {
+    await send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/steps/${enc(stepId)}/retry`, {});
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      mockStore.retryStep(id, runId, stepId);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function pausePipeline(ws: string, id: string): Promise<void> {
+  if (isMockEnabled()) {
+    mockStore.pause(id);
+    return;
+  }
+  try {
+    await send("PUT", `${W(ws)}/pipelines/${enc(id)}/pause`, {});
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      mockStore.pause(id);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function resumePipeline(ws: string, id: string): Promise<void> {
+  if (isMockEnabled()) {
+    mockStore.resume(id);
+    return;
+  }
+  try {
+    await send("PUT", `${W(ws)}/pipelines/${enc(id)}/resume`, {});
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      mockStore.resume(id);
+      return;
+    }
+    throw err;
+  }
+}

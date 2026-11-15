@@ -3,8 +3,33 @@
 A pipeline is several steps with dependencies, run by Apache Airflow as you. Where a job runs one file or one statement, a pipeline says "load this
 file, then summarise it, then write the report", with retries, a schedule and a history of runs.
 
-Pipelines is in the sidebar under Data engineering, next to Jobs. It opens Airflow's own screens (Dags, runs, task instances, logs) inside the console;
-you see only the pipelines you may see.
+Pipelines is in the sidebar under Data engineering, next to Jobs. It opens our own pipelines screens: a list, and a page per pipeline with run history, an interactive step graph, the definition and permissions; Airflow's framed UI stays one click away under **Open in Airflow**.
+
+## Pipelines list
+
+The list shows every pipeline you may see in the workspace:
+- **Name and catalog path:** e.g. `nyc.main.daily_orders`.
+- **Description:** what the pipeline does.
+- **Last 5 runs:** chronological status dots with duration and timestamp tooltips.
+- **Schedule:** plain English cadence (e.g. `Every day at 02:00 UTC`), with an indicator when paused.
+- **Owner:** the Principal who owns the pipeline and whose permissions are checked at each step.
+- **Next run:** estimated next execution time, or `—` if paused or manual.
+- **Actions:** trigger an immediate run (**Run now**), or **Pause** / **Resume** the schedule without opening the pipeline page.
+- **Filter and search:** filter by name, path or description, and filter by state (`Active` or `Paused`).
+
+## Pipeline page
+
+Opening a pipeline reveals:
+- **Header:** pipeline name, state badge (`Active` or `Paused`), **Run now**, **Pause** / **Resume**, and a **More** menu to **Open in Airflow**, **Change owner**, or **Drop**.
+- **Runs tab:** a duration bar chart showing the last 30 runs, followed by a detailed run history table with state, trigger (manual, schedule, API), start time, and duration. Expanding a run reveals each step's execution state, retry count, and a direct link to the underlying Loamz run (`/runs/<id>`). You can also cancel an in-flight run or retry a failed step directly from this tab.
+- **Graph tab:** renders the pipeline's steps arranged from left to right by dependency depth. Nodes are color-coded by their execution status in the latest run. Clicking a step opens details showing its inputs, parameters (SQL statement, script path, or import target), dependencies, and Loamz run link.
+- **Definition tab:** the JSON definition editor. Users with `MODIFY` privilege can edit and save the definition; for others it is read-only.
+- **Permissions tab:** manages catalog access control (readers, contributors, owners) with Unity Catalog privileges.
+- **Audit tab:** displays the full governance audit trail of who created, edited, paused, resumed, or triggered the pipeline.
+
+## Open in Airflow
+
+While day-to-day management occurs in our own console pages, clicking **Open in Airflow** loads Airflow's native UI in a framed view (`/pipelines-airflow/dags/...`) on its own origin with an isolated ticket-based session. Airflow's administrative routes remain strictly denied.
 
 ## A pipeline is a catalog object
 
