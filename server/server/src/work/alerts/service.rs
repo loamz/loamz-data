@@ -468,6 +468,7 @@ async fn record_check_result(
     uow.commit().await
 }
 
+#[allow(clippy::too_many_lines)]
 async fn evaluate_and_record(app: &App, alert: &Alert, now: i64) -> Result<()> {
     if orgs::is_erasing(app, &alert.org_id, &alert.owner).await? {
         return Ok(());

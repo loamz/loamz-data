@@ -122,6 +122,7 @@ pub async fn webhook_client(raw: &str) -> Result<(reqwest::Url, reqwest::Client)
     Ok((url, client))
 }
 
+#[must_use]
 pub fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
@@ -288,6 +289,7 @@ async fn send_email(app: &App, target: &str, payload: &serde_json::Value) -> Res
     Err(last_err.unwrap_or_else(|| Error::Unavailable("email delivery failed".into())))
 }
 
+#[allow(clippy::too_many_lines)]
 async fn send_smtp(
     url: &reqwest::Url,
     from: &str,

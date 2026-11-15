@@ -331,80 +331,81 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::similar_names)]
     fn condition_evaluation_operators() {
         let cols = vec!["orders".to_owned(), "name".to_owned()];
         let rows = vec![vec![serde_json::json!(150), serde_json::json!("Acme")]];
 
         // gt
-        let c_gt = AlertCondition {
+        let cond_gt = AlertCondition {
             column: "orders".into(),
             op: ConditionOp::Gt,
             value: serde_json::json!(100),
         };
-        assert_eq!(c_gt.evaluate(&cols, &rows), (true, "150".into()));
+        assert_eq!(cond_gt.evaluate(&cols, &rows), (true, "150".into()));
 
         // gte
-        let c_gte = AlertCondition {
+        let cond_gte = AlertCondition {
             column: "orders".into(),
             op: ConditionOp::Gte,
             value: serde_json::json!(150),
         };
-        assert_eq!(c_gte.evaluate(&cols, &rows), (true, "150".into()));
+        assert_eq!(cond_gte.evaluate(&cols, &rows), (true, "150".into()));
 
         // lt
-        let c_lt = AlertCondition {
+        let cond_lt = AlertCondition {
             column: "orders".into(),
             op: ConditionOp::Lt,
             value: serde_json::json!(100),
         };
-        assert_eq!(c_lt.evaluate(&cols, &rows), (false, "150".into()));
+        assert_eq!(cond_lt.evaluate(&cols, &rows), (false, "150".into()));
 
         // lte
-        let c_lte = AlertCondition {
+        let cond_lte = AlertCondition {
             column: "orders".into(),
             op: ConditionOp::Lte,
             value: serde_json::json!(150),
         };
-        assert_eq!(c_lte.evaluate(&cols, &rows), (true, "150".into()));
+        assert_eq!(cond_lte.evaluate(&cols, &rows), (true, "150".into()));
 
         // eq
-        let c_eq = AlertCondition {
+        let cond_eq = AlertCondition {
             column: "orders".into(),
             op: ConditionOp::Eq,
             value: serde_json::json!(150),
         };
-        assert_eq!(c_eq.evaluate(&cols, &rows), (true, "150".into()));
+        assert_eq!(cond_eq.evaluate(&cols, &rows), (true, "150".into()));
 
         // neq
-        let c_neq = AlertCondition {
+        let cond_neq = AlertCondition {
             column: "orders".into(),
             op: ConditionOp::Neq,
             value: serde_json::json!(100),
         };
-        assert_eq!(c_neq.evaluate(&cols, &rows), (true, "150".into()));
+        assert_eq!(cond_neq.evaluate(&cols, &rows), (true, "150".into()));
 
         // rows_exist and no_rows
-        let c_exist = AlertCondition {
+        let cond_exist = AlertCondition {
             column: String::new(),
             op: ConditionOp::RowsExist,
             value: serde_json::Value::Null,
         };
-        assert_eq!(c_exist.evaluate(&cols, &rows), (true, "1 rows".into()));
+        assert_eq!(cond_exist.evaluate(&cols, &rows), (true, "1 rows".into()));
 
-        let c_norows = AlertCondition {
+        let cond_norows = AlertCondition {
             column: String::new(),
             op: ConditionOp::NoRows,
             value: serde_json::Value::Null,
         };
-        assert_eq!(c_norows.evaluate(&cols, &rows), (false, "1 rows".into()));
+        assert_eq!(cond_norows.evaluate(&cols, &rows), (false, "1 rows".into()));
 
         let empty_rows: Vec<Vec<serde_json::Value>> = vec![];
         assert_eq!(
-            c_exist.evaluate(&cols, &empty_rows),
+            cond_exist.evaluate(&cols, &empty_rows),
             (false, "0 rows".into())
         );
         assert_eq!(
-            c_norows.evaluate(&cols, &empty_rows),
+            cond_norows.evaluate(&cols, &empty_rows),
             (true, "0 rows".into())
         );
     }
@@ -429,7 +430,7 @@ mod tests {
         assert!(problem(&valid).is_none());
 
         let mut bad_name = valid.clone();
-        bad_name.name = "".into();
+        bad_name.name = String::new();
         assert!(problem(&bad_name).is_some());
 
         let mut bad_cadence = valid.clone();
