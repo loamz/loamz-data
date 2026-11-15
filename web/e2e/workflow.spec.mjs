@@ -885,12 +885,11 @@ conn.close()
     const mlflow = page.frameLocator("iframe[title='MLflow']");
     await mlflow.locator(`text=nyc.main.${experimentName} >> visible=true`).first().waitFor({ state: "visible", timeout: 30000 });
     await mlflow.locator("text=console demo >> visible=true").first().waitFor({ state: "visible", timeout: 30000 });
-    await page.getByRole("navigation", { name: "Experiment" }).getByRole("button", { name: "Traces", exact: true }).click();
+    // MLflow's own sidebar is the console's second sidebar: its links move the frame, and the console's address follows.
+    await mlflow.locator("aside a", { hasText: "Traces" }).first().click();
     await page.waitForURL(/\/mlflow-view\/experiments%2F\d+%2Ftraces/, { timeout: 15000 });
-    await page.getByRole("navigation", { name: "Experiment" }).getByRole("button", { name: "Runs", exact: true }).click();
-    await page.waitForURL(/\/mlflow-view\/experiments%2F\d+%2Fruns/, { timeout: 15000 });
 
-    pass("MLflow run made through the API opens in MLflow's own screens inside the console, with its sub-menu");
+    pass("MLflow run made through the API opens in MLflow's own screens inside the console, with MLflow's sidebar as the second sidebar");
 
     // =========================================================================
     // Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page

@@ -25,9 +25,6 @@ use crate::{
 /// The cookie the browser sends to `/mlflow-ui/`.
 pub const COOKIE: &str = "loamz_ml";
 
-/// Hides `MLflow`'s own header and sidebar (the console has its own) and lets the page use the whole frame. `MLflow` has no option for this.
-const CHROME_CSS: &str = "<style>aside{display:none!important}main{width:100%!important;max-width:100%!important;margin:0!important}</style>";
-
 fn set_cookie(value: &str, max_age_s: i64) -> String {
     format!(
         "{COOKIE}={value}; Max-Age={max_age_s}; Path=/mlflow-ui/; HttpOnly; Secure; SameSite=Strict"
@@ -99,15 +96,14 @@ fn frame_headers(response: &mut Response) {
     );
 }
 
-/// `MLflow`'s page, with the style that hides its own chrome.
+/// `MLflow`'s own page, as it is: its sidebar is the console's second sidebar.
 async fn shell(State(app): State<Shared>, headers: HeaderMap) -> Result<Response> {
     who(&app, &headers).await?;
     let (status, _, bytes) = fetch_raw(&app, "").await?;
     if status != 200 {
         return Err(Error::Unavailable("MLflow could not show its page".into()));
     }
-    let page =
-        String::from_utf8_lossy(&bytes).replacen("</head>", &format!("{CHROME_CSS}</head>"), 1);
+    let page = String::from_utf8_lossy(&bytes).into_owned();
     let mut response = (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],

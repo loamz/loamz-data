@@ -67,6 +67,10 @@ The editor is one container per person behind a door. MLflow is one shared serve
 
 Databricks opens an experiment straight into MLflow's own screens, with a sub-menu (Runs, Models, Traces) beside them. We did the same: the Experiments list opens `MlflowExperiment`, which resolves the catalog name to MLflow's experiment id and frames `experiments/<id>/runs`. MLflow's own sidebar holds the experiment's navigation, which the console hides, so the console draws the menu (Runs, Traces, Evaluation runs, Models, Overview: the parts that work here) and moves the frame with `location.hash`. Our own experiment page, its run files viewer and their code are deleted. Model and prompt pages stay ours for now because they edit prompt aliases (the frame is read-only), with "Open in MLflow" on them.
 
+## Stage 4 final (15 Nov): MLflow's own sidebar is the second sidebar
+
+The owner asked for MLflow's real sidebar beside the console's, not a menu of ours. So nothing of MLflow's page is hidden or changed: the door serves its page as it is (the style that hid the sidebar is gone, and so is the menu the console drew). MLflow's sidebar, with its GenAI / Model training switch, shows next to ours. The frame keeps the console's address in step by watching the frame's `pushState` (MLflow's router uses it, so there is no `hashchange`). Its sidebar's AI Gateway, Settings and Docs links lead to screens we do not govern yet and show errors or nothing.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.

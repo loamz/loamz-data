@@ -1803,11 +1803,16 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
         .get("n");
     assert_eq!(kept, 0, "only the hash is kept");
 
-    // The page: MLflow's, with its header and sidebar hidden, and not for anyone else's frame.
+    // The page: MLflow's own, with its sidebar, and not for anyone else's frame.
     let page = get("/mlflow-ui/", Some(cookie.clone()), host.clone()).await;
     assert_eq!(page.status, 200, "{}", page.text());
     assert!(
-        page.text().contains("<title>MLflow</title>") && page.text().contains("aside{display:none")
+        page.text().contains("<title>MLflow</title>"),
+        "MLflow's own page"
+    );
+    assert!(
+        !page.text().contains("display:none"),
+        "nothing of ours is added to it"
     );
     assert!(
         page.header("content-security-policy")
