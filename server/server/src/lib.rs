@@ -25,6 +25,7 @@ pub fn routes() -> Routes {
         .merge(governance::orgs::api::routes())
         .merge(governance::workspaces::api::routes())
         .merge(governance::catalogs::api::routes())
+        .merge(governance::lineage::api::routes())
         .merge(governance::iam::api::routes())
         .merge(governance::audit::api::routes())
         .merge(governance::lifecycle::api::routes())

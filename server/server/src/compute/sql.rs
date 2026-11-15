@@ -20,6 +20,7 @@ pub type Relation = [String; 3];
 #[derive(Debug, PartialEq, Eq)]
 pub struct Analysis {
     pub relations: Vec<Relation>,
+    pub target: Option<Relation>,
 }
 
 #[derive(Default)]
@@ -106,11 +107,43 @@ pub fn analyze(sql: &str) -> Result<Analysis, String> {
             "run one statement at a time".into()
         });
     };
-    if !matches!(statement, Statement::Query(_)) {
-        return Err("only queries (SELECT, WITH, VALUES) can be run here; nothing can be created, changed or removed".into());
-    }
+    let (target, query_ast) = match statement {
+        Statement::Query(q) => (None, Some(q.as_ref())),
+        Statement::CreateTable(create) => {
+            if let Some(q) = &create.query {
+                let p = parts(&create.name).ok_or("this table name is not allowed")?;
+                let target_rel = <[String; 3]>::try_from(p).map_err(|p: Vec<String>| {
+                    format!(
+                        "name tables in full, as catalog.schema.table (found {:?})",
+                        p.join(".")
+                    )
+                })?;
+                (Some(target_rel), Some(q.as_ref()))
+            } else {
+                return Err("only queries or CTAS/INSERT statements can be run here".into());
+            }
+        }
+        Statement::Insert(insert) => {
+            let sqlparser::ast::TableObject::TableName(target_name) = &insert.table else {
+                return Err("only table names are allowed as insert targets".into());
+            };
+            let p = parts(target_name).ok_or("this table name is not allowed")?;
+            let target_rel = <[String; 3]>::try_from(p).map_err(|p: Vec<String>| {
+                format!(
+                    "name tables in full, as catalog.schema.table (found {:?})",
+                    p.join(".")
+                )
+            })?;
+            (Some(target_rel), insert.source.as_deref())
+        }
+        _ => {
+            return Err("only queries (SELECT, WITH, VALUES) or CTAS/INSERT statements can be run here; nothing can be created, changed or removed".into());
+        }
+    };
     let mut c = Collector::default();
-    let _ = statement.visit(&mut c);
+    if let Some(query) = query_ast {
+        let _ = query.visit(&mut c);
+    }
     if let Some(why) = c.refused {
         return Err(why);
     }
@@ -132,7 +165,7 @@ pub fn analyze(sql: &str) -> Result<Analysis, String> {
             relations.push(rel);
         }
     }
-    Ok(Analysis { relations })
+    Ok(Analysis { relations, target })
 }
 
 /// Puts a table's row filter and column masks in front of every place a statement reads it. Each such table becomes
@@ -357,8 +390,7 @@ mod tests {
     fn only_one_plain_query_is_accepted() {
         for sql in [
             "DROP TABLE a.b.c",
-            "CREATE TABLE a.b.c AS SELECT 1",
-            "INSERT INTO a.b.c VALUES (1)",
+            "CREATE TABLE a.b.c (id INT)",
             "COPY a.b.c TO '/tmp/x.csv'",
             "ATTACH '/etc/passwd' AS x",
             "INSTALL httpfs",
@@ -371,6 +403,23 @@ mod tests {
         ] {
             assert!(analyze(sql).is_err(), "{sql:?} should be refused");
         }
+    }
+
+    #[test]
+    fn accepts_ctas_and_insert() {
+        let ctas = analyze(
+            "CREATE TABLE dest.sch.tbl AS SELECT * FROM src1.sch.tbl JOIN src2.sch.tbl USING (id)",
+        )
+        .unwrap();
+        assert_eq!(ctas.target, Some(rel("dest", "sch", "tbl")));
+        assert_eq!(
+            ctas.relations,
+            vec![rel("src1", "sch", "tbl"), rel("src2", "sch", "tbl")]
+        );
+
+        let insert = analyze("INSERT INTO dest.sch.tbl SELECT * FROM src1.sch.tbl").unwrap();
+        assert_eq!(insert.target, Some(rel("dest", "sch", "tbl")));
+        assert_eq!(insert.relations, vec![rel("src1", "sch", "tbl")]);
     }
 
     #[test]

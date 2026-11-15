@@ -10,6 +10,7 @@ mod erase;
 mod functions;
 mod ide;
 mod limits;
+mod lineage;
 mod mlflow;
 mod mlflow_native;
 mod pipelines;
