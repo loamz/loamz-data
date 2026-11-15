@@ -6,6 +6,7 @@ import { Button, Checkbox, Dialog, DialogContent, DialogFooter, Input, Page, Pag
 import { useLoad } from "@/hooks";
 import { mockKnowledge, type KnowledgeItem } from "@/mocks/knowledge";
 import { go } from "@/route";
+import { foldersFromFiles } from "./paths";
 
 const isMock = () => new URLSearchParams(location.search).get("mock") === "1";
 const strategies = ["hybrid", "tree", "graph"] as const;
@@ -50,17 +51,31 @@ function KnowledgeList({ ws }: { ws: string }) {
   </Page>;
 }
 
-type Choice = { value: string; label: string };
+type Choice = { value: string; label: string; id?: string };
 function CreateKnowledge({ ws, open, onClose, onCreated }: { ws: string; open: boolean; onClose: () => void; onCreated: () => void }) {
   const [schemas, setSchemas] = useState<Choice[]>([]), [sources, setSources] = useState<Choice[]>([]), [models, setModels] = useState<{ id: string; kind: string }[]>([]);
   const [schema, setSchema] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
   const [sourceKind, setSourceKind] = useState<"volume" | "table">("volume"), [source, setSource] = useState(""), [folder, setFolder] = useState(""), [globs, setGlobs] = useState("**/*.md"), [textColumn, setTextColumn] = useState(""), [idColumn, setIdColumn] = useState("");
   const [added, setAdded] = useState<api.KnowledgeSource[]>([]), [selected, setSelected] = useState<Strategy[]>(["tree"]), [embedding, setEmbedding] = useState(""), [extractor, setExtractor] = useState("");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false);
+  const [folders, setFolders] = useState<Choice[]>([]), [columns, setColumns] = useState<Choice[]>([]), [sourceLoading, setSourceLoading] = useState(false);
   useEffect(() => { if (!open) return; let live = true; setLoading(true); setError("");
-    if (isMock()) { setSchemas([{ value: "mock-schema", label: "company.docs" }]); setSources([{ value: "company.docs.files", label: "company.docs.files (volume)" }, { value: "company.docs.articles", label: "company.docs.articles (table)" }]); setModels([{ id: "embeddings", kind: "embedding" }, { id: "extractor", kind: "chat" }]); setLoading(false); return; }
-    Promise.all([api.search(ws, { kind: "schema" }), api.search(ws, { kind: "volume" }), api.search(ws, { kind: "table" }), api.knowledgeModels(ws).catch(() => ({ data: [] }))]).then(([sc, volumes, tables, endpoints]) => { if (!live) return; setSchemas(sc.map((s) => ({ value: s.id, label: s.path || s.name }))); setSources([...volumes, ...tables].map((s) => ({ value: s.path || s.name, label: `${s.path || s.name} (${s.kind})` }))); setModels(endpoints.data); }, (e: Error) => { if (live) setError(e.message); }).finally(() => { if (live) setLoading(false); }); return () => { live = false; };
+    if (isMock()) { setSchemas([{ value: "mock-schema", label: "company.docs" }]); setSources([{ value: "company.docs.files", label: "company.docs.files (volume)", id: "mock-volume" }, { value: "company.docs.articles", label: "company.docs.articles (table)", id: "mock-table" }]); setModels([{ id: "embeddings", kind: "embedding" }, { id: "extractor", kind: "chat" }]); setLoading(false); return; }
+    Promise.all([api.search(ws, { kind: "schema" }), api.search(ws, { kind: "volume" }), api.search(ws, { kind: "table" }), api.knowledgeModels(ws).catch(() => ({ data: [] }))]).then(([sc, volumes, tables, endpoints]) => { if (!live) return; setSchemas(sc.map((s) => ({ value: s.id, label: s.path || s.name }))); setSources([...volumes, ...tables].map((s) => ({ value: s.path || s.name, label: `${s.path || s.name} (${s.kind})`, id: s.id }))); setModels(endpoints.data); }, (e: Error) => { if (live) setError(e.message); }).finally(() => { if (live) setLoading(false); }); return () => { live = false; };
   }, [open, ws]);
+  useEffect(() => {
+    setFolder(""); setTextColumn(""); setIdColumn(""); setFolders([]); setColumns([]);
+    if (!open || !source) return;
+    if (isMock()) { setFolders([{ value: "policies", label: "policies" }, { value: "policies/contracts", label: "policies/contracts" }]); setColumns([{ value: "body", label: "body" }, { value: "id", label: "id" }]); return; }
+    const sourceId = sources.find((item) => item.value === source)?.id;
+    if (!sourceId) return;
+    let live = true; setSourceLoading(true);
+    const request = sourceKind === "volume" ? api.files(ws, sourceId).then((files) => {
+      if (live) setFolders(foldersFromFiles(files).map((path) => ({ value: path, label: path })));
+    }) : api.tableInfo(ws, sourceId).then((table) => { if (live) setColumns(table.columns.map((column) => ({ value: column.name, label: column.name }))); });
+    request.catch((e: Error) => { if (live) setError(e.message); }).finally(() => { if (live) setSourceLoading(false); });
+    return () => { live = false; };
+  }, [open, source, sourceKind, sources, ws]);
   function addSource() {
     if (!source || (sourceKind === "table" && (!textColumn.trim() || !idColumn.trim()))) { setError("Choose a source and the required table columns."); return; }
     setAdded([...added, sourceKind === "volume" ? { kind: "volume", path: `${source}${folder.trim() ? `/${folder.trim().replace(/^\/+|\/+$/g, "")}` : ""}`, globs: globs.split(",").map((s) => s.trim()).filter(Boolean) } : { kind: "table", path: source, text_column: textColumn.trim(), id_column: idColumn.trim() }]); setSource(""); setError("");
@@ -77,7 +92,7 @@ function CreateKnowledge({ ws, open, onClose, onCreated }: { ws: string; open: b
       <label>Name<Input value={name} onChange={(e) => setName(e.target.value)} /></label><label>Description<Input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
       <h3 className="font-medium">Sources</h3><Select aria-label="Source type" value={sourceKind} onValueChange={(v) => { setSourceKind(v as "volume" | "table"); setSource(""); }} options={[{ value: "volume", label: "Volume folder" }, { value: "table", label: "Table" }]} />
       <Select aria-label="Source" value={source} onValueChange={setSource} options={sources.filter((s) => s.label.endsWith(`(${sourceKind})`))} placeholder={`Choose a ${sourceKind}`} />
-      {sourceKind === "volume" ? <><label>Folder<Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Optional folder path" /></label><label>Globs (comma separated)<Input value={globs} onChange={(e) => setGlobs(e.target.value)} /></label></> : <><label>Text column<Input value={textColumn} onChange={(e) => setTextColumn(e.target.value)} /></label><label>ID column<Input value={idColumn} onChange={(e) => setIdColumn(e.target.value)} /></label></>}
+      {sourceKind === "volume" ? <><label>Folder<Select aria-label="Folder" value={folder || "/"} onValueChange={(v) => setFolder(v === "/" ? "" : v)} options={[{ value: "/", label: "Volume root" }, ...folders]} disabled={sourceLoading || !source} /></label><label>Globs (comma separated)<Input value={globs} onChange={(e) => setGlobs(e.target.value)} /></label></> : <><label>Text column<Select aria-label="Text column" value={textColumn} onValueChange={setTextColumn} options={columns} disabled={sourceLoading || !source} /></label><label>ID column<Select aria-label="ID column" value={idColumn} onValueChange={setIdColumn} options={columns} disabled={sourceLoading || !source} /></label></>}
       <Button variant="secondary" onClick={addSource}>Add source</Button>{added.map((s, i) => <div key={`${s.path}-${i}`} className="flex items-center justify-between gap-2"><span>{s.path}</span><Button variant="ghost" onClick={() => setAdded(added.filter((_, n) => n !== i))}>Remove</Button></div>)}
       <h3 className="font-medium">Strategies</h3>{strategies.map((s) => <div key={s} className="flex flex-col gap-1"><Checkbox label={s} checked={selected.includes(s)} onChange={(e) => setSelected(e.target.checked ? [...selected, s] : selected.filter((v) => v !== s))} /><p className="text-muted">{explain[s]}</p></div>)}
       {selected.includes("hybrid") && <label>Embedding endpoint<Select aria-label="Embedding endpoint" value={embedding} onValueChange={setEmbedding} options={models.filter((m) => m.kind === "embedding").map((m) => ({ value: m.id, label: m.id }))} /></label>}
