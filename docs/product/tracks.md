@@ -7,7 +7,7 @@ Reference code for every pattern (pipelines, MLflow, the editor): [reference-imp
 | Track | Mission | Proposals | Brief |
 |---|---|---|---|
 | **T-AI** AI and Agents | People call models, chat in a Playground, and Loamz Agents works with Data as the person: tools, triggers, pipelines, traces. | 0015 (AI gateway), 0016 (agents and triggers) | `tasks/track-ai.md` |
-| **T-BI** Dashboards, BI and alerts | People build charts and dashboards over governed data and get told when a number crosses a line. | 0019 (BI, alerts, quality: Dashboards and Alerts parts) | `tasks/track-bi.md` |
+| **T-BI** Dashboards and BI | People build charts and dashboards over governed data, as themselves. | 0019 (Dashboards part) | `tasks/track-bi.md` |
 | **T-SERVE** Online serving and the feature store | A registered model becomes a callable endpoint with grants and scale to zero; features are defined once and served for training and inference. | 0017 (serving and features) | `tasks/track-serve.md` |
 | **T-KNOW** Knowledge bases (RAG) | People turn folders and tables into knowledge that agents and humans search with the right strategy, and never see what they may not read. | 0018 (knowledge bases) | `tasks/track-know.md` |
 | **T-DATA** Data paths: pipelines, quality, lineage, ingestion, notebooks | Data engineers move, check and trace data: pipelines they manage in our own pages, checks that stop bad data, lineage, connections to outside systems, notebooks. | 0014 (and its addendum), 0019 (data quality), 0020 (lineage, ingestion, notebooks) | `tasks/track-data.md` |
@@ -15,16 +15,17 @@ Reference code for every pattern (pipelines, MLflow, the editor): [reference-imp
 
 ## Who takes which
 
-Sized by what each developer can carry: Antigravity has the most limit and can run subagents, so it takes the most; Copilot takes a smaller, well-bounded track and the reviews.
+Sized by what each developer can carry: Antigravity has the most limit and can run subagents, so it runs two sessions; the lead keeps the integration-heavy tracks because they set the patterns the others copy.
 
-| Developer | Tracks | How |
+| Developer | Gets | How |
 |---|---|---|
-| **Antigravity** (most work) | **T-DATA** and **T-BI** (and, when one is done, **T-SERVE**'s console and features half) | One session per track. Inside a track it runs **subagents, one per work item** (each in its own worktree and branch, disjoint directories, see the track brief), and merges their branches into the track branch itself; it keeps the contract and the interfaces consistent. |
-| **Codex** | **T-SERVE** (serving, runner relay, feature store) | Long self-contained server and runner path. |
-| **Copilot** | **T-KNOW** (knowledge bases) and the reviews (`cp-review-doors`, then a review of each track's doors and runner changes) | Smaller steps: each work item of `T-KNOW` is a separate, self-contained request; start the next only when the last is committed. |
-| **The lead** | **T-AI** (gateway door and key handling are security-sensitive) and **T-CORE** (shared door, wiring, integration) | Reviews every door, plug-in, key and runner change before merge. |
+| **Antigravity, session 1** | **T-DATA** (pipelines pages and API, quality, lineage, alerts and the shared notifier, connections, notebooks) | Subagents, one per work item, each in its own worktree. |
+| **Antigravity, session 2** | the **console halves** of the AI tracks: `ag-gateway-pages`, `ag-agents-page`, `ag-serving-features-pages`, `ag-knowledge-pages` | Built against the contracts with mock layers (`?mock=1`), switched to the real routes as the server halves land. Subagents per page set. |
+| **Codex** | **T-SERVE** (serving, the runner relay, the feature store: server and runner) | Long, self-contained path. |
+| **Copilot** | **T-KNOW server half** (`cx-knowledge`) and the reviews (`cp-review-doors`, then each track's doors and runner changes) | Small steps, one work item per request; the todo and findings notes are the resume point. |
+| **The lead** | **T-AI** (gateway door, MLflow sync, keys, usage and budgets, MCP, the Agents seams), **T-BI** (Superset: spike, plug-in, door, SQL driver, dashboards frame) and **T-CORE** (shared door, Jobs pages, wiring, integration) | I review every door, plug-in, key and runner change, and I take the integration-heavy work myself (the patterns the others copy). |
 
-Any track can move to any developer; one developer can run two sessions. If a developer runs out of limit mid-track, the todo file (`notes/<item>-todo.md`) says exactly where to resume.
+Any track can move to any developer; one developer can run two sessions. A todo file (`notes/<item>-todo.md`) always says where to resume.
 
 ## Interfaces between tracks (so nobody blocks)
 
@@ -34,7 +35,7 @@ Any track can move to any developer; one developer can run two sessions. If a de
 | T-AI | T-KNOW | gateway embeddings (`/gateway/v1/embeddings`) | a fake deterministic embedding endpoint |
 | T-AI | T-DATA | Agents start pipelines (`POST /pipelines/{id}/runs`) | T-DATA lands it first (small) |
 | T-DATA | T-AI, T-SERVE | lineage edges recorded by `record(...)` | no edges for the new kinds yet |
-| T-BI | T-DATA, T-CORE | the notifier (`work/alerts/notify.rs`) | lifecycle's webhook code stays |
+| T-DATA | T-CORE, T-AI | the notifier (`work/alerts/notify.rs`) | lifecycle's webhook code stays |
 | T-SERVE | T-DATA | the relay protocol for kernels | T-DATA builds kernels after it |
 | T-KNOW | T-AI | the knowledge search tool for MCP | feature-gated, absent until then |
 

@@ -38,9 +38,9 @@ Work is organised in **tracks**, one developer each ([tracks.md](tracks.md)); ea
 | Track | First work items (in order) | Wave |
 |---|---|---|
 | **T-CORE** | shared framed-tool door extraction; `jobs-mature`; `cp-review-doors`; integration | A, continuous |
-| **T-DATA** | `cx-pipelines-api` and `ag-pipelines-pages`; `cx-quality-check-step`, `cx-lineage` and their tabs; Airflow polish | A |
+| **T-DATA** | `cx-pipelines-api` and `ag-pipelines-pages`; `cx-quality-check-step`, `cx-lineage` and their tabs; `cx-alerts-notify` and `ag-alerts-pages`; Airflow polish | A |
 | **T-AI** | gateway door and sync; `cx-gateway-usage-budgets`; `ag-gateway-pages`; `cx-mcp-server` | A to B |
-| **T-BI** | Superset spike; `cx-sqlalchemy-driver`; Superset door and `ag-dashboards-frame`; `cx-alerts-notify` and `ag-alerts-pages` | A (alerts, spike) to C |
+| **T-BI** | Superset spike; `cx-sqlalchemy-driver`; Superset door and `ag-dashboards-frame` | A (spike) to C |
 | **T-SERVE** | `cx-serving` with the runner relay; `ag-serving-features-pages`; `cx-features` | B |
 | **T-KNOW** | `cx-knowledge`; `ag-knowledge-pages`; strategy contract and evaluation set | B |
 | **T-DATA** (later) | egress door and `cx-connections-ingest`; kernels and environments; `ag-connections-notebooks` | C |

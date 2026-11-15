@@ -18,6 +18,7 @@ server `compute/pipelines/{overview,quality,model,service}.rs` (not `door.rs`), 
 Each item that names a brief (`tasks/<name>.md`) is that brief; do not wait for another track, build to the contract with fakes and mocks.
 1. `cx-pipelines-api` then `ag-pipelines-pages` (our own pipeline screens; the framed Airflow becomes "Open in Airflow").
 2. `cx-quality-check-step` and `cx-lineage`, then `ag-quality-lineage-pages`.
+2b. `cx-alerts-notify` (alerts and the shared notifier that jobs, schedules and pipelines reuse; server `work/alerts/`, SMTP settings) and `ag-alerts-pages` (`screens/alerts/`, `components/alerts/`). Do it right after item 2; T-BI no longer waits on it.
 3. Egress door in the runner (a third Unix socket forwarding only to hosts a connection names, credentials injected by the door) and `cx-connections-ingest` with dlt; `ag-connections-notebooks` for the pages.
 4. Kernels on the runner (reuse `T-SERVE`'s relay once it exists) and Python environments per workspace (`uv`), then the notebook surfaces.
 5. Airflow polish: hide the Assets link, run a Triggerer or hide its health light, alerts on a failed run through `T-BI`'s notifier, drop and erase of a pipeline's Airflow history.
@@ -28,8 +29,8 @@ Run one subagent per work item: each gets its own worktree and branch (`git work
 You (the parent) keep the contracts, resolve the small shared-file conflicts (`lib.rs`, `route.ts`, `api.ts`, `WorkspaceShell.tsx`, the OpenAPI spec), merge the item branches into the track branch in the order of the list, and run the focused checks once at the end. Give each subagent only its brief's path, not a pasted copy.
 
 ## Interfaces
-- You need: `T-BI`'s notifier for pipeline failure alerts; `T-SERVE`'s relay for kernels.
-- You give: `POST /pipelines/{id}/runs` to `T-AI` (Agents trigger pipelines); lineage edges API to every track.
+- You need: `T-SERVE`'s relay for kernels.
+- You give: `POST /pipelines/{id}/runs` to `T-AI` (Agents trigger pipelines); lineage edges API and the notifier to every track.
 
 ## Working rhythm
 One worktree and branch per work item (`task/<name>`), keep `notes/<name>-todo.md`, hand-off `notes/<name>-handoff.md` at the end of each item. Security-sensitive items are marked: ask the lead to review before merge, do not wait idle (start the next item).
