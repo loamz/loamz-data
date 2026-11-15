@@ -89,6 +89,18 @@ pub fn workspace_of_mlflow_host(host: &str) -> Option<String> {
     workspace_of_prefixed_host(host, "m-")
 }
 
+/// The workspace Airflow's own address belongs to: `a-<id>.<base>`, another sibling of the workspace's site (proposal 0014).
+#[must_use]
+pub fn workspace_of_airflow_host(host: &str) -> Option<String> {
+    workspace_of_prefixed_host(host, "a-")
+}
+
+/// The workspace of either framed tool's own address (`m-` for `MLflow`, `a-` for Airflow): both sit on one kind of session.
+#[must_use]
+pub fn workspace_of_tool_host(host: &str) -> Option<String> {
+    workspace_of_mlflow_host(host).or_else(|| workspace_of_airflow_host(host))
+}
+
 fn workspace_of_prefixed_host(host: &str, prefix: &str) -> Option<String> {
     let first = host.split(',').next()?.trim();
     let name = first.split(':').next()?;

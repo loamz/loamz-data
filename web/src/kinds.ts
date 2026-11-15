@@ -8,6 +8,7 @@ import {
   MessageSquareQuote,
   Table2,
   Variable,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import type { Kind } from "./api";
@@ -22,6 +23,7 @@ export const kindIcon: Record<Kind, LucideIcon> = {
   model: Box,
   prompt: MessageSquareQuote,
   function: Variable,
+  pipeline: Workflow,
 };
 
 export const kindLabel: Record<Kind, string> = {
@@ -34,6 +36,7 @@ export const kindLabel: Record<Kind, string> = {
   model: "Model",
   prompt: "Prompt",
   function: "Function",
+  pipeline: "Pipeline",
 };
 
 /** What a schema holds, grouped into categories. */
@@ -44,6 +47,7 @@ export const GROUPS: { label: string; kinds: Kind[] }[] = [
   { label: "Models", kinds: ["model"] },
   { label: "Prompts", kinds: ["prompt"] },
   { label: "Functions", kinds: ["function"] },
+  { label: "Pipelines", kinds: ["pipeline"] },
 ];
 
 export const privilegeLabel: Record<string, string> = {
@@ -59,6 +63,7 @@ export const privilegeLabel: Record<string, string> = {
   CREATE_MODEL: "Create model",
   CREATE_PROMPT: "Create prompt",
   CREATE_FUNCTION: "Create function",
+  CREATE_PIPELINE: "Create pipeline",
   SELECT: "Select",
   MODIFY: "Modify",
   READ_VOLUME: "Read volume",

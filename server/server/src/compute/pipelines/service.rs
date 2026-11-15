@@ -299,7 +299,8 @@ pub async fn dispatch(
     step_id: &str,
     run_key: &str,
 ) -> Result<Dispatched> {
-    let gone = || Error::NotFound("no such pipeline step".into());
+    let gone =
+        |why: &'static str| move || Error::NotFound(format!("no such pipeline step ({why})"));
     if run_key.is_empty() || run_key.len() > 200 {
         return Err(Error::Invalid(
             "a step is asked for with a key of 1 to 200 characters".into(),
@@ -308,7 +309,7 @@ pub async fn dispatch(
     if let Some(run) = store::run_of_key(app.db.pool(), pipeline, run_key).await? {
         let run = crate::compute::store::run_by_id(app.db.pool(), &run)
             .await?
-            .ok_or_else(gone)?;
+            .ok_or_else(gone("its run is gone"))?;
         return Ok(Dispatched {
             run_id: run.id,
             state: run.state,
@@ -317,15 +318,15 @@ pub async fn dispatch(
     let place = store::place(app.db.pool(), pipeline)
         .await?
         .filter(|p| p.active)
-        .ok_or_else(gone)?;
+        .ok_or_else(gone("no such pipeline"))?;
     let (definition, _) = store::get(app.db.pool(), pipeline)
         .await?
-        .ok_or_else(gone)?;
+        .ok_or_else(gone("no definition"))?;
     let step = definition
         .steps
         .iter()
         .find(|s| s.id == step_id)
-        .ok_or_else(gone)?
+        .ok_or_else(gone("no such step"))?
         .clone();
     if orgs::is_erasing(app, &place.org_id, &place.owner).await? {
         return Err(Error::Conflict("the pipeline owner is being erased".into()));
@@ -335,7 +336,7 @@ pub async fn dispatch(
     let sides = orgs::sides(app, &identity, &place.org_id).await?;
     let (entry, target) = catalogs::target_in(app, &workspace.id, &place.org_id, pipeline).await?;
     if entry.kind != Kind::Pipeline {
-        return Err(gone());
+        return Err(gone("not a pipeline")());
     }
     iam::require(
         app,

@@ -1,4 +1,4 @@
-import { Copy, Database, RefreshCw, MoreHorizontal, Plus, ScrollText, TerminalSquare, Trash2, Upload, UserCog } from "lucide-react";
+import { Copy, Database, RefreshCw, Workflow, MoreHorizontal, Plus, ScrollText, TerminalSquare, Trash2, Upload, UserCog } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Body, Button, DataTable, DetailBlock, DetailRow, Dialog, DialogContent, DialogFooter, Menu, MenuContent, MenuItem, MenuTrigger, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, TreePane, WithRail, Badge, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
@@ -11,6 +11,7 @@ import { FilesTab } from "@/components/FilesTab";
 import { SampleData, TableHistory, TableOverview } from "@/components/TableTab";
 import { ImportDialog } from "@/components/ImportDialog";
 import { NewDialog } from "@/components/NewDialog";
+import { NewPipeline, PipelineEditor } from "@/components/PipelineEditor";
 import { PrincipalField } from "@/components/PrincipalField";
 import { Tree, TreeRow } from "@/components/Tree";
 import { describe, shortTarget, when } from "@/format";
@@ -242,6 +243,7 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
   const [handing, setHanding] = useState(false);
   const [heir, setHeir] = useState("");
   const [childFilter, setChildFilter] = useState("");
+  const [newPipeline, setNewPipeline] = useState(false);
   const [importing, setImporting] = useState(false);
   const trail = useLoad(async () => {
     const up: { id: string; name: string }[] = [];
@@ -341,6 +343,11 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
                 </Button>
               </>
             )}
+            {item.kind === "schema" && (
+              <Button variant="secondary" onClick={() => setNewPipeline(true)}>
+                <Workflow /> New pipeline
+              </Button>
+            )}
             {isContainer && (
               <Button variant="primary" onClick={onNew}>
                 <Plus /> New
@@ -405,7 +412,12 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
             </WithRail>
           </TabsContent>
         )}
-        {!isContainer && !isTable && !isVolume && (
+        {item.kind === "pipeline" && (
+          <TabsContent value="overview">
+            <PipelineEditor ws={ws} id={item.id} canEdit />
+          </TabsContent>
+        )}
+        {!isContainer && !isTable && !isVolume && item.kind !== "pipeline" && (
           <TabsContent value="overview">
             <div className="max-w-xl space-y-4">
               {item.description && <p className="text-sm text-foreground">{item.description}</p>}
@@ -445,6 +457,7 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
           </TabsContent>
         )}
       </Tabs>
+      {newPipeline && <NewPipeline ws={ws} schema={item.id} onClose={() => setNewPipeline(false)} onMade={(id) => { setNewPipeline(false); void load(item.id); onOpen(id); }} />}
       <Dialog open={handing} onOpenChange={setHanding}>
         <DialogContent title={`Change the owner of ${item.name}`} description="The owner manages it and everything inside it. You keep any access you were given separately.">
           <div className="mt-4 space-y-4">

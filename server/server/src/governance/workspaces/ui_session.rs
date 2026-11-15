@@ -4,7 +4,7 @@
 
 use super::{
     editor::{Snapshot, may_open, snapshot_of},
-    model::{EditorSession, workspace_of_mlflow_host},
+    model::{EditorSession, workspace_of_tool_host},
     service::open,
     store,
 };
@@ -94,7 +94,7 @@ pub async fn redeem(app: &App, ticket: &str, forwarded_host: &str) -> Result<Ope
     if row.expires_ms < now {
         return Err(Error::Unauthorized);
     }
-    if workspace_of_mlflow_host(forwarded_host).as_deref() != Some(row.workspace_id.as_str()) {
+    if workspace_of_tool_host(forwarded_host).as_deref() != Some(row.workspace_id.as_str()) {
         return Err(Error::NotFound("not found".into()));
     }
     let who = snapshot_of(&row)?.identity(&row.org_id, &row.workspace_id);
@@ -165,7 +165,7 @@ pub async fn identity_of(app: &App, cookie: &str, forwarded_host: &str) -> Resul
     if session.expires_ms < now_ms() {
         return Err(Error::Unauthorized);
     }
-    if workspace_of_mlflow_host(forwarded_host).as_deref() != Some(session.workspace_id.as_str()) {
+    if workspace_of_tool_host(forwarded_host).as_deref() != Some(session.workspace_id.as_str()) {
         return Err(Error::NotFound("not found".into()));
     }
     let who = snapshot_of(&session)?.identity(&session.org_id, &session.workspace_id);

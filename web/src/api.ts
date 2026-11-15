@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Kind = "catalog" | "schema" | "table" | "volume" | "view" | "experiment" | "model" | "prompt" | "function";
+export type Kind = "catalog" | "schema" | "table" | "volume" | "view" | "experiment" | "model" | "prompt" | "function" | "pipeline";
 export type Role = "reader" | "contributor" | "owner";
 
 export interface OrgInfo {
@@ -535,6 +535,31 @@ export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W
 /** Opens the person's session for MLflow's own screens (a cookie for `/mlflow-ui/`), before they are framed. */
 export const openMlflowUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/mlflow-ui/session`, {}));
 /** Ends the person's MLflow sessions here (signing out), so the next person at this browser finds nothing open. Never fails the sign-out. */
+/** The same for Airflow's own screens (pipelines): a one-time ticket for its own address. */
+export const openAirflowUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/airflow-ui/session`, {}));
+export const closeAirflowUi = (ws: string) => send("DELETE", `${W(ws)}/airflow-ui/session`).then(() => undefined, () => undefined);
+
+export interface PipelineStep {
+  id: string;
+  kind: "sql" | "job" | "import";
+  needs?: string[];
+  retries?: number;
+  sql?: string;
+  file?: string;
+  output?: string;
+  target?: string;
+  mode?: string;
+}
+export interface PipelineDefinition {
+  description?: string;
+  schedule?: string | null;
+  steps: PipelineStep[];
+}
+export const getPipeline = (ws: string, id: string) => json<{ id: string; name: string; owner: string; definition: PipelineDefinition }>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
+export const savePipeline = (ws: string, id: string, definition: PipelineDefinition) => json<{ id: string }>(send("PUT", `${W(ws)}/pipelines/${enc(id)}`, definition));
+export const createPipeline = (ws: string, parent_id: string, name: string, definition: PipelineDefinition) =>
+  json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "pipeline", parent_id, name, definition }));
+
 export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/session`).then(() => undefined, () => undefined);
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */

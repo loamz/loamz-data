@@ -242,6 +242,7 @@ describe("kinds and privileges", () => {
     expect(kindLabel.model).toBe("Model");
     expect(kindLabel.prompt).toBe("Prompt");
     expect(kindLabel.function).toBe("Function");
+    expect(kindLabel.pipeline).toBe("Pipeline");
   });
 
   it("provides an icon for every kind", () => {
@@ -255,6 +256,7 @@ describe("kinds and privileges", () => {
       "model",
       "prompt",
       "function",
+      "pipeline",
     ] as const;
     for (const k of kinds) {
       expect(kindIcon[k]).toBeDefined();
@@ -269,6 +271,7 @@ describe("kinds and privileges", () => {
       "Models",
       "Prompts",
       "Functions",
+      "Pipelines",
     ]);
     expect(GROUPS.find((g) => g.label === "Tables")?.kinds).toEqual(["table", "view"]);
     expect(GROUPS.find((g) => g.label === "Volumes")?.kinds).toEqual(["volume"]);

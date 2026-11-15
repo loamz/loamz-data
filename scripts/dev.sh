@@ -31,12 +31,15 @@ export VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz
 BIN=${LOAMZ_BIN_DIR:-target/debug}
 [ -x "$BIN/loamz-data" ] && [ -x "$BIN/loamz-runner" ] || cargo build -p loamz-data-server -p loamz-runner
 mlpid=""
-trap '[ -n "$mlpid" ] && kill -- -"$mlpid" 2>/dev/null; kill 0' EXIT
+afpid=""
+trap '[ -n "$mlpid" ] && kill -- -"$mlpid" 2>/dev/null; [ -n "$afpid" ] && kill -- -"$afpid" 2>/dev/null; kill 0' EXIT
 # The first migration is edited in place while nothing is committed (no backward compatibility), so a database made by an older checkout is
 # refused. When the migration changed, the old development database is set aside (kept, never deleted) and a fresh one is made.
 want=$(cat server/server/migrations/*.sql | sha256sum | cut -c1-16)
 if [ -f .dev/data.db ] && [ "$(cat .dev/migrations.sha 2>/dev/null)" != "$want" ]; then
   mv .dev/data.db ".dev/data.db.old-$(date +%Y%m%d-%H%M%S)"; rm -f .dev/data.db-shm .dev/data.db-wal .dev/agent.secret
+  # The pipelines of the old database are gone; so are their files, and Airflow's memory of them.
+  rm -rf .dev/airflow/dags .dev/airflow/airflow.db
   echo "dev: the database schema changed; the old development database was set aside as .dev/data.db.old-*, a new one starts empty" >&2
 fi
 printf %s "$want" >.dev/migrations.sha
@@ -68,6 +71,18 @@ if [ -x "$MLFLOW_PY" ]; then
   export LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:5100/mlflow-ui
 else
   echo "dev: no MLflow (the venv ~/.cache/loamz/mlflow-venv is missing); the MLflow screens will say it is not set up" >&2
+fi
+# Airflow, for pipelines (proposal 0014): its own server on this computer only, our access manager in front of every question, the Data server
+# writing its files. Without the venv the console says pipelines are not set up.
+AIRFLOW_VENV=${LOAMZ_CACHE:-$HOME/.cache/loamz}/airflow-venv
+if [ -x "$AIRFLOW_VENV/bin/airflow" ]; then
+  source scripts/lib-airflow.sh
+  airflow_start "$PWD/.dev/airflow" 8095 http://127.0.0.1:8020
+  afpid=$AIRFLOW_PID
+  put loamz-data/airflow "{\"key\": \"$(cat .dev/airflow/key)\", \"step_key\": \"$(cat .dev/airflow/step.key)\"}"
+  export LOAMZ_DATA_AIRFLOW_URL=http://127.0.0.1:8095 LOAMZ_DATA_AIRFLOW_DAGS_DIR=$PWD/.dev/airflow/dags LOAMZ_DATA_AIRFLOW_KEY_REF=loamz-data/airflow#key LOAMZ_DATA_AIRFLOW_STEP_KEY_REF=loamz-data/airflow#step_key
+else
+  echo "dev: no Airflow (the venv ~/.cache/loamz/airflow-venv is missing); pipelines will say they are not set up" >&2
 fi
 "$BIN/loamz-data" serve &
 if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then

@@ -5,6 +5,7 @@ import {
   Cpu,
   Database,
   FlaskConical,
+  Workflow,
   FolderTree,
   LockKeyhole,
   MessageSquareQuote,
@@ -36,6 +37,7 @@ import { KindList } from "./screens/ai/KindList";
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
+const AirflowView = lazy(() => import("./screens/AirflowView").then((m) => ({ default: m.AirflowView })));
 const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowView })));
 const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
@@ -106,6 +108,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
     // Data engineering
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
+    { to: { screen: "pipelines", ws, to: "" }, label: "Pipelines", icon: Workflow, active: route.screen === "pipelines", show: true, group: "data" },
 
     // AI/ML
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
@@ -179,6 +182,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
+                {route.screen === "pipelines" && <AirflowView ws={ws} to={route.to} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
               </Suspense>

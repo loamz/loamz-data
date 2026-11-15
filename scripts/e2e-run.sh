@@ -26,7 +26,7 @@ MLFLOW_PY=$HOME/.cache/loamz/mlflow-venv/bin/python
 
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 run=$(mktemp -d "${TMPDIR:-/tmp}/loamz-e2e-XXXXXX")
-api_port=$(free_port); flight_port=$(free_port); mlflow_port=$(free_port)
+api_port=$(free_port); flight_port=$(free_port); mlflow_port=$(free_port); airflow_port=$(free_port)
 api=http://127.0.0.1:$api_port
 BIN=${LOAMZ_BIN_DIR:-target/debug}
 [ -x "$BIN/loamz-data" ] && [ -x "$BIN/loamz-runner" ] || cargo build -p loamz-data-server -p loamz-runner
@@ -54,7 +54,7 @@ stop() {
 }
 trap stop EXIT
 # Nothing here may hold the machine lock for long: the whole run gets 5 minutes (it takes about one), then it stops itself and cleans up.
-setsid bash -c 'sleep 300; echo "e2e: gave up after 5 minutes" >&2; kill -TERM "$1"' watchdog $$ &
+setsid bash -c 'sleep 420; echo "e2e: gave up after 7 minutes" >&2; kill -TERM "$1"' watchdog $$ &
 pids+=($!)
 # Waits for an address to answer (curl never waits more than 2 s), for at most $3 seconds, and stops at once if the process $2 dies.
 wait_for() {
@@ -91,7 +91,17 @@ if "$MLFLOW_PY" -c "import flask_wtf" 2>/dev/null; then
 else
   MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --static-prefix /mlflow-ui --workers 1 >"$run/mlflow.log" 2>&1
 fi
-env LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
+# Airflow, for pipelines (proposal 0014), when its venv is there: our access manager, the Dag folder the server writes, its steps asking this server.
+airflow_env=()
+if [ -x "$HOME/.cache/loamz/airflow-venv/bin/airflow" ]; then
+  source scripts/lib-airflow.sh
+  airflow_start "$run/airflow" "$airflow_port" "$api"
+  pids+=("$AIRFLOW_PID")
+  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"key\": \"$(cat "$run/airflow/key")\", \"step_key\": \"$(cat "$run/airflow/step.key")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/airflow \
+    || { echo "e2e: could not store the Airflow keys in OpenBao" >&2; exit 2; }
+  airflow_env=(LOAMZ_DATA_AIRFLOW_URL=http://127.0.0.1:$airflow_port LOAMZ_DATA_AIRFLOW_DAGS_DIR="$run/airflow/dags" LOAMZ_DATA_AIRFLOW_KEY_REF=loamz-data/airflow#key LOAMZ_DATA_AIRFLOW_STEP_KEY_REF=loamz-data/airflow#step_key)
+fi
+env "${airflow_env[@]}" LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
   LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port/mlflow-ui LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
   LOAMZ_DATA_BUCKET_STS_ENDPOINT=http://127.0.0.1:9000 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents LOAMZ_DATA_OPENBAO_ADDR=http://127.0.0.1:8200 \
   LOAMZ_DATA_OPENBAO_TOKEN_FILE="$run/bao/token" LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret \
@@ -112,4 +122,4 @@ DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pn
 pids+=($!)
 wait_for http://localhost:5180/ "${pids[-1]}" 60 "$run/vite.log" "the web app"
 export LOAMZ_E2E_DIR="$run"
-timeout 240 node web/e2e/workflow.spec.mjs || { rc=$?; echo "e2e: failed; server log tail:" >&2; tail -15 "$run/server.log" >&2; echo "e2e: agent log tail:" >&2; tail -8 "$run/agent.log" >&2; exit $rc; }
+timeout 360 node web/e2e/workflow.spec.mjs || { rc=$?; echo "e2e: failed; server log tail:" >&2; tail -15 "$run/server.log" >&2; echo "e2e: agent log tail:" >&2; tail -8 "$run/agent.log" >&2; exit $rc; }

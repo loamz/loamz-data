@@ -1019,6 +1019,52 @@ conn.close()
     await editor.getByRole("tab", { name: /Source Control/ }).first().waitFor({ state: "visible", timeout: 30000 });
     pass("Workspace opens the editor service in a frame, with Explorer and Source Control (git)");
 
+    // Step 14: Pipelines are Airflow's own screens in a frame; the pipeline is a catalog object, the steps run as the owner through the Data server.
+    console.log("\n--- Step 14: Pipelines ---");
+    await page.goto(`${wsOrigin}/catalog`);
+    const made = await page.evaluate(async ({ ws, parent_id }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ kind: "pipeline", parent_id, name: "e2e_pipeline", definition: { description: "two steps", schedule: null, steps: [
+          { id: "first", kind: "sql", sql: "SELECT count(*) FROM nyc.main.trips" },
+          { id: "second", kind: "sql", sql: "SELECT 2", needs: ["first"] } ] } }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }, { ws: wsId, parent_id: mainSchema.id });
+    const dagId = `p_${made.id.replaceAll("-", "")}`;
+    await page.getByRole("link", { name: "Pipelines" }).click();
+    await page.waitForURL("**/pipelines/**", { timeout: 15000 }).catch(() => undefined);
+    const airflow = page.frameLocator("iframe[title='Pipelines']");
+    await airflow.getByTestId("nav-dags-link").waitFor({ state: "visible", timeout: 60000 });
+    pass("Pipelines open Airflow's own screens in the frame, with Dags and no administrative menus");
+    const call = (method, apiPath, body) =>
+      page.frames().find((f) => f.url().includes("/airflow-ui/")).evaluate(async ({ method, apiPath, body }) => {
+        const r = await fetch(`/airflow-ui${apiPath}`, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+        return { status: r.status, body: await r.text() };
+      }, { method, apiPath, body });
+    // Airflow reads the file the server wrote within a few seconds.
+    let seen = false;
+    for (let i = 0; i < 30 && !seen; i++) {
+      const listed = await call("GET", "/api/v2/dags");
+      seen = listed.status === 200 && listed.body.includes(dagId);
+      if (!seen) await page.waitForTimeout(2000);
+    }
+    assert.ok(seen, "the pipeline is listed in Airflow");
+    assert.equal((await call("GET", "/api/v2/connections")).status, 403, "connections are not for anyone");
+    assert.equal((await call("GET", "/docs")).status, 404, "Airflow's own documents are not passed");
+    assert.equal((await call("PATCH", `/api/v2/dags/${dagId}`, { is_paused: false })).status, 200);
+    assert.equal((await call("POST", `/api/v2/dags/${dagId}/dagRuns`, { logical_date: null })).status, 200);
+    let state = "";
+    for (let i = 0; i < 40 && state !== "success" && state !== "failed"; i++) {
+      await page.waitForTimeout(3000);
+      state = JSON.parse((await call("GET", `/api/v2/dags/${dagId}/dagRuns`)).body).dag_runs?.[0]?.state ?? "";
+    }
+    assert.equal(state, "success", "both steps ran on the Data server as the owner");
+    pass("A pipeline's steps run in order as its owner and the run succeeds");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);
