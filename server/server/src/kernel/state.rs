@@ -23,6 +23,12 @@ pub struct App {
     pub metrics_token: Option<String>,
     /// The key the door signs identity with for `MLflow`'s own access control. None: `MLflow` is spoken to as before (proposal 0013).
     pub mlflow_door_key: Option<String>,
+    /// Airflow: the key that signs a person's session there, and the one its operator asks for steps with. None: no pipelines (proposal 0014).
+    pub airflow_key: Option<String>,
+    pub airflow_step_key: Option<String>,
+    /// Where Airflow is (loopback) and the folder its pipeline files go to.
+    pub airflow_url: Option<String>,
+    pub airflow_dags_dir: Option<std::path::PathBuf>,
     /// The directory of people and organizations, where the installation's admin creates them. None: it is not connected.
     pub directory: Option<Arc<dyn Directory>>,
     /// Where people's code editors run (proposal 0010). None: the Workspace says the editor is not set up.
@@ -81,6 +87,10 @@ impl App {
             metrics: crate::metrics::Metrics::default(),
             metrics_token: secrets.metrics_token.clone(),
             mlflow_door_key: secrets.mlflow_door_key.clone(),
+            airflow_key: secrets.airflow_key.clone(),
+            airflow_step_key: secrets.airflow_step_key.clone(),
+            airflow_url: settings.airflow_url.clone(),
+            airflow_dags_dir: settings.airflow_dags_dir.clone(),
             directory: settings.directory(secrets)?,
             editors: match (&settings.ide_image, settings.ide_upstream.as_deref()) {
                 (Some((image, api, console)), _) => {

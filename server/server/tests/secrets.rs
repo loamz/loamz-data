@@ -56,6 +56,10 @@ fn settings(storage: Storage) -> Settings {
         directory_secret: Some("loamz-data/directory#secret".parse().unwrap()),
         metrics_token: None,
         mlflow_door_key: None,
+        airflow_url: None,
+        airflow_dags_dir: None,
+        airflow_key: None,
+        airflow_step_key: None,
         openbao: None,
     }
 }

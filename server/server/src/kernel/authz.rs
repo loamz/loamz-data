@@ -29,6 +29,7 @@ pub enum Privilege {
     CreateModel,
     CreatePrompt,
     CreateFunction,
+    CreatePipeline,
     Select,
     Modify,
     ReadVolume,
@@ -41,11 +42,11 @@ pub enum Privilege {
 
 use Privilege::{
     AllPrivileges, Browse, CreateCatalog, CreateExperiment, CreateFunction, CreateModel,
-    CreatePrompt, CreateSchema, CreateTable, CreateView, CreateVolume, Execute, Manage, Modify,
-    ReadVolume, Select, UseCatalog, UseSchema, WriteVolume,
+    CreatePipeline, CreatePrompt, CreateSchema, CreateTable, CreateView, CreateVolume, Execute,
+    Manage, Modify, ReadVolume, Select, UseCatalog, UseSchema, WriteVolume,
 };
 
-const ALL: [Privilege; 19] = [
+const ALL: [Privilege; 20] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -58,6 +59,7 @@ const ALL: [Privilege; 19] = [
     CreateModel,
     CreatePrompt,
     CreateFunction,
+    CreatePipeline,
     Select,
     Modify,
     ReadVolume,
@@ -84,6 +86,7 @@ impl Privilege {
             CreateModel => "CREATE_MODEL",
             CreatePrompt => "CREATE_PROMPT",
             CreateFunction => "CREATE_FUNCTION",
+            CreatePipeline => "CREATE_PIPELINE",
             Select => "SELECT",
             Modify => "MODIFY",
             ReadVolume => "READ_VOLUME",
@@ -136,6 +139,7 @@ impl Role {
                 CreateModel,
                 CreatePrompt,
                 CreateFunction,
+                CreatePipeline,
             ],
             Self::Owner => &[
                 UseCatalog,
@@ -154,6 +158,7 @@ impl Role {
                 CreateModel,
                 CreatePrompt,
                 CreateFunction,
+                CreatePipeline,
                 Manage,
             ],
         }

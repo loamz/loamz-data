@@ -405,6 +405,28 @@ CREATE TABLE function_defs (
     FOREIGN KEY (securable_id) REFERENCES securables(id) ON DELETE CASCADE
 );
 
+-- Pipelines (proposal 0014): the definition of a pipeline, a catalog object of kind `pipeline`, and the runs its steps made. The Airflow file written from
+-- a definition holds only structure; what a step runs is read from here when Airflow asks for it. `generation` counts saves, so a file on
+-- disk can be told from the one the last save meant.
+CREATE TABLE pipeline_defs (
+    securable_id TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    generation BIGINT NOT NULL,
+    updated_ms BIGINT NOT NULL,
+    FOREIGN KEY (securable_id) REFERENCES securables(id) ON DELETE CASCADE
+);
+
+-- One row per dispatch of a step, by the key Airflow gives it (its run, the step and the try): asked twice, the same run answers.
+CREATE TABLE pipeline_step_runs (
+    pipeline_id TEXT NOT NULL,
+    run_key TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    created_ms BIGINT NOT NULL,
+    PRIMARY KEY (pipeline_id, run_key),
+    FOREIGN KEY (pipeline_id) REFERENCES securables(id) ON DELETE CASCADE
+);
+CREATE INDEX pipeline_step_runs_run ON pipeline_step_runs (run_id);
+
 -- A person's code editor (proposal 0010). A session is one person's open editor in one workspace: a random id in a cookie (only its
 -- hash is kept) that the proxy's sign-in check reads. Its token (`et_…`, only the hash kept) is what the editor speaks to this server
 -- with: the person's rights in that workspace alone. One session per person and workspace; a new one replaces the old, and both go when

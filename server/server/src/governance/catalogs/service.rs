@@ -259,6 +259,7 @@ where
         Kind::Model => Privilege::CreateModel,
         Kind::Prompt => Privilege::CreatePrompt,
         Kind::Function => Privilege::CreateFunction,
+        Kind::Pipeline => Privilege::CreatePipeline,
     };
     if system.is_none() {
         iam::require(app, identity, org, sides, need, &parent).await?;
@@ -288,9 +289,12 @@ where
         Kind::Catalog => join_folder(&catalog_root, &id),
         Kind::Schema => root,
         Kind::Table | Kind::Volume => join_folder(&root, &id),
-        Kind::View | Kind::Experiment | Kind::Model | Kind::Prompt | Kind::Function => {
-            String::new()
-        }
+        Kind::View
+        | Kind::Experiment
+        | Kind::Model
+        | Kind::Prompt
+        | Kind::Function
+        | Kind::Pipeline => String::new(),
     };
     let entry = Securable {
         id,

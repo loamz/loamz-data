@@ -65,6 +65,13 @@ pub struct Settings {
     /// `deploy/mlflow/loamz_auth.py` verifies with. Set: `MLflow` runs with its own roles and workspaces and the Data server speaks to it as
     /// each person (proposal 0013). Not set: the earlier gateway, with names made unique by a prefix.
     pub mlflow_door_key: Option<SecretRef>,
+    /// Airflow (proposal 0014): its address (`LOAMZ_DATA_AIRFLOW_URL`, reached only from this server), the folder its pipeline files are written to
+    /// (`LOAMZ_DATA_AIRFLOW_DAGS_DIR`), the key that signs people's Airflow session (`LOAMZ_DATA_AIRFLOW_KEY_REF`, the `[api_auth] jwt_secret`
+    /// it verifies with) and the key Airflow's operator asks for steps with (`LOAMZ_DATA_AIRFLOW_STEP_KEY_REF`). Without them there are no pipelines.
+    pub airflow_url: Option<String>,
+    pub airflow_dags_dir: Option<PathBuf>,
+    pub airflow_key: Option<SecretRef>,
+    pub airflow_step_key: Option<SecretRef>,
     /// Where the secrets are: `OpenBao`, and how this server logs in to it. Needed when any setting names a secret.
     pub openbao: Option<OpenBaoSettings>,
 }
@@ -100,6 +107,8 @@ pub struct Secrets {
     pub directory_secret: Option<String>,
     pub metrics_token: Option<String>,
     pub mlflow_door_key: Option<String>,
+    pub airflow_key: Option<String>,
+    pub airflow_step_key: Option<String>,
 }
 
 /// The git hosts people may save a sign-in for, from the environment.
@@ -193,6 +202,22 @@ impl Settings {
                 return Err("the MLflow door key must be at least 32 characters".into());
             }
             out.mlflow_door_key = Some(k);
+        }
+        for (reference, slot, name) in [
+            (&self.airflow_key, &mut out.airflow_key, "Airflow key"),
+            (
+                &self.airflow_step_key,
+                &mut out.airflow_step_key,
+                "Airflow step key",
+            ),
+        ] {
+            if let Some(r) = reference {
+                let k = fetch(vault, r).await?;
+                if k.len() < 64 {
+                    return Err(format!("the {name} must be at least 64 characters"));
+                }
+                *slot = Some(k);
+            }
         }
         Ok(out)
     }
@@ -398,6 +423,7 @@ pub fn valid_issuer(value: &str) -> bool {
 impl Settings {
     /// # Errors
     /// A required setting is missing or malformed.
+    #[allow(clippy::too_many_lines)]
     pub fn from_env() -> Result<Self, String> {
         let need = |name: &str| var(name).ok_or_else(|| format!("{name} is not set"));
         let issuer = need("LOAMZ_DATA_OIDC_ISSUER")?;
@@ -486,6 +512,10 @@ impl Settings {
             directory_secret: reference("LOAMZ_DATA_DIRECTORY_SECRET_REF")?,
             metrics_token: reference("LOAMZ_DATA_METRICS_TOKEN_REF")?,
             mlflow_door_key: reference("LOAMZ_DATA_MLFLOW_DOOR_KEY_REF")?,
+            airflow_url: var("LOAMZ_DATA_AIRFLOW_URL"),
+            airflow_dags_dir: var("LOAMZ_DATA_AIRFLOW_DAGS_DIR").map(Into::into),
+            airflow_key: reference("LOAMZ_DATA_AIRFLOW_KEY_REF")?,
+            airflow_step_key: reference("LOAMZ_DATA_AIRFLOW_STEP_KEY_REF")?,
             openbao: openbao()?,
             agent_clients: var("LOAMZ_DATA_AGENT_CLIENTS")
                 .map(|v| {

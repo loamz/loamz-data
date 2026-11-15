@@ -1,0 +1,8 @@
+//! Pipelines: several steps with dependencies, run by Airflow (proposal 0014). A pipeline is a catalog object; its steps are data, and each one
+//! becomes one Loamz run, made by this server as the pipeline's owner when Airflow asks.
+
+pub mod api;
+pub mod door;
+pub mod model;
+pub mod service;
+pub mod store;

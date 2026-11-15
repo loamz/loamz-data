@@ -5,6 +5,7 @@
 pub mod api;
 pub mod functions;
 pub mod model;
+pub mod pipelines;
 pub mod secrets;
 pub mod serverless;
 pub mod service;

@@ -478,6 +478,9 @@ pub struct Server {
     dir: PathBuf,
 }
 
+/// The key the test server's Airflow operator asks for steps with.
+pub const STEP_KEY: &str = "stepkeystepkeystepkeystepkeystepkeystepkeystepkeystepkeystepkeystepkey";
+
 struct TestRateLimit {
     per_minute: u32,
     burst: u32,
@@ -683,12 +686,17 @@ async fn build_with_rate_limit(
         directory_secret: None,
         metrics_token: None,
         mlflow_door_key: None,
+        airflow_url: None,
+        airflow_dags_dir: Some(dir.join("airflow-dags")),
+        airflow_key: None,
+        airflow_step_key: None,
         openbao: None,
     };
     db.migrate(&MIGRATIONS).await.unwrap();
     let fake = Arc::new(FakeDirectory::default());
     let secrets = Secrets {
         mlflow_door_key,
+        airflow_step_key: Some(STEP_KEY.into()),
         ..Secrets::default()
     };
     let mut app = App::new(&settings, &secrets, db).unwrap();
@@ -722,6 +730,11 @@ async fn build_with_rate_limit(
 }
 
 impl Server {
+    /// The folder the Airflow files of this server are written to.
+    pub fn airflow_dir(&self) -> PathBuf {
+        self.dir.join("airflow-dags")
+    }
+
     pub async fn send(&self, method: &str, path: &str, token: Option<&str>, body: Body) -> Reply {
         self.send_with_header(method, path, token, body, None).await
     }

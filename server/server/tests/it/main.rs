@@ -12,6 +12,7 @@ mod ide;
 mod limits;
 mod mlflow;
 mod mlflow_native;
+mod pipelines;
 mod schedules;
 mod token;
 mod webdav;

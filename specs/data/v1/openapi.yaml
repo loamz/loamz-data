@@ -401,6 +401,80 @@ paths:
       responses:
         '200': {description: Finished function run}
         '202': {description: Function run is pending}
+  /api/v1/workspaces/{ws}/pipelines/{id}:
+    get:
+      summary: A pipeline's definition
+      description: Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014).
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: The pipeline and its definition}
+        '404': {description: No such pipeline, or not visible to the caller}
+    put:
+      summary: Replace a pipeline's definition
+      description: Needs MODIFY. The definition is checked against the published limits (50 steps, 200 dependencies, no cycles, five-field cron) and Airflow's file is written again.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [steps]
+              properties:
+                description: {type: string}
+                schedule: {type: string, nullable: true}
+                steps: {type: array, items: {type: object}}
+      responses:
+        '200': {description: Saved}
+        '400': {description: The definition is not valid}
+        '404': {description: No such pipeline, or not visible to the caller}
+  /api/v1/airflow/steps:
+    post:
+      summary: Run one step of a pipeline (Airflow's operator only)
+      description: Asked with the operator's own key, never a person's token. The step runs as the pipeline's owner with their rights now; the same `run_key` returns the run made the first time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pipeline, step, run_key]
+              properties:
+                pipeline: {type: string}
+                step: {type: string}
+                run_key: {type: string}
+      responses:
+        '200': {description: The run made for the step}
+        '401': {description: Not the operator's key}
+        '404': {description: No such pipeline or step}
+  /api/v1/airflow/steps/{run_id}:
+    get:
+      summary: How a step's run is doing (Airflow's operator only)
+      parameters:
+        - in: path
+          name: run_id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: State, whether finished, the error and the exit code}
+        '401': {description: Not the operator's key}
+        '404': {description: Not a run a step made}
   /api/v1/workspaces/{ws}/people:
     get:
       summary: How to show people and service principals of the workspace (a name, and an email for a person).

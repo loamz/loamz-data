@@ -1,0 +1,447 @@
+//! Creating and changing pipelines, writing the file Airflow reads, and running a step as the pipeline's owner.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::{
+    model::{Definition, Step, StepKind, airflow_file, dag_id, split_file, split_object, validate},
+    store,
+};
+use crate::{
+    compute::{model::is_terminal, service as compute},
+    governance::{
+        audit::{model::Who, service::Uow},
+        catalogs::{
+            model::{Draft, Kind, Securable},
+            service as catalogs,
+        },
+        context::WsCtx,
+        iam::service as iam,
+        orgs::service as orgs,
+        workspaces::service as workspaces,
+    },
+    kernel::{
+        auth::{Identity, Kind as IdentityKind, OrgRef},
+        authz::Privilege,
+        error::{Error, Result},
+        state::App,
+    },
+};
+
+/// Where the Airflow files go: one folder, the Dag folder of the one bundle Airflow reads.
+fn folder(app: &App) -> Option<&Path> {
+    app.airflow_dags_dir.as_deref()
+}
+
+/// Writes (or replaces) the file of one pipeline, whole or not at all, so Airflow never reads half of it.
+fn write_file(dir: &Path, id: &str, definition: &Definition) -> Result<()> {
+    let target: PathBuf = dir.join(format!("{}.yaml", dag_id(id)));
+    let temporary = dir.join(format!(".{}.tmp", dag_id(id)));
+    std::fs::create_dir_all(dir)
+        .map_err(|e| Error::Unavailable(format!("the pipelines folder cannot be written: {e}")))?;
+    std::fs::write(&temporary, airflow_file(id, definition))
+        .map_err(|e| Error::Unavailable(format!("the pipeline file cannot be written: {e}")))?;
+    std::fs::rename(&temporary, &target).map_err(|e| {
+        Error::Unavailable(format!("the pipeline file cannot be put in place: {e}"))
+    })?;
+    Ok(())
+}
+
+/// Takes a pipeline's file away. Airflow then shows it as gone; its run history is removed with `forget`.
+pub fn remove_file(app: &App, id: &str) {
+    if let Some(dir) = folder(app) {
+        let _ = std::fs::remove_file(dir.join(format!("{}.yaml", dag_id(id))));
+    }
+}
+
+/// Writes every active pipeline's file again: after a start, a restore, or when the folder was lost. Safe to run any number of times.
+///
+/// # Errors
+/// A pipeline that cannot be read or a folder that cannot be written.
+pub async fn resync(app: &App) -> Result<usize> {
+    let Some(dir) = folder(app) else { return Ok(0) };
+    let all = store::all_active(app.db.pool()).await?;
+    for (id, definition) in &all {
+        write_file(dir, id, definition)?;
+    }
+    Ok(all.len())
+}
+
+/// Creates a validated pipeline and its catalog entry in one audited transaction, then its file.
+///
+/// # Errors
+/// An invalid definition, no right to create here, or a name already taken.
+pub async fn create(
+    app: &App,
+    ctx: &WsCtx,
+    draft: Draft,
+    definition: Definition,
+) -> Result<Securable> {
+    if draft.kind != Kind::Pipeline {
+        return Err(Error::Invalid("expected a pipeline".into()));
+    }
+    validate(&definition).map_err(Error::Invalid)?;
+    let description = definition.description.clone();
+    let saved = definition.clone();
+    let mut created = catalogs::create_with(
+        app,
+        &ctx.identity,
+        &ctx.workspace.id,
+        ctx.org(),
+        &ctx.sides,
+        draft,
+        move |tx, entry| {
+            Box::pin(async move {
+                sqlx::query(
+                    "UPDATE securables SET description = $2, description_folded = $3 WHERE id = $1",
+                )
+                .bind(&entry.id)
+                .bind(&saved.description)
+                .bind(saved.description.to_lowercase())
+                .execute(&mut *tx)
+                .await?;
+                store::insert(tx, &entry.id, &saved).await
+            })
+        },
+    )
+    .await?;
+    created.description = Some(description);
+    if let Some(dir) = folder(app) {
+        write_file(dir, &created.id, &definition)?;
+    }
+    Ok(created)
+}
+
+/// A pipeline's definition, for someone who may see it.
+///
+/// # Errors
+/// Not found (also for what the caller may not see).
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<(Securable, Definition)> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::Pipeline {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Select,
+        &target,
+    )
+    .await?;
+    let (definition, _) = store::get(app.db.pool(), id)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    Ok((entry, definition))
+}
+
+/// Replaces a pipeline's definition (needs `MODIFY`) and its file.
+///
+/// # Errors
+/// Not found, no right to change it, or an invalid definition.
+pub async fn update(app: &App, ctx: &WsCtx, id: &str, definition: Definition) -> Result<Securable> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::Pipeline {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Select,
+        &target,
+    )
+    .await?;
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Modify,
+        &target,
+    )
+    .await?;
+    validate(&definition).map_err(Error::Invalid)?;
+    let mut uow = Uow::begin(app).await?;
+    store::replace(&mut uow.tx, id, &definition).await?;
+    sqlx::query("UPDATE securables SET description = $2, description_folded = $3 WHERE id = $1")
+        .bind(id)
+        .bind(&definition.description)
+        .bind(definition.description.to_lowercase())
+        .execute(&mut *uow.tx)
+        .await?;
+    uow.audit(
+        ctx.org(),
+        &Who::of(&ctx.identity),
+        "pipeline.update",
+        &format!("pipeline {id}"),
+        "ok",
+    )
+    .await?;
+    uow.commit().await?;
+    if let Some(dir) = folder(app) {
+        write_file(dir, id, &definition)?;
+    }
+    Ok(entry)
+}
+
+/// What a person may do with each pipeline of a workspace, for the token Airflow is given: the Dag ids they may see, run and change. Grants
+/// are read again each time, so a lost right is lost here within a minute.
+///
+/// # Errors
+/// A database failure.
+pub async fn access(app: &App, ctx: &WsCtx) -> Result<Access> {
+    let mut out = Access::default();
+    for id in store::ids_in(app.db.pool(), &ctx.workspace.id).await? {
+        let Ok((_, target)) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), &id).await
+        else {
+            continue;
+        };
+        let dag = dag_id(&id);
+        if !iam::may(
+            app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            Privilege::Select,
+            &target,
+        )
+        .await?
+        {
+            continue;
+        }
+        out.see.push(dag.clone());
+        if iam::may(
+            app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            Privilege::Execute,
+            &target,
+        )
+        .await?
+        {
+            out.run.push(dag.clone());
+        }
+        if iam::may(
+            app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            Privilege::Modify,
+            &target,
+        )
+        .await?
+        {
+            out.edit.push(dag);
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Default, Debug)]
+pub struct Access {
+    pub see: Vec<String>,
+    pub run: Vec<String>,
+    pub edit: Vec<String>,
+}
+
+/// The pipeline owner's identity, as a schedule firing builds it: their rights now, not the rights they had when they made it.
+async fn owner_context(app: &App, owner: &str, org: &str) -> Result<Identity> {
+    let subject = owner
+        .strip_prefix("user:")
+        .ok_or_else(|| Error::Internal("a pipeline owner is not a person".into()))?;
+    let groups = if let Some(directory) = &app.directory {
+        directory.groups(subject).await?
+    } else {
+        Vec::new()
+    };
+    Ok(Identity {
+        subject: subject.to_owned(),
+        kind: IdentityKind::Person,
+        client: "pipeline-worker".into(),
+        name: subject.to_owned(),
+        email: String::new(),
+        groups,
+        orgs: if org.starts_with("personal:") {
+            vec![]
+        } else {
+            vec![OrgRef {
+                id: org.to_owned(),
+                alias: org.to_owned(),
+            }]
+        },
+        roles: vec![],
+        actor: None,
+        scope: None,
+        confined_to: None,
+    })
+}
+
+/// What Airflow is told after it asks for a step.
+#[derive(Debug)]
+pub struct Dispatched {
+    pub run_id: String,
+    pub state: String,
+}
+
+/// Runs one step of a pipeline as the pipeline's owner, with the owner's rights as they are now. Asked twice with the same `run_key`, it
+/// answers with the run it made the first time.
+///
+/// # Errors
+/// The pipeline or step is not there, the owner is gone or lost access (`Denied`, `NotFound`), or the step could not be queued.
+pub async fn dispatch(
+    app: &App,
+    pipeline: &str,
+    step_id: &str,
+    run_key: &str,
+) -> Result<Dispatched> {
+    let gone = || Error::NotFound("no such pipeline step".into());
+    if run_key.is_empty() || run_key.len() > 200 {
+        return Err(Error::Invalid(
+            "a step is asked for with a key of 1 to 200 characters".into(),
+        ));
+    }
+    if let Some(run) = store::run_of_key(app.db.pool(), pipeline, run_key).await? {
+        let run = crate::compute::store::run_by_id(app.db.pool(), &run)
+            .await?
+            .ok_or_else(gone)?;
+        return Ok(Dispatched {
+            run_id: run.id,
+            state: run.state,
+        });
+    }
+    let place = store::place(app.db.pool(), pipeline)
+        .await?
+        .filter(|p| p.active)
+        .ok_or_else(gone)?;
+    let (definition, _) = store::get(app.db.pool(), pipeline)
+        .await?
+        .ok_or_else(gone)?;
+    let step = definition
+        .steps
+        .iter()
+        .find(|s| s.id == step_id)
+        .ok_or_else(gone)?
+        .clone();
+    if orgs::is_erasing(app, &place.org_id, &place.owner).await? {
+        return Err(Error::Conflict("the pipeline owner is being erased".into()));
+    }
+    let identity = owner_context(app, &place.owner, &place.org_id).await?;
+    let (workspace, standing) = workspaces::open(app, &identity, &place.workspace_id).await?;
+    let sides = orgs::sides(app, &identity, &place.org_id).await?;
+    let (entry, target) = catalogs::target_in(app, &workspace.id, &place.org_id, pipeline).await?;
+    if entry.kind != Kind::Pipeline {
+        return Err(gone());
+    }
+    iam::require(
+        app,
+        &identity,
+        &place.org_id,
+        &sides,
+        Privilege::Execute,
+        &target,
+    )
+    .await?;
+    let ctx = compute::Ctx {
+        identity: &identity,
+        workspace: &workspace,
+        standing,
+        sides: &sides,
+        schedule_task_id: None,
+        function_call: None,
+    };
+    let run = submit_step(app, &ctx, &place.name, &place.org_id, &step).await?;
+    store::record_run(app.db.pool(), pipeline, run_key, &run.id).await?;
+    Ok(Dispatched {
+        run_id: run.id,
+        state: run.state,
+    })
+}
+
+/// Makes the run one step asks for, through the same submission paths as a person's own request.
+async fn submit_step(
+    app: &App,
+    ctx: &compute::Ctx<'_>,
+    pipeline_name: &str,
+    org: &str,
+    step: &Step,
+) -> Result<crate::compute::model::Run> {
+    let workspace = ctx.workspace;
+    let title = format!("{pipeline_name} · {}", step.id);
+    Ok(match step.kind {
+        StepKind::Sql => {
+            let request = compute::SqlRequest {
+                sql: step.sql.clone(),
+                limit: None,
+                target: None,
+                export: false,
+                save: None,
+                idempotency_key: None,
+            };
+            compute::submit_sql(app, ctx, request).await?
+        }
+        StepKind::Job => {
+            let (file, path) = split_file(&step.file)
+                .ok_or_else(|| Error::Invalid("a step names its file wrongly".into()))?;
+            let (volume, _) = catalogs::resolve(app, &workspace.id, org, &file).await?;
+            let output = split_object(&step.output)
+                .ok_or_else(|| Error::Invalid("a step names its output wrongly".into()))?;
+            let (output, _) = catalogs::resolve(app, &workspace.id, org, &output).await?;
+            let request: compute::JobRequest = serde_json::from_value(json!({
+                "title": title, "file": {"volume": volume.id, "path": path}, "output": output.id, "timeout_s": 3600
+            }))
+            .map_err(|_| Error::Internal("a pipeline job could not be made".into()))?;
+            compute::submit_job(app, ctx, request).await?
+        }
+        StepKind::Import => {
+            let (file, path) = split_file(&step.file)
+                .ok_or_else(|| Error::Invalid("a step names its file wrongly".into()))?;
+            let (volume, _) = catalogs::resolve(app, &workspace.id, org, &file).await?;
+            let request = compute::ImportRequest {
+                target: step.target.clone(),
+                volume: volume.id,
+                path,
+                url: String::new(),
+                format: String::new(),
+                mode: if step.mode.is_empty() {
+                    "create".into()
+                } else {
+                    step.mode.clone()
+                },
+                target_compute: None,
+            };
+            compute::submit_import(app, ctx, request).await?
+        }
+    })
+}
+
+/// How a run a step made is doing: only such runs can be asked about.
+///
+/// # Errors
+/// Not a step's run.
+pub async fn status(app: &App, run_id: &str) -> Result<Value> {
+    let gone = || Error::NotFound("no such step run".into());
+    store::pipeline_of_run(app.db.pool(), run_id)
+        .await?
+        .ok_or_else(gone)?;
+    let run = crate::compute::store::run_by_id(app.db.pool(), run_id)
+        .await?
+        .ok_or_else(gone)?;
+    Ok(
+        json!({"run_id": run.id, "state": run.state, "finished": is_terminal(&run.state), "error": run.error, "exit_code": run.exit_code}),
+    )
+}
+
+/// The steps of a pipeline, for a console that shows them without the statements.
+#[must_use]
+pub fn outline(definition: &Definition) -> Vec<Value> {
+    definition
+        .steps
+        .iter()
+        .map(|s: &Step| json!({"id": s.id, "kind": s.kind, "needs": s.needs}))
+        .collect()
+}

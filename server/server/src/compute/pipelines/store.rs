@@ -1,0 +1,173 @@
+//! Pipeline definitions and the runs their steps made.
+
+use sqlx::{Any, Executor, Row};
+
+use super::model::Definition;
+use crate::kernel::{
+    error::{Error, Result},
+    now_ms,
+};
+
+pub async fn insert<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    id: &str,
+    definition: &Definition,
+) -> Result<()> {
+    let body = serde_json::to_string(definition)
+        .map_err(|_| Error::Internal("could not encode a pipeline".into()))?;
+    sqlx::query("INSERT INTO pipeline_defs (securable_id, body, generation, updated_ms) VALUES ($1, $2, 1, $3)")
+        .bind(id)
+        .bind(body)
+        .bind(now_ms())
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// Saves a new definition and returns its generation.
+pub async fn replace(
+    c: &mut sqlx::AnyConnection,
+    id: &str,
+    definition: &Definition,
+) -> Result<i64> {
+    let body = serde_json::to_string(definition)
+        .map_err(|_| Error::Internal("could not encode a pipeline".into()))?;
+    let done = sqlx::query("UPDATE pipeline_defs SET body = $2, generation = generation + 1, updated_ms = $3 WHERE securable_id = $1")
+        .bind(id)
+        .bind(body)
+        .bind(now_ms())
+        .execute(&mut *c)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::NotFound("not found".into()));
+    }
+    Ok(
+        sqlx::query_scalar("SELECT generation FROM pipeline_defs WHERE securable_id = $1")
+            .bind(id)
+            .fetch_one(&mut *c)
+            .await?,
+    )
+}
+
+pub async fn get<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    id: &str,
+) -> Result<Option<(Definition, i64)>> {
+    let Some(row) =
+        sqlx::query("SELECT body, generation FROM pipeline_defs WHERE securable_id = $1")
+            .bind(id)
+            .fetch_optional(executor)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let body: String = row.try_get("body")?;
+    let definition = serde_json::from_str(&body)
+        .map_err(|_| Error::Internal("a saved pipeline is invalid".into()))?;
+    Ok(Some((definition, row.try_get("generation")?)))
+}
+
+/// Every active pipeline of the server with its definition, for writing the files again after a start or a restore.
+pub async fn all_active<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+) -> Result<Vec<(String, Definition)>> {
+    let rows = sqlx::query(
+        "SELECT d.securable_id, d.body FROM pipeline_defs d JOIN securables s ON s.id = d.securable_id WHERE s.kind = 'pipeline' AND s.state = 'active' ORDER BY d.securable_id",
+    )
+    .fetch_all(executor)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            let body: String = r.try_get("body")?;
+            let definition = serde_json::from_str(&body)
+                .map_err(|_| Error::Internal("a saved pipeline is invalid".into()))?;
+            Ok((r.try_get("securable_id")?, definition))
+        })
+        .collect()
+}
+
+/// A pipeline's place: the workspace and organization it belongs to, its owner and whether it is still active.
+pub struct Place {
+    pub workspace_id: String,
+    pub org_id: String,
+    pub owner: String,
+    pub name: String,
+    pub active: bool,
+}
+
+pub async fn place<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    id: &str,
+) -> Result<Option<Place>> {
+    let row = sqlx::query("SELECT workspace_id, org_id, owner, name, state FROM securables WHERE id = $1 AND kind = 'pipeline'")
+        .bind(id)
+        .fetch_optional(executor)
+        .await?;
+    row.map(|r| {
+        Ok(Place {
+            workspace_id: r.try_get("workspace_id")?,
+            org_id: r.try_get("org_id")?,
+            owner: r.try_get("owner")?,
+            name: r.try_get("name")?,
+            active: r.try_get::<String, _>("state")? == "active",
+        })
+    })
+    .transpose()
+}
+
+/// The ids of the pipelines of a workspace, for the list of what a person may see.
+pub async fn ids_in<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    workspace: &str,
+) -> Result<Vec<String>> {
+    let rows = sqlx::query("SELECT id FROM securables WHERE workspace_id = $1 AND kind = 'pipeline' AND state = 'active' ORDER BY id LIMIT 1000")
+        .bind(workspace)
+        .fetch_all(executor)
+        .await?;
+    rows.iter()
+        .map(|r| r.try_get("id").map_err(Error::from))
+        .collect()
+}
+
+pub async fn run_of_key<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    pipeline: &str,
+    key: &str,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT run_id FROM pipeline_step_runs WHERE pipeline_id = $1 AND run_key = $2",
+    )
+    .bind(pipeline)
+    .bind(key)
+    .fetch_optional(executor)
+    .await?)
+}
+
+pub async fn record_run<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    pipeline: &str,
+    key: &str,
+    run: &str,
+) -> Result<()> {
+    sqlx::query("INSERT INTO pipeline_step_runs (pipeline_id, run_key, run_id, created_ms) VALUES ($1, $2, $3, $4)")
+        .bind(pipeline)
+        .bind(key)
+        .bind(run)
+        .bind(now_ms())
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// Whether a run is one a step made, and of which pipeline: the only runs the step key may ask about.
+pub async fn pipeline_of_run<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    run: &str,
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT pipeline_id FROM pipeline_step_runs WHERE run_id = $1")
+            .bind(run)
+            .fetch_optional(executor)
+            .await?,
+    )
+}

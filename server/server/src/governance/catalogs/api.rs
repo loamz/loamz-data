@@ -108,7 +108,14 @@ async fn create(
         location: req.location.filter(|l| !l.is_empty()),
         table: None,
     };
-    let made = if kind == Kind::Function {
+    let made = if kind == Kind::Pipeline {
+        let value = req
+            .definition
+            .ok_or_else(|| Error::Invalid("a pipeline needs a definition".into()))?;
+        let definition = serde_json::from_value(value)
+            .map_err(|e| Error::Invalid(format!("invalid pipeline definition: {e}")))?;
+        crate::compute::pipelines::service::create(&app, &c, draft, definition).await?
+    } else if kind == Kind::Function {
         let value = req
             .definition
             .ok_or_else(|| Error::Invalid("a function needs a definition".into()))?;
@@ -117,7 +124,9 @@ async fn create(
         crate::compute::functions::service::create(&app, &c, draft, definition).await?
     } else {
         if req.definition.is_some() {
-            return Err(Error::Invalid("only functions have definitions".into()));
+            return Err(Error::Invalid(
+                "only functions and pipelines have definitions".into(),
+            ));
         }
         service::create(&app, &c.identity, &c.workspace.id, c.org(), &c.sides, draft).await?
     };
