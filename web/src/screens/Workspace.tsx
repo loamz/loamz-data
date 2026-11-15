@@ -1,4 +1,4 @@
-import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Minus, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
+import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
 import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
@@ -473,14 +473,8 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
     setWindows((all) => [...all, w]);
     setActive(w.id);
   };
-  const close = async (id: string) => {
-    const ok = await confirmAction({
-      title: "Close this editor window?",
-      description:
-        "Unsaved changes in it are kept by the editor until you open the folder again.",
-      confirmLabel: "Close",
-    });
-    if (!ok) return;
+  /** Closing a tab is immediate, as in a browser: the editor keeps unsaved changes until the folder is opened again. */
+  const close = (id: string) => {
     setWindows((all) => all.filter((w) => w.id !== id));
     setActive(FILES);
   };
@@ -518,6 +512,8 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
               selected={w.id === active}
               onClick={() => setActive(w.id)}
               title={w.folder}
+              onClose={() => close(w.id)}
+              closeLabel={`Close ${nameOf(w.folder)}`}
             >
               <Code2 className="size-3.5 shrink-0" aria-hidden />
               <span className="truncate">{nameOf(w.folder)}</span>
@@ -533,28 +529,6 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
             <Plus className="size-4" />
           </button>
         </div>
-        {current && (
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label={`Minimize ${nameOf(current.folder)}`}
-              title="Minimize: back to Files"
-              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-card-hover hover:text-foreground"
-              onClick={() => setActive(FILES)}
-            >
-              <Minus className="size-4" />
-            </button>
-            <button
-              type="button"
-              aria-label={`Close ${nameOf(current.folder)}`}
-              title="Close this window"
-              className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-danger hover:text-white"
-              onClick={() => void close(current.id)}
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-        )}
       </div>
       <div className="relative min-h-0 flex-1">
         <div className={cn("h-full overflow-auto", current && "hidden")}>
@@ -602,29 +576,52 @@ function TabButton({
   selected,
   onClick,
   title,
+  onClose,
+  closeLabel,
   children,
 }: {
   selected: boolean;
   onClick: () => void;
   title: string;
+  /** A tab that can be closed has an x, as in a browser. */
+  onClose?: () => void;
+  closeLabel?: string;
   children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      onClick={onClick}
-      title={title}
+    <div
       className={cn(
-        "flex h-6 max-w-44 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs",
+        "group/tab flex h-6 max-w-48 items-center rounded-md border text-xs",
         selected
           ? "border-accent/50 bg-accent/15 font-medium text-foreground"
           : "border-transparent bg-black/10 text-muted hover:bg-black/20",
       )}
     >
-      {children}
-    </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        onClick={onClick}
+        title={title}
+        className={cn("flex h-full min-w-0 cursor-pointer items-center gap-1.5 pl-2", onClose ? "pr-1" : "pr-2")}
+      >
+        {children}
+      </button>
+      {onClose && (
+        <button
+          type="button"
+          aria-label={closeLabel ?? "Close"}
+          title={closeLabel ?? "Close"}
+          onClick={onClose}
+          className={cn(
+            "mr-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-black/15 hover:text-foreground",
+            !selected && "opacity-0 focus-visible:opacity-100 group-hover/tab:opacity-100",
+          )}
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
   );
 }
 
