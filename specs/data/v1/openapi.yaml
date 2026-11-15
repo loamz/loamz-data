@@ -3262,6 +3262,98 @@ paths:
       responses:
         '204':
           description: Pipeline resumed
+  # cx-lineage
+  /api/v1/workspaces/{ws}/securables/{id}/lineage:
+    get:
+      summary: Lineage graph of a securable
+      description: Returns where a securable comes from and goes to. Nodes the caller may not BROWSE are omitted with their edges.
+      parameters:
+        - name: ws
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [up, down, both]
+            default: both
+        - name: depth
+          in: query
+          schema:
+            type: integer
+            default: 2
+      responses:
+        '200':
+          description: Lineage graph
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - nodes
+                  - edges
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - kind
+                        - name
+                        - path
+                      properties:
+                        id:
+                          type: string
+                        kind:
+                          type: string
+                        name:
+                          type: string
+                        path:
+                          type: string
+                  edges:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - src
+                        - dst
+                        - via
+                        - last_ms
+                        - count
+                      properties:
+                        src:
+                          type: string
+                        dst:
+                          type: string
+                        via:
+                          type: object
+                          required:
+                            - kind
+                            - id
+                            - name
+                          properties:
+                            kind:
+                              type: string
+                            id:
+                              type: string
+                            name:
+                              type: string
+                        last_ms:
+                          type: integer
+                        count:
+                          type: integer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
     bearer:

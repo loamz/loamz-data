@@ -621,6 +621,7 @@ async fn remove_subtree(app: &App, org: &str, id: &str) -> Result<()> {
         }
         let mut uow = Uow::begin(app).await?;
         iam::forget_securable(&mut uow, org, &entry.id).await?;
+        crate::governance::lineage::service::forget_securable(&mut uow, &entry.id).await?;
         catalogs::remove_row(&mut uow, org, &entry.id).await?;
         uow.commit().await?;
     }
@@ -1144,6 +1145,7 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
     }
     for entry in &entries {
         iam::forget_securable(&mut uow, org, &entry.id).await?;
+        crate::governance::lineage::service::forget_securable(&mut uow, &entry.id).await?;
     }
     for entry in entries.iter().rev() {
         catalogs::remove_row(&mut uow, org, &entry.id).await?;

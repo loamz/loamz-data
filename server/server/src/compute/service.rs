@@ -854,6 +854,42 @@ async fn readable_table(
     Ok((entry.id, rel.join("."), entry.classification))
 }
 
+/// Resolves a table the statement writes to (for CTAS/INSERT).
+async fn writable_table(
+    app: &App,
+    ctx: &Ctx<'_>,
+    rel: &sql::Relation,
+) -> Result<(String, String, String)> {
+    let nope = || {
+        Error::NotFound(format!(
+            "table {} was not found, or you may not write to it",
+            rel.join(".")
+        ))
+    };
+    let (entry, target) = catalogs::resolve(app, &ctx.workspace.id, &ctx.workspace.org_id, rel)
+        .await
+        .map_err(|_| nope())?;
+    if entry.kind != Kind::Table {
+        return Err(nope());
+    }
+    iam::require(
+        app,
+        ctx.identity,
+        &ctx.workspace.org_id,
+        ctx.sides,
+        Privilege::Modify,
+        &target,
+    )
+    .await
+    .map_err(|_| nope())?;
+    if entry.classification == "sealed" {
+        return Err(Error::Invalid(
+            "sealed data cannot be used by compute".into(),
+        ));
+    }
+    Ok((entry.id, rel.join("."), entry.classification))
+}
+
 /// A whole result kept beside the data it came from, in that storage: it needs a table, and a storage that can sign. Returns the
 /// folder it goes in.
 async fn checked_export(
@@ -1008,9 +1044,20 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         Some(to) => checked_save(app, ctx, to, personal).await?,
         None => Value::Null,
     };
+    let target_table = if let Some(target_rel) = &analysis.target {
+        let (id, name, class) = writable_table(app, ctx, target_rel).await?;
+        private |= class != "normal";
+        Some(json!({"id": id, "name": name, "kind": "table"}))
+    } else {
+        None
+    };
     let mut policies = Vec::new();
     for t in &tables {
         let id = t["id"].as_str().unwrap_or_default();
+        policies.push(catalogs::compute_policy_of(app, &ctx.workspace.org_id, id).await?);
+    }
+    if let Some(target) = &target_table {
+        let id = target["id"].as_str().unwrap_or_default();
         policies.push(catalogs::compute_policy_of(app, &ctx.workspace.org_id, id).await?);
     }
     let target = pick(
@@ -1019,7 +1066,7 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         req.target.as_deref(),
         None,
         None,
-        private || ctx.function_call.is_some(),
+        private || ctx.function_call.is_some() || target_table.is_some(),
         &policies,
     )
     .await?;
@@ -1032,6 +1079,9 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
     )
     .map_err(Error::Invalid)?;
     let mut spec = json!({"as": As::of(ctx.identity), "source_sql": req.sql, "sql": statement, "limit": limit, "tables": tables, "export": req.export || !save.is_null(), "export_format": if save.is_null() { "arrow" } else { "parquet" }, "save": save, "result_folder": result_folder, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    if let Some(target_table) = target_table {
+        spec["target_table"] = target_table;
+    }
     if let Some(call) = &ctx.function_call {
         spec["function_id"] = json!(call.id);
     }
@@ -2772,6 +2822,22 @@ pub async fn complete(app: &App, target: &Target, id: &str, report: Report) -> R
     {
         store::set_result(&mut *uow.tx, id, bytes, folder).await?;
     }
+    let pipeline_id = crate::compute::pipelines::store::pipeline_of_run(&mut *uow.tx, id).await?;
+    crate::governance::lineage::service::record(
+        &mut uow,
+        app,
+        crate::governance::lineage::service::RunRecordInfo {
+            workspace_id: &run.workspace_id,
+            org_id: &run.org_id,
+            run_id: &run.id,
+            run_kind: &run.kind,
+            run_title: &run.title,
+            run_spec: &run.spec,
+            outcome_state: &report.state,
+            pipeline_id: pipeline_id.as_deref(),
+        },
+    )
+    .await?;
     uow.audit(
         &run.org_id,
         &Who::system(&run.on_behalf_of),
