@@ -43,7 +43,9 @@ fn fake_vector(text: &str) -> Vec<f32> {
     }
     let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
     if norm > 0.0 {
-        vector.iter_mut().for_each(|v| *v /= norm);
+        for v in &mut vector {
+            *v /= norm;
+        }
     }
     vector
 }

@@ -1586,6 +1586,7 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, req: JobRequest) -> Result<Run
     submit_job_inner(app, ctx, req, None).await
 }
 
+#[allow(clippy::too_many_lines)]
 async fn submit_job_inner(
     app: &App,
     ctx: &Ctx<'_>,

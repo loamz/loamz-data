@@ -34,17 +34,10 @@ async fn index(State(app): State<Shared>, ctx: WsCtx) -> Result<(StatusCode, Jso
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Default)]
 struct Filters {
     #[serde(default)]
     path_prefix: String,
-}
-
-impl Default for Filters {
-    fn default() -> Self {
-        Self {
-            path_prefix: String::new(),
-        }
-    }
 }
 
 #[derive(Deserialize)]

@@ -41,12 +41,14 @@ pub enum Source {
 }
 
 impl Source {
+    #[must_use]
     pub fn path(&self) -> &str {
         match self {
             Self::Volume { path, .. } | Self::Table { path, .. } => path,
         }
     }
 
+    #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Volume { .. } => "volume",

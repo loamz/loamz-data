@@ -14,6 +14,7 @@ pub struct IndexTask {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_field_names)]
 pub struct Chunk {
     pub chunk_id: String,
     pub source_id: String,

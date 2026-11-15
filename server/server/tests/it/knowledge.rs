@@ -1,6 +1,11 @@
 //! Knowledge-base indexing is a caller-scoped job; retrieval must recheck source grants.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::format_collect
+)]
 
 use crate::common::{Server, ana, bob, fresh_db, server};
 use loamz_data_server::{
@@ -275,24 +280,21 @@ async fn completed_index_is_searchable_only_through_current_source_grants(s: Ser
 
     s.grant(&ws, &ana(), &kb, "user:bob", "reader").await;
     let hash = "c".repeat(64);
-    for start in (0..5001).step_by(1000) {
-        let end = (start + 1000).min(5001);
-        let mut rows = sqlx::QueryBuilder::<sqlx::Any>::new(
-            "INSERT INTO kb_outline \
-             (kb_id, source_id, path, node_id, parent_id, title, level, text, content_hash) ",
-        );
-        rows.push_values(start..end, |mut row, i| {
-            row.push_bind(&kb)
-                .push_bind(&source)
-                .push_bind("handbook/policy.md")
-                .push_bind(format!("hidden-{i}"))
-                .push_bind("")
-                .push_bind("Hidden")
-                .push_bind(1_i64)
-                .push_bind("")
-                .push_bind(&hash);
-        });
-        rows.build().execute(s.app.db.pool()).await.unwrap();
+    // Many hidden outline rows, one statement each (a portable `$n` insert: SQLite and PostgreSQL both take it).
+    for i in 0..5001_i64 {
+        sqlx::query("INSERT INTO kb_outline (kb_id, source_id, path, node_id, parent_id, title, level, text, content_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+            .bind(&kb)
+            .bind(&source)
+            .bind("handbook/policy.md")
+            .bind(format!("hidden-{i}"))
+            .bind("")
+            .bind("Hidden")
+            .bind(1_i64)
+            .bind("")
+            .bind(&hash)
+            .execute(s.app.db.pool())
+            .await
+            .unwrap();
     }
     let search = format!("/api/v1/workspaces/{ws}/knowledge/{kb}/search");
     let hidden = s

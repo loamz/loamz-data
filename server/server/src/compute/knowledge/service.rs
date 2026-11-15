@@ -309,7 +309,11 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
 fn index_script(spec: &Value) -> Result<String> {
     let bytes = serde_json::to_vec(spec)
         .map_err(|e| Error::Internal(format!("could not encode indexing inputs: {e}")))?;
-    let hex = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let hex = bytes.iter().fold(String::new(), |mut out, b| {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+        out
+    });
     Ok(include_str!("index_job.py").replace("__SPEC__", &hex))
 }
 
@@ -444,7 +448,12 @@ async fn search_chunks(
             "gateway" => Box::new(GatewayEmbedder),
             _ => return Err(Error::Internal("bad stored embedding choice".into())),
         };
-        Some(embedder.embed(&[req.query.clone()]).await?.remove(0))
+        Some(
+            embedder
+                .embed(std::slice::from_ref(&req.query))
+                .await?
+                .remove(0),
+        )
     } else {
         None
     };
@@ -514,7 +523,7 @@ async fn search_tree(
     Ok(ranked
         .into_iter()
         .take(req.k)
-        .map(|(score, node)| outline_view(node, score, "tree"))
+        .map(|(score, node)| outline_view(&node, score, "tree"))
         .collect())
 }
 
@@ -530,7 +539,7 @@ pub async fn outline(app: &App, ctx: &WsCtx, id: &str, path: &str) -> Result<Vec
     let mut visible = Vec::new();
     for node in nodes {
         if source_readable(app, ctx, &node.source_id, "any", &mut cache).await? {
-            visible.push(outline_view(node, 0.0, "tree"));
+            visible.push(outline_view(&node, 0.0, "tree"));
         }
     }
     Ok(visible)
@@ -545,7 +554,7 @@ pub async fn section(app: &App, ctx: &WsCtx, id: &str, path: &str, node_id: &str
     if !source_readable(app, ctx, &node.source_id, "any", &mut HashMap::new()).await? {
         return Err(Error::NotFound("not found".into()));
     }
-    Ok(outline_view(node, 0.0, "tree"))
+    Ok(outline_view(&node, 0.0, "tree"))
 }
 
 async fn knowledge_base(
@@ -586,8 +595,8 @@ async fn source_readable(
         Err(error) => return Err(error),
     };
     let (expected, need) = match (kind, source.kind) {
-        ("volume", Kind::Volume) | ("any", Kind::Volume) => (Kind::Volume, Privilege::ReadVolume),
-        ("table", Kind::Table) | ("any", Kind::Table) => (Kind::Table, Privilege::Select),
+        ("volume" | "any", Kind::Volume) => (Kind::Volume, Privilege::ReadVolume),
+        ("table" | "any", Kind::Table) => (Kind::Table, Privilege::Select),
         _ => return Ok(false),
     };
     let allowed = source.kind == expected
@@ -612,7 +621,7 @@ async fn visible_source_ids(
     Ok(visible)
 }
 
-fn outline_view(node: Outline, score: f32, strategy: &str) -> Value {
+fn outline_view(node: &Outline, score: f32, strategy: &str) -> Value {
     json!({
         "source": node.source_id, "path": node.path, "node_id": node.node_id,
         "parent_id": node.parent_id, "title": node.title, "level": node.level,
@@ -682,7 +691,7 @@ pub async fn work_forever(app: Shared) {
         }
         loop {
             match work_once(&app, now_ms()).await {
-                Ok(true) => continue,
+                Ok(true) => {}
                 Ok(false) => break,
                 Err(error) => {
                     tracing::error!(error = %error, "knowledge indexing worker failed");
@@ -801,9 +810,9 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
     {
         return Ok(());
     }
-    for (source_id, path, _) in store::state_hashes(&mut *uow.tx, &task.kb_id).await? {
+    for (source_id, path, _) in store::state_hashes(&mut uow.tx, &task.kb_id).await? {
         if source_ids.contains(&source_id) && !seen.contains(&(source_id.clone(), path.clone())) {
-            delete_document(&mut *uow.tx, &task.kb_id, &source_id, &path).await?;
+            delete_document(&mut uow.tx, &task.kb_id, &source_id, &path).await?;
         }
     }
     for doc in &output.documents {
@@ -811,7 +820,7 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
         if !changed.contains(&key) {
             continue;
         }
-        delete_document(&mut *uow.tx, &task.kb_id, &doc.source_id, &doc.path).await?;
+        delete_document(&mut uow.tx, &task.kb_id, &doc.source_id, &doc.path).await?;
         sqlx::query(
             "INSERT INTO kb_state (kb_id, source_id, path, content_hash, indexed_ms) \
              VALUES ($1, $2, $3, $4, $5)",
