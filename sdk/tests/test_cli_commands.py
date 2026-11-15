@@ -106,3 +106,21 @@ def test_schedule_commands(fake: FakeServer, capsys: pytest.CaptureFixture[str])
 def test_errors_are_a_message_not_a_traceback(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["compute", "start", "nope"]) == 1
     assert "not found" in capsys.readouterr().err.lower()
+
+
+def test_secrets_are_listed_by_name_and_a_run_names_the_ones_it_needs(fake: FakeServer, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["secrets"]) == 0
+    assert capsys.readouterr().out.strip() == "pg_password"
+    script = tmp_path / "x.py"
+    script.write_text("pass\n")
+    assert cli.main(["run", str(script), "--output", "nyc.main.results", "--secret", "pg_password"]) == 0
+    assert fake.last("POST", "/runs").body["secrets"] == ["pg_password"]
+
+
+def test_a_job_reads_its_secret_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    import loamz
+
+    monkeypatch.setenv("LOAMZ_SECRET_PG_PASSWORD", "hunter2")
+    assert loamz.secret("pg_password") == "hunter2"
+    with pytest.raises(KeyError, match="secrets=\\['other'\\]"):
+        loamz.secret("other")

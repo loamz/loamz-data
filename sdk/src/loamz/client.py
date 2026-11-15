@@ -440,6 +440,7 @@ class WorkspaceHandle:
         reads: Sequence[str],
         output: str | None,
         table_writes: Sequence[str],
+        secrets: Sequence[str] = (),
         title: str | None,
         timeout_s: int | None,
         memory_mb: int | None,
@@ -483,6 +484,8 @@ class WorkspaceHandle:
             job["output"] = self.volume_id(output)
         if table_writes:
             job["table_writes"] = list(table_writes)
+        if secrets:
+            job["secrets"] = list(secrets)
         if timeout_s is not None:
             job["timeout_s"] = timeout_s
         if memory_mb is not None:
@@ -502,6 +505,7 @@ class WorkspaceHandle:
         reads: Sequence[str] = (),
         output: str | None = None,
         table_writes: Sequence[str] = (),
+        secrets: Sequence[str] = (),
         title: str | None = None,
         timeout_s: int | None = None,
         memory_mb: int | None = None,
@@ -512,7 +516,8 @@ class WorkspaceHandle:
         ``file`` is a file on this machine (its text is sent), or a file in a volume as ``catalog.schema.volume:path/in.py`` or
         a ``(volume, path)`` pair (read by the server as you). ``compute`` is a name or id (default: :meth:`use_compute`).
         ``python_path`` names folders the code may import from (passed to the server as given). ``inputs`` and ``reads`` are tables and volumes (names or ids) the
-        code may read, ``output`` the volume its ``/workspace`` is saved to, ``table_writes`` the tables it may write.
+        code may read, ``output`` the volume its ``/workspace`` is saved to, ``table_writes`` the tables it may write. ``secrets`` are names of the
+        workspace's secrets for jobs (see :meth:`secret_names`): inside the job, ``loamz.secret("name")`` is the value.
         """
         body = self._job(
             file,
@@ -523,12 +528,17 @@ class WorkspaceHandle:
             reads=reads,
             output=output,
             table_writes=table_writes,
+            secrets=secrets,
             title=title,
             timeout_s=timeout_s,
             memory_mb=memory_mb,
             cpu_millis=cpu_millis,
         )
         return RunHandle(self, Run.from_dict(obj(self.client._send("POST", self._path("/runs"), json=body))))
+
+    def secret_names(self) -> list[str]:
+        """The names of the workspace's secrets for jobs (never their values; admins save them in the console)."""
+        return [text(item, "name") for item in items(self.client._send("GET", self._path("/run-secrets")))]
 
     # ---- schedules --------------------------------------------------------------------------------------------------------
 
@@ -551,6 +561,7 @@ class WorkspaceHandle:
         reads: Sequence[str] = (),
         output: str | None = None,
         table_writes: Sequence[str] = (),
+        secrets: Sequence[str] = (),
         timeout_s: int | None = None,
     ) -> Schedule:
         """Run a SQL statement, or a Python file or script, on a timetable: a UTC ``cron`` or every ``every`` seconds (60 or more).
@@ -580,6 +591,7 @@ class WorkspaceHandle:
                 reads=reads,
                 output=output,
                 table_writes=table_writes,
+                secrets=secrets,
                 title=name,
                 timeout_s=timeout_s,
                 memory_mb=None,

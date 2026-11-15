@@ -1,8 +1,7 @@
 {
   "security.workspace.trust.enabled": false,
   "workbench.startupEditor": "none",
-  "workbench.layoutControl.enabled": false,
-  "window.commandCenter": false,
+  "workbench.welcomePage.walkthroughs.openOnInstall": false,
   "workbench.secondarySideBar.defaultVisibility": "hidden",
   "chat.disableAIFeatures": true,
   "chat.commandCenter.enabled": false,

@@ -125,6 +125,12 @@ class FakeServer:
                     ],
                 },
             )
+        if path.startswith(f"{base}/git-credentials/") and path.endswith("/secret"):
+            if "github.com" in path:
+                return httpx.Response(200, json={"username": "ana-dev", "token": "ghp_test"})
+            return httpx.Response(404, json={"title": "Not Found", "status": 404, "detail": "not found"})
+        if path == f"{base}/run-secrets" and method == "GET":
+            return httpx.Response(200, json={"items": [{"name": "pg_password", "created_ms": 1}]})
         if path == f"{base}/compute/targets":
             return httpx.Response(
                 200,

@@ -128,6 +128,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--read", action="append", default=[], metavar="VOLUME", help="A volume the code reads in place (repeat)")
     p.add_argument("--output", default=None, metavar="VOLUME", help="The volume the code's /workspace is saved to")
     p.add_argument("--write-table", action="append", default=[], metavar="TABLE", help="A table the code may write (repeat)")
+    p.add_argument("--secret", action="append", default=[], metavar="NAME", help="A workspace secret handed to the code as loamz.secret(NAME) (repeat)")
     p.add_argument("--title", default=None, help="A name for the run")
     p.add_argument("--timeout", type=int, default=None, help="Seconds the run may take")
     p.add_argument("--follow", "-f", action="store_true", help="Wait for it to end and print its output (exit 1 if it fails)")
@@ -162,6 +163,9 @@ def _build_parser() -> argparse.ArgumentParser:
     for verb in ("pause", "resume", "run", "rm"):
         sp = ssub.add_parser(verb, parents=[common], help={"rm": "Delete a schedule"}.get(verb, f"{verb.capitalize()} a schedule"))
         sp.add_argument("schedule_id", help="The schedule's id")
+
+    p = sub.add_parser("secrets", parents=[common], help="List the workspace's secrets for jobs (names only; admins save them in the console)")
+    p.add_argument("--json", action="store_true", help="Output as JSON")
 
     p = sub.add_parser("import", parents=[common], help="Bring a CSV or Parquet file in as a table")
     p.add_argument("file", help="A .csv or .parquet file on this machine")
@@ -283,6 +287,14 @@ def _command(args: argparse.Namespace, client: Client) -> int:
             print(f"stopped {args.name}")
         return 0
 
+    if args.command == "secrets":
+        names = ws.secret_names()
+        if args.json:
+            _print_json(names)
+        else:
+            print("\n".join(names) if names else "no secrets saved")
+        return 0
+
     if args.command == "run":
         handle = ws.run(
             args.file,
@@ -292,6 +304,7 @@ def _command(args: argparse.Namespace, client: Client) -> int:
             reads=args.read,
             output=args.output,
             table_writes=args.write_table,
+            secrets=args.secret,
             title=args.title,
             timeout_s=args.timeout,
         )

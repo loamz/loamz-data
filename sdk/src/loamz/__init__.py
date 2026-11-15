@@ -12,6 +12,7 @@ and in a notebook ``%load_ext loamz`` gives ``%sql`` and ``%%sql``.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -59,6 +60,7 @@ def run(
     reads: Sequence[str] = (),
     output: str | None = None,
     table_writes: Sequence[str] = (),
+    secrets: Sequence[str] = (),
     title: str | None = None,
 ) -> RunHandle:
     """Run a Python file or script as a job on a compute; ``.result()`` on the handle waits for it."""
@@ -71,8 +73,17 @@ def run(
         reads=reads,
         output=output,
         table_writes=table_writes,
+        secrets=secrets,
         title=title,
     )
+
+
+def secret(name: str) -> str:
+    """Inside a job: the value of a secret the job asked for (``secrets=["name"]``). It is only given to the job, and scrubbed from its output."""
+    value = os.environ.get(f"LOAMZ_SECRET_{name.upper()}")
+    if value is None:
+        raise KeyError(f"this run was not given a secret named {name!r}: ask for it with secrets=[{name!r}] when you run the job")
+    return value
 
 
 def runs(*, kind: str | None = None, state: str | None = None, limit: int = 50) -> list[Run]:
@@ -107,6 +118,7 @@ __all__ = [
     "load_ipython_extension",
     "run",
     "runs",
+    "secret",
     "sql",
     "workspace",
 ]

@@ -36,6 +36,10 @@ all = [
 
 [project.scripts]
 loamz = "loamz.cli:main"
+git-credential-loamz = "loamz.git_credential:main"
+
+[project.entry-points."mlflow.request_auth_provider"]
+loamz = "loamz.mlflow_auth:LoamzAuthProvider"
 
 [dependency-groups]
 dev = [

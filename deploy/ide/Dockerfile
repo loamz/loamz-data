@@ -14,15 +14,18 @@ RUN pip3 install --no-cache-dir uv
 COPY sdk /opt/loamz-sdk
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy
 RUN uv venv --python 3.12 /opt/venv \
- && uv pip install --python /opt/venv/bin/python "/opt/loamz-sdk[notebook,arrow]" ipykernel pandas \
+ && uv pip install --python /opt/venv/bin/python "/opt/loamz-sdk[notebook,arrow]" ipykernel pandas mlflow-skinny \
  && chmod -R a+rX /opt/python /opt/venv
-ENV PATH=/opt/venv/bin:$PATH
+# git asks `git-credential-loamz` (the SDK) for the token the person saved in the console.
+RUN git config --system credential.helper loamz
+# MLflow signs its requests with the editor's token (sdk/src/loamz/mlflow_auth.py).
+ENV PATH=/opt/venv/bin:$PATH MLFLOW_TRACKING_AUTH=loamz
 COPY loamz.vsix /opt/loamz.vsix
 COPY settings.json /opt/ide-settings.json
 COPY defaults.json /opt/defaults.json
 COPY loamz-icon.svg icon-192.png /opt/brand/
 COPY start.sh /opt/start.sh
-COPY sync.sh /opt/sync.sh
+COPY sync.sh identity.sh /opt/
 # Settings a person gets before they change anything: VS Code keeps user settings in the browser, so they go in the product's defaults.
 # The Loamz mark where VS Code shows its own: the title bar's corner, the browser tab, and the name.
 RUN cp /opt/brand/loamz-icon.svg /home/.openvscode-server/out/media/code-icon.svg \
@@ -30,6 +33,8 @@ RUN cp /opt/brand/loamz-icon.svg /home/.openvscode-server/out/media/code-icon.sv
  && cp /opt/brand/icon-192.png /home/.openvscode-server/resources/server/favicon.ico \
  && sed -i 's/"nameShort": "OpenVSCode Server"/"nameShort": "Loamz Code"/; s/"nameLong": "OpenVSCode Server"/"nameLong": "Loamz Code"/' /home/.openvscode-server/product.json
 RUN python3 -c "import json;p='/home/.openvscode-server/product.json';d=json.load(open(p));d['configurationDefaults']=json.load(open('/opt/defaults.json'));json.dump(d,open(p,'w'),indent=2)"
+# The web server sends the browser the product defaults, so they never arrive; add them to the page's own config (where VS Code reads configurationDefaults).
+RUN python3 -c "import json;p='/home/.openvscode-server/out/server-main.js';s=open(p).read();a=',productConfiguration:x,callbackRoute';assert s.count(a)==1;d=json.dumps(json.load(open('/opt/defaults.json')),separators=(',',':'));open(p,'w').write(s.replace(a,',configurationDefaults:'+d+a))"
 USER openvscode-server
 # Extensions come from Open VSX only (the image's default gallery).
 RUN ${OPENVSCODE_SERVER_ROOT}/bin/openvscode-server \
