@@ -8,4 +8,4 @@
 - [x] 6. Create / Edit alert screen in `web/src/screens/alerts/AlertDetail.tsx` (query picker / SQL editor, condition builder, schedule, notify, Run now with result & verdict, History tab, pause/resume, 404 state)
 - [x] 7. Unit tests in `web/src/units.test.ts` / `web/src/alerts.test.ts`
 - [x] 8. Step in `web/e2e/workflow.spec.mjs` verifying alert creation, check now, and verdict
-- [ ] 9. Run checks (`pnpm test`, `tsc --noEmit`) and write `notes/ag-alerts-pages-handoff.md`
+- [x] 9. Run checks (`pnpm test`, `tsc --noEmit`) and write `notes/ag-alerts-pages-handoff.md`
