@@ -1,11 +1,5 @@
 //! Durable lifecycle work: dropping and erasing data, firing schedules, and delivering failure alerts.
 
-use std::{
-    net::{IpAddr, SocketAddr},
-    str::FromStr,
-    time::Duration,
-};
-
 use super::{
     model::{LEASE_MS, MAX_ATTEMPTS, Schedule, Task, TaskKind, next_fire_ms, retry_after_ms},
     store,
@@ -510,90 +504,7 @@ fn cron_expression(expression: &str) -> Result<String> {
     super::model::cron_expression(expression).map_err(|message| Error::Invalid(message.into()))
 }
 
-fn parse_webhook_url(raw: &str) -> Result<reqwest::Url> {
-    let url = reqwest::Url::parse(raw)
-        .map_err(|_| Error::Invalid("the webhook address is not a URL".into()))?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(Error::Invalid(
-            "the webhook address must be public HTTPS".into(),
-        ));
-    }
-    if let Some(host) = url.host_str()
-        && let Ok(ip) = IpAddr::from_str(host)
-        && !public_ip(ip)
-    {
-        return Err(Error::Invalid(
-            "the webhook address must use a public IP".into(),
-        ));
-    }
-    Ok(url)
-}
-
-async fn webhook_client(raw: &str) -> Result<(reqwest::Url, reqwest::Client)> {
-    let url = parse_webhook_url(raw)?;
-    let Some(host) = url.host_str() else {
-        return Err(Error::Invalid(
-            "the webhook address must be public HTTPS".into(),
-        ));
-    };
-    let port = url.port_or_known_default().unwrap_or(443);
-    let addresses: Vec<SocketAddr> = if let Ok(ip) = IpAddr::from_str(host) {
-        vec![SocketAddr::new(ip, port)]
-    } else {
-        tokio::time::timeout(
-            Duration::from_secs(2),
-            tokio::net::lookup_host((host, port)),
-        )
-        .await
-        .map_err(|_| Error::Unavailable("the webhook host lookup timed out".into()))?
-        .map_err(|_| Error::Invalid("the webhook host could not be resolved".into()))?
-        .collect()
-    };
-    if addresses.is_empty() || addresses.iter().any(|address| !public_ip(address.ip())) {
-        return Err(Error::Invalid(
-            "the webhook host must resolve only to public addresses".into(),
-        ));
-    }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve(host, addresses[0])
-        .build()
-        .map_err(|_| Error::Unavailable("the webhook client could not be created".into()))?;
-    Ok((url, client))
-}
-
-fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !(a == 0
-                || a == 10
-                || a == 127
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 169 && b == 254)
-                || (a == 172 && (16..=31).contains(&b))
-                || (a == 192 && b == 168)
-                || (a == 192 && b == 0 && c == 0)
-                || (a == 192 && b == 0 && c == 2)
-                || (a == 192 && b == 88 && c == 99)
-                || (a == 198 && (b == 18 || b == 19 || b == 51))
-                || (a == 203 && b == 0 && c == 113)
-                || a >= 224)
-        }
-        IpAddr::V6(ip) => {
-            let s = ip.segments();
-            s[0] & 0xe000 == 0x2000
-                && !(s[0] == 0x2001 && (s[1] <= 0x01ff || s[1] == 0x0db8))
-                && s[0] != 0x2002
-        }
-    }
-}
+pub use crate::work::alerts::notify::{parse_webhook_url, public_ip, webhook_client};
 
 /// # Errors
 /// Not found, or not an account admin.
@@ -977,31 +888,15 @@ async fn record_failed_alerts(app: &App) -> Result<bool> {
 }
 
 async fn deliver_alert(app: &App, alert: &super::model::Alert, reference: &str) -> bool {
-    let Some(vault) = app.vault.as_deref() else {
-        return false;
-    };
-    let Ok(reference) = reference.parse::<SecretRef>() else {
-        return false;
-    };
-    let Ok(raw) = vault.get(&reference).await else {
-        return false;
-    };
-    let Ok((url, client)) = webhook_client(&raw).await else {
-        return false;
-    };
-    client
-        .post(url)
-        .header("Idempotency-Key", &alert.id)
-        .json(&serde_json::json!({
-            "id": alert.id,
-            "schedule_id": alert.schedule_id,
-            "run_id": alert.run_id,
-            "state": "failed",
-            "created_ms": alert.created_ms,
-        }))
-        .send()
-        .await
-        .is_ok_and(|response| response.status().is_success())
+    crate::work::alerts::notify::deliver_schedule_alert(
+        app,
+        &alert.id,
+        &alert.schedule_id,
+        &alert.run_id,
+        alert.created_ms,
+        reference,
+    )
+    .await
 }
 
 async fn process_alerts(app: &App, now: i64) -> Result<bool> {
@@ -1204,6 +1099,7 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
 /// The database could not be reached; a task that fails is retried, not returned.
 pub async fn run_once(app: &App, now: i64) -> Result<bool> {
     let fired = enqueue_due_schedule(app, now).await?;
+    let alert_fired = crate::work::alerts::service::tick(app, now).await?;
     let recorded = record_failed_alerts(app).await?;
     let delivered = process_alerts(app, now).await?;
     let leased = {
@@ -1211,7 +1107,7 @@ pub async fn run_once(app: &App, now: i64) -> Result<bool> {
         store::lease(&mut conn, now, now + LEASE_MS).await?
     };
     let Some(task) = leased else {
-        return Ok(fired || recorded || delivered);
+        return Ok(fired || alert_fired || recorded || delivered);
     };
     let org = task.org_id.clone();
     match run(app, &task).await {

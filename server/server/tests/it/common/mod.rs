@@ -301,6 +301,21 @@ impl SecretStore for FakeVault {
         if r.key == "private" {
             return Ok("https://127.0.0.1/hook".into());
         }
+        if let Some(entry) = self
+            .versions
+            .lock()
+            .unwrap()
+            .get(&r.path)
+            .and_then(|v| v.last())
+            .and_then(|v| v.as_ref())
+        {
+            if let Some(val) = entry.get(&r.key).and_then(Value::as_str) {
+                return Ok(val.to_owned());
+            }
+            if let Some(val) = entry.as_str() {
+                return Ok(val.to_owned());
+            }
+        }
         match r.path.as_str() {
             "loamz-data/bucket" | "loamz-data/other" => Ok("a-secret".into()),
             _ => Err(format!("OpenBao has no secret {}", r.path)),
