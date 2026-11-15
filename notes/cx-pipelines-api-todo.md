@@ -5,4 +5,4 @@
 - [x] Triggering as the API (for Agents): `POST .../runs` works with an agent's token pair (person's rights AND agent's)
 - [x] Tests with fake Airflow (axum server in test) and one ignored test with real Airflow; verify with `cargo test --workspace --test it -- pipelines_overview::`
 - [x] OpenAPI spec updated in `specs/data/v1/openapi.yaml` and verified with `the_routes_and_the_spec_agree` test
-- [ ] Verification and handoff document `notes/cx-pipelines-api-handoff.md`
+- [x] Verification and handoff document `notes/cx-pipelines-api-handoff.md`
