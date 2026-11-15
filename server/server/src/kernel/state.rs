@@ -24,6 +24,12 @@ pub struct App {
     /// The key the door signs identity with for `MLflow`'s own access control. None: `MLflow` is spoken to as before (proposal 0013).
     pub mlflow_door_key: Option<String>,
     /// Airflow: the key that signs a person's session there, and the one its operator asks for steps with. None: no pipelines (proposal 0014).
+    /// Set when `MLflow` was given a real key-encryption passphrase for provider keys (the gateway stores none without it).
+    pub gateway_kek: Option<String>,
+    /// Superset behind the door: where it is (loopback), where it reaches this server, and the key identity is signed with. None: no dashboards.
+    pub superset_url: Option<String>,
+    pub superset_data_url: Option<String>,
+    pub superset_key: Option<String>,
     pub airflow_key: Option<String>,
     pub airflow_step_key: Option<String>,
     /// Where Airflow is (loopback) and the folder its pipeline files go to.
@@ -87,6 +93,10 @@ impl App {
             metrics: crate::metrics::Metrics::default(),
             metrics_token: secrets.metrics_token.clone(),
             mlflow_door_key: secrets.mlflow_door_key.clone(),
+            gateway_kek: secrets.gateway_kek.clone(),
+            superset_url: settings.superset_url.clone(),
+            superset_data_url: settings.superset_data_url.clone(),
+            superset_key: secrets.superset_key.clone(),
             airflow_key: secrets.airflow_key.clone(),
             airflow_step_key: secrets.airflow_step_key.clone(),
             airflow_url: settings.airflow_url.clone(),

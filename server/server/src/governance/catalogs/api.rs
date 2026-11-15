@@ -87,9 +87,8 @@ async fn create(
     body: Bytes,
 ) -> Result<(StatusCode, Json<Value>)> {
     let req: Create = body_json(&body)?;
-    let kind = Kind::parse(&req.kind).ok_or_else(|| {
-        Error::Invalid("kind must be catalog, schema, table, volume, view or function".into())
-    })?;
+    let kind = Kind::parse(&req.kind)
+        .ok_or_else(|| Error::Invalid("kind must be a supported securable kind".into()))?;
     // An experiment, a model and a prompt exist in MLflow as well: they are made through the MLflow address, never here, so there is
     // never a catalog entry with nothing behind it.
     if matches!(kind, Kind::Experiment | Kind::Model | Kind::Prompt) {
@@ -108,7 +107,14 @@ async fn create(
         location: req.location.filter(|l| !l.is_empty()),
         table: None,
     };
-    let made = if kind == Kind::Pipeline {
+    let made = if kind == Kind::KnowledgeBase {
+        let value = req
+            .definition
+            .ok_or_else(|| Error::Invalid("a knowledge base needs a definition".into()))?;
+        let definition = serde_json::from_value(value)
+            .map_err(|e| Error::Invalid(format!("invalid knowledge base definition: {e}")))?;
+        crate::compute::knowledge::service::create(&app, &c, draft, definition).await?
+    } else if kind == Kind::Pipeline {
         let value = req
             .definition
             .ok_or_else(|| Error::Invalid("a pipeline needs a definition".into()))?;
@@ -125,7 +131,7 @@ async fn create(
     } else {
         if req.definition.is_some() {
             return Err(Error::Invalid(
-                "only functions and pipelines have definitions".into(),
+                "this securable kind does not have a definition".into(),
             ));
         }
         service::create(&app, &c.identity, &c.workspace.id, c.org(), &c.sides, draft).await?

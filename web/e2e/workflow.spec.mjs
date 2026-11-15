@@ -1118,6 +1118,60 @@ conn.close()
     assert.ok(verdictVisible, "alert runs and displays verdict");
     pass("Alert runs and displays verdict");
 
+    // Step 16: the AI gateway: a provider key and an endpoint made by an admin, listed, and a chat call answered through the Data server's door.
+    console.log("\n--- Step 16: AI gateway ---");
+    const gw = await page.evaluate(async ({ ws, port }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const call = async (method, path, body) => {
+        const r = await fetch(`/api/v1/workspaces/${ws}/gateway${path}`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: body ? JSON.stringify(body) : undefined });
+        return { status: r.status, text: await r.text() };
+      };
+      const key = await call("POST", "/secrets", { name: "e2e-key", provider: "openai", api_key: "sk-e2e-provider-key-0123456789", api_base: `https://localhost:${port}/v1` }); // pragma: allowlist secret
+      const endpoint = await call("POST", "/endpoints", { name: "e2e-chat", description: "e2e", models: [{ provider: "openai", model: "gpt-4o-mini", secret: "e2e-key" }] });
+      const keys = await call("GET", "/secrets");
+      const models = await call("GET", "/v1/models");
+      const chat = await call("POST", "/v1/chat/completions", { model: "e2e-chat", messages: [{ role: "user", content: "hello" }] });
+      // The rollup copies MLflow's trace of the call (who, tokens) within a few seconds.
+      let usage = { status: 0, text: "" };
+      for (let i = 0; i < 30; i++) {
+        usage = await call("GET", "/usage?by=person");
+        if (usage.status === 200 && JSON.parse(usage.text).total.requests >= 1) break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      return { key, endpoint, keys, models, chat, usage };
+    }, { ws: wsId, port: process.env.LOAMZ_E2E_PROVIDER_PORT });
+    assert.equal(gw.key.status, 201, gw.key.text);
+    assert.equal(gw.endpoint.status, 201, gw.endpoint.text);
+    assert.ok(!gw.keys.text.includes("sk-e2e-provider-key"), "a provider key is never shown");
+    assert.ok(gw.models.text.includes("e2e-chat"), gw.models.text);
+    assert.equal(gw.chat.status, 200, gw.chat.text);
+    assert.ok(gw.chat.text.includes("fake answer"), gw.chat.text);
+    const used = JSON.parse(gw.usage.text);
+    assert.ok(used.total.requests >= 1 && used.total.input_tokens > 0, `usage is counted from MLflow's trace: ${gw.usage.text}`);
+    pass("The AI gateway: an admin stores a provider key (never shown again), makes an endpoint, and a chat call is answered through the door");
+
+    // Step 17: Dashboards are Superset's own screens in a frame; a chart's query runs on the Data server as the viewer.
+    console.log("\n--- Step 17: Dashboards ---");
+    await page.getByRole("link", { name: "Dashboards" }).click();
+    const superset = page.frameLocator("iframe[title='Dashboards']");
+    await superset.getByRole("link", { name: "Datasets" }).first().waitFor({ state: "visible", timeout: 90000 });
+    pass("Dashboards open Superset's own screens in the frame, signed in as the person");
+    const sf = page.frames().find((f) => f.url().includes("/superset-ui/"));
+    const sup = (method, apiPath, body) =>
+      sf.evaluate(async ({ method, apiPath, body }) => {
+        const r = await fetch(`/superset-ui${apiPath}`, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+        return { status: r.status, text: await r.text() };
+      }, { method, apiPath, body });
+    const databases = await sup("GET", "/api/v1/database/?q=(columns:!(id,database_name))");
+    const databaseId = JSON.parse(databases.text).result[0].id;
+    const supSchemas = await sup("GET", `/api/v1/database/${databaseId}/schemas/`);
+    assert.ok(supSchemas.text.includes("nyc.main"), `the catalog is reflected: ${supSchemas.text}`);
+    const counted = await sup("POST", "/api/v1/sqllab/execute/", { database_id: databaseId, sql: "SELECT count(*) AS n FROM nyc.main.trips", runAsync: false, client_id: "e2e17" });
+    assert.equal(counted.status, 200, counted.text);
+    assert.equal(JSON.parse(counted.text).data[0].n, 300, "the statement ran on the Data server and counted the table");
+    assert.equal((await sup("GET", "/api/v1/security/users/")).status, 404, "the user and role administration is not passed");
+    pass("A query from Superset runs on the Data server as the viewer and reads governed data");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);

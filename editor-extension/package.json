@@ -31,7 +31,8 @@
       { "command": "loamz.insertName", "title": "Insert Full Name", "category": "Loamz", "icon": "$(insert)" },
       { "command": "loamz.previewRows", "title": "Preview Rows", "category": "Loamz", "icon": "$(table)" },
       { "command": "loamz.copyName", "title": "Copy Full Name", "category": "Loamz" },
-      { "command": "loamz.newSqlNotebook", "title": "New SQL Notebook", "category": "Loamz", "icon": "$(notebook)" }
+      { "command": "loamz.newSqlNotebook", "title": "New SQL Notebook", "category": "Loamz", "icon": "$(notebook)" },
+      { "command": "loamz.kernelAction", "title": "Manage Notebook Kernel", "category": "Loamz", "icon": "$(play-circle)" }
     ],
     "keybindings": [
       { "command": "loamz.runSql", "key": "ctrl+enter", "mac": "cmd+enter", "when": "editorTextFocus && editorLangId == sql" }

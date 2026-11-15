@@ -14,10 +14,11 @@
 
 import type { MouseEvent } from "react";
 
-export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "entitlements" | "workspace";
+export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "connections" | "entitlements" | "workspace";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
 export type Route =
+  | { screen: "agents"; ws: string; id: string | null }
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "sql"; ws: string }
@@ -27,9 +28,14 @@ export type Route =
   | { screen: "runs"; ws: string }
   | { screen: "job"; ws: string; id: string }
   | { screen: "run"; ws: string; id: string }
+  | { screen: "playground"; ws: string }
+  | { screen: "gateway"; ws: string }
   | { screen: "experiments"; ws: string }
   | { screen: "models"; ws: string }
   | { screen: "prompts"; ws: string }
+  | { screen: "serving"; ws: string; id: string | null }
+  | { screen: "features"; ws: string; id: string | null }
+  | { screen: "knowledge"; ws: string; id: string | null }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
   | { screen: "mlflow-experiment"; ws: string; id: string }
@@ -39,13 +45,14 @@ export type Route =
   | { screen: "pipelines"; ws: string }
   | { screen: "pipeline"; ws: string; id: string }
   | { screen: "pipelines-airflow"; ws: string; to: string }
+  | { screen: "dashboards"; ws: string; to: string }
   | { screen: "settings"; ws: string; tab: SettingsTab }
   | { screen: "alerts"; ws: string }
   | { screen: "alert"; ws: string; id: string }
   | { screen: "alert-new"; ws: string; queryId?: string }
   | { screen: "account"; org: string; tab: AccountTab };
 
-const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "entitlements", "workspace"];
+const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "connections", "entitlements", "workspace"];
 const TABS: AccountTab[] = ["workspaces", "people", "admins", "activity", "erase"];
 const WS = /^[0-9a-f-]{8,64}$/;
 
@@ -53,6 +60,8 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   if (kind === "workspace") {
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
+    if (parts[0] === "ai" && parts[1] === "agents") return { screen: "agents", ws, id: parts[2] ?? null };
+    if (parts[0] === "dashboards") return { screen: "dashboards", ws, to: parts[1] ?? "" };
     if (parts[0] === "pipelines-airflow") return { screen: "pipelines-airflow", ws, to: parts.slice(1).join("/") };
     if (parts[0] === "pipelines") {
       if (parts[1]) return { screen: "pipeline", ws, id: parts[1] };
@@ -76,9 +85,14 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
       if (parts[1]) return { screen: "run", ws, id: parts[1] };
       return { screen: "runs", ws };
     }
+    if (parts[0] === "playground") return { screen: "playground", ws };
+    if (parts[0] === "gateway") return { screen: "gateway", ws };
     if (parts[0] === "experiments") return { screen: "experiments", ws };
     if (parts[0] === "models") return { screen: "models", ws };
     if (parts[0] === "prompts") return { screen: "prompts", ws };
+    if (parts[0] === "serving") return { screen: "serving", ws, id: parts[1] ?? null };
+    if (parts[0] === "features") return { screen: "features", ws, id: parts[1] ?? null };
+    if (parts[0] === "knowledge") return { screen: "knowledge", ws, id: parts[1] ?? null };
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "alerts") {
       if (parts[1] === "new") return { screen: "alert-new", ws, queryId: new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("query") ?? undefined };
@@ -97,6 +111,8 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
 
 export function hrefOf(r: Route): string {
   switch (r.screen) {
+    case "agents":
+      return `/ai/agents${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "home":
       return "/";
     case "files":
@@ -105,6 +121,8 @@ export function hrefOf(r: Route): string {
       return `/catalog${r.id ? `/${r.id}` : ""}`;
     case "mlflow-experiment":
       return `/mlflow/experiments/${encodeURIComponent(r.id)}`;
+    case "dashboards":
+      return `/dashboards/${encodeURIComponent(r.to)}`;
     case "pipelines":
       return "/pipelines";
     case "pipeline":
@@ -129,6 +147,10 @@ export function hrefOf(r: Route): string {
       return "/jobs";
     case "runs":
       return "/runs";
+    case "playground":
+      return "/playground";
+    case "gateway":
+      return "/gateway";
     case "experiments":
       return "/experiments";
     case "models":
@@ -139,6 +161,12 @@ export function hrefOf(r: Route): string {
       return `/jobs/${encodeURIComponent(r.id)}`;
     case "run":
       return `/runs/${encodeURIComponent(r.id)}`;
+    case "serving":
+      return `/serving${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+    case "features":
+      return `/features${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+    case "knowledge":
+      return `/knowledge${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "compute":
       return "/compute";
     case "alerts":
@@ -152,10 +180,18 @@ export function hrefOf(r: Route): string {
   }
 }
 
+/** Keep the explicit mock mode when navigating inside the workspace. */
+export function withMock(to: string, search: string): string {
+  if (!to.startsWith("/") || to.startsWith("//") || new URLSearchParams(search).get("mock") !== "1") return to;
+  const url = new URL(to, "https://workspace.invalid");
+  if (!url.searchParams.has("mock")) url.searchParams.set("mock", "1");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /** Moves to a screen without reloading the page. */
 export function go(r: Route | string): void {
-  const to = typeof r === "string" ? r : hrefOf(r);
-  if (to !== location.pathname) {
+  const to = withMock(typeof r === "string" ? r : hrefOf(r), location.search);
+  if (to !== `${location.pathname}${location.search}${location.hash}`) {
     history.pushState(null, "", to);
     dispatchEvent(new PopStateEvent("popstate"));
   }

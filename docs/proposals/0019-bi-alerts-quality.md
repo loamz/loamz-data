@@ -1,6 +1,6 @@
 # 0019: Dashboards, alerts and data quality
 
-Status: proposed 15 Nov 2026. Owner: the lead (Superset spike and door), Codex (alerts, checks, the SQL driver), Antigravity (pages). Wave A (alerts, checks) and Wave C (Superset).
+Status: proposed 15 Nov 2026; Dashboards spike done the same day, **go** (result at the end). Owner: the lead (Superset spike and door), Codex (alerts, checks, the SQL driver), Antigravity (pages). Wave A (alerts, checks) and Wave C (Superset).
 
 ## Dashboards: Apache Superset
 
@@ -26,3 +26,19 @@ It runs as the owner like a `sql` step; a failing check fails the step (or warns
 ## Console (Antigravity)
 
 **Alerts** (a tab beside Queries in the SQL area, or its own sidebar item under SQL): list (name, state dot, last checked, schedule, owner), create from a saved query or SQL with a condition builder and notify choices, history. **Quality** tab on tables. **Dashboards** frame page (Wave C).
+
+## Spike result, Dashboards (15 Nov 2026): go
+
+`scripts/superset-spike.sh` runs Apache Superset 6.1.0 behind `deploy/superset/loamz_superset/security.py` with two workspaces (each its own database, dataset, chart and published dashboard) and two people. All 24 checks hold:
+- **One Superset for every workspace is enough** (decision: not one per workspace or organization). A workspace is a **database** (`loamz-<workspace id>`) and a **role** (`loamz:<workspace id>`: what Gamma and SQL Lab give, plus `database_access` on that one database). Superset's own rules then isolate: a person lists only their workspace's databases, datasets, charts and dashboards, cannot open another's by id, and SQL Lab answers "database not found" for another workspace's database. People can make charts and dashboards on their own data; they cannot add databases or datasets on another's, and cannot reach the user and role APIs. Databases are made by the Data server, never by people.
+- **Identity:** the door signs `X-Loamz-Identity: person|workspace|seconds|hmac` per request; `request_loader` trusts only that. No header, a forged one or an old one is no way in. The person and the role are made on first sight, in a **session of their own**: Superset's `add_user`/`add_role` fail inside a request ("this transaction is closed").
+- **Per-person connection:** the door also sends `X-Loamz-Token` (the person's short token for the Data server). `request_loader` keeps it on the user object, and `DB_CONNECTION_MUTATOR` hands it to the connection (SQL Lab runs a statement in a thread where the request is gone but the user is not). The `loamz://` driver (`cx-sqlalchemy-driver`) sends it to the Data server, so every chart is the viewer's own query.
+- **Frame and prefix:** `SUPERSET_APP_ROOT=/superset` works behind the door; with Talisman off Superset sets no frame-blocking header, so the door's `frame-ancestors` is the only rule. CSRF is off (it needs Superset's own session cookie, which the door does not keep; the door's cookie is `SameSite=Strict` on its own origin).
+- **Cost:** about 270 MiB after the checks, **no Redis and no Celery** (synchronous queries; its own alerts and reports are off). Metadata: its own Postgres database in production (SQLite in the spike).
+
+Findings that change the build:
+- **Superset's stack is old: its own pin file for 6.1.0 requires Flask 2.3.3, Flask-AppBuilder 5.0.2 and SQLAlchemy 1.4.54.** Installing the latest packages breaks it (Flask-Caching 2.5.1 is incompatible), so it is installed **with its own constraints** (`requirements/base.txt` of the tag, minus the local `superset-core` lines). Mitigations: its own virtualenv, loopback only, every request through the door, no password login, no uploads; watch Superset releases for a Flask 3 base before the first customer.
+- Dataset names (`table_name`) were unique across the whole metadata database in the spike's SQLite, so the Data server names datasets `<catalog>_<schema>_<table>` and checks this against Postgres in the build.
+- The door must remove any `X-Loamz-*` header from the browser's request and put its own.
+
+Next: the `loamz://` dialect, the Data-side token for Superset (a short signed identity the Data API accepts only for statements and catalog reads), the door on the shared framed-tool door (`s-<id>` origin), provisioning of databases, datasets and roles by the Data server, the deploy role, and the console frame page.

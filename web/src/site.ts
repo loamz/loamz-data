@@ -31,6 +31,9 @@ export const centralOrigin = typeof location === "undefined" ? "" : `${location.
 export const workspaceOrigin = (id: string) => `${location.protocol}//w-${id}.${site.base}`;
 
 /** Where MLflow's own screens are served for a workspace: a sibling of its site (`m-<id>`), so they are another origin than the console. */
+/** Where Superset's own screens (dashboards) are served for a workspace, the same way: `s-<id>`. */
+export const supersetOrigin = (id: string) => `${location.protocol}//s-${id}.${site.base}`;
+
 /** Where Airflow's own screens (pipelines) are served for a workspace, the same way: `a-<id>`. */
 export const airflowOrigin = (id: string) => `${location.protocol}//a-${id}.${site.base}`;
 

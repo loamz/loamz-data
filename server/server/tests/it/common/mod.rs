@@ -728,6 +728,10 @@ async fn build_with_rate_limit(
         directory_secret: None,
         metrics_token: None,
         mlflow_door_key: None,
+        gateway_kek: None,
+        superset_url: None,
+        superset_data_url: None,
+        superset_key: None,
         airflow_url,
         airflow_dags_dir: Some(dir.join("airflow-dags")),
         airflow_key: None,
@@ -740,6 +744,7 @@ async fn build_with_rate_limit(
         mlflow_door_key,
         airflow_key,
         airflow_step_key: Some(STEP_KEY.into()),
+        gateway_kek: Some("k".repeat(40)),
         ..Secrets::default()
     };
     let mut app = App::new(&settings, &secrets, db).unwrap();

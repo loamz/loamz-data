@@ -34,14 +34,19 @@ pub fn routes() -> Routes {
         .merge(storage::tables::api::routes())
         .merge(compute::api::routes())
         .merge(compute::functions::api::routes())
+        .merge(compute::knowledge::api::routes())
         .merge(compute::pipelines::api::routes())
         .merge(compute::pipelines::door::routes())
         .merge(compute::pipelines::overview::routes())
         .merge(compute::pipelines::quality::routes())
+        .merge(work::superset::door::routes())
         .merge(work::queries::api::routes())
         .merge(work::alerts::api::routes())
         .merge(ai::mlflow::api::routes())
         .merge(ai::mlflow::door::routes())
+        .merge(ai::gateway::door::routes())
+        .merge(ai::gateway::endpoints::routes())
+        .merge(ai::gateway::api::routes())
 }
 
 /// The router, and the `(method, path)` pairs it serves.

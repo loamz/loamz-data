@@ -1,0 +1,1332 @@
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use sqlx::Row;
+
+use super::{
+    embedder::{Embedder, FakeEmbedder, GatewayEmbedder},
+    model::{
+        Definition, GraphRecord, MAX_CHUNKS, OutlineRecord, OutputRecord, Source, Strategy,
+        object_path, validate,
+    },
+    store::{self, Chunk, IndexTask, Outline},
+};
+use crate::{
+    compute::{
+        model::Run,
+        model::mount_names,
+        service::{self as compute, Ctx as ComputeCtx, JobRequest},
+    },
+    governance::{
+        audit::{model::Who, service::Uow},
+        catalogs::{
+            model::{Draft, Kind, Securable},
+            service as catalogs,
+        },
+        context::WsCtx,
+        iam::service as iam,
+    },
+    kernel::{
+        auth::Kind as IdentityKind,
+        authz::Privilege,
+        error::{Error, Result},
+        new_id, now_ms,
+        state::{App, Shared},
+    },
+    storage::volumes::{service::Ask, workspace_files},
+};
+
+const OUTPUT_FILE_LIMIT: usize = 64 * 1024 * 1024;
+const OUTPUT_TOTAL_LIMIT: usize = 256 * 1024 * 1024;
+const EMBED_BATCH: usize = 64;
+
+#[async_trait]
+pub trait TraceSink: Send + Sync {
+    async fn record_search(
+        &self,
+        ws: &str,
+        kb_id: &str,
+        caller: &str,
+        query: &str,
+        result_count: usize,
+        strategy: &str,
+    ) -> Result<()>;
+}
+
+#[derive(Default)]
+pub struct NoopTraceSink;
+
+#[async_trait]
+impl TraceSink for NoopTraceSink {
+    async fn record_search(
+        &self,
+        _ws: &str,
+        _kb_id: &str,
+        _caller: &str,
+        _query: &str,
+        _result_count: usize,
+        _strategy: &str,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SearchRequest {
+    pub query: String,
+    pub strategy: String,
+    pub k: usize,
+    pub path_prefix: String,
+}
+
+#[derive(Clone)]
+struct Document {
+    source_id: String,
+    path: String,
+    content_hash: String,
+}
+
+struct IndexedChunk {
+    chunk: Chunk,
+    content_hash: String,
+}
+
+struct IndexedOutput {
+    documents: Vec<Document>,
+    chunks: Vec<IndexedChunk>,
+    outlines: Vec<OutlineRecord>,
+    graph: Vec<GraphRecord>,
+}
+
+/// Creates the securable and its checked definition in one audited transaction.
+pub async fn create(
+    app: &App,
+    ctx: &WsCtx,
+    draft: Draft,
+    definition: Definition,
+) -> Result<Securable> {
+    if draft.kind != Kind::KnowledgeBase {
+        return Err(Error::Invalid("expected a knowledge base".into()));
+    }
+    validate(&definition).map_err(Error::Invalid)?;
+    let body = serde_json::to_string(&definition)
+        .map_err(|e| Error::Internal(format!("could not save the knowledge definition: {e}")))?;
+    let description = definition.description.clone();
+    let mut created = catalogs::create_with(
+        app,
+        &ctx.identity,
+        &ctx.workspace.id,
+        ctx.org(),
+        &ctx.sides,
+        draft,
+        move |tx, entry| {
+            Box::pin(async move {
+                sqlx::query(
+                    "UPDATE securables SET description = $2, description_folded = $3 WHERE id = $1",
+                )
+                .bind(&entry.id)
+                .bind(&description)
+                .bind(description.to_lowercase())
+                .execute(&mut *tx)
+                .await?;
+                store::insert_definition(&mut *tx, &entry.id, &body, now_ms()).await
+            })
+        },
+    )
+    .await?;
+    created.description = Some(definition.description);
+    Ok(created)
+}
+
+/// Queues a server-authored indexing script as the person who asked.
+pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::KnowledgeBase {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Modify,
+        &target,
+    )
+    .await?;
+    if ctx.identity.kind != IdentityKind::Person {
+        return Err(Error::NotFound("not found".into()));
+    }
+    let body = store::definition(app.db.pool(), id)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let definition: Definition = serde_json::from_str(&body)
+        .map_err(|e| Error::Internal(format!("bad stored knowledge definition: {e}")))?;
+
+    let mut resolved = Vec::new();
+    let mut input_ids = Vec::new();
+    let mut read_ids = Vec::new();
+    let mut input_names = Vec::new();
+    let mut read_names = Vec::new();
+    for source in &definition.sources {
+        let (catalog, schema, name, folder) = object_path(source.path())
+            .ok_or_else(|| Error::Internal("bad stored knowledge source".into()))?;
+        let path = vec![catalog.to_owned(), schema.to_owned(), name.to_owned()];
+        let (object, source_target) =
+            catalogs::resolve(app, &ctx.workspace.id, ctx.org(), &path).await?;
+        let expected = match source {
+            Source::Volume { .. } => Kind::Volume,
+            Source::Table { .. } => Kind::Table,
+        };
+        if object.kind != expected || object.classification == "sealed" {
+            return Err(Error::NotFound("not found".into()));
+        }
+        let need = if expected == Kind::Volume {
+            Privilege::ReadVolume
+        } else {
+            Privilege::Select
+        };
+        iam::require(
+            app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            need,
+            &source_target,
+        )
+        .await
+        .map_err(|error| match error {
+            Error::Denied(_) | Error::NotFound(_) => Error::NotFound("not found".into()),
+            other => other,
+        })?;
+        if expected == Kind::Table
+            && catalogs::is_restricted(app, &ctx.identity, ctx.org(), &ctx.sides, &object.id)
+                .await?
+        {
+            return Err(Error::Invalid(
+                "a table with row or column rules cannot be indexed by a job".into(),
+            ));
+        }
+        if expected == Kind::Table {
+            input_ids.push(object.id.clone());
+            input_names.push(object.name.clone());
+        } else {
+            read_ids.push(object.id.clone());
+            read_names.push(object.name.clone());
+        }
+        resolved.push((source.clone(), object, folder.to_owned()));
+    }
+
+    let mut names = input_names;
+    names.extend(read_names);
+    let mounts = mount_names(&names);
+    let mut table_at = 0;
+    let mut volume_at = input_ids.len();
+    let mut job_sources = Vec::with_capacity(resolved.len());
+    for (source, object, folder) in resolved {
+        let mount = if object.kind == Kind::Table {
+            let mount = mounts[table_at].clone();
+            table_at += 1;
+            mount
+        } else {
+            let mount = mounts[volume_at].clone();
+            volume_at += 1;
+            mount
+        };
+        let mut item = json!({
+            "id": object.id,
+            "kind": object.kind.as_str(),
+            "mount": mount,
+            "folder": folder,
+            "path": source.path(),
+            "object": source.path().split('/').next().unwrap_or_default()
+        });
+        if let Source::Volume { ref globs, .. } = source {
+            item["globs"] = json!(globs);
+        }
+        if let Source::Table {
+            ref text_column,
+            ref id_column,
+            ..
+        } = source
+        {
+            item["text_column"] = json!(text_column);
+            item["id_column"] = json!(id_column);
+        }
+        job_sources.push(item);
+    }
+    let output = workspace_files::ensure(
+        app,
+        &Ask {
+            identity: &ctx.identity,
+            workspace: &ctx.workspace.id,
+            org: ctx.org(),
+            sides: &ctx.sides,
+        },
+    )
+    .await?
+    .home
+    .id;
+    let job_spec = json!({
+        "workspace": ctx.workspace.id,
+        "sources": job_sources,
+        "strategies": definition.strategies
+    });
+    let script = index_script(&job_spec)?;
+    let job = JobRequest {
+        title: format!("Index {}", entry.name),
+        script,
+        file: None,
+        inputs: input_ids,
+        reads: read_ids,
+        python_path: Vec::new(),
+        secrets: Vec::new(),
+        commit: None,
+        output,
+        table_writes: Vec::new(),
+        fetch: None,
+        target: None,
+        memory_mb: Some(512),
+        cpu_millis: None,
+        timeout_s: Some(600),
+    };
+    let compute_ctx = ComputeCtx {
+        identity: &ctx.identity,
+        workspace: &ctx.workspace,
+        standing: ctx.standing,
+        sides: &ctx.sides,
+        schedule_task_id: None,
+        function_call: None,
+    };
+    compute::submit_knowledge_job(app, &compute_ctx, job, id, &definition.embedding).await
+}
+
+fn index_script(spec: &Value) -> Result<String> {
+    let bytes = serde_json::to_vec(spec)
+        .map_err(|e| Error::Internal(format!("could not encode indexing inputs: {e}")))?;
+    let hex = bytes.iter().fold(String::new(), |mut out, b| {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+        out
+    });
+    Ok(include_str!("index_job.py").replace("__SPEC__", &hex))
+}
+
+/// Searches the indexed data and drops every result the caller cannot currently read.
+pub async fn search(app: &App, ctx: &WsCtx, id: &str, req: SearchRequest) -> Result<Value> {
+    if req.query.trim().is_empty()
+        || req.query.chars().count() > 4000
+        || !(1..=100).contains(&req.k)
+    {
+        return Err(Error::Invalid(
+            "query must be 1 to 4000 characters and k must be 1 to 100".into(),
+        ));
+    }
+    let (_entry, _target) = knowledge_base(app, ctx, id, Privilege::Select).await?;
+    let definition = get_definition(app, id).await?;
+    let strategy = choose_strategy(&definition, &req.strategy)?;
+    let terms = tokens(&req.query);
+    if terms.is_empty() {
+        return Err(Error::Invalid(
+            "query must contain a searchable word".into(),
+        ));
+    }
+
+    let items = if strategy == "tree" {
+        search_tree(app, ctx, id, &req, &terms).await?
+    } else {
+        search_chunks(app, ctx, id, &req, &terms, strategy, &definition.embedding).await?
+    };
+    finish_search(
+        &NoopTraceSink,
+        &ctx.workspace.id,
+        id,
+        &ctx.identity.subject,
+        &req.query,
+        strategy,
+        items,
+    )
+    .await
+}
+
+async fn finish_search(
+    sink: &dyn TraceSink,
+    ws: &str,
+    kb_id: &str,
+    caller: &str,
+    query: &str,
+    strategy: &str,
+    items: Vec<Value>,
+) -> Result<Value> {
+    sink.record_search(ws, kb_id, caller, query, items.len(), strategy)
+        .await?;
+    Ok(json!({"items": items, "trace_id": new_id()}))
+}
+
+fn choose_strategy(definition: &Definition, requested: &str) -> Result<&'static str> {
+    let has = |name| match name {
+        "hybrid" => definition
+            .strategies
+            .iter()
+            .any(|s| matches!(s, Strategy::Hybrid { .. })),
+        "tree" => definition
+            .strategies
+            .iter()
+            .any(|s| matches!(s, Strategy::Tree)),
+        "graph" => definition
+            .strategies
+            .iter()
+            .any(|s| matches!(s, Strategy::Graph)),
+        _ => false,
+    };
+    match requested {
+        "auto" => ["hybrid", "tree", "graph"]
+            .into_iter()
+            .find(|name| has(name))
+            .ok_or_else(|| Error::Invalid("no search strategy is configured".into())),
+        name if has(name) => Ok(match name {
+            "hybrid" => "hybrid",
+            "tree" => "tree",
+            _ => "graph",
+        }),
+        "hybrid" | "tree" | "graph" => Err(Error::Invalid(
+            "that search strategy is not configured".into(),
+        )),
+        _ => Err(Error::Invalid(
+            "strategy must be hybrid, tree, graph or auto".into(),
+        )),
+    }
+}
+
+async fn search_chunks(
+    app: &App,
+    ctx: &WsCtx,
+    kb_id: &str,
+    req: &SearchRequest,
+    terms: &[String],
+    strategy: &str,
+    embedding: &str,
+) -> Result<Vec<Value>> {
+    let mut source_cache = HashMap::new();
+    let source_ids = visible_source_ids(app, ctx, kb_id, &mut source_cache).await?;
+    let all = store::chunks(app.db.pool(), kb_id, &source_ids).await?;
+    let wanted = if strategy == "graph" {
+        let mut conn = app.db.pool().acquire().await?;
+        store::graph_matches(&mut conn, kb_id, terms, &source_ids).await?
+    } else {
+        Vec::new()
+    };
+    let mut allowed = Vec::new();
+    for chunk in all {
+        if !path_matches(&chunk.path, &req.path_prefix) {
+            continue;
+        }
+        if strategy == "graph" && !wanted.contains(&chunk.chunk_id) {
+            continue;
+        }
+        if source_readable(
+            app,
+            ctx,
+            &chunk.source_id,
+            &chunk.source_kind,
+            &mut source_cache,
+        )
+        .await?
+        {
+            allowed.push(chunk);
+        }
+    }
+
+    let query_vector = if strategy == "hybrid" {
+        let embedder: Box<dyn Embedder> = match embedding {
+            "fake" => Box::new(FakeEmbedder),
+            "gateway" => Box::new(GatewayEmbedder),
+            _ => return Err(Error::Internal("bad stored embedding choice".into())),
+        };
+        Some(
+            embedder
+                .embed(std::slice::from_ref(&req.query))
+                .await?
+                .remove(0),
+        )
+    } else {
+        None
+    };
+    let mut ranked = Vec::new();
+    for chunk in allowed {
+        let keyword = term_score(terms, &chunk.tokens);
+        let score = if let Some(query) = &query_vector {
+            let vector = store::decode_vector(&chunk.embedding)
+                .ok_or_else(|| Error::Internal("a stored knowledge vector is invalid".into()))?;
+            keyword * 0.5 + ((cosine(query, &vector) + 1.0) * 0.5) * 0.5
+        } else {
+            keyword
+        };
+        if score > 0.0 {
+            ranked.push((score, chunk));
+        }
+    }
+    ranked.sort_by(|(a, x), (b, y)| {
+        b.total_cmp(a)
+            .then_with(|| x.path.cmp(&y.path))
+            .then_with(|| x.chunk_id.cmp(&y.chunk_id))
+    });
+    Ok(ranked
+        .into_iter()
+        .take(req.k)
+        .map(|(score, chunk)| {
+            json!({
+                "text": chunk.text, "source": chunk.source_id, "path": chunk.path,
+                "section": chunk.section, "score": score, "strategy": strategy
+            })
+        })
+        .collect())
+}
+
+async fn search_tree(
+    app: &App,
+    ctx: &WsCtx,
+    kb_id: &str,
+    req: &SearchRequest,
+    terms: &[String],
+) -> Result<Vec<Value>> {
+    let mut source_cache = HashMap::new();
+    let source_ids = visible_source_ids(app, ctx, kb_id, &mut source_cache).await?;
+    let nodes = store::outline(app.db.pool(), kb_id, "", &source_ids).await?;
+    let mut visible = Vec::new();
+    for node in nodes {
+        if !path_matches(&node.path, &req.path_prefix) {
+            continue;
+        }
+        if source_readable(app, ctx, &node.source_id, "any", &mut source_cache).await? {
+            visible.push(node);
+        }
+    }
+    let mut ranked = visible
+        .into_iter()
+        .map(|node| {
+            let score = term_score(terms, &tokens(&format!("{} {}", node.title, node.text)));
+            (score, node)
+        })
+        .filter(|(score, _)| *score > 0.0)
+        .collect::<Vec<_>>();
+    ranked.sort_by(|(a, x), (b, y)| {
+        b.total_cmp(a)
+            .then_with(|| x.path.cmp(&y.path))
+            .then_with(|| x.node_id.cmp(&y.node_id))
+    });
+    Ok(ranked
+        .into_iter()
+        .take(req.k)
+        .map(|(score, node)| outline_view(&node, score, "tree"))
+        .collect())
+}
+
+/// The outline visible through the caller's current source grants.
+pub async fn outline(app: &App, ctx: &WsCtx, id: &str, path: &str) -> Result<Vec<Value>> {
+    knowledge_base(app, ctx, id, Privilege::Select).await?;
+    if path.len() > 512 || path.contains("..") || path.contains('\\') {
+        return Err(Error::Invalid("path must be a plain relative path".into()));
+    }
+    let mut cache = HashMap::new();
+    let source_ids = visible_source_ids(app, ctx, id, &mut cache).await?;
+    let nodes = store::outline(app.db.pool(), id, path, &source_ids).await?;
+    let mut visible = Vec::new();
+    for node in nodes {
+        if source_readable(app, ctx, &node.source_id, "any", &mut cache).await? {
+            visible.push(outline_view(&node, 0.0, "tree"));
+        }
+    }
+    Ok(visible)
+}
+
+/// Reads one section only if the caller still has access to its source.
+pub async fn section(app: &App, ctx: &WsCtx, id: &str, path: &str, node_id: &str) -> Result<Value> {
+    knowledge_base(app, ctx, id, Privilege::Select).await?;
+    let node = store::section(app.db.pool(), id, path, node_id)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    if !source_readable(app, ctx, &node.source_id, "any", &mut HashMap::new()).await? {
+        return Err(Error::NotFound("not found".into()));
+    }
+    Ok(outline_view(&node, 0.0, "tree"))
+}
+
+async fn knowledge_base(
+    app: &App,
+    ctx: &WsCtx,
+    id: &str,
+    need: Privilege,
+) -> Result<(Securable, crate::kernel::authz::Target)> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::KnowledgeBase {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(app, &ctx.identity, ctx.org(), &ctx.sides, need, &target).await?;
+    Ok((entry, target))
+}
+
+async fn get_definition(app: &App, id: &str) -> Result<Definition> {
+    let body = store::definition(app.db.pool(), id)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    serde_json::from_str(&body)
+        .map_err(|e| Error::Internal(format!("bad stored knowledge definition: {e}")))
+}
+
+async fn source_readable(
+    app: &App,
+    ctx: &WsCtx,
+    id: &str,
+    kind: &str,
+    cache: &mut HashMap<String, bool>,
+) -> Result<bool> {
+    if let Some(allowed) = cache.get(id) {
+        return Ok(*allowed);
+    }
+    let (source, target) = match catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await {
+        Ok(found) => found,
+        Err(Error::NotFound(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let (expected, need) = match (kind, source.kind) {
+        ("volume" | "any", Kind::Volume) => (Kind::Volume, Privilege::ReadVolume),
+        ("table" | "any", Kind::Table) => (Kind::Table, Privilege::Select),
+        _ => return Ok(false),
+    };
+    let allowed = source.kind == expected
+        && iam::may(app, &ctx.identity, ctx.org(), &ctx.sides, need, &target).await?;
+    cache.insert(id.to_owned(), allowed);
+    Ok(allowed)
+}
+
+async fn visible_source_ids(
+    app: &App,
+    ctx: &WsCtx,
+    kb_id: &str,
+    cache: &mut HashMap<String, bool>,
+) -> Result<Vec<String>> {
+    let sources = store::sources(app.db.pool(), kb_id).await?;
+    let mut visible = Vec::new();
+    for source_id in sources {
+        if source_readable(app, ctx, &source_id, "any", cache).await? {
+            visible.push(source_id);
+        }
+    }
+    Ok(visible)
+}
+
+fn outline_view(node: &Outline, score: f32, strategy: &str) -> Value {
+    json!({
+        "source": node.source_id, "path": node.path, "node_id": node.node_id,
+        "parent_id": node.parent_id, "title": node.title, "level": node.level,
+        "text": node.text, "score": score, "strategy": strategy
+    })
+}
+
+fn tokens(value: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    value
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_lowercase)
+        .filter(|token| seen.insert(token.clone()))
+        .collect()
+}
+
+fn term_score(query: &[String], document: &[String]) -> f32 {
+    if query.is_empty() {
+        return 0.0;
+    }
+    let present = query
+        .iter()
+        .filter(|term| document.iter().any(|word| word == *term))
+        .count();
+    present as f32 / query.len() as f32
+}
+
+fn path_matches(path: &str, prefix: &str) -> bool {
+    prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/"))
+}
+
+fn cosine(left: &[f32], right: &[f32]) -> f32 {
+    if left.len() != right.len() || left.is_empty() {
+        return 0.0;
+    }
+    let (dot, l2, r2) = left
+        .iter()
+        .zip(right)
+        .fold((0.0, 0.0, 0.0), |(dot, l2, r2), (l, r)| {
+            (dot + l * r, l2 + l * l, r2 + r * r)
+        });
+    if l2 == 0.0 || r2 == 0.0 {
+        0.0
+    } else {
+        dot / (l2.sqrt() * r2.sqrt())
+    }
+}
+
+/// Processes at most one completed indexing job. Safe to run on multiple server instances.
+pub async fn work_once(app: &App, now: i64) -> Result<bool> {
+    let Some(task) = store::claim(app, now).await? else {
+        return Ok(false);
+    };
+    if let Err(error) = process_task(app, &task).await {
+        finish_failed(app, &task, &error.to_string()).await?;
+    }
+    Ok(true)
+}
+
+pub async fn work_forever(app: Shared) {
+    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            () = app.finished.notified() => {},
+            _ = interval.tick() => {},
+        }
+        loop {
+            match work_once(&app, now_ms()).await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    tracing::error!(error = %error, "knowledge indexing worker failed");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
+    let (folder, workspace) = store::output_folder(app.db.pool(), &task.output_volume_id)
+        .await?
+        .ok_or_else(|| Error::Unavailable("the indexing output volume is unavailable".into()))?;
+    let kb_workspace: String = sqlx::query_scalar(
+        "SELECT workspace_id FROM securables WHERE id = $1 AND kind = 'knowledge_base'",
+    )
+    .bind(&task.kb_id)
+    .fetch_optional(app.db.pool())
+    .await?
+    .ok_or_else(|| Error::NotFound("not found".into()))?;
+    if workspace != kb_workspace {
+        return Err(Error::NotFound("not found".into()));
+    }
+    let spec: String = sqlx::query_scalar("SELECT spec FROM runs WHERE id = $1")
+        .bind(&task.run_id)
+        .fetch_one(app.db.pool())
+        .await?;
+    let run_spec: Value = serde_json::from_str(&spec)
+        .map_err(|_| Error::Internal("bad indexing run specification".into()))?;
+    let source_ids = run_source_ids(&run_spec);
+    let chunks = read_output(app, &folder, &task.run_id, "chunks.jsonl").await?;
+    let outline = read_output(app, &folder, &task.run_id, "outline.jsonl").await?;
+    let graph = read_output(app, &folder, &task.run_id, "graph.jsonl").await?;
+    if chunks.len() + outline.len() + graph.len() > OUTPUT_TOTAL_LIMIT {
+        return Err(Error::Invalid("the indexing output is too large".into()));
+    }
+    let mut output = parse_output(&chunks, &outline, &graph, &source_ids)?;
+    let mut conn = app.db.pool().acquire().await?;
+    let existing = store::state_hashes(&mut conn, &task.kb_id).await?;
+    drop(conn);
+    let existing: HashMap<(String, String), String> = existing
+        .into_iter()
+        .map(|(source, path, hash)| ((source, path), hash))
+        .collect();
+    let seen: HashSet<(String, String)> = output
+        .documents
+        .iter()
+        .map(|doc| (doc.source_id.clone(), doc.path.clone()))
+        .collect();
+    let changed: HashSet<(String, String)> = output
+        .documents
+        .iter()
+        .filter(|doc| {
+            existing.get(&(doc.source_id.clone(), doc.path.clone())) != Some(&doc.content_hash)
+        })
+        .map(|doc| (doc.source_id.clone(), doc.path.clone()))
+        .collect();
+    output
+        .chunks
+        .retain(|row| changed.contains(&(row.chunk.source_id.clone(), row.chunk.path.clone())));
+    output
+        .outlines
+        .retain(|row| changed.contains(&(row.source_id.clone(), row.path.clone())));
+    output.graph.retain(|row| match row {
+        GraphRecord::Node {
+            source_id, path, ..
+        }
+        | GraphRecord::Edge {
+            source_id, path, ..
+        } => changed.contains(&(source_id.clone(), path.clone())),
+    });
+
+    let embedder: Box<dyn Embedder> = match task.embedding.as_str() {
+        "fake" => Box::new(FakeEmbedder),
+        "gateway" => Box::new(GatewayEmbedder),
+        _ => return Err(Error::Internal("bad stored embedding choice".into())),
+    };
+    let mut embeddings = HashMap::new();
+    for batch in output.chunks.chunks(EMBED_BATCH) {
+        let texts = batch
+            .iter()
+            .map(|row| row.chunk.text.clone())
+            .collect::<Vec<_>>();
+        let vectors = embedder.embed(&texts).await?;
+        if vectors.len() != batch.len() {
+            return Err(Error::Unavailable(
+                "the embedder returned an invalid response".into(),
+            ));
+        }
+        for (row, vector) in batch.iter().zip(vectors) {
+            if vector.len() != super::model::VECTOR_SIZE || vector.iter().any(|v| !v.is_finite()) {
+                return Err(Error::Unavailable(
+                    "the embedder returned an invalid vector".into(),
+                ));
+            }
+            embeddings.insert(row.chunk.chunk_id.clone(), store::vector_bytes(&vector));
+        }
+    }
+    for row in &mut output.chunks {
+        row.chunk.embedding = embeddings
+            .remove(&row.chunk.chunk_id)
+            .ok_or_else(|| Error::Internal("an embedding was not produced".into()))?;
+    }
+
+    let (org_id, source_ids) = index_scope(app, &task.kb_id, &source_ids).await?;
+    let mut uow = Uow::begin(app).await?;
+    let task_state: Option<(String, String)> =
+        sqlx::query_as("SELECT state, worker_id FROM kb_index_runs WHERE run_id = $1")
+            .bind(&task.run_id)
+            .fetch_optional(&mut *uow.tx)
+            .await?;
+    if task_state
+        .as_ref()
+        .is_none_or(|(state, worker)| state != "processing" || worker != &task.worker_id)
+    {
+        return Ok(());
+    }
+    for (source_id, path, _) in store::state_hashes(&mut uow.tx, &task.kb_id).await? {
+        if source_ids.contains(&source_id) && !seen.contains(&(source_id.clone(), path.clone())) {
+            delete_document(&mut uow.tx, &task.kb_id, &source_id, &path).await?;
+        }
+    }
+    for doc in &output.documents {
+        let key = (doc.source_id.clone(), doc.path.clone());
+        if !changed.contains(&key) {
+            continue;
+        }
+        delete_document(&mut uow.tx, &task.kb_id, &doc.source_id, &doc.path).await?;
+        sqlx::query(
+            "INSERT INTO kb_state (kb_id, source_id, path, content_hash, indexed_ms) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(&task.kb_id)
+        .bind(&doc.source_id)
+        .bind(&doc.path)
+        .bind(&doc.content_hash)
+        .bind(now_ms())
+        .execute(&mut *uow.tx)
+        .await?;
+    }
+    for row in &output.chunks {
+        sqlx::query(
+            "INSERT INTO kb_chunks \
+             (kb_id, chunk_id, source_id, source_kind, path, section, title, text, tokens, embedding, content_hash) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(&task.kb_id)
+        .bind(&row.chunk.chunk_id)
+        .bind(&row.chunk.source_id)
+        .bind(&row.chunk.source_kind)
+        .bind(&row.chunk.path)
+        .bind(&row.chunk.section)
+        .bind(&row.chunk.title)
+        .bind(&row.chunk.text)
+        .bind(serde_json::to_string(&row.chunk.tokens).map_err(|e| Error::Internal(e.to_string()))?)
+        .bind(&row.chunk.embedding)
+        .bind(&row.content_hash)
+        .execute(&mut *uow.tx)
+        .await?;
+    }
+    for row in &output.outlines {
+        sqlx::query(
+            "INSERT INTO kb_outline \
+             (kb_id, source_id, path, node_id, parent_id, title, level, text, content_hash) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(&task.kb_id)
+        .bind(&row.source_id)
+        .bind(&row.path)
+        .bind(&row.node_id)
+        .bind(&row.parent_id)
+        .bind(&row.title)
+        .bind(i64::try_from(row.level).unwrap_or(i64::MAX))
+        .bind(&row.text)
+        .bind(&row.content_hash)
+        .execute(&mut *uow.tx)
+        .await?;
+    }
+    for row in &output.graph {
+        match row {
+            GraphRecord::Node {
+                source_id,
+                path,
+                chunk_id,
+                node_id,
+                kind,
+                name,
+            } => {
+                sqlx::query(
+                    "INSERT INTO kb_graph_nodes (kb_id, source_id, path, chunk_id, node_id, kind, name) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                )
+                .bind(&task.kb_id)
+                .bind(source_id)
+                .bind(path)
+                .bind(chunk_id)
+                .bind(node_id)
+                .bind(kind)
+                .bind(name)
+                .execute(&mut *uow.tx)
+                .await?;
+            }
+            GraphRecord::Edge {
+                source_id,
+                path,
+                chunk_id,
+                src,
+                rel,
+                dst,
+            } => {
+                sqlx::query(
+                    "INSERT INTO kb_graph_edges (kb_id, source_id, path, chunk_id, src, rel, dst) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                )
+                .bind(&task.kb_id)
+                .bind(source_id)
+                .bind(path)
+                .bind(chunk_id)
+                .bind(src)
+                .bind(rel)
+                .bind(dst)
+                .execute(&mut *uow.tx)
+                .await?;
+            }
+        }
+    }
+    sqlx::query(
+        "UPDATE kb_index_runs SET state = 'succeeded', worker_id = '', lease_until = 0, error = '', updated_ms = $2 \
+         WHERE run_id = $1",
+    )
+    .bind(&task.run_id)
+    .bind(now_ms())
+    .execute(&mut *uow.tx)
+    .await?;
+    uow.audit(
+        &org_id,
+        &Who::system(&task.requested_by),
+        "knowledge.index",
+        &format!("knowledge base {}", task.kb_id),
+        "ok",
+    )
+    .await?;
+    uow.commit().await
+}
+
+async fn finish_failed(app: &App, task: &IndexTask, detail: &str) -> Result<()> {
+    let row = sqlx::query("SELECT org_id FROM securables WHERE id = $1")
+        .bind(&task.kb_id)
+        .fetch_optional(app.db.pool())
+        .await?;
+    let Some(row) = row else { return Ok(()) };
+    let org: String = sqlx::Row::try_get(&row, "org_id")?;
+    let mut uow = Uow::begin(app).await?;
+    let updated = sqlx::query(
+        "UPDATE kb_index_runs SET state = 'failed', worker_id = '', lease_until = 0, error = $3, updated_ms = $4 \
+         WHERE run_id = $1 AND state = 'processing' AND worker_id = $2",
+    )
+    .bind(&task.run_id)
+    .bind(&task.worker_id)
+    .bind(detail.chars().take(1000).collect::<String>())
+    .bind(now_ms())
+    .execute(&mut *uow.tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(());
+    }
+    uow.audit(
+        &org,
+        &Who::system(&task.requested_by),
+        "knowledge.index",
+        &format!("knowledge base {}", task.kb_id),
+        "failed",
+    )
+    .await?;
+    uow.commit().await
+}
+
+async fn index_scope(
+    app: &App,
+    kb_id: &str,
+    source_ids: &HashSet<String>,
+) -> Result<(String, HashSet<String>)> {
+    let row = sqlx::query(
+        "SELECT org_id, workspace_id FROM securables WHERE id = $1 AND kind = 'knowledge_base' AND state = 'active'",
+    )
+    .bind(kb_id)
+    .fetch_optional(app.db.pool())
+    .await?
+    .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let org_id: String = row.try_get("org_id")?;
+    let workspace_id: String = row.try_get("workspace_id")?;
+    for source_id in source_ids {
+        let same_workspace: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM securables WHERE id = $1 AND workspace_id = $2 AND state = 'active' AND kind IN ('volume', 'table')",
+        )
+        .bind(source_id)
+        .bind(&workspace_id)
+        .fetch_one(app.db.pool())
+        .await?;
+        if same_workspace != 1 {
+            return Err(Error::NotFound("not found".into()));
+        }
+    }
+    Ok((org_id, source_ids.clone()))
+}
+
+async fn delete_document(
+    conn: &mut sqlx::AnyConnection,
+    kb_id: &str,
+    source_id: &str,
+    path: &str,
+) -> Result<()> {
+    for table in [
+        "kb_chunks",
+        "kb_outline",
+        "kb_graph_nodes",
+        "kb_graph_edges",
+        "kb_state",
+    ] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE kb_id = $1 AND source_id = $2 AND path = $3"
+        ))
+        .bind(kb_id)
+        .bind(source_id)
+        .bind(path)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+fn run_source_ids(spec: &Value) -> HashSet<String> {
+    ["inputs", "reads"]
+        .into_iter()
+        .flat_map(|key| spec[key].as_array().into_iter().flatten())
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+async fn read_output(app: &App, folder: &str, run_id: &str, name: &str) -> Result<Vec<u8>> {
+    let path = format!("runs/{run_id}/{name}");
+    let (mut file, size) = app
+        .places
+        .open(folder, &path)
+        .await
+        .map_err(|_| Error::Unavailable("the indexing output is unavailable".into()))?;
+    let size = usize::try_from(size).unwrap_or(usize::MAX);
+    if size > OUTPUT_FILE_LIMIT {
+        return Err(Error::Invalid("the indexing output is too large".into()));
+    }
+    let mut bytes = Vec::with_capacity(size);
+    while let Some(next) = file.next().await {
+        let chunk =
+            next.map_err(|_| Error::Unavailable("the indexing output could not be read".into()))?;
+        if bytes.len().saturating_add(chunk.len()) > OUTPUT_FILE_LIMIT {
+            return Err(Error::Invalid("the indexing output is too large".into()));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn parse_output(
+    chunks: &[u8],
+    outline: &[u8],
+    graph: &[u8],
+    source_ids: &HashSet<String>,
+) -> Result<IndexedOutput> {
+    let records: Vec<OutputRecord> = parse_jsonl(chunks)?;
+    let outlines: Vec<OutlineRecord> = parse_jsonl(outline)?;
+    let graph: Vec<GraphRecord> = parse_jsonl(graph)?;
+    let mut documents = Vec::new();
+    let mut document_keys = HashSet::new();
+    let mut indexed_chunks = Vec::new();
+    let mut chunk_keys = HashSet::new();
+    for record in records {
+        match record {
+            OutputRecord::Document {
+                source_id,
+                source_kind,
+                path,
+                content_hash,
+            } => {
+                if !source_ids.contains(&source_id)
+                    || !matches!(source_kind.as_str(), "volume" | "table")
+                    || !safe_output_path(&path)
+                    || !valid_hash(&content_hash)
+                    || !document_keys.insert((source_id.clone(), path.clone()))
+                {
+                    return Err(Error::Invalid("the indexing output is invalid".into()));
+                }
+                documents.push(Document {
+                    source_id,
+                    path,
+                    content_hash,
+                });
+            }
+            OutputRecord::Chunk {
+                source_id,
+                source_kind,
+                path,
+                chunk_id,
+                section,
+                title,
+                text,
+                tokens,
+                content_hash,
+            } => {
+                if !source_ids.contains(&source_id)
+                    || !matches!(source_kind.as_str(), "volume" | "table")
+                    || !safe_output_path(&path)
+                    || chunk_id.is_empty()
+                    || section.is_empty()
+                    || text.len() > 16_000
+                    || tokens.len() > 10_000
+                    || !valid_hash(&content_hash)
+                    || !chunk_keys.insert((source_id.clone(), path.clone(), chunk_id.clone()))
+                {
+                    return Err(Error::Invalid("the indexing output is invalid".into()));
+                }
+                indexed_chunks.push(IndexedChunk {
+                    chunk: Chunk {
+                        chunk_id,
+                        source_id,
+                        source_kind,
+                        path,
+                        section,
+                        title,
+                        text,
+                        tokens,
+                        embedding: Vec::new(),
+                    },
+                    content_hash,
+                });
+            }
+        }
+    }
+    let document_hashes: HashMap<_, _> = documents
+        .iter()
+        .map(|doc| {
+            (
+                (doc.source_id.clone(), doc.path.clone()),
+                doc.content_hash.as_str(),
+            )
+        })
+        .collect();
+    if documents.len() > MAX_CHUNKS
+        || indexed_chunks.len() > MAX_CHUNKS
+        || indexed_chunks.iter().any(|chunk| {
+            document_hashes.get(&(chunk.chunk.source_id.clone(), chunk.chunk.path.clone()))
+                != Some(&chunk.content_hash.as_str())
+        })
+    {
+        return Err(Error::Invalid("the indexing output is invalid".into()));
+    }
+    let mut outline_keys = HashSet::new();
+    for row in &outlines {
+        if !document_keys.contains(&(row.source_id.clone(), row.path.clone()))
+            || document_hashes.get(&(row.source_id.clone(), row.path.clone()))
+                != Some(&row.content_hash.as_str())
+            || row.level == 0
+            || row.node_id.is_empty()
+            || row.title.len() > 1000
+            || row.text.len() > OUTPUT_FILE_LIMIT
+            || !valid_hash(&row.content_hash)
+            || !outline_keys.insert((row.source_id.clone(), row.path.clone(), row.node_id.clone()))
+        {
+            return Err(Error::Invalid("the indexing output is invalid".into()));
+        }
+    }
+    for row in &graph {
+        let (source_id, path, chunk_id) = match row {
+            GraphRecord::Node {
+                source_id,
+                path,
+                chunk_id,
+                node_id,
+                kind,
+                name,
+            } => {
+                if node_id.is_empty() || kind.len() > 32 || name.len() > 512 {
+                    return Err(Error::Invalid("the indexing output is invalid".into()));
+                }
+                (source_id, path, chunk_id)
+            }
+            GraphRecord::Edge {
+                source_id,
+                path,
+                chunk_id,
+                src,
+                rel,
+                dst,
+            } => {
+                if src.is_empty() || dst.is_empty() || rel.len() > 64 {
+                    return Err(Error::Invalid("the indexing output is invalid".into()));
+                }
+                (source_id, path, chunk_id)
+            }
+        };
+        if !indexed_chunks.iter().any(|chunk| {
+            &chunk.chunk.source_id == source_id
+                && &chunk.chunk.path == path
+                && &chunk.chunk.chunk_id == chunk_id
+        }) {
+            return Err(Error::Invalid("the indexing output is invalid".into()));
+        }
+    }
+    Ok(IndexedOutput {
+        documents,
+        chunks: indexed_chunks,
+        outlines,
+        graph,
+    })
+}
+
+fn parse_jsonl<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| Error::Invalid("the indexing output is not valid UTF-8".into()))?;
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str(line)
+                .map_err(|_| Error::Invalid("the indexing output is invalid".into()))
+        })
+        .collect()
+}
+
+fn safe_output_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 2048
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+}
+
+fn valid_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_score_ignores_duplicate_query_words() {
+        let query = tokens("policy policy");
+        assert_eq!(query, vec!["policy"]);
+        assert_eq!(term_score(&query, &tokens("policy applies")), 1.0);
+    }
+
+    #[test]
+    fn cosine_handles_bad_stored_vectors() {
+        assert_eq!(cosine(&[1.0], &[]), 0.0);
+        assert_eq!(cosine(&[0.0], &[1.0]), 0.0);
+    }
+
+    #[test]
+    fn empty_documents_are_indexed_without_chunks() {
+        let output = parse_output(
+            br#"{"type":"document","source_id":"volume","source_kind":"volume","path":"empty.md","content_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            b"",
+            b"",
+            &HashSet::from(["volume".to_owned()]),
+        )
+        .unwrap();
+        assert_eq!(output.documents.len(), 1);
+        assert!(output.chunks.is_empty());
+    }
+
+    #[test]
+    fn output_records_must_match_their_document_hash() {
+        let chunks = br#"{"type":"document","source_id":"volume","source_kind":"volume","path":"policy.md","content_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"type":"chunk","source_id":"volume","source_kind":"volume","path":"policy.md","chunk_id":"chunk","section":"section","title":"Policy","text":"policy","tokens":["policy"],"content_hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#;
+        assert!(parse_output(chunks, b"", b"", &HashSet::from(["volume".to_owned()])).is_err());
+    }
+
+    #[tokio::test]
+    async fn search_records_one_trace_with_its_result_count() {
+        #[derive(Default)]
+        struct RecordingSink(
+            std::sync::Mutex<Vec<(String, String, String, String, usize, String)>>,
+        );
+
+        #[async_trait]
+        impl TraceSink for RecordingSink {
+            async fn record_search(
+                &self,
+                ws: &str,
+                kb_id: &str,
+                caller: &str,
+                query: &str,
+                result_count: usize,
+                strategy: &str,
+            ) -> Result<()> {
+                self.0.lock().unwrap().push((
+                    ws.to_owned(),
+                    kb_id.to_owned(),
+                    caller.to_owned(),
+                    query.to_owned(),
+                    result_count,
+                    strategy.to_owned(),
+                ));
+                Ok(())
+            }
+        }
+
+        let sink = RecordingSink::default();
+        let response = finish_search(
+            &sink,
+            "workspace",
+            "knowledge-base",
+            "person",
+            "policy",
+            "hybrid",
+            vec![json!({"text": "first"}), json!({"text": "second"})],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *sink.0.lock().unwrap(),
+            vec![(
+                "workspace".into(),
+                "knowledge-base".into(),
+                "person".into(),
+                "policy".into(),
+                2,
+                "hybrid".into()
+            )]
+        );
+        assert_eq!(response["items"].as_array().unwrap().len(), 2);
+        assert!(response["trace_id"].as_str().is_some());
+    }
+}

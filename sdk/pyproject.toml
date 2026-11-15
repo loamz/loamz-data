@@ -23,6 +23,9 @@ pandas = [
 duckdb = [
     "duckdb>=2",
 ]
+sqlalchemy = [
+    "sqlalchemy>=1.4",
+]
 notebook = [
     "ipython",
     "pandas",
@@ -37,6 +40,9 @@ all = [
 [project.scripts]
 loamz = "loamz.cli:main"
 git-credential-loamz = "loamz.git_credential:main"
+
+[project.entry-points."sqlalchemy.dialects"]
+loamz = "loamz.sqlalchemy.dialect:LoamzDialect"
 
 [project.entry-points."mlflow.request_auth_provider"]
 loamz = "loamz.mlflow_auth:LoamzAuthProvider"

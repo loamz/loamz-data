@@ -80,18 +80,36 @@ editors
 LOAMZ_API_UPSTREAM=host.docker.internal:$api_port docker compose -f deploy/dev/compose.yml up -d --force-recreate ide-door >/dev/null 2>&1 \
   || { echo "e2e: the editor door did not start: docker compose -f deploy/dev/compose.yml up -d ide-door" >&2; exit 2; }
 docker image inspect loamz-ide:dev >/dev/null 2>&1 || { echo "e2e: build the editor image first: scripts/build-ide-image.sh" >&2; exit 2; }
+# A fake model provider over https for the AI gateway step: MLflow only talks to https providers (trusting this certificate only) and refuses private
+# addresses unless told (proposal 0015, spike result).
+provider_port=$(free_port)
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$run/provider-key.pem" -out "$run/provider-cert.pem" 2>/dev/null
+setsid python3 scripts/fake_provider.py "$provider_port" "$run/provider-cert.pem" "$run/provider-key.pem" >/dev/null 2>&1 &
+pids+=($!)
+export SSL_CERT_FILE="$run/provider-cert.pem" REQUESTS_CA_BUNDLE="$run/provider-cert.pem" MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true LOAMZ_E2E_PROVIDER_PORT=$provider_port LOAMZ_DATA_GATEWAY_SYNC_SECONDS=3
 if "$MLFLOW_PY" -c "import flask_wtf" 2>/dev/null; then
   # MLflow with its own roles and workspaces, as in production (proposal 0013); the door's key goes to the vault and to the Data server by reference.
   source scripts/lib-mlflow.sh
   mlflow_native "$run/mlflow" "$mlflow_port" "$MLFLOW_PY"
   pids+=("$MLFLOW_PID")
-  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"door_key\": \"$(cat "$run/mlflow/door.key")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/mlflow \
+  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"door_key\": \"$(cat "$run/mlflow/door.key")\", \"kek\": \"$(cat "$run/mlflow/kek")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/mlflow \
     || { echo "e2e: could not store the MLflow door key in OpenBao" >&2; exit 2; }
-  export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key
+  export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key LOAMZ_DATA_GATEWAY_KEK_REF=loamz-data/mlflow#kek
 else
   MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --static-prefix /mlflow-ui --workers 1 >"$run/mlflow.log" 2>&1
 fi
 # Airflow, for pipelines (proposal 0014), when its venv is there: our access manager, the Dag folder the server writes, its steps asking this server.
+# Superset, for dashboards (proposal 0019), when its venv is there: the Data server is its door, connections are `loamz://`.
+superset_env=()
+if [ -x "$HOME/.cache/loamz/superset-venv/bin/superset" ]; then
+  source scripts/lib-superset.sh
+  superset_port=$(free_port)
+  superset_start "$run/superset" "$superset_port"
+  pids+=("$SUPERSET_PID")
+  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"key\": \"$(cat "$run/superset/key")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/superset \
+    || { echo "e2e: could not store the Superset key in OpenBao" >&2; exit 2; }
+  superset_env=(LOAMZ_DATA_SUPERSET_URL=http://127.0.0.1:$superset_port LOAMZ_DATA_SUPERSET_DATA_URL=$api LOAMZ_DATA_SUPERSET_KEY_REF=loamz-data/superset#key)
+fi
 airflow_env=()
 if [ -x "$HOME/.cache/loamz/airflow-venv/bin/airflow" ]; then
   source scripts/lib-airflow.sh
@@ -101,7 +119,7 @@ if [ -x "$HOME/.cache/loamz/airflow-venv/bin/airflow" ]; then
     || { echo "e2e: could not store the Airflow keys in OpenBao" >&2; exit 2; }
   airflow_env=(LOAMZ_DATA_AIRFLOW_URL=http://127.0.0.1:$airflow_port LOAMZ_DATA_AIRFLOW_DAGS_DIR="$run/airflow/dags" LOAMZ_DATA_AIRFLOW_KEY_REF=loamz-data/airflow#key LOAMZ_DATA_AIRFLOW_STEP_KEY_REF=loamz-data/airflow#step_key)
 fi
-env "${airflow_env[@]}" LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
+env "${airflow_env[@]}" "${superset_env[@]}" LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
   LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port/mlflow-ui LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
   LOAMZ_DATA_BUCKET_STS_ENDPOINT=http://127.0.0.1:9000 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents LOAMZ_DATA_OPENBAO_ADDR=http://127.0.0.1:8200 \
   LOAMZ_DATA_OPENBAO_TOKEN_FILE="$run/bao/token" LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret \

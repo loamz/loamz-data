@@ -47,6 +47,31 @@ pub struct Enrolled {
     pub secret: String,
 }
 
+pub(crate) struct KnowledgeIndex {
+    pub kb_id: String,
+    pub embedding: String,
+}
+
+/// Submits the server-authored knowledge extraction job and associates its durable task in the same transaction.
+pub(crate) async fn submit_knowledge_job(
+    app: &App,
+    ctx: &Ctx<'_>,
+    req: JobRequest,
+    kb_id: &str,
+    embedding: &str,
+) -> Result<Run> {
+    submit_job_inner(
+        app,
+        ctx,
+        req,
+        Some(KnowledgeIndex {
+            kb_id: kb_id.to_owned(),
+            embedding: embedding.to_owned(),
+        }),
+    )
+    .await
+}
+
 /// The workspace's admins manage its compute; a service principal never does. Returns the workspace's organization.
 async fn manage(
     app: &App,
@@ -689,7 +714,13 @@ fn new_run(
 }
 
 #[allow(clippy::too_many_lines)]
-async fn queue(app: &App, ctx: &Ctx<'_>, run: &Run, action: &str) -> Result<()> {
+async fn queue(
+    app: &App,
+    ctx: &Ctx<'_>,
+    run: &Run,
+    action: &str,
+    knowledge: Option<&KnowledgeIndex>,
+) -> Result<()> {
     let mut uow = Uow::begin(app).await?;
     let org_full = store::has_capacity(&mut uow.tx, &run.org_id, app.max_active_runs).await?
         == store::Capacity::OrganizationFull;
@@ -776,6 +807,27 @@ async fn queue(app: &App, ctx: &Ctx<'_>, run: &Run, action: &str) -> Result<()> 
             }
             other => other,
         });
+    }
+    if let Some(knowledge) = knowledge {
+        let spec: Value = serde_json::from_str(&run.spec)
+            .map_err(|e| Error::Internal(format!("bad indexing run specification: {e}")))?;
+        let output = spec["output"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| Error::Internal("an indexing job has no output volume".into()))?;
+        sqlx::query(
+            "INSERT INTO kb_index_runs \
+             (run_id, kb_id, output_volume_id, requested_by, embedding, state, created_ms, updated_ms) \
+             VALUES ($1, $2, $3, $4, $5, 'queued', $6, $6)",
+        )
+        .bind(&run.id)
+        .bind(&knowledge.kb_id)
+        .bind(output)
+        .bind(&ctx.identity.subject)
+        .bind(&knowledge.embedding)
+        .bind(now_ms())
+        .execute(&mut *uow.tx)
+        .await?;
     }
     if ctx.function_call.is_some() {
         sqlx::query("INSERT INTO function_calls (run_id, caller) VALUES ($1, $2)")
@@ -1086,7 +1138,7 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         spec["function_id"] = json!(call.id);
     }
     let run = new_run(ctx, run_id, "sql", &req.sql, &target, &spec);
-    queue(app, ctx, &run, "sql.submit").await?;
+    queue(app, ctx, &run, "sql.submit", None).await?;
     if let Some(key) = key
         && !store::set_idempotency_key(app.db.pool(), &run.id, key).await?
     {
@@ -1580,7 +1632,17 @@ async fn resolve_job_file(app: &App, ctx: &Ctx<'_>, req: &mut JobRequest) -> Res
 /// # Errors
 /// Not allowed, not valid, or no compute is answering.
 #[allow(clippy::too_many_lines)]
-pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result<Run> {
+pub async fn submit_job(app: &App, ctx: &Ctx<'_>, req: JobRequest) -> Result<Run> {
+    submit_job_inner(app, ctx, req, None).await
+}
+
+#[allow(clippy::too_many_lines)]
+async fn submit_job_inner(
+    app: &App,
+    ctx: &Ctx<'_>,
+    mut req: JobRequest,
+    knowledge: Option<KnowledgeIndex>,
+) -> Result<Run> {
     entitled(app, ctx, "compute-create").await?;
     resolve_job_file(app, ctx, &mut req).await?;
     if req.script.trim().is_empty() || req.script.len() > 1_000_000 {
@@ -1809,7 +1871,18 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result
             commit["thread"].as_str().unwrap_or_default()
         );
     }
-    queue(app, ctx, &run, "job.submit").await?;
+    queue(
+        app,
+        ctx,
+        &run,
+        if knowledge.is_some() {
+            "knowledge.index"
+        } else {
+            "job.submit"
+        },
+        knowledge.as_ref(),
+    )
+    .await?;
     Ok(run)
 }
 

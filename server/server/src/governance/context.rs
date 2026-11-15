@@ -15,6 +15,7 @@ use super::{
         model::{EDITOR_TOKEN_PREFIX, TOKEN_PREFIX, Workspace},
         principals, service as workspaces,
         service::Standing,
+        ui_session,
     },
 };
 use crate::{
@@ -55,6 +56,10 @@ pub async fn identity_of(app: &Shared, token: &str) -> Result<Identity, Error> {
             scope: None,
             confined_to: Some(sp.workspace_id),
         });
+    }
+    // A tool working for a person (Superset's connection) speaks as that person for five minutes (proposal 0019).
+    if token.starts_with("bt_") {
+        return ui_session::authenticate_tool_token(app, token).await;
     }
     // A person's code editor speaks as that person, in one workspace (proposal 0010).
     if token.starts_with(EDITOR_TOKEN_PREFIX) {

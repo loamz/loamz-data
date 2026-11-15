@@ -401,6 +401,97 @@ paths:
       responses:
         '200': {description: Finished function run}
         '202': {description: Function run is pending}
+  /api/v1/workspaces/{ws}/knowledge/{id}/index:
+    post:
+      summary: Queue a knowledge-base index run
+      description: Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '202': {description: The queued indexing run}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/knowledge/{id}/search:
+    post:
+      summary: Search a knowledge base
+      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string, maxLength: 4000}
+                strategy: {type: string, enum: [hybrid, tree, graph, auto], default: auto}
+                k: {type: integer, minimum: 1, maximum: 100, default: 8}
+                filters:
+                  type: object
+                  properties:
+                    path_prefix: {type: string, maxLength: 512}
+      responses:
+        '200': {description: Visible results and the search trace id}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/knowledge/{id}/outline:
+    get:
+      summary: List a knowledge base's visible outline
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+        - in: query
+          name: path
+          required: false
+          schema: {type: string}
+      responses:
+        '200': {description: Outline nodes whose sources are currently visible}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/knowledge/{id}/section:
+    get:
+      summary: Read one section of a knowledge base
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+        - in: query
+          name: path
+          required: true
+          schema: {type: string}
+        - in: query
+          name: node_id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: The section, only when its source is currently visible}
+        '404': {$ref: '#/components/responses/Problem'}
   /api/v1/workspaces/{ws}/pipelines/{id}:
     get:
       summary: A pipeline's definition
@@ -612,6 +703,357 @@ paths:
       responses:
         '200':
           description: Airflow's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/v1/chat/completions:
+    post:
+      summary: "Call a chat model through the AI gateway, as the caller"
+      description: >-
+        OpenAI shape in and out (`stream: true` streams). `model` is the endpoint's name. The caller must be a workspace admin or have been given access to the endpoint; anyone else gets 404. The call is made to MLflow as the person, which holds them to its own roles and traces the call.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/v1/embeddings:
+    post:
+      summary: "Embed text through an AI gateway endpoint, as the caller"
+      description: >-
+        `{model: <endpoint name>, input: [...]}`; same access rules as chat.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/v1/models:
+    get:
+      summary: "The endpoints the caller may use"
+      description: >-
+        `{object: list, data: [{id, provider, model, kind, budget_left_usd}]}`.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/endpoints:
+    get:
+      summary: "Endpoints (admins: all; members: the ones they may use)"
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: "Create an endpoint (workspace admins)"
+      description: >-
+        `{name, description?, kind: chat|embedding, models: [{provider, model, secret, weight?, fallback_order?}]}`. The named provider keys must exist. A refusal leaves nothing behind in MLflow.
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/endpoints/{id}:
+    delete:
+      summary: "Delete an endpoint with its model definitions and access (workspace admins)"
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/endpoints/{id}/access:
+    get:
+      summary: "Who may use an endpoint (workspace admins)"
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: "Replace who may use an endpoint (workspace admins)"
+      description: >-
+        `{principals: [{principal: user:<id>|group:<name>, can: use}]}`, at most 200. Synced to MLflow as USE on the endpoint's generated id.
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/secrets:
+    get:
+      summary: "Provider keys by name (workspace admins); never their values"
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: "Store a provider key (workspace admins)"
+      description: >-
+        `{name, provider, api_key, api_base?}`; the key is write-only and encrypted by MLflow with the passphrase from OpenBao. Answers 503 until `LOAMZ_DATA_GATEWAY_KEK_REF` is set. `api_base` must be https.
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/secrets/{name}:
+    put:
+      summary: "Change a provider key or its address (workspace admins)"
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: "Delete a provider key (workspace admins); 409 while an endpoint uses it"
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/usage:
+    get:
+      summary: "Gateway usage by person, endpoint or day"
+      description: "Query `by` (person, endpoint, day), `since_ms`, `until_ms` (default the last 30 days). Workspace admins see everyone's; a member sees only their own. Counted once per call from MLflow's traces; cost is estimated from token counts with a price table (0 for a model with no price)."
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/traces:
+    get:
+      summary: "The newest gateway calls"
+      description: "Query `endpoint`, `person` (admins only), `limit` (up to 200). Admins see everyone's; a member only their own."
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/budgets:
+    get:
+      summary: "Budgets with what each has spent (workspace admins)"
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: "Create a budget, or replace it when `id` is given (workspace admins)"
+      description: "`{id?, scope: workspace|person|endpoint, target (user:<id> or an endpoint id), amount_usd, period: day|week|month, action: alert|reject}`. Spend is what the rollup counted, so it can lag about half a minute; `reject` answers 429 once the window's spend reaches the amount."
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/budgets/{id}:
+    delete:
+      summary: "Delete a budget (workspace admins)"
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/superset-ui/session:
+    post:
+      summary: Ask for a one-time ticket to open Superset's own screens (dashboards) in the workspace.
+      description: >-
+        The caller must be a person in the workspace. Answers `ticket` (works once, for a minute), `expires_ms` and `url`. The console hands the
+        ticket to Superset's own address (`s-<workspace id>.<base>`), which turns it into the cookie `loamz_su` there (`GET /superset-ui/exchange`).
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: The ticket
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: End all of the caller's sessions for Superset's screens here (sign-out).
+      parameters:
+      - *id002
+      responses:
+        '204':
+          description: Ended
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /superset-ui/exchange:
+    get:
+      summary: Turn a one-time ticket into a session cookie on Superset's own address, and go on to the page.
+      parameters:
+      - name: ticket
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: dark
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: quiet
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Renewed (quiet)
+        '303':
+          description: On to the page, with the cookie
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /superset-ui/:
+    get:
+      summary: Superset's own page, framed by the console.
+      description: Answers only to the cookie `loamz_su`, on the workspace's own site. Superset is given a short token for the person with the dashboards they may see, run and change; its own access manager believes nothing else.
+      responses:
+        '200':
+          description: The page
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /superset-ui/{path}:
+    get:
+      summary: A page file, or one of the API prefixes the page calls (`ui/`, `api/v2/`); documents, the worker interface and administrative routes are not passed.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: A call the framed page makes (starting a run, clearing a task).
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: A call the framed page makes.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      summary: A call the framed page makes (pausing a pipeline).
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: A call the framed page makes.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Superset's own answer
         '401':
           $ref: '#/components/responses/Problem'
         '404':
@@ -1401,7 +1843,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables:
     post:
-      summary: Create a catalog, schema, table, volume, view or function. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
+      summary: Create a catalog, schema, table, volume, view, function or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
         The creator owns it.
       parameters:
       - *id002

@@ -2,6 +2,7 @@
 // server's own words, which are written to be shown to a person.
 
 import { signOut, token } from "./auth";
+import * as mockConnections from "./mocks/connections";
 
 export class ApiError extends Error {
   constructor(
@@ -124,7 +125,7 @@ export async function readError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, res.status >= 500 ? "Something went wrong on our side." : `The request failed (${res.status}).`);
 }
 
-async function send(method: string, path: string, body?: BodyInit | object, headers: Record<string, string> = {}): Promise<Response> {
+export async function send(method: string, path: string, body?: BodyInit | object, headers: Record<string, string> = {}): Promise<Response> {
   const t = await token();
   if (!t) {
     await signOut();
@@ -560,6 +561,10 @@ export const savePipeline = (ws: string, id: string, definition: PipelineDefinit
 export const createPipeline = (ws: string, parent_id: string, name: string, definition: PipelineDefinition) =>
   json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "pipeline", parent_id, name, definition }));
 
+/** The same for Superset's own screens (dashboards). */
+export const openSupersetUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/superset-ui/session`, {}));
+export const closeSupersetUi = (ws: string) => send("DELETE", `${W(ws)}/superset-ui/session`).then(() => undefined, () => undefined);
+
 export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/session`).then(() => undefined, () => undefined);
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */
@@ -933,3 +938,187 @@ export async function getAlertHistory(ws: string, id: string): Promise<AlertHist
     throw err;
   }
 }
+
+// Function schemas visible and executable by the current caller.
+export type FunctionTool = { name: string; description: string; input_schema: unknown };
+export const functionTools = async (ws: string) => (await json<{ items: FunctionTool[] }>(send("GET", `${W(ws)}/functions`))).items;
+// Serving and feature-store contract (0017).
+export interface ServingDefinition { model: string; version?: string; alias?: string; compute: string | null; memory_mb: number; cpu_millis: number; idle_minutes: number; min_instances: number; env: Record<string, string> }
+export interface ServingEndpoint { id: string; name: string; state: "stopped" | "starting" | "ready" | "failed"; model: string; version: string; compute: string | null; replicas: number; last_request_ms: number | null; requests_24h: number; errors_24h: number; p50_ms: number | null; p95_ms: number | null; error: string | null; parent_id?: string; signature?: unknown }
+export interface FeatureDefinition { entities: { name: string; key: string; type: string }[]; source: string; timestamp: string; features: { name: string; type: string; description: string }[]; ttl_hours: number | null; online: boolean }
+export const servingList = (ws: string) => json<{ items: ServingEndpoint[] }>(send("GET", `${W(ws)}/serving`));
+export const servingGet = (ws: string, id: string) => json<ServingEndpoint>(send("GET", `${W(ws)}/serving/${enc(id)}`));
+export const servingPower = (ws: string, id: string, start: boolean) => none(send("POST", `${W(ws)}/serving/${enc(id)}/${start ? "start" : "stop"}`));
+export const servingLogs = (ws: string, id: string) => json<{ lines: string[] }>(send("GET", `${W(ws)}/serving/${enc(id)}/logs?tail=200`));
+export const servingInvoke = (ws: string, id: string, body: object) => json<unknown>(send("POST", `${W(ws)}/serving/${enc(id)}/invocations`, body));
+export const createServing = (ws: string, parent_id: string, name: string, definition: ServingDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "endpoint", parent_id, name, definition }));
+export const createFeature = (ws: string, parent_id: string, name: string, definition: FeatureDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "feature_view", parent_id, name, definition }));
+export const materializeFeature = (ws: string, id: string) => json<{ id: string }>(send("POST", `${W(ws)}/features/${enc(id)}/materialize`, {}));
+export const onlineFeatures = (ws: string, views: string[], entities: object[]) => json<{ rows: object[] }>(send("POST", `${W(ws)}/features/online`, { views, entities }));
+// Knowledge bases. These calls use the routes recorded in proposal 0018.
+export type KnowledgeSource = { kind: "volume"; path: string; globs: string[] } | { kind: "table"; path: string; text_column: string; id_column: string };
+export type KnowledgeStrategy = { kind: "hybrid"; embedding: string; chunk: { size: number; overlap: number } } | { kind: "tree" } | { kind: "graph"; extractor: string };
+export interface KnowledgeDefinition { description: string; sources: KnowledgeSource[]; strategies: KnowledgeStrategy[]; refresh: { mode: "manual" } }
+export interface KnowledgeResult { text: string; source: string; path: string; section: string; score: number; strategy: string }
+export const createKnowledge = (ws: string, parent_id: string, name: string, definition: KnowledgeDefinition) =>
+  json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "knowledge_base", parent_id, name, definition }));
+export const knowledgeIndex = (ws: string, id: string) => json<Run>(send("POST", `${W(ws)}/knowledge/${enc(id)}/index`, {}));
+export const knowledgeSearch = (ws: string, id: string, query: string, strategy: string) =>
+  json<{ items: KnowledgeResult[]; trace_id: string }>(send("POST", `${W(ws)}/knowledge/${enc(id)}/search`, { query, strategy, k: 8, filters: {} }));
+export const knowledgeOutline = (ws: string, id: string, path: string) =>
+  json<{ items: { node_id: string; title: string; level: number }[] }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/outline?path=${enc(path)}`));
+export const knowledgeSection = (ws: string, id: string, path: string, node: string) =>
+  json<{ text: string }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/section?path=${enc(path)}&node_id=${enc(node)}`));
+export const knowledgeModels = (ws: string) => json<{ data: { id: string; kind: string }[] }>(send("GET", `${W(ws)}/gateway/v1/models`));
+
+// Connections, Ingestion, and Notebook Kernels (0020)
+export type ConnectionKind = "postgres" | "mysql" | "http" | "s3" | "sheets";
+
+export interface Connection {
+  name: string;
+  kind: ConnectionKind;
+  host: string;
+  port?: number;
+  database?: string;
+  username?: string;
+  secret?: string;
+  allowed_hosts?: string[];
+  last_tested_ms?: number | null;
+  status?: "ok" | "failed" | "untested";
+  used_by?: string[];
+  created_ms?: number;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  message?: string;
+  latency_ms?: number;
+  tables?: string[];
+  columns?: string[];
+  rows?: (string | number | boolean | null)[][];
+}
+
+export interface CreateConnectionRequest {
+  name: string;
+  kind: ConnectionKind;
+  host: string;
+  port?: number;
+  database?: string;
+  username?: string;
+  secret: string;
+  allowed_hosts?: string[];
+}
+
+export interface IngestRequest {
+  connection: string;
+  source: {
+    tables?: string[];
+    query?: string;
+    endpoint?: string;
+  };
+  target: string;
+  mode: "replace" | "append" | "merge";
+  key?: string;
+}
+
+export interface Kernel {
+  id: string;
+  name?: string;
+  state: "starting" | "running" | "idle" | "dead";
+  compute?: string;
+  created_ms: number;
+  last_active_ms: number;
+  idle_seconds?: number;
+}
+
+export interface CreateKernelRequest {
+  compute?: string;
+  environment?: string;
+  name?: string;
+}
+
+export const connections = async (ws: string): Promise<Connection[]> => {
+  if (mockConnections.isMockActive()) return mockConnections.getConnections(ws);
+  try {
+    const res = await json<{ items: Connection[] }>(send("GET", `${W(ws)}/connections`));
+    return res.items;
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.getConnections(ws);
+    throw err;
+  }
+};
+
+export const createConnection = async (ws: string, body: CreateConnectionRequest): Promise<Connection> => {
+  if (mockConnections.isMockActive()) return mockConnections.createConnection(ws, body);
+  try {
+    return await json<Connection>(send("POST", `${W(ws)}/connections`, body));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.createConnection(ws, body);
+    throw err;
+  }
+};
+
+export const deleteConnection = async (ws: string, name: string): Promise<void> => {
+  if (mockConnections.isMockActive()) return mockConnections.deleteConnection(ws, name);
+  try {
+    await send("DELETE", `${W(ws)}/connections/${enc(name)}`);
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.deleteConnection(ws, name);
+    throw err;
+  }
+};
+
+export const testConnection = async (
+  ws: string,
+  name: string,
+  options?: { table?: string; query?: string }
+): Promise<ConnectionTestResult> => {
+  if (mockConnections.isMockActive()) return mockConnections.testConnection(ws, name, options);
+  try {
+    return await json<ConnectionTestResult>(send("POST", `${W(ws)}/connections/${enc(name)}/test`, options ?? {}));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.testConnection(ws, name, options);
+    throw err;
+  }
+};
+
+export const submitIngest = async (ws: string, body: IngestRequest): Promise<Run> => {
+  if (mockConnections.isMockActive()) return mockConnections.submitIngest(ws, body);
+  try {
+    return await json<Run>(send("POST", `${W(ws)}/ingest`, body));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.submitIngest(ws, body);
+    throw err;
+  }
+};
+
+export const kernels = async (ws: string): Promise<Kernel[]> => {
+  if (mockConnections.isMockActive()) return mockConnections.getKernels(ws);
+  try {
+    const res = await json<{ items: Kernel[] }>(send("GET", `${W(ws)}/kernels`));
+    return res.items;
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.getKernels(ws);
+    throw err;
+  }
+};
+
+export const startKernel = async (ws: string, body: CreateKernelRequest = {}): Promise<Kernel> => {
+  if (mockConnections.isMockActive()) return mockConnections.startKernel(ws, body);
+  try {
+    return await json<Kernel>(send("POST", `${W(ws)}/kernels`, body));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.startKernel(ws, body);
+    throw err;
+  }
+};
+
+export const deleteKernel = async (ws: string, id: string): Promise<void> => {
+  if (mockConnections.isMockActive()) return mockConnections.deleteKernel(ws, id);
+  try {
+    await send("DELETE", `${W(ws)}/kernels/${enc(id)}`);
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.deleteKernel(ws, id);
+    throw err;
+  }
+};
