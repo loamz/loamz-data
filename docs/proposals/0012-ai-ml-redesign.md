@@ -31,6 +31,8 @@ Status: proposed 15 Nov. Owner: the lead. Builds on 0008 (AI phase), 0011 (MLflo
 - The frame is read-only (0011). Anything that writes (create, delete, tag, alias) is a button of ours on the list or the object, using the gateway's own checks. MLflow's own write buttons are refused.
 - Light or dark follows the console (done: the frame reads the console's theme).
 
+Wireframes: [0012-wireframes.md](0012-wireframes.md).
+
 ## Stages
 
 1. **Experiments list.** Tabs All / Agents / Machine learning (from MLflow's experiment kind tag), Recent / Owned by me / All, columns Name, Type, Created by, Last modified, a **Create experiment** button (a dialog: `catalog.schema.name`, kind), the empty state with the code. Row click opens as now.
