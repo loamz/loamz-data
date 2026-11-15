@@ -55,6 +55,7 @@ fn settings(storage: Storage) -> Settings {
         directory_client: "loamz-data-directory".into(),
         directory_secret: Some("loamz-data/directory#secret".parse().unwrap()),
         metrics_token: None,
+        mlflow_door_key: None,
         openbao: None,
     }
 }

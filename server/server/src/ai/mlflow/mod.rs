@@ -7,6 +7,7 @@ pub mod artifacts;
 pub mod door;
 mod guard;
 pub mod model;
+pub mod native;
 mod otlp;
 mod registry;
 pub mod service;

@@ -185,7 +185,13 @@ pub(super) async fn serve(
     query: Option<String>,
     body: &[u8],
 ) -> Response {
-    match answer(app, c, method, below, query, body).await {
+    let outcome = super::native::within(
+        app,
+        &c.workspace.id,
+        answer(app, c, method, below, query, body),
+    )
+    .await;
+    match outcome {
         Ok(response) => response,
         Err(refused) => refused.into_response(),
     }
@@ -237,7 +243,7 @@ async fn special(
             h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
             return Ok(Some(res));
         }
-        ("GET", "ajax-api/2.0/mlflow/metrics/get-history-bulk") => {
+        ("GET", "ajax-api/2.0/mlflow/metrics/get-history-bulk") if !super::native::enabled(app) => {
             // Several runs' metric values for the charts: every run named must be one the caller may see.
             let runs: Vec<&str> = query
                 .iter()
@@ -264,7 +270,7 @@ async fn special(
             .await?;
             return Ok(Some(Json(history).into_response()));
         }
-        ("POST", "graphql") => {
+        ("POST", "graphql") if !super::native::enabled(app) => {
             return Ok(Some(
                 Json(graphql(app, c, json_body).await?).into_response(),
             ));
@@ -282,17 +288,26 @@ async fn answer(
     query: Option<String>,
     body: &[u8],
 ) -> Result<Response, Refused> {
+    let raw_query = query.clone();
     let query = pairs(query);
     let json_body: Value = if body.is_empty() {
         Value::Null
     } else {
         serde_json::from_slice(body).map_err(|_| Error::Invalid("the body is not JSON".into()))?
     };
-    if let Some(v) = empty(below).filter(|_| method == "GET" || method == "POST") {
+    let native = super::native::enabled(app);
+    if let Some(v) = empty(below)
+        .filter(|_| method == "GET" || method == "POST")
+        .filter(|_| !native)
+    {
         return Ok(Json(v).into_response());
     }
     if let Some(done) = special(app, c, method, below, &query, &json_body).await? {
         return Ok(done);
+    }
+    if native {
+        // `MLflow` decides, by the roles this server wrote for the person (see `native::sync_person`).
+        return Ok(super::native::pass(app, c, method, below, raw_query.as_deref(), body).await);
     }
     // Everything else is one of the gateway's operations, read-only, under the path the client would use.
     let rest = below.strip_prefix("ajax-api/").ok_or_else(missing)?;

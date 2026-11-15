@@ -64,8 +64,16 @@ fn cookie_of(headers: &HeaderMap) -> Option<&str> {
         .find(|v| !v.is_empty())
 }
 
+/// Brings `MLflow`'s roles for the caller in step with what the catalog says they may do (native mode; nothing to do otherwise).
+async fn sync(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
+    ui_session::ensure_person(&c)?;
+    super::native::sync_person(&app, &c).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn open(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
     let opened = ui_session::open_session(&app, &c.identity, &c.workspace.id).await?;
+    super::native::sync_person(&app, &c).await?;
     let seconds = ((opened.expires_ms - crate::kernel::now_ms()) / 1000).max(0);
     let mut response =
         axum::Json(json!({"expires_ms": opened.expires_ms, "url": "/mlflow-ui/"})).into_response();
@@ -219,17 +227,18 @@ async fn below(
     Ok(ui::serve(&app, &c, "GET", &path, query, &[]).await)
 }
 
-/// The page's `POST`s (searches, and its one GraphQL endpoint), with a body the size of any tracking call.
-async fn post_below(
-    State(app): State<Shared>,
+/// The page's calls that send something (searches, GraphQL, and in native mode its edits and deletes), with a body the size of any tracking call.
+async fn with_body(
+    method: &'static str,
+    app: Shared,
     headers: HeaderMap,
-    Path(path): Path<String>,
-    RawQuery(query): RawQuery,
+    path: String,
+    query: Option<String>,
     body: Bytes,
 ) -> Result<Response> {
     let identity = who(&app, &headers).await?;
     let c = ws_of(&app, identity).await?;
-    Ok(ui::serve(&app, &c, "POST", &path, query, &body).await)
+    Ok(ui::serve(&app, &c, method, &path, query, &body).await)
 }
 
 async fn ws_of(app: &Shared, identity: Identity) -> Result<WsCtx> {
@@ -245,5 +254,43 @@ pub fn routes() -> Routes {
         .delete("/api/v1/workspaces/{ws}/mlflow-ui/session", close)
         .get("/mlflow-ui/", shell)
         .get("/mlflow-ui/{*path}", below)
-        .post("/mlflow-ui/{*path}", post_below)
+        .post(
+            "/mlflow-ui/{*path}",
+            |State(app): State<Shared>,
+             headers: HeaderMap,
+             Path(path): Path<String>,
+             RawQuery(q): RawQuery,
+             body: Bytes| async move {
+                with_body("POST", app, headers, path, q, body).await
+            },
+        )
+        .put(
+            "/mlflow-ui/{*path}",
+            |State(app): State<Shared>,
+             headers: HeaderMap,
+             Path(path): Path<String>,
+             RawQuery(q): RawQuery,
+             body: Bytes| async move { with_body("PUT", app, headers, path, q, body).await },
+        )
+        .patch(
+            "/mlflow-ui/{*path}",
+            |State(app): State<Shared>,
+             headers: HeaderMap,
+             Path(path): Path<String>,
+             RawQuery(q): RawQuery,
+             body: Bytes| async move {
+                with_body("PATCH", app, headers, path, q, body).await
+            },
+        )
+        .delete(
+            "/mlflow-ui/{*path}",
+            |State(app): State<Shared>,
+             headers: HeaderMap,
+             Path(path): Path<String>,
+             RawQuery(q): RawQuery,
+             body: Bytes| async move {
+                with_body("DELETE", app, headers, path, q, body).await
+            },
+        )
+        .post("/api/v1/workspaces/{ws}/mlflow-ui/sync", sync)
 }

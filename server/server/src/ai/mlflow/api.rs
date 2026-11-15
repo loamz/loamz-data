@@ -154,6 +154,25 @@ async fn handle(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Refused> {
+    let workspace = c.workspace.id.clone();
+    let a = app.clone();
+    super::native::ensure_workspace(&a, &workspace).await?;
+    super::native::within(
+        &a,
+        &workspace,
+        handle_in(method, app, c, query, headers, body),
+    )
+    .await
+}
+
+async fn handle_in(
+    method: &'static str,
+    app: Shared,
+    c: WsCtx,
+    query: Option<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Refused> {
     let path = c.params.get("path").cloned().unwrap_or_default();
     if method == "POST" && path.trim_matches('/') == "v1/traces" {
         otlp::ingest(&app, &c, &headers, body).await?;
@@ -173,6 +192,17 @@ async fn handle(
         serde_json::from_slice(&body).map_err(|_| Error::Invalid("the body is not JSON".into()))?
     };
     let answer = service::handle(&app, &c, op, path.trim_matches('/'), &query, &json).await?;
+    // What a person has just made is theirs in `MLflow`'s own roles too, before they look at it there.
+    let made = matches!(
+        op,
+        model::Op::ExperimentCreate | model::Op::RegisteredModelCreate
+    );
+    if made {
+        let synced = super::native::sync_person(&app, &c).await;
+        if let Err(e) = synced {
+            tracing::warn!(error = ?e, "MLflow's roles could not be brought in step after a create");
+        }
+    }
     // `/version` is plain text; everything else is JSON.
     Ok(match answer {
         Value::String(text) if op == model::Op::Version => {

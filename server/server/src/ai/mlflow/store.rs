@@ -444,3 +444,42 @@ pub async fn forget_object<'e, E: Executor<'e, Database = Any>>(
     .await?;
     Ok(())
 }
+
+/// The workspace a catalog object's `MLflow` rows belong to (they all share one).
+pub async fn workspace_of_securable<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    securable_id: &str,
+) -> Result<Option<String>> {
+    let row =
+        sqlx::query("SELECT workspace_id FROM mlflow_objects WHERE securable_id = $1 LIMIT 1")
+            .bind(securable_id)
+            .fetch_optional(e)
+            .await?;
+    Ok(match row {
+        Some(r) => Some(r.try_get::<String, _>("workspace_id")?),
+        None => None,
+    })
+}
+
+/// Everything of a workspace that is a catalog object in `MLflow` too: experiments, and registered models (which are models or prompts in the
+/// catalog). As `(kind, upstream id, securable id)`.
+pub async fn objects_of_workspace<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+) -> Result<Vec<(String, String, String)>> {
+    let rows = sqlx::query(
+        "SELECT kind, upstream_id, securable_id FROM mlflow_objects WHERE workspace_id = $1 AND kind IN ('experiment', 'model')",
+    )
+    .bind(workspace)
+    .fetch_all(e)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok((
+                r.try_get::<String, _>("kind")?,
+                r.try_get::<String, _>("upstream_id")?,
+                r.try_get::<String, _>("securable_id")?,
+            ))
+        })
+        .collect()
+}

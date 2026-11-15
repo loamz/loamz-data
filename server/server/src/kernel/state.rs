@@ -21,6 +21,8 @@ pub struct App {
     pub metrics: crate::metrics::Metrics,
     /// The bearer token a monitoring system scrapes `/metrics` with, from the vault. None: there is no such route.
     pub metrics_token: Option<String>,
+    /// The key the door signs identity with for `MLflow`'s own access control. None: `MLflow` is spoken to as before (proposal 0013).
+    pub mlflow_door_key: Option<String>,
     /// The directory of people and organizations, where the installation's admin creates them. None: it is not connected.
     pub directory: Option<Arc<dyn Directory>>,
     /// Where people's code editors run (proposal 0010). None: the Workspace says the editor is not set up.
@@ -78,6 +80,7 @@ impl App {
             vault: None,
             metrics: crate::metrics::Metrics::default(),
             metrics_token: secrets.metrics_token.clone(),
+            mlflow_door_key: secrets.mlflow_door_key.clone(),
             directory: settings.directory(secrets)?,
             editors: match (&settings.ide_image, settings.ide_upstream.as_deref()) {
                 (Some((image, api, console)), _) => {

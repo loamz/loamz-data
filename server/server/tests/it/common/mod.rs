@@ -660,6 +660,7 @@ async fn build_with_rate_limit(
         directory_client: "loamz-data-directory".into(),
         directory_secret: None,
         metrics_token: None,
+        mlflow_door_key: None,
         openbao: None,
     };
     db.migrate(&MIGRATIONS).await.unwrap();

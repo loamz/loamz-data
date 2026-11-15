@@ -38,6 +38,12 @@ export function MlflowExperiment({ ws, id }: { ws: string; id: string }) {
   return <MlflowView ws={ws} to={`experiments/${found.data.id}/${FIRST[found.data.kind]}`} />;
 }
 
+/** MLflow's router keeps the workspace in the query of the address it shows (inside the `#`): put ours there unless the place already names one. */
+function inWorkspace(place: string, ws: string): string {
+  if (/[?&]workspace=/.test(place)) return place;
+  return `${place}${place.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(ws)}`;
+}
+
 /** MLflow's own screens (traces, runs, comparison, versions) inside the console. The page is MLflow's, served by the Data server's door at
  * `/mlflow-ui/` to this person's cookie, so everything it shows has been through the same checks as our own pages. Where you are in it is kept in
  * this page's address, so the back button, a reload and a shared link come back to the same place. */
@@ -84,9 +90,15 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
       );
     setState("opening");
     void open(true);
+    // Grants change while a page is open: look again every few minutes, and when the person comes back to the tab.
+    const sync = setInterval(() => void api.syncMlflowUi(ws), 5 * 60_000);
+    const back = () => document.visibilityState === "visible" && void api.syncMlflowUi(ws);
+    document.addEventListener("visibilitychange", back);
     return () => {
       live = false;
       clearTimeout(renew);
+      clearInterval(sync);
+      document.removeEventListener("visibilitychange", back);
       watch.disconnect();
     };
   }, [ws]);
@@ -129,7 +141,7 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
               <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
             </div>
           ) : (
-            <iframe ref={frame} title="MLflow" src={`/mlflow-ui/#/${first}`} onLoad={follow} className="absolute inset-0 h-full w-full border-0 bg-background" />
+            <iframe ref={frame} title="MLflow" src={`/mlflow-ui/#/${inWorkspace(first, ws)}`} onLoad={follow} className="absolute inset-0 h-full w-full border-0 bg-background" />
           )}
         </div>
       </div>

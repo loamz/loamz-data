@@ -43,8 +43,27 @@ printf %s "$want" >.dev/migrations.sha
 # MLflow, behind the gateway, as in production (its own server on this computer only). Without it the console's MLflow screens say it is not set up.
 MLFLOW_PY=${LOAMZ_CACHE:-$HOME/.cache/loamz}/mlflow-venv/bin/python
 if [ -x "$MLFLOW_PY" ]; then
-  MLFLOW_DISABLE_AGENT_HINT=1 setsid "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port 5100 --backend-store-uri "sqlite:///$PWD/.dev/mlflow.db" --static-prefix /mlflow-ui --workers 1 >.dev/mlflow.log 2>&1 &
-  mlpid=$!
+  # With `mlflow[auth]` installed MLflow runs with its own roles and workspaces (proposal 0013); without it, as before. A switch of mode starts
+  # both databases afresh (what one mode made, the other cannot read): the old ones are set aside, never deleted.
+  mode=plain
+  if [ "${LOAMZ_MLFLOW_NATIVE:-1}" != 0 ] && "$MLFLOW_PY" -c "import flask_wtf" 2>/dev/null; then mode=native; fi
+  if [ -f .dev/data.db ] && [ "$(cat .dev/mlflow.mode 2>/dev/null || echo plain)" != "$mode" ]; then
+    stamp=$(date +%Y%m%d-%H%M%S)
+    mv .dev/data.db ".dev/data.db.old-$stamp"; rm -f .dev/data.db-shm .dev/data.db-wal .dev/agent.secret
+    [ -f .dev/mlflow.db ] && mv .dev/mlflow.db ".dev/mlflow.db.old-$stamp"
+    echo "dev: MLflow's mode is now $mode; the old development databases were set aside as .dev/*.old-$stamp, new ones start empty" >&2
+  fi
+  printf %s "$mode" >.dev/mlflow.mode
+  if [ "$mode" = native ]; then
+    source scripts/lib-mlflow.sh
+    mlflow_native "$PWD/.dev/mlflow-native" 5100 "$MLFLOW_PY"
+    mlpid=$MLFLOW_PID
+    put loamz-data/mlflow "{\"door_key\": \"$(cat .dev/mlflow-native/door.key)\"}"
+    export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key
+  else
+    MLFLOW_DISABLE_AGENT_HINT=1 setsid "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port 5100 --backend-store-uri "sqlite:///$PWD/.dev/mlflow.db" --static-prefix /mlflow-ui --workers 1 >.dev/mlflow.log 2>&1 &
+    mlpid=$!
+  fi
   # Under /mlflow-ui because MLflow serves its screens and its API below one prefix; the gateway and the framed screens both use it.
   export LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:5100/mlflow-ui
 else

@@ -67,6 +67,21 @@ pub async fn open_session(app: &App, identity: &Identity, workspace: &str) -> Re
     })
 }
 
+/// Only a person (not an editor, a job, a service or an agent) has a place in `MLflow`'s own roles.
+///
+/// # Errors
+/// The caller is not a person.
+pub fn ensure_person(c: &crate::governance::context::WsCtx) -> Result<()> {
+    if c.identity.kind != crate::kernel::auth::Kind::Person
+        || c.identity.is_editor()
+        || c.identity.scope.is_some()
+        || c.identity.actor.is_some()
+    {
+        return Err(Error::NotFound("not found".into()));
+    }
+    Ok(())
+}
+
 /// Ends all of the caller's sessions for `MLflow`'s screens here (signing out). Fine when there are none.
 ///
 /// # Errors

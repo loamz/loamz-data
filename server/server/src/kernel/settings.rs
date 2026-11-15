@@ -61,6 +61,10 @@ pub struct Settings {
     pub directory_secret: Option<SecretRef>,
     /// The token a monitoring system scrapes `/metrics` with, by reference. Without it there is no such route.
     pub metrics_token: Option<SecretRef>,
+    /// The key the door signs people's identity with for `MLflow`'s own access control (`LOAMZ_DATA_MLFLOW_DOOR_KEY_REF`), the same key
+    /// `deploy/mlflow/loamz_auth.py` verifies with. Set: `MLflow` runs with its own roles and workspaces and the Data server speaks to it as
+    /// each person (proposal 0013). Not set: the earlier gateway, with names made unique by a prefix.
+    pub mlflow_door_key: Option<SecretRef>,
     /// Where the secrets are: `OpenBao`, and how this server logs in to it. Needed when any setting names a secret.
     pub openbao: Option<OpenBaoSettings>,
 }
@@ -95,6 +99,7 @@ pub struct Secrets {
     pub serverless_token: Option<String>,
     pub directory_secret: Option<String>,
     pub metrics_token: Option<String>,
+    pub mlflow_door_key: Option<String>,
 }
 
 /// The git hosts people may save a sign-in for, from the environment.
@@ -181,6 +186,13 @@ impl Settings {
                 return Err("the metrics token must be at least 32 characters".into());
             }
             out.metrics_token = Some(t);
+        }
+        if let Some(r) = &self.mlflow_door_key {
+            let k = fetch(vault, r).await?;
+            if k.len() < 32 {
+                return Err("the MLflow door key must be at least 32 characters".into());
+            }
+            out.mlflow_door_key = Some(k);
         }
         Ok(out)
     }
@@ -473,6 +485,7 @@ impl Settings {
                 .unwrap_or_else(|| "loamz-data-directory".into()),
             directory_secret: reference("LOAMZ_DATA_DIRECTORY_SECRET_REF")?,
             metrics_token: reference("LOAMZ_DATA_METRICS_TOKEN_REF")?,
+            mlflow_door_key: reference("LOAMZ_DATA_MLFLOW_DOOR_KEY_REF")?,
             openbao: openbao()?,
             agent_clients: var("LOAMZ_DATA_AGENT_CLIENTS")
                 .map(|v| {

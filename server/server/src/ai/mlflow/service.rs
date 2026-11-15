@@ -32,6 +32,10 @@ use crate::{
 /// The most a request body may be: tracking calls are small, and a batch of metrics well under this.
 pub const MAX_BODY: usize = 2 * 1024 * 1024;
 
+pub(super) fn client() -> &'static reqwest::Client {
+    http()
+}
+
 fn http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -41,6 +45,21 @@ fn http() -> &'static reqwest::Client {
             .build()
             .unwrap_or_default()
     })
+}
+
+/// When `MLflow` has its own access control, this server speaks to it as itself (an administrator there, after its own checks on the person)
+/// and says which workspace the call is about. Otherwise the request is left as it is.
+fn as_service(app: &App, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    let Some(identity) = super::native::identity_header(app, super::native::SERVICE) else {
+        return request;
+    };
+    let request = request.header(super::native::IDENTITY, identity);
+    match super::native::current() {
+        Some(scope) if !scope.workspace.is_empty() => {
+            request.header(super::native::WORKSPACE, scope.workspace)
+        }
+        _ => request,
+    }
 }
 
 pub(super) fn missing() -> Error {
@@ -63,6 +82,7 @@ pub(super) async fn send(
     let mut request = http()
         .request(method, format!("{}/{path}", base.trim_end_matches('/')))
         .query(query);
+    request = as_service(app, request);
     if let Some(body) = body {
         request = request.json(body);
     }
@@ -98,14 +118,16 @@ pub(super) async fn fetch_raw(app: &App, path: &str) -> Result<(u16, Option<Stri
         .mlflow_url
         .as_deref()
         .ok_or_else(|| Error::Unavailable("MLflow is not set up on this server".into()))?;
-    let reply = http()
-        .get(format!("{}/{path}", base.trim_end_matches('/')))
-        .send()
-        .await
-        .map_err(|e| {
-            tracing::warn!(error = %e, "MLflow did not answer");
-            Error::Unavailable("MLflow did not answer".into())
-        })?;
+    let reply = as_service(
+        app,
+        http().get(format!("{}/{path}", base.trim_end_matches('/'))),
+    )
+    .send()
+    .await
+    .map_err(|e| {
+        tracing::warn!(error = %e, "MLflow did not answer");
+        Error::Unavailable("MLflow did not answer".into())
+    })?;
     let status = reply.status().as_u16();
     let kind = reply
         .headers()
@@ -130,9 +152,12 @@ pub(super) async fn send_bytes(
         .mlflow_url
         .as_deref()
         .ok_or_else(|| Error::Unavailable("MLflow is not set up on this server".into()))?;
-    let mut request = http()
-        .post(format!("{}/{path}", base.trim_end_matches('/')))
-        .body(body);
+    let mut request = as_service(
+        app,
+        http()
+            .post(format!("{}/{path}", base.trim_end_matches('/')))
+            .body(body),
+    );
     for (k, v) in headers {
         request = request.header(*k, *v);
     }
@@ -241,7 +266,7 @@ pub(super) fn query_of<'a>(query: &'a [(String, String)], key: &str) -> Option<&
 /// An experiment's name as a person sees it.
 fn show_name(ctx: &WsCtx, experiment: &mut Value) -> Result<()> {
     let upstream = experiment["name"].as_str().unwrap_or_default();
-    let public = model::public_name(&ctx.workspace.id, upstream)
+    let public = super::native::shown_name(&ctx.workspace.id, upstream)
         .ok_or_else(|| Error::Internal("an experiment of another workspace was returned".into()))?;
     experiment["name"] = json!(public);
     Ok(())
@@ -305,7 +330,7 @@ pub async fn handle(
             let upstream = store::upstream_of(app.db.pool(), &ctx.workspace.id, "experiment", &sid)
                 .await?
                 .ok_or_else(missing)?;
-            let kept = model::upstream_name(&ctx.workspace.id, given);
+            let kept = super::native::up_name(&ctx.workspace.id, given);
             let mut v = send(
                 app,
                 Method::GET,
@@ -475,7 +500,7 @@ async fn experiment_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value
     {
         return Err(Error::Conflict(format!("{given} already exists")));
     }
-    let mut upstream_body = json!({"name": model::upstream_name(&ctx.workspace.id, given)});
+    let mut upstream_body = json!({"name": super::native::up_name(&ctx.workspace.id, given)});
     if let Some(tags) = body.get("tags") {
         upstream_body["tags"] = tags.clone();
     }
@@ -568,10 +593,10 @@ async fn experiment_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value
     let mut out: Vec<Value> = Vec::new();
     let mut token: Option<String> = None;
     for _ in 0..MAX_PAGES {
-        let mut page = json!({
-            "max_results": PAGE, "view_type": view,
-            "filter": format!("name LIKE '{}.%'", ctx.workspace.id),
-        });
+        let mut page = json!({"max_results": PAGE, "view_type": view});
+        if let Some(filter) = super::native::like_workspace(&ctx.workspace.id) {
+            page["filter"] = json!(filter);
+        }
         if let Some(t) = &token {
             page["page_token"] = json!(t);
         }
@@ -705,6 +730,15 @@ async fn run_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
 /// # Errors
 /// `MLflow` is needed and cannot be reached, or the database could not be written.
 pub async fn forget(app: &App, securable_id: &str) -> Result<()> {
+    match store::workspace_of_securable(app.db.pool(), securable_id).await? {
+        Some(workspace) => {
+            super::native::within(app, &workspace, forget_in(app, securable_id)).await
+        }
+        None => forget_in(app, securable_id).await,
+    }
+}
+
+async fn forget_in(app: &App, securable_id: &str) -> Result<()> {
     let held = store::of_securable(app.db.pool(), securable_id).await?;
     // The files first: they are ours, and the retry of a failed task finds the map rows still there.
     let runs: Vec<String> = held

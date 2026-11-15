@@ -1596,6 +1596,7 @@ dependencies = [
  "chrono",
  "cron",
  "futures-util",
+ "hmac",
  "http-body-util",
  "jsonwebtoken",
  "loamz-lake",

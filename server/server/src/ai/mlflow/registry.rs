@@ -42,7 +42,7 @@ fn kept(ctx: &WsCtx, given: &str) -> Result<String> {
             "name it as catalog.schema.name, in lower case with digits and underscores".into(),
         )
     })?;
-    Ok(model::upstream_name(&ctx.workspace.id, given))
+    Ok(super::native::up_name(&ctx.workspace.id, given))
 }
 
 /// Takes the workspace's prefix off every `name` in an answer, so a person sees the names they gave. A name from another workspace
@@ -53,8 +53,8 @@ fn show(ctx: &WsCtx, value: &mut Value) -> Result<()> {
             for (key, inner) in map.iter_mut() {
                 if key == "name" {
                     if let Some(upstream) = inner.as_str() {
-                        let public =
-                            model::public_name(&ctx.workspace.id, upstream).ok_or_else(|| {
+                        let public = super::native::shown_name(&ctx.workspace.id, upstream)
+                            .ok_or_else(|| {
                                 Error::Internal(
                                     "a registry entry of another workspace was returned".into(),
                                 )
@@ -339,14 +339,12 @@ async fn search(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Va
         Kind::Model
     };
     // MLflow keeps prompts out of a registered-model search unless the filter names the prompt tag.
-    let upstream_filter = if wants_prompts {
-        format!(
-            "name LIKE '{}.%' AND tags.`{}` = 'true'",
-            ctx.workspace.id,
-            model::PROMPT_TAG
-        )
-    } else {
-        format!("name LIKE '{}.%'", ctx.workspace.id)
+    let in_workspace = super::native::like_workspace(&ctx.workspace.id);
+    let upstream_filter = match (wants_prompts, in_workspace) {
+        (true, Some(like)) => format!("{like} AND tags.`{}` = 'true'", model::PROMPT_TAG),
+        (true, None) => format!("tags.`{}` = 'true'", model::PROMPT_TAG),
+        (false, Some(like)) => like,
+        (false, None) => String::new(),
     };
     let mut out: Vec<Value> = Vec::new();
     let mut token: Option<String> = None;
@@ -374,7 +372,7 @@ async fn search(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Va
         {
             let Some(public) = item["name"]
                 .as_str()
-                .and_then(|n| model::public_name(&ctx.workspace.id, n))
+                .and_then(|n| super::native::shown_name(&ctx.workspace.id, n))
             else {
                 continue;
             };

@@ -536,3 +536,6 @@ export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W
 export const openMlflowUi = async (ws: string) => ((await json<{ expires_ms: number }>(send("POST", `${W(ws)}/mlflow-ui/session`, {}))).expires_ms);
 /** Ends the person's MLflow sessions here (signing out), so the next person at this browser finds nothing open. Never fails the sign-out. */
 export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/session`).then(() => undefined, () => undefined);
+
+/** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */
+export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/sync`, {}).then(() => undefined, () => undefined);
