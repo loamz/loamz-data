@@ -63,6 +63,7 @@ export function UserMenu({
   sidebar?: boolean;
 }) {
   const [theme, setThemeState] = useState(getTheme);
+  const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   useEffect(() => applyTheme(theme), [theme]);
   const collapsed = useSidebarCollapsed();
 
@@ -107,7 +108,8 @@ export function UserMenu({
       <MenuContent
         side={sidebar ? "top" : "bottom"}
         align={sidebar ? "start" : "end"}
-        collisionPadding={sidebar ? 0 : 8}
+        sideOffset={sidebar ? 8 : 6}
+        collisionPadding={8}
         className={sidebar ? (collapsed ? "w-44" : "w-[var(--radix-dropdown-menu-trigger-width)] min-w-0") : "min-w-44"}
       >
         <div className="px-2.5 py-1.5">
@@ -118,7 +120,7 @@ export function UserMenu({
         <MenuSeparator />
         {allWs && allWs.length > 0 && (
           <MenuSub>
-            <MenuSubTrigger>
+            <MenuSubTrigger value={currentWorkspace?.name}>
               <span className="flex items-center gap-2">
                 <Building2 className="size-4 text-muted" />
                 <span>Workspace</span>
@@ -141,27 +143,28 @@ export function UserMenu({
             </MenuSubContent>
           </MenuSub>
         )}
-        <div className="px-1.5 py-1" role="radiogroup" aria-label="Theme">
-          <span className="flex w-full items-center gap-0.5 rounded-md border border-border bg-background/50 p-0.5">
-            {([["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "System", Laptop]] as const).map(([value, label, Icon]) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={theme === value}
-                aria-label={label}
-                title={label}
-                onClick={() => changeTheme(value)}
-                className={cn(
-                  "flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-accent",
-                  theme === value ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground",
-                )}
-              >
-                <Icon className="size-4" />
-              </button>
-            ))}
-          </span>
-        </div>
+        <MenuSub>
+          <MenuSubTrigger value={theme === "system" ? "System" : theme === "dark" ? "Dark" : "Light"}>
+            <span className="flex items-center gap-2">
+              {dark ? <Moon className="size-4 text-muted" /> : <Sun className="size-4 text-muted" />}
+              <span>Theme</span>
+            </span>
+          </MenuSubTrigger>
+          <MenuSubContent sideOffset={8}>
+            <MenuItem onSelect={() => changeTheme("light")}>
+              <Sun /> Light
+              {theme === "light" && <Check className="ml-auto size-4" />}
+            </MenuItem>
+            <MenuItem onSelect={() => changeTheme("dark")}>
+              <Moon /> Dark
+              {theme === "dark" && <Check className="ml-auto size-4" />}
+            </MenuItem>
+            <MenuItem onSelect={() => changeTheme("system")}>
+              <Laptop /> System
+              {theme === "system" && <Check className="ml-auto size-4" />}
+            </MenuItem>
+          </MenuSubContent>
+        </MenuSub>
         {children}
         <MenuSeparator />
         <MenuItem onSelect={() => void signOut()}>
