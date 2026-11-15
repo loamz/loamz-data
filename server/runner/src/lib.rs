@@ -17,6 +17,7 @@ pub mod commit;
 pub mod door;
 pub mod exec;
 pub mod fetch;
+pub mod kernel;
 pub mod pool;
 pub mod spec;
 pub mod work;

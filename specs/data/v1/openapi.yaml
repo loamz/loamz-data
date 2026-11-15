@@ -3660,6 +3660,104 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
+  # cx-kernels: Jupyter kernels on customer compute
+  /api/v1/workspaces/{ws}/kernels:
+    post:
+      summary: Start a Jupyter kernel with compute and environment
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [compute]
+              properties:
+                compute: {type: string}
+                environment: {type: string}
+                name: {type: string}
+      responses:
+        '201':
+          description: Started kernel
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, state]
+                properties:
+                  id: {type: string}
+                  state: {type: string}
+        '404':
+          $ref: '#/components/responses/Problem'
+    get:
+      summary: List Jupyter kernels in the workspace
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Visible kernels
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, compute, environment, state, created_by, created_ms, last_activity_ms]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        compute: {type: string}
+                        environment: {type: string}
+                        state: {type: string}
+                        created_by: {type: string}
+                        created_ms: {type: integer}
+                        last_activity_ms: {type: integer}
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/kernels/{id}:
+    delete:
+      summary: Terminate a Jupyter kernel
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '204':
+          description: Terminated
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/kernels/{id}/channels:
+    get:
+      summary: WebSocket proxy / relay for kernel communication
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '101':
+          description: Switching Protocols to WebSocket
+        '404':
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
     bearer:
