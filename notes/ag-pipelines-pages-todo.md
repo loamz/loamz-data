@@ -10,4 +10,4 @@
 - [x] 8. Definition, Permissions, and Audit tabs integration
 - [x] 9. Unit tests in `web/src/units.test.ts`
 - [x] 10. e2e workflow test step in `web/e2e/workflow.spec.mjs` and docs in `docs-site/docs/console/pipelines.md`
-- [ ] 11. Run checks and generate `notes/ag-pipelines-pages-handoff.md`
+- [x] 11. Run checks and generate `notes/ag-pipelines-pages-handoff.md`
