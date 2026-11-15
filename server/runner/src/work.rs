@@ -37,6 +37,9 @@ pub struct Lease {
     /// Secrets the job asked for: environment variable name to value. Given to the sandbox's environment and scrubbed from its output.
     #[serde(default)]
     pub secrets: std::collections::BTreeMap<String, String>,
+    /// Connections the job may reach through the runner egress door.
+    #[serde(default)]
+    pub egress: Vec<crate::egress::EgressGrant>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -686,7 +689,16 @@ async fn go(
     } else {
         None
     };
-    let staged = stage(lease, &api, dir, writing, reading).await?;
+    let has_egress = !lease.egress.is_empty();
+    let egress_doors = if has_egress {
+        Some(
+            crate::egress::EgressDoors::start(&dir.join("egress"), &lease.egress)
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let staged = stage(lease, &api, dir, writing, reading, has_egress).await?;
     let workspace = dir.join("workspace");
     let report = sandboxed(lease, machine, dir, &workspace, staged, stop).await;
     if let Some(b) = &broker {
@@ -698,6 +710,7 @@ async fn go(
         );
     }
     drop(broker);
+    drop(egress_doors);
     // The lease ends with the run: from here both doors refuse everything.
     if let Some(doors) = &doors {
         doors.close().await;
@@ -721,6 +734,7 @@ async fn stage(
     dir: &Path,
     writing: bool,
     reading: bool,
+    has_egress: bool,
 ) -> Result<Staged, String> {
     let io = |e: std::io::Error| e.to_string();
     let spec = &lease.run.spec;
@@ -800,6 +814,9 @@ async fn stage(
     if reading {
         mounts.push(("broker".to_owned(), dir.join("broker")));
     }
+    if has_egress {
+        mounts.push(("egress".to_owned(), dir.join("egress")));
+    }
     Ok(Staged {
         mounts,
         script: if spec["function_id"].is_string() {
@@ -807,7 +824,7 @@ async fn stage(
         } else {
             "main.py"
         },
-        doors: writing || reading,
+        doors: writing || reading || has_egress,
         python_path,
     })
 }
