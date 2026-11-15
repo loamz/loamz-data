@@ -55,14 +55,19 @@ fn hide_ungoverned() -> String {
     let parts = NOT_THEIRS
         .iter()
         .map(|selector| format!("{selector}{{display:none!important}}"));
-    format!("<style>{}</style>", links.chain(parts).collect::<String>())
+    // Its sidebar is painted with a coloured gradient; the console's own sidebar is one plain colour (set by the bridge from light or dark).
+    let side = "div:has(>aside){background-image:none!important;background-color:var(--loamz-side,#ebedf2)!important}";
+    format!(
+        "<style>{}{side}</style>",
+        links.chain(parts).collect::<String>()
+    )
 }
 
 /// A small script put at the top of `MLflow`'s page, because the console and this page are different origins and cannot reach into each other.
 /// It does three things and nothing else, and speaks only to the console's own site: starts the page in the console's light or dark (the query
 /// `dark`); tells the console where in `MLflow` the person is (its router moves with `pushState`, which says nothing); and, when the console says
 /// so, changes the theme or renews the session with a fresh ticket.
-const BRIDGE: &str = r"<script>(function(){var key='_mlflow_dark_mode_toggle_enabled';try{var q=new URLSearchParams(location.search);if(q.has('dark')){localStorage.setItem(key,q.get('dark'));history.replaceState(null,'',location.pathname+location.hash)}}catch(e){}var parentOrigin=location.protocol+'//w-'+location.host.slice(2);function say(){try{parent.postMessage({loamz:'mlflow-place',hash:location.hash},parentOrigin)}catch(e){}}['pushState','replaceState'].forEach(function(n){var o=history[n];history[n]=function(){var r=o.apply(this,arguments);say();return r}});addEventListener('hashchange',say);addEventListener('popstate',say);addEventListener('load',say);addEventListener('message',function(e){if(e.origin!==parentOrigin||!e.data)return;if(e.data.loamz==='mlflow-theme'){try{localStorage.setItem(key,String(!!e.data.dark))}catch(x){}location.reload()}if(e.data.loamz==='mlflow-ticket'&&typeof e.data.ticket==='string'){fetch('/mlflow-ui/exchange?quiet=1&ticket='+encodeURIComponent(e.data.ticket),{credentials:'same-origin'})}})})();</script>";
+const BRIDGE: &str = r"<script>(function(){var key='_mlflow_dark_mode_toggle_enabled';try{var q=new URLSearchParams(location.search);if(q.has('dark')){localStorage.setItem(key,q.get('dark'));history.replaceState(null,'',location.pathname+location.hash)}}catch(e){}try{document.documentElement.style.setProperty('--loamz-side',localStorage.getItem(key)==='true'?'#1a1a1a':'#ebedf2')}catch(e){}var parentOrigin=location.protocol+'//w-'+location.host.slice(2);function say(){try{parent.postMessage({loamz:'mlflow-place',hash:location.hash},parentOrigin)}catch(e){}}['pushState','replaceState'].forEach(function(n){var o=history[n];history[n]=function(){var r=o.apply(this,arguments);say();return r}});addEventListener('hashchange',say);addEventListener('popstate',say);addEventListener('load',say);addEventListener('message',function(e){if(e.origin!==parentOrigin||!e.data)return;if(e.data.loamz==='mlflow-theme'){try{localStorage.setItem(key,String(!!e.data.dark))}catch(x){}location.reload()}if(e.data.loamz==='mlflow-ticket'&&typeof e.data.ticket==='string'){fetch('/mlflow-ui/exchange?quiet=1&ticket='+encodeURIComponent(e.data.ticket),{credentials:'same-origin'})}})})();</script>";
 
 /// The cookie of `MLflow`'s own address. The console's site and this one are siblings (`w-<id>` and `m-<id>` under one base), so the browser
 /// sends a `Strict` cookie to the framed page; on `*.localhost`, where each name is a site of its own, only `None` is sent (development only).
