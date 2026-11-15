@@ -718,3 +718,162 @@ export async function resumePipeline(ws: string, id: string): Promise<void> {
     throw err;
   }
 }
+
+// Alerts API (contract 0019)
+export type {
+  AlertOperator,
+  AlertState,
+  AlertVerdict,
+  AlertCondition,
+  AlertNotify,
+  Alert,
+  AlertDraft,
+  AlertHistoryEntry,
+  AlertCheckResult,
+} from "./mocks/alerts";
+import {
+  alertMockStore,
+  evaluateCondition as evalCondition,
+  formatNotifySummary as formatAlertNotify,
+  type Alert,
+  type AlertDraft,
+  type AlertHistoryEntry,
+  type AlertCheckResult,
+} from "./mocks/alerts";
+export { evalCondition, formatAlertNotify };
+
+export async function listAlerts(ws: string, query?: string): Promise<Alert[]> {
+  if (isMockEnabled()) {
+    return alertMockStore.list(ws, query);
+  }
+  const q = query ? `?q=${encodeURIComponent(query)}` : "";
+  try {
+    const res = await json<{ items: Alert[] } | Alert[]>(send("GET", `${W(ws)}/alerts${q}`));
+    return Array.isArray(res) ? res : res.items;
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.list(ws, query);
+    }
+    throw err;
+  }
+}
+
+export async function getAlert(ws: string, id: string): Promise<Alert> {
+  if (isMockEnabled()) {
+    const a = alertMockStore.get(ws, id);
+    if (!a) throw new ApiError(404, "Alert not found");
+    return a;
+  }
+  try {
+    return await json<Alert>(send("GET", `${W(ws)}/alerts/${enc(id)}`));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      const a = alertMockStore.get(ws, id);
+      if (a) return a;
+    }
+    throw err;
+  }
+}
+
+export async function createAlert(ws: string, draft: AlertDraft): Promise<Alert> {
+  if (isMockEnabled()) {
+    return alertMockStore.create(ws, draft);
+  }
+  try {
+    return await json<Alert>(send("POST", `${W(ws)}/alerts`, draft));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.create(ws, draft);
+    }
+    throw err;
+  }
+}
+
+export async function updateAlert(ws: string, id: string, draft: Partial<AlertDraft>): Promise<Alert> {
+  if (isMockEnabled()) {
+    return alertMockStore.update(ws, id, draft);
+  }
+  try {
+    return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}`, draft));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.update(ws, id, draft);
+    }
+    throw err;
+  }
+}
+
+export async function deleteAlert(ws: string, id: string): Promise<void> {
+  if (isMockEnabled()) {
+    alertMockStore.delete(ws, id);
+    return;
+  }
+  try {
+    await send("DELETE", `${W(ws)}/alerts/${enc(id)}`);
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      alertMockStore.delete(ws, id);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function checkAlert(ws: string, id: string): Promise<AlertCheckResult> {
+  if (isMockEnabled()) {
+    return alertMockStore.check(ws, id);
+  }
+  try {
+    return await json<AlertCheckResult>(send("POST", `${W(ws)}/alerts/${enc(id)}/check`, {}));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.check(ws, id);
+    }
+    throw err;
+  }
+}
+
+export async function pauseAlert(ws: string, id: string): Promise<Alert> {
+  if (isMockEnabled()) {
+    return alertMockStore.pause(ws, id);
+  }
+  try {
+    return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/pause`, {}));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.pause(ws, id);
+    }
+    throw err;
+  }
+}
+
+export async function resumeAlert(ws: string, id: string): Promise<Alert> {
+  if (isMockEnabled()) {
+    return alertMockStore.resume(ws, id);
+  }
+  try {
+    return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/resume`, {}));
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.resume(ws, id);
+    }
+    throw err;
+  }
+}
+
+export async function getAlertHistory(ws: string, id: string): Promise<AlertHistoryEntry[]> {
+  if (isMockEnabled()) {
+    return alertMockStore.history(ws, id);
+  }
+  try {
+    const res = await json<{ items: AlertHistoryEntry[] } | AlertHistoryEntry[]>(
+      send("GET", `${W(ws)}/alerts/${enc(id)}/history`),
+    );
+    return Array.isArray(res) ? res : res.items;
+  } catch (err: any) {
+    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
+      return alertMockStore.history(ws, id);
+    }
+    throw err;
+  }
+}

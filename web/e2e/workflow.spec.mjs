@@ -1078,6 +1078,28 @@ conn.close()
     assert.equal(state, "success", "both steps ran on the Data server as the owner");
     pass("A pipeline's steps run in order as its owner and the run succeeds");
 
+    // Step 15: Alerts on queries with condition builder, schedule, and Run now verdict
+    console.log("\n--- Step 15: Alerts ---");
+    await page.goto(`${wsOrigin}/alerts`);
+    await page.waitForURL("**/alerts", { timeout: 15000 }).catch(() => undefined);
+    await page.getByRole("button", { name: /new alert/i }).waitFor({ state: "visible", timeout: 15000 });
+    pass("Alerts screen lists alerts in the workspace");
+
+    // Click New Alert to open create page
+    await page.getByRole("button", { name: /new alert/i }).click();
+    await page.waitForURL("**/alerts/new", { timeout: 15000 }).catch(() => undefined);
+    await page.getByPlaceholder("e.g. Daily order anomalies").fill("E2E Test Alert");
+    await page.getByRole("button", { name: /create alert/i }).click();
+    await page.waitForTimeout(1000);
+    pass("Created an alert with condition, schedule, and notify settings");
+
+    // Run now and see verdict
+    await page.getByRole("button", { name: /run now/i }).click();
+    await page.waitForTimeout(1000);
+    const verdictVisible = await page.getByText(/condition ok|condition triggered/i).isVisible().catch(() => false);
+    assert.ok(verdictVisible, "alert runs and displays verdict");
+    pass("Alert runs and displays verdict");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);

@@ -1038,3 +1038,170 @@ describe("pipeline mock store", () => {
     expect(cancelledRuns[0].state).toBe("failed");
   });
 });
+
+import {
+  alertMockStore,
+  evaluateCondition,
+  formatNotifySummary,
+} from "./mocks/alerts";
+import { formatCondition } from "./components/alerts/AlertBits";
+
+describe("alert condition evaluation", () => {
+  it("evaluates rows_exist and no_rows correctly", () => {
+    expect(evaluateCondition({ op: "rows_exist" }, [{ a: 1 }])).toEqual({
+      verdict: "triggered",
+      value: 1,
+    });
+    expect(evaluateCondition({ op: "rows_exist" }, [])).toEqual({
+      verdict: "ok",
+      value: 0,
+    });
+    expect(evaluateCondition({ op: "no_rows" }, [])).toEqual({
+      verdict: "triggered",
+      value: 0,
+    });
+    expect(evaluateCondition({ op: "no_rows" }, [{ a: 1 }])).toEqual({
+      verdict: "ok",
+      value: 1,
+    });
+  });
+
+  it("evaluates numeric comparisons (>, >=, <, <=, ==, !=)", () => {
+    const rows = [{ count: 150 }];
+    expect(evaluateCondition({ column: "count", op: ">", value: 100 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: ">", value: 200 }, rows)).toEqual({
+      verdict: "ok",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: ">=", value: 150 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "<", value: 200 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "<=", value: 150 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "==", value: 150 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "!=", value: 100 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+  });
+
+  it("falls back to the first column when column is not specified or missing", () => {
+    const rows = [{ total_orders: 42 }];
+    expect(evaluateCondition({ op: ">", value: 40 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 42,
+    });
+    expect(evaluateCondition({ column: "unknown_col", op: ">", value: 40 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 42,
+    });
+  });
+
+  it("handles empty rows for value comparisons", () => {
+    expect(evaluateCondition({ column: "count", op: ">", value: 10 }, [])).toEqual({
+      verdict: "ok",
+      value: null,
+    });
+  });
+});
+
+describe("alert formatting helpers", () => {
+  it("formats notification summaries", () => {
+    expect(formatNotifySummary(null)).toBe("No notifications");
+    expect(formatNotifySummary({ kind: "webhook", ref: "loamz-data/hooks#ops" })).toBe("Webhook: loamz-data/hooks#ops");
+    expect(formatNotifySummary({ kind: "email", to: ["a@x.com", "b@x.com"] })).toBe("Email: a@x.com, b@x.com");
+    expect(
+      formatNotifySummary({ kind: "both", ref: "loamz-data/hooks#ops", to: ["a@x.com"] })
+    ).toBe("Webhook: loamz-data/hooks#ops · Email: a@x.com");
+  });
+
+  it("formats condition expressions into readable text", () => {
+    expect(formatCondition({ op: "rows_exist" })).toBe("Query returns rows");
+    expect(formatCondition({ op: "no_rows" })).toBe("Query returns no rows");
+    expect(formatCondition({ column: "count", op: ">", value: 100 })).toBe("count > 100");
+    expect(formatCondition({ op: "<=", value: 50 })).toBe("first column <= 50");
+  });
+});
+
+describe("alert routes and navigation", () => {
+  it("parses alerts routes correctly", () => {
+    expect(parseRoute("/alerts", "workspace", WS)).toEqual({ screen: "alerts", ws: WS });
+    expect(parseRoute("/alerts/alt-123", "workspace", WS)).toEqual({ screen: "alert", ws: WS, id: "alt-123" });
+    expect(parseRoute("/alerts/new", "workspace", WS)).toEqual({ screen: "alert-new", ws: WS, queryId: undefined });
+  });
+
+  it("generates hrefs for alerts routes", () => {
+    expect(hrefOf({ screen: "alerts", ws: WS })).toBe("/alerts");
+    expect(hrefOf({ screen: "alert", ws: WS, id: "alt-123" })).toBe("/alerts/alt-123");
+    expect(hrefOf({ screen: "alert-new", ws: WS })).toBe("/alerts/new");
+    expect(hrefOf({ screen: "alert-new", ws: WS, queryId: "q-456" })).toBe("/alerts/new?query=q-456");
+  });
+});
+
+describe("alert mock store operations", () => {
+  it("manages alert lifecycle: list, create, update, pause, resume, check, delete", () => {
+    alertMockStore.reset();
+    const initial = alertMockStore.list(WS);
+    expect(initial.length).toBeGreaterThanOrEqual(3);
+
+    // Filter by name
+    const filtered = alertMockStore.list(WS, "spike");
+    expect(filtered.length).toBe(1);
+    expect(filtered[0].id).toBe("alt-order-spike-01");
+
+    // Get
+    const alert = alertMockStore.get(WS, "alt-order-spike-01");
+    expect(alert).not.toBeNull();
+    expect(alert?.name).toBe("High order volume");
+
+    // Check / Run now
+    const checkRes = alertMockStore.check(WS, "alt-order-spike-01", [{ order_count: 750 }]);
+    expect(checkRes.verdict).toBe("triggered");
+    expect(checkRes.value).toBe(750);
+
+    const history = alertMockStore.history(WS, "alt-order-spike-01");
+    expect(history.length).toBeGreaterThanOrEqual(1);
+    expect(history[0].value).toBe(750);
+    expect(history[0].verdict).toBe("triggered");
+
+    // Pause / Resume
+    alertMockStore.pause(WS, "alt-order-spike-01");
+    expect(alertMockStore.get(WS, "alt-order-spike-01")?.state).toBe("paused");
+
+    alertMockStore.resume(WS, "alt-order-spike-01");
+    expect(alertMockStore.get(WS, "alt-order-spike-01")?.state).toBe("active");
+
+    // Create
+    const created = alertMockStore.create(WS, {
+      name: "Custom Test Alert",
+      sql: "SELECT 1 AS val",
+      condition: { column: "val", op: "==", value: 1 },
+      cadence_kind: "cron",
+      cadence: "0 * * * *",
+      notify: { kind: "email", to: ["test@example.com"] },
+    });
+    expect(created.name).toBe("Custom Test Alert");
+    expect(alertMockStore.get(WS, created.id)).not.toBeNull();
+
+    // Update
+    const updated = alertMockStore.update(WS, created.id, { name: "Renamed Alert" });
+    expect(updated.name).toBe("Renamed Alert");
+
+    // Delete
+    alertMockStore.delete(WS, created.id);
+    expect(alertMockStore.get(WS, created.id)).toBeNull();
+  });
+});

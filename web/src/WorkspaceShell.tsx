@@ -1,4 +1,5 @@
 import {
+  Bell,
   Box,
   Building2,
   Briefcase,
@@ -44,6 +45,8 @@ const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ def
 const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
 const PipelinesList = lazy(() => import("./screens/pipelines/PipelinesList").then((m) => ({ default: m.PipelinesList })));
 const PipelineDetail = lazy(() => import("./screens/pipelines/PipelineDetail").then((m) => ({ default: m.PipelineDetail })));
+const AlertsList = lazy(() => import("./screens/alerts/AlertsList").then((m) => ({ default: m.AlertsList })));
+const AlertDetail = lazy(() => import("./screens/alerts/AlertDetail").then((m) => ({ default: m.AlertDetail })));
 
 function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () => void }) {
   if (collapsed) {
@@ -115,6 +118,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // AI/ML
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
+
+    // Alerts
+    { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
   ];
 
   const shown = places.filter((p) => p.show);
@@ -189,6 +195,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
+                {route.screen === "alerts" && <AlertsList ws={ws} me={me} />}
+                {route.screen === "alert" && <AlertDetail ws={ws} id={route.id} me={me} />}
+                {route.screen === "alert-new" && <AlertDetail ws={ws} queryId={route.queryId} me={me} />}
               </Suspense>
               {route.screen === "queries" && <Queries ws={ws} me={me} />}
               {route.screen === "jobs" && <Jobs ws={ws} initialTab="jobs" />}

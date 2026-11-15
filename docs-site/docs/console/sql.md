@@ -32,3 +32,13 @@ Query results can be exported directly from the results pane:
 - **Download CSV**: For spreadsheet analysis.
 - **Download JSON**: Structured rows with column type metadata.
 - **Python Snippet**: Generates code using the `loamz` SDK or DuckDB connection to reproduce the query in scripts.
+
+---
+
+## Alerts
+
+Alerts run query conditions on a schedule and notify you when specific criteria are met:
+- **Condition Builder**: Set thresholds on column values (e.g. `count > 100`, `<=`, `==`, `!=`) or check row presence (`has rows`, `has no rows`).
+- **Cadence & Schedule**: Configure cron expressions or interval-based cadences with plain English schedule translations.
+- **Notification Channels**: Deliver alerts to webhook endpoints or email distribution lists on state transitions.
+- **Evaluation & History**: Run immediate evaluations with "Run now" to view verdicts and result rows, backed by durable execution history.
