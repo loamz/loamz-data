@@ -24,6 +24,8 @@ use sha2::Sha256;
 
 use crate::{
     governance::workspaces::{
+        model::Role,
+        service as workspaces,
         tool_door::{self, Tool},
         ui_session,
     },
@@ -67,10 +69,19 @@ fn configured(app: &App) -> Result<(&str, &str)> {
 }
 
 /// `person|workspace|seconds|hmac` for the security manager of `deploy/superset`.
-fn identity_header(key: &str, person: &str, workspace: &str) -> Option<String> {
+/// The tier Superset gives a person: a viewer reads dashboards, everyone above them can also make them (and ask SQL).
+fn tier(role: Role) -> &'static str {
+    if role == Role::Viewer {
+        "viewer"
+    } else {
+        "editor"
+    }
+}
+
+fn identity_header(key: &str, person: &str, workspace: &str, tier: &str) -> Option<String> {
     let seconds = now_ms() / 1000;
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;
-    mac.update(format!("{person}|{workspace}|{seconds}").as_bytes());
+    mac.update(format!("{person}|{workspace}|{tier}|{seconds}").as_bytes());
     let hex = mac
         .finalize()
         .into_bytes()
@@ -80,7 +91,7 @@ fn identity_header(key: &str, person: &str, workspace: &str) -> Option<String> {
             let _ = write!(out, "{b:02x}");
             out
         });
-    Some(format!("{person}|{workspace}|{seconds}|{hex}"))
+    Some(format!("{person}|{workspace}|{tier}|{seconds}|{hex}"))
 }
 
 fn http() -> &'static reqwest::Client {
@@ -102,7 +113,7 @@ async fn as_service(
     body: Option<&Value>,
 ) -> Result<(u16, Value)> {
     let (base, key) = configured(app)?;
-    let identity = identity_header(key, SERVICE, SERVICE_WORKSPACE)
+    let identity = identity_header(key, SERVICE, SERVICE_WORKSPACE, "editor")
         .ok_or_else(|| Error::Internal("Superset's key is not usable".into()))?;
     let mut request = http()
         .request(method, format!("{base}{}/{path}", TOOL.prefix))
@@ -323,7 +334,8 @@ async fn through(
     let (base, key) = configured(app)?;
     let workspace = ws_of(&identity)?;
     let token = token_for(app, &identity, &workspace).await?;
-    let signed = identity_header(key, &identity.subject, &workspace)
+    let role = workspaces::open(app, &identity, &workspace).await?.1.role();
+    let signed = identity_header(key, &identity.subject, &workspace, tier(role))
         .ok_or_else(|| Error::Internal("Superset's key is not usable".into()))?;
     let host = tool_door::host_of(headers)
         .split(',')

@@ -32,6 +32,15 @@ impl Standing {
     pub fn is_admin(self) -> bool {
         matches!(self, Self::Account | Self::Member(Role::Admin))
     }
+
+    /// The role this standing has the places of (an account admin has all).
+    #[must_use]
+    pub fn role(self) -> Role {
+        match self {
+            Self::Account => Role::Admin,
+            Self::Member(r) => r,
+        }
+    }
 }
 
 /// The workspace and the caller's standing in it. A workspace the caller is not part of is "not found".
@@ -77,9 +86,8 @@ pub async fn open(app: &App, identity: &Identity, id: &str) -> Result<(Workspace
 
 fn rank(s: Standing) -> u8 {
     match s {
-        Standing::Member(Role::User) => 0,
-        Standing::Member(Role::Admin) => 1,
-        Standing::Account => 2,
+        Standing::Member(r) => r.rank(),
+        Standing::Account => Role::Admin.rank() + 1,
     }
 }
 

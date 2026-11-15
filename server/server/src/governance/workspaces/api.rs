@@ -21,7 +21,7 @@ use crate::{
 };
 
 fn view(w: &Workspace, standing: Standing) -> Value {
-    json!({"id": w.id, "org_id": w.org_id, "name": w.name, "created_ms": w.created_ms, "admin": standing.is_admin(), "account_admin": standing == Standing::Account})
+    json!({"id": w.id, "org_id": w.org_id, "name": w.name, "created_ms": w.created_ms, "admin": standing.is_admin(), "role": standing.role().as_str(), "account_admin": standing == Standing::Account})
 }
 
 fn param(c: &WsCtx, name: &str) -> Result<String> {
@@ -127,7 +127,7 @@ async fn people(
 async fn assign(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<StatusCode> {
     let req: Assign = body_json(&body)?;
     let role = Role::parse(&req.role)
-        .ok_or_else(|| Error::Invalid("role must be admin or user".into()))?;
+        .ok_or_else(|| Error::Invalid("role must be admin, user, analyst or viewer".into()))?;
     service::assign(&app, &c.identity, &c.workspace.id, &req.principal, role).await?;
     Ok(StatusCode::NO_CONTENT)
 }

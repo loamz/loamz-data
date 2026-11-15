@@ -39,7 +39,7 @@ async fn me(State(app): State<Shared>, identity: Identity) -> Result<Json<Value>
             mine = workspaces::mine(&app, &identity, &m.id).await?;
         }
         for (w, standing) in mine {
-            spaces.push(json!({"id": w.id, "name": w.name, "org_id": m.id, "org_alias": m.alias, "admin": standing.is_admin()}));
+            spaces.push(json!({"id": w.id, "name": w.name, "org_id": m.id, "org_alias": m.alias, "admin": standing.is_admin(), "role": standing.role().as_str()}));
         }
     }
     let orgs: Vec<Value> = memberships.iter().map(|m| json!({"id": m.id, "alias": m.alias, "kind": m.kind, "has_account": m.has_account, "account_admin": m.admin})).collect();

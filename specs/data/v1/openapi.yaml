@@ -1431,7 +1431,7 @@ paths:
         '404':
           $ref: '#/components/responses/Problem'
     put:
-      summary: Assign a person, group or service principal as `admin` or `user`, or change their role.
+      summary: Assign a person, group or service principal a role (`viewer`, `analyst`, `user` or `admin`), or change their role. A viewer sees dashboards only; an analyst adds the catalog and SQL; the other places are closed to them (404).
       parameters:
       - *id002
       responses:
@@ -3822,9 +3822,12 @@ components:
         principal:
           type: string
         role:
+          description: 'Which places of the workspace the principal may use. viewer: dashboards only, read only. analyst: also the catalog (reading), SQL and saved queries. user: everything but administering the workspace. admin: everything. What they may do to data is still the grants'', and what they may start the entitlements''.'
           enum:
-          - admin
+          - viewer
+          - analyst
           - user
+          - admin
     Entitle:
       type: object
       required:
