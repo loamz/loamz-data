@@ -999,8 +999,8 @@ conn.close()
     const wsLink = page.getByRole("link", { name: "Workspace" }).first();
     await wsLink.waitFor({ state: "visible", timeout: 15000 });
     await wsLink.click();
-    // The Workspace opens on Files; the Code tab holds the person's own editor.
-    await page.getByRole("tab", { name: /Code/ }).click();
+    // Workspace is the folders; Code (its own sidebar item) is the person's editor, with the whole screen.
+    await page.getByRole("link", { name: "Code", exact: true }).first().click();
     const editor = page.frameLocator("iframe[title^='Workspace editor']");
     await editor.locator(".monaco-workbench").waitFor({ state: "visible", timeout: 60000 });
     await editor.getByRole("tab", { name: /Source Control/ }).first().waitFor({ state: "visible", timeout: 30000 });

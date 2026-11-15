@@ -1,8 +1,9 @@
 import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
-import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, Select, Tabs, TabsList, TabsTrigger, confirmAction, toast, type Column } from "@/design";
+import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
+import { go } from "@/route";
 
 type Root = "home" | "shared";
 const ROOT_LABEL: Record<Root, string> = { home: "My files", shared: "Shared" };
@@ -34,35 +35,6 @@ const remember = (ws: string, folder: string) => {
   }
 };
 
-/** The folders a person may open in the editor: everything, My files, Shared, and every folder in them (to three levels). */
-function useFolders(ws: string): { value: string; label: string }[] {
-  const [options, setOptions] = useState<{ value: string; label: string }[]>([
-    { value: "/home/workspace", label: "Everything" },
-    { value: IN_EDITOR.home, label: ROOT_LABEL.home },
-    { value: IN_EDITOR.shared, label: ROOT_LABEL.shared },
-  ]);
-  useEffect(() => {
-    let live = true;
-    api.codePlaces(ws).then(async (places) => {
-      const out = [{ value: "/home/workspace", label: "Everything" }];
-      for (const root of ["home", "shared"] as Root[]) {
-        out.push({ value: IN_EDITOR[root], label: ROOT_LABEL[root] });
-        const dirs = new Set<string>();
-        for (const f of await api.files(ws, places[root].id).catch(() => [] as api.FileEntry[])) {
-          const parts = f.path.split("/").slice(0, -1);
-          for (let i = 1; i <= Math.min(parts.length, 3); i++) dirs.add(parts.slice(0, i).join("/"));
-        }
-        for (const d of [...dirs].sort()) out.push({ value: `${IN_EDITOR[root]}/${d}`, label: `${ROOT_LABEL[root]} / ${d.split("/").join(" / ")}` });
-      }
-      if (live) setOptions(out);
-    }, () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [ws]);
-  return options;
-}
-
 /** Opening a session replaces the person's cookie, so two calls at once could leave the browser holding the older one. Calls that overlap
  * (React runs effects twice while developing, and a person can click twice) share one request. */
 const opening = new Map<string, Promise<api.EditorSession>>();
@@ -74,57 +46,44 @@ function openSession(ws: string): Promise<api.EditorSession> {
   return call;
 }
 
-/** The Workspace: your files and the shared ones as folders you can walk through, and a Code tab with your own editor (VS Code in the browser)
- * that opens whichever folder or file you chose. The editor knows who you are; see docs/proposals/0010-workspace-and-git.md. */
+const fileKey = (ws: string) => `loamz.code.file.${ws}`;
+
+/** Opens a folder (and maybe a file in it) in the Code screen: the folder is remembered, the file is for this one visit. */
+function openInCode(ws: string, folder: string, file?: string) {
+  remember(ws, folder);
+  try {
+    if (file) sessionStorage.setItem(fileKey(ws), file);
+    else sessionStorage.removeItem(fileKey(ws));
+  } catch {
+    /* storage blocked: the folder opens without the file */
+  }
+  go({ screen: "code", ws });
+}
+
+/** Workspace: your files and the shared ones as folders you can walk through. "Open in Code" sends a folder or a file to the editor. */
 export function Workspace({ ws }: { ws: string; me?: unknown }) {
-  const [tab, setTab] = useState<"files" | "code">("files");
-  const [codeStarted, setCodeStarted] = useState(false);
-  const [target, setTarget] = useState<{ folder: string; file?: string }>(() => ({ folder: remembered(ws) }));
-  const open = (folder: string, file?: string) => {
-    setTarget({ folder, file });
-    remember(ws, folder);
-    setCodeStarted(true);
-    setTab("code");
-  };
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 px-6 pt-3">
-        <Tabs value={tab} onValueChange={(v) => { setTab(v as "files" | "code"); if (v === "code") setCodeStarted(true); }}>
-          <TabsList variant="line">
-            <TabsTrigger value="files"><Folder className="mr-1.5" aria-hidden /> Files</TabsTrigger>
-            <TabsTrigger value="code"><Code2 className="mr-1.5" aria-hidden /> Code</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-      <div className="min-h-0 flex-1">
-        <div className={tab === "files" ? "h-full overflow-auto" : "hidden"}>
-          <Files ws={ws} onOpenInCode={open} />
-        </div>
-        {codeStarted && (
-          <div className={tab === "code" ? "flex h-full min-h-0 flex-col" : "hidden"}>
-            <FolderBar ws={ws} folder={target.folder} onPick={(f) => open(f)} />
-            <div className="min-h-0 flex-1">
-              <Editor ws={ws} target={target} />
-            </div>
-          </div>
-        )}
-      </div>
+    <div className="h-full overflow-auto">
+      <Files ws={ws} onOpenInCode={(folder, file) => openInCode(ws, folder, file)} />
     </div>
   );
 }
 
-/** Which folder the editor has open, and a way to open another: any folder of your files or the shared ones. */
-function FolderBar({ ws, folder, onPick }: { ws: string; folder: string; onPick: (folder: string) => void }) {
-  const options = useFolders(ws);
-  const choices = options.some((o) => o.value === folder) ? options : [...options, { value: folder, label: folder.replace("/home/workspace/", "").replace(/\//g, " / ") || "Everything" }];
-  return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border px-6 py-1.5 text-sm">
-      <FolderOpen className="text-muted" aria-hidden />
-      <span className="text-muted">Open folder</span>
-      <Select className="w-72" aria-label="Folder to open in the editor" value={folder} onValueChange={onPick} options={choices} />
-      <span className="text-xs text-muted">Changing it reloads the editor on that folder.</span>
-    </div>
-  );
+/** Code: the person's own editor (VS Code in the browser) with the whole screen. It opens the folder last chosen in Workspace; inside it,
+ * File > Open Folder reaches any other. It starts when the page is first opened and knows who the person is; see
+ * docs/proposals/0010-workspace-and-git.md. */
+export function Code({ ws }: { ws: string }) {
+  const target = useMemo(() => {
+    let file: string | undefined;
+    try {
+      file = sessionStorage.getItem(fileKey(ws)) ?? undefined;
+      sessionStorage.removeItem(fileKey(ws));
+    } catch {
+      file = undefined;
+    }
+    return { folder: remembered(ws), file };
+  }, [ws]);
+  return <Editor ws={ws} target={target} />;
 }
 
 function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string, file?: string) => void }) {
