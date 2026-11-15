@@ -522,9 +522,9 @@ async fn remove_subtree(app: &App, org: &str, id: &str) -> Result<()> {
         if entry.kind.holds_files() {
             volumes::erase_files(app, &entry.folder).await?;
         }
-        // A pipeline's file goes first, so Airflow stops scheduling it before its steps' grants are forgotten.
+        // A pipeline's file and history go first, so Airflow stops scheduling it and erases runs before its steps' grants are forgotten.
         if entry.kind == Kind::Pipeline {
-            crate::compute::pipelines::service::remove_file(app, &entry.id);
+            crate::compute::pipelines::service::forget(app, &entry.id).await?;
         }
         // An experiment, a model or a prompt also exists in MLflow: it goes there first, so the catalog never forgets what MLflow keeps.
         if matches!(entry.kind, Kind::Experiment | Kind::Model | Kind::Prompt) {

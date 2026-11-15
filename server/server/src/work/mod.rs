@@ -3,3 +3,7 @@
 pub mod alerts;
 pub mod queries;
 pub mod superset;
+
+pub use alerts::model::NotifyConfig;
+pub use alerts::notify;
+pub use alerts::service::send_alert;

@@ -535,6 +535,21 @@ paths:
         '200': {description: Saved}
         '400': {description: The definition is not valid}
         '404': {description: No such pipeline, or not visible to the caller}
+    delete:
+      summary: Delete a pipeline and erase its Airflow history
+      description: Needs MANAGE or MODIFY. Removes the pipeline definition, deletes its Airflow file, and erases its DAG run history in Airflow.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '204': {description: Deleted}
+        '404': {description: No such pipeline, or not visible to the caller}
   /api/v1/airflow/steps:
     post:
       summary: Run one step of a pipeline (Airflow's operator only)

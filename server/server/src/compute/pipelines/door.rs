@@ -114,6 +114,33 @@ pub(crate) async fn token_for(app: &Shared, ctx: &WsCtx) -> Result<String> {
     Ok(token)
 }
 
+/// Mints a short token for Airflow with system identity and edit rights on a specific DAG, for deletion/erasure.
+pub(crate) fn system_token(app: &crate::kernel::state::App, dag: &str) -> Result<String> {
+    let key = app
+        .airflow_key
+        .as_deref()
+        .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
+    let now = now_ms() / 1000;
+    let dags = [dag.to_owned()];
+    jsonwebtoken::encode(
+        &Header::new(Algorithm::HS512),
+        &Claims {
+            sub: "system",
+            name: "system",
+            teams: [],
+            see: &dags,
+            run: &dags,
+            edit: &dags,
+            aud: "apache-airflow",
+            iat: now,
+            nbf: now - 5,
+            exp: now + TOKEN_SECONDS,
+        },
+        &EncodingKey::from_secret(key.as_bytes()),
+    )
+    .map_err(|_| Error::Internal("a token for Airflow could not be made".into()))
+}
+
 async fn open(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
     if app.airflow_key.is_none() {
         return Err(Error::Unavailable(
@@ -200,6 +227,7 @@ fn passed(path: &str, method: &Method) -> bool {
         "configs",
         "plugins",
         "providers",
+        "assets",
         "importErrors",
         "dagSources",
         "parseDagFile",
@@ -212,7 +240,7 @@ fn passed(path: &str, method: &Method) -> bool {
         // The page's own data. Its configuration is public settings (the auth manager answers for the rest); connections are not for anyone.
         "ui" => !matches!(
             second,
-            "connections" | "variables" | "pools" | "plugins" | "providers"
+            "connections" | "variables" | "pools" | "plugins" | "providers" | "assets"
         ),
         "static" => method == Method::GET,
         "docs" | "redoc" | "openapi.json" | "execution" | "auth" | "public" | "monitor" => false,
@@ -233,8 +261,8 @@ fn http() -> &'static reqwest::Client {
 }
 
 /// Parts of Airflow's page that are not a person's to use here: its administrative menu, its documents, and its own account menu (the console
-/// shows who is signed in).
-const HIDE: &str = "<style>[data-testid=\"nav-assets-link\"],button[aria-label=\"Browse\"],button[aria-label=\"Docs\"],button[aria-label=\"User\"]{display:none!important}</style>";
+/// shows who is signed in). Assets links/tabs and Triggerer health indicators are suppressed.
+pub const HIDE: &str = "<style>[data-testid=\"nav-assets-link\"],[data-testid=\"assets-tab\"],a[href*=\"/assets\"],a[aria-label*=\"Assets\" i],button[aria-label*=\"Assets\" i],[data-testid=\"nav-assets\"],[data-testid=\"triggerer-status\"],[data-testid=\"triggerer-health\"],[data-testid=\"triggerer-badge\"],[data-testid=\"health-triggerer\"],[aria-label*=\"triggerer\" i],[title*=\"triggerer\" i],.triggerer-status,button[aria-label=\"Browse\"],button[aria-label=\"Docs\"],button[aria-label=\"User\"]{display:none!important}</style>";
 
 async fn through(
     app: &Shared,

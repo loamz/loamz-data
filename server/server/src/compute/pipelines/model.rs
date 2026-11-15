@@ -21,6 +21,12 @@ pub struct Definition {
     /// A cron expression of five fields, or none to run only when asked.
     #[serde(default)]
     pub schedule: Option<String>,
+    /// Optional notification configuration (webhook or email) when a pipeline run fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<crate::work::alerts::model::NotifyConfig>,
+    /// Optional webhook secret reference when a pipeline run fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_ref: Option<String>,
     pub steps: Vec<Step>,
 }
 
@@ -469,6 +475,25 @@ pub fn validate(definition: &Definition) -> Result<(), String> {
     if has_cycle(&definition.steps) {
         return Err("the steps depend on each other in a circle".into());
     }
+    if let Some(webhook_ref) = &definition.webhook_ref
+        && webhook_ref.trim().is_empty()
+    {
+        return Err("webhook_ref must not be empty".into());
+    }
+    if let Some(notify) = &definition.notify {
+        match notify {
+            crate::work::alerts::model::NotifyConfig::Webhook { reference } => {
+                if reference.trim().is_empty() {
+                    return Err("webhook notification needs a secret reference".into());
+                }
+            }
+            crate::work::alerts::model::NotifyConfig::Email { to } => {
+                if to.is_empty() || to.iter().any(|e| e.trim().is_empty()) {
+                    return Err("email notification needs at least one recipient address".into());
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -565,6 +590,8 @@ mod tests {
         Definition {
             description: String::new(),
             schedule: None,
+            notify: None,
+            webhook_ref: None,
             steps,
         }
     }

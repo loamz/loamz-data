@@ -49,14 +49,14 @@ macro_rules! both {
     };
 }
 
-struct FakeMailServer {
-    port: u16,
-    received: Arc<Mutex<Vec<String>>>,
-    shutdown: tokio::sync::broadcast::Sender<()>,
+pub(crate) struct FakeMailServer {
+    pub(crate) port: u16,
+    pub(crate) received: Arc<Mutex<Vec<String>>>,
+    pub(crate) shutdown: tokio::sync::broadcast::Sender<()>,
 }
 
 impl FakeMailServer {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let received = Arc::new(Mutex::new(Vec::new()));

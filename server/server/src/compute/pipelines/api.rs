@@ -4,7 +4,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{FromRequestParts, State},
-    http::{header::AUTHORIZATION, request::Parts},
+    http::{StatusCode, header::AUTHORIZATION, request::Parts},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,6 +44,15 @@ async fn put(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Json<
     let definition: Definition = body_json(&body)?;
     let entry = service::update(&app, &ctx, id, definition).await?;
     Ok(Json(json!({"id": entry.id, "name": entry.name})))
+}
+
+async fn delete(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode> {
+    let id = ctx
+        .params
+        .get("id")
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    service::delete(&app, &ctx, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Airflow's operator, known by one key kept in the vault. It can ask for the steps of pipelines to run and how they went, and nothing else.
@@ -98,6 +107,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .get("/api/v1/workspaces/{ws}/pipelines/{id}", get)
         .put("/api/v1/workspaces/{ws}/pipelines/{id}", put)
+        .delete("/api/v1/workspaces/{ws}/pipelines/{id}", delete)
         .post("/api/v1/airflow/steps", dispatch)
         .get("/api/v1/airflow/steps/{run_id}", step_status)
 }
