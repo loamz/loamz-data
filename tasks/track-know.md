@@ -21,6 +21,10 @@ Each item that names a brief (`tasks/<name>.md`) is that brief; do not wait for 
 3. Strategy plug-in contract with Agents (which package the job installs, how "auto" picks) and an evaluation set: 20 questions over a sample folder with expected sources, run as an MLflow evaluation.
 4. Later: more sources (web pages, mailbox attachments via Agents connectors) and refresh schedules.
 
+## For Copilot
+
+Work in small steps: take one work item at a time (each brief is self-contained), commit it, write its hand-off, then take the next. Do not start a work item you cannot finish in the current request; leave `notes/<item>-todo.md` accurate so the next request resumes exactly there.
+
 ## Interfaces
 - You need: `T-AI` for embedding and extraction endpoints (the fake endpoint is enough until then).
 - You give: `knowledge_search` and `knowledge_outline` tools to `T-AI`'s MCP server.

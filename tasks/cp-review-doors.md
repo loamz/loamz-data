@@ -28,3 +28,5 @@ Fixing production code, console code.
 ## Done when
 The note exists with reproductions; every finding that can be a test is one.
 - `notes/cp-review-doors-handoff.md` from `tasks/HANDOFF.template.md`, including a `WIRE:` list of the shared-file lines you added.
+
+Take it in small steps: one door or plug-in per request, committing the findings note after each; the note is the resume point.

@@ -22,6 +22,11 @@ Each item that names a brief (`tasks/<name>.md`) is that brief; do not wait for 
 4. Kernels on the runner (reuse `T-SERVE`'s relay once it exists) and Python environments per workspace (`uv`), then the notebook surfaces.
 5. Airflow polish: hide the Assets link, run a Triggerer or hide its health light, alerts on a failed run through `T-BI`'s notifier, drop and erase of a pipeline's Airflow history.
 
+## Using subagents (Antigravity)
+
+Run one subagent per work item: each gets its own worktree and branch (`git worktree add ../loamz-data-<name> -b task/<name> main`), reads its brief and `docs/process/reference-implementations.md`, and works only in the directories that brief lists, so subagents never touch the same files.
+You (the parent) keep the contracts, resolve the small shared-file conflicts (`lib.rs`, `route.ts`, `api.ts`, `WorkspaceShell.tsx`, the OpenAPI spec), merge the item branches into the track branch in the order of the list, and run the focused checks once at the end. Give each subagent only its brief's path, not a pasted copy.
+
 ## Interfaces
 - You need: `T-BI`'s notifier for pipeline failure alerts; `T-SERVE`'s relay for kernels.
 - You give: `POST /pipelines/{id}/runs` to `T-AI` (Agents trigger pipelines); lineage edges API to every track.

@@ -47,4 +47,4 @@ Work is organised in **tracks**, one developer each ([tracks.md](tracks.md)); ea
 | **T-AI** (later) | the Agents seams: `agent` step, Agents starting pipelines, traces and evals; `ag-agents-page` | B |
 | **T-CORE** (later) | apps hosting, usage and cost dashboards, discovery, Git deploy, SSO/SCIM and audit export | D |
 
-Waves are only a rough order; tracks start together. Interfaces that could block are listed in [tracks.md](tracks.md#interfaces-between-tracks-so-nobody-blocks) with a stand-in for each.
+Developer assignment is in [tracks.md](tracks.md#who-takes-which). Waves are only a rough order; tracks start together. Interfaces that could block are listed in [tracks.md](tracks.md#interfaces-between-tracks-so-nobody-blocks) with a stand-in for each.

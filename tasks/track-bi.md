@@ -22,6 +22,11 @@ Each item that names a brief (`tasks/<name>.md`) is that brief; do not wait for 
 4. `cx-alerts-notify` (alerts and the notifier that jobs, schedules and pipelines reuse) and `ag-alerts-pages`.
 5. Superset's own alerts and reports turned off; a short ops doc.
 
+## Using subagents (Antigravity)
+
+Run one subagent per work item: each gets its own worktree and branch (`git worktree add ../loamz-data-<name> -b task/<name> main`), reads its brief and `docs/process/reference-implementations.md`, and works only in the directories that brief lists, so subagents never touch the same files.
+You (the parent) keep the contracts, resolve the small shared-file conflicts (`lib.rs`, `route.ts`, `api.ts`, `WorkspaceShell.tsx`, the OpenAPI spec), merge the item branches into the track branch in the order of the list, and run the focused checks once at the end. Give each subagent only its brief's path, not a pasted copy.
+
 ## Interfaces
 - You need: `T-CORE`'s shared framed-tool door extraction (the first thing the lead lands) so the Superset door is small.
 - You give: The notifier to `T-DATA` (pipeline failure alerts) and `T-CORE` (jobs).

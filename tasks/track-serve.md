@@ -21,6 +21,8 @@ Each item that names a brief (`tasks/<name>.md`) is that brief; do not wait for 
 3. `cx-features` (feature views, materialize, online and historical), then the Features part of the pages.
 4. Usage rows into the gateway usage view's shape so cost and usage pages can show serving beside models.
 
+Antigravity takes the console half (`ag-serving-features-pages`) once the first item works end to end, so the track runs in two sessions.
+
 ## Interfaces
 - You need: `T-DATA` for lineage edges (feature view to endpoint); `T-AI` for LLM endpoints that should appear beside served models.
 - You give: The relay protocol to `T-DATA` (kernels reuse it).

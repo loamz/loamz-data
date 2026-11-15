@@ -13,14 +13,18 @@ Reference code for every pattern (pipelines, MLflow, the editor): [reference-imp
 | **T-DATA** Data paths: pipelines, quality, lineage, ingestion, notebooks | Data engineers move, check and trace data: pipelines they manage in our own pages, checks that stop bad data, lineage, connections to outside systems, notebooks. | 0014 (and its addendum), 0019 (data quality), 0020 (lineage, ingestion, notebooks) | `tasks/track-data.md` |
 | **T-CORE** Core, Jobs and platform | The shell, Jobs, the shared door, the hardening of everything the other tracks add, and the platform pieces everyone needs (apps, discovery, cost, Git deploy, SSO). | the platform map; new proposals for wave D | `tasks/track-core.md` |
 
-## Who takes which (a suggestion; any track can go to any developer, and one developer can run two sessions)
+## Who takes which
 
-- **T-AI**: the lead (the gateway door and MLflow sync are security-sensitive); the console half can be handed to a second session of Antigravity.
-- **T-DATA**: Antigravity, the largest track, the one with the most screens and the most existing code to build on.
-- **T-SERVE**: Codex (server and runner, a long self-contained path), with `ag-serving-features-pages` to Antigravity once the first track item works.
-- **T-KNOW**: Codex or a second Codex session.
-- **T-BI**: Antigravity or Codex (the spike and plug-in are the part that needs care; the lead reviews the door).
-- **T-CORE**: the lead, with Copilot on reviews and test gaps.
+Sized by what each developer can carry: Antigravity has the most limit and can run subagents, so it takes the most; Copilot takes a smaller, well-bounded track and the reviews.
+
+| Developer | Tracks | How |
+|---|---|---|
+| **Antigravity** (most work) | **T-DATA** and **T-BI** (and, when one is done, **T-SERVE**'s console and features half) | One session per track. Inside a track it runs **subagents, one per work item** (each in its own worktree and branch, disjoint directories, see the track brief), and merges their branches into the track branch itself; it keeps the contract and the interfaces consistent. |
+| **Codex** | **T-SERVE** (serving, runner relay, feature store) | Long self-contained server and runner path. |
+| **Copilot** | **T-KNOW** (knowledge bases) and the reviews (`cp-review-doors`, then a review of each track's doors and runner changes) | Smaller steps: each work item of `T-KNOW` is a separate, self-contained request; start the next only when the last is committed. |
+| **The lead** | **T-AI** (gateway door and key handling are security-sensitive) and **T-CORE** (shared door, wiring, integration) | Reviews every door, plug-in, key and runner change before merge. |
+
+Any track can move to any developer; one developer can run two sessions. If a developer runs out of limit mid-track, the todo file (`notes/<item>-todo.md`) says exactly where to resume.
 
 ## Interfaces between tracks (so nobody blocks)
 
