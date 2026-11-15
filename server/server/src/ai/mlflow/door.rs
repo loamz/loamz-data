@@ -56,7 +56,7 @@ fn hide_ungoverned() -> String {
         .iter()
         .map(|selector| format!("{selector}{{display:none!important}}"));
     // Its sidebar is painted with a coloured gradient; the console's own sidebar is one plain colour, and so is the page's big box (both set by the bridge from light or dark).
-    let side = "div:has(>aside){background-image:none!important;background-color:var(--loamz-side,#ebedf2)!important}main{background-color:var(--loamz-main,#f4f5f8)!important}";
+    let side = "div:has(>aside){background-image:none!important;background-color:var(--loamz-side,#ebedf2)!important}main,main>div{background-color:var(--loamz-main,#f4f5f8)!important}";
     format!(
         "<style>{}{side}</style>",
         links.chain(parts).collect::<String>()
