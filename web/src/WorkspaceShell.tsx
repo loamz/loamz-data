@@ -4,10 +4,8 @@ import {
   Briefcase,
   Cpu,
   Database,
-  FileCode2,
   FlaskConical,
   FolderTree,
-  History,
   LayoutDashboard,
   LockKeyhole,
   MessageSquareQuote,
@@ -107,9 +105,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
 
     // SQL
-    { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },
-    { to: { screen: "queries", ws }, label: "Queries", icon: FileCode2, active: route.screen === "queries", show: true, group: "sql" },
-    { to: { screen: "history", ws }, label: "Query history", icon: History, active: route.screen === "history", show: true, group: "sql" },
+    { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: ["sql", "queries", "history"].includes(route.screen), show: true, group: "sql" },
 
     // Data engineering
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
