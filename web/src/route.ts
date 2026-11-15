@@ -33,6 +33,7 @@ export type Route =
   | { screen: "prompts"; ws: string }
   | { screen: "serving"; ws: string; id: string | null }
   | { screen: "features"; ws: string; id: string | null }
+  | { screen: "knowledge"; ws: string; id: string | null }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
   | { screen: "mlflow-experiment"; ws: string; id: string }
@@ -76,6 +77,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "prompts") return { screen: "prompts", ws };
     if (parts[0] === "serving") return { screen: "serving", ws, id: parts[1] ?? null };
     if (parts[0] === "features") return { screen: "features", ws, id: parts[1] ?? null };
+    if (parts[0] === "knowledge") return { screen: "knowledge", ws, id: parts[1] ?? null };
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "catalog") return { screen: "catalog", ws, id: parts[1] && WS.test(parts[1]) ? parts[1] : null };
     return { screen: "files", ws };
@@ -133,6 +135,8 @@ export function hrefOf(r: Route): string {
       return `/serving${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "features":
       return `/features${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+    case "knowledge":
+      return `/knowledge${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "compute":
       return "/compute";
     case "account":

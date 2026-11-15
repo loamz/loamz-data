@@ -581,3 +581,18 @@ export const createServing = (ws: string, parent_id: string, name: string, defin
 export const createFeature = (ws: string, parent_id: string, name: string, definition: FeatureDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "feature_view", parent_id, name, definition }));
 export const materializeFeature = (ws: string, id: string) => json<{ id: string }>(send("POST", `${W(ws)}/features/${enc(id)}/materialize`, {}));
 export const onlineFeatures = (ws: string, views: string[], entities: object[]) => json<{ rows: object[] }>(send("POST", `${W(ws)}/features/online`, { views, entities }));
+// Knowledge bases. These calls use the routes recorded in proposal 0018.
+export type KnowledgeSource = { kind: "volume"; path: string; globs: string[] } | { kind: "table"; path: string; text_column: string; id_column: string };
+export type KnowledgeStrategy = { kind: "hybrid"; embedding: string; chunk: { size: number; overlap: number } } | { kind: "tree" } | { kind: "graph"; extractor: string };
+export interface KnowledgeDefinition { description: string; sources: KnowledgeSource[]; strategies: KnowledgeStrategy[]; refresh: { mode: "manual" } }
+export interface KnowledgeResult { text: string; source: string; path: string; section: string; score: number; strategy: string }
+export const createKnowledge = (ws: string, parent_id: string, name: string, definition: KnowledgeDefinition) =>
+  json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "knowledge_base", parent_id, name, definition }));
+export const knowledgeIndex = (ws: string, id: string) => json<Run>(send("POST", `${W(ws)}/knowledge/${enc(id)}/index`, {}));
+export const knowledgeSearch = (ws: string, id: string, query: string, strategy: string) =>
+  json<{ items: KnowledgeResult[]; trace_id: string }>(send("POST", `${W(ws)}/knowledge/${enc(id)}/search`, { query, strategy, k: 8, filters: {} }));
+export const knowledgeOutline = (ws: string, id: string, path: string) =>
+  json<{ items: { node_id: string; title: string; level: number }[] }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/outline?path=${enc(path)}`));
+export const knowledgeSection = (ws: string, id: string, path: string, node: string) =>
+  json<{ text: string }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/section?path=${enc(path)}&node_id=${enc(node)}`));
+export const knowledgeModels = (ws: string) => json<{ data: { id: string; kind: string }[] }>(send("GET", `${W(ws)}/gateway/v1/models`));

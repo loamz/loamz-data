@@ -1,6 +1,7 @@
 import {
   Bot,
   Box,
+  BookOpen,
   Building2,
   Briefcase,
   Cpu,
@@ -39,6 +40,7 @@ import { KindList } from "./screens/ai/KindList";
 const Agents = lazy(() => import("./screens/agents/Agents").then((m) => ({ default: m.Agents })));
 const Serving = lazy(() => import("./screens/serving/Serving").then((m) => ({ default: m.Serving })));
 const Features = lazy(() => import("./screens/features/Features").then((m) => ({ default: m.Features })));
+const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) => ({ default: m.Knowledge })));
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
@@ -119,6 +121,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Table2, active: route.screen === "features", show: true, group: "ai" },
+    { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "ai" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
   ];
@@ -188,6 +191,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "agents" && <Agents ws={ws} id={route.id} />}
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
+                {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
                 {route.screen === "sql" && <SqlEditor ws={ws} />}
                 {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
