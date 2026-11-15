@@ -55,6 +55,34 @@ MLflow does a great deal: experiments, runs, traces, sessions, models, prompts, 
 3. **Cut over feature by feature**; the old whitelist shrinks as each feature passes the spike's tests.
 4. **Own address, production wiring, version pin, real-UI CI gate** (as in the plan for 0011).
 
-## Decision
+## Spike result (15 Nov): it holds
 
-Go on to the spike. No more hand-mapped routes until it shows whether this holds.
+MLflow 3.18.0 (`mlflow[auth]`) with `--app-name basic-auth --enable-workspaces`, `default_permission = NO_PERMISSIONS`, and a 30-line `authorization_function` that accepts only an HMAC-signed header from the door (and creates the MLflow user on first sight). The real UI was browsed through a header-injecting stand-in for the door; REST was driven as admin, ana (team-a), bob (team-b) and cy.
+
+| Check | Result |
+|---|---|
+| Person with no role creates in a workspace | refused (403) |
+| Admin assigns `team-a/user` to ana, `team-b/user` to bob | works; each creates experiments in their own workspace |
+| Same name in two workspaces (`churn`, `fare`) | allowed: **no name prefix needed** |
+| Ana reads bob's experiment id, through either workspace header | refused |
+| Lists | filtered: ana sees only her workspace's experiments; bob asking in team-a sees none; the UI's workspace picker offers ana only `team-a` |
+| A READ person (cy, one role with one `experiment READ` grant) | reads that experiment, lists only it, cannot read the other, cannot tag, cannot create |
+| Plain member against the access system | cannot create or delete workspaces, assign roles (not even to herself), create users or make anyone admin |
+| `(gateway_secret / endpoint / model_definition, *, DENY)` role | blocks a USE member from creating provider keys, and she still creates experiments |
+| No identity, or a forged one | 401 |
+| Real UI as ana / bob | full sidebar, GenAI/Model training switch, workspace picker, her name in the corner, **no failing request** |
+| Creator-as-owner | ana could delete the experiment she made |
+
+### What the door and the sync must still do
+1. **Block** `ajax-api/3.0/mlflow/assistant/*` (the MLflow Assistant runs a coding agent on the server host; it answered 200 to a plain member), and keep `/admin` (role editor) and workspace create/delete away from people; Loamz owns those.
+2. **Strip** any client-sent `X-Loamz-Identity` and workspace header; set both from the verified session. MLflow must listen on loopback only.
+3. **Turn refusals into 404** (MLflow answers 403 "Permission denied").
+4. **Provider keys:** a seeded `<ws>/user` role (USE on everything) lets a member create gateway secrets. The sync must give members per-type roles or add the DENY role above; creation of provider keys is a Loamz admin action backed by OpenBao.
+5. **Role names are readable by members** (`roles/list` answers 200): keep role names free of sensitive text.
+6. **Name reuse:** a soft-deleted experiment still holds its name (`churn` could not be re-created in team-a after ana deleted it): drop must rename it first, as the current code does.
+7. **Traces** are per experiment only (wildcard tier); our per-person filter stays in front of trace routes (documented, not exercised in this spike).
+8. Workspaces and people are created by the sync from Loamz (admin API), not by users.
+
+### Decision
+
+Go. Next: the sync design and prototype (catalog grants to roles and grants for experiments and models first), the door rewrite (identity header, workspace header, blocks, 404s, and the old whitelist removed), and a migration from the name prefix to native workspaces.
