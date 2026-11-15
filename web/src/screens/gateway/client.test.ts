@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { mockFailure } from "./client";
 import { mockRequest, mockStream } from "@/mocks/gateway";
 
 describe("gateway mock", () => {
+  it("offers opt-in forbidden, error and budget failure states", () => {
+    expect(mockFailure("?mock=1&mockError=forbidden")?.status).toBe(404);
+    expect(mockFailure("?mock=1&mockError=error")?.status).toBe(500);
+    expect(mockFailure("?mock=1&mockError=budget")).toBeNull();
+    expect(mockFailure("?mock=1&mockError=budget", true)?.status).toBe(429);
+    expect(mockFailure("?mock=1", true)).toBeNull();
+  });
   it("isolates workspaces and never returns a provider key", async () => {
     await mockRequest("first", "/gateway/secrets", "POST", { name: "test", provider: "openai", api_key: "private-value" });
     const first = await mockRequest("first", "/gateway/secrets", "GET");
