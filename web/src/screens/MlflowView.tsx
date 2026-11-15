@@ -1,7 +1,7 @@
-import { Activity, ArrowLeft, Loader2 } from "lucide-react";
+import { Activity, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "@/api";
-import { Body, Button, Page, PageEmpty } from "@/design";
+import { Body, Page, PageEmpty } from "@/design";
 import { useLoad } from "@/hooks";
 import { go, hrefOf } from "@/route";
 import { getExperiment, resolveCatalogObject } from "./ai/api";
@@ -94,11 +94,6 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center border-b border-border bg-card px-2">
-        <Button variant="ghost" size="sm" onClick={() => history.back()}>
-          <ArrowLeft /> Back
-        </Button>
-      </div>
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           {state === "opening" ? (
