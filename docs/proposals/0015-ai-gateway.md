@@ -1,6 +1,6 @@
 # 0015: AI Gateway and Playground
 
-Status: proposed 15 Nov 2026. Owner: the lead. Wave 1 of [the platform map](../product/platform-map.md); follows [integrating a tool](../process/integrating-a-tool.md).
+Status: proposed 15 Nov 2026; spike done the same day, **go** (result at the end). Owner: the lead. Wave 1 of [the platform map](../product/platform-map.md); follows [integrating a tool](../process/integrating-a-tool.md).
 Builds on 0013 (MLflow with its own roles and workspaces).
 
 ## What MLflow 3.18 already gives (read from the installed package)
@@ -53,3 +53,25 @@ Hosting open-weight models (that is serving, wave 2: vLLM behind the same gatewa
 
 1. MLflow's gateway (recommended: already installed, governed by 0013) or LiteLLM as the engine. LiteLLM has more providers; MLflow has our access model and traces already.
 2. Which providers the beta lists (OpenAI, Anthropic, and an OpenAI-compatible URL for self-hosted).
+
+## Spike result (15 Nov 2026): go
+
+`scripts/gateway-spike.sh` starts MLflow 3.18 the way Loamz runs it (native roles and workspaces, the door's signed identity), a fake https model provider, and the
+key-encryption passphrase from the environment; `scripts/gateway_spike.py` drives it as the door would. All 16 checks hold:
+- an admin creates a provider key, a model definition and an endpoint; a member with no grant sees no endpoints, cannot create a key and cannot call the endpoint;
+- the admin's call is answered by the provider; after `USE` on the endpoint the member's call works, the member sees that endpoint only, and `USE` does not let them create one;
+- another workspace has no endpoints and cannot call this one's;
+- the provider key is not readable in MLflow's database; every call leaves a trace in the endpoint's experiment (written just after the answer);
+- a workspace budget refuses calls once spent.
+
+Findings that change the design:
+- **LiteLLM is already inside MLflow's gateway**, so decision 1 is settled: MLflow's gateway gives LiteLLM's providers and our access model.
+- **Grants are keyed by the endpoint's generated id (`e-...`), not its name.** The sync must write the id.
+- **Budgets are written only by MLflow's global admin** (our service identity), and have only the scopes `GLOBAL` and `WORKSPACE`. So a workspace admin sets one through our own
+  route (we check they are an admin, then write as the service), and budgets per person or per endpoint are ours: accounting from traces (Codex lane).
+- **A provider's `api_base` must be https**, and MLflow refuses private addresses (SSRF guard) unless `MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS` is set. A customer's own model inside
+  their network needs that; we set it only on the host's decision, and the door never forwards a caller's own address.
+- The key-encryption passphrase is `MLFLOW_CRYPTO_KEK_PASSPHRASE` (with `MLFLOW_CRYPTO_KEK_VERSION` for rotation): the deploy role reads it from OpenBao into the service's environment.
+  Without it MLflow uses a published development passphrase, so the Data server must refuse to start the gateway in native mode without one.
+
+Next: the door route for `gateway/v1/*` (stage 1 of the build table), then the console.
