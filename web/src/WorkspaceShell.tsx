@@ -24,7 +24,7 @@ import { Link, ThemeButton, UserMenu } from "./components/RailParts";
 import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
-import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
+import { go, hrefOf, navigate, parseRoute, withMock, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
 import { JobDetail } from "./screens/JobDetail";
@@ -120,7 +120,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
   const shown = places.filter((p) => p.show);
   const item = (p: (typeof places)[number]) => (
-    <SidebarItem key={p.label} icon={p.icon} active={p.active} href={hrefOf(p.to)} onClick={navigate(p.to)}>
+    <SidebarItem key={p.label} icon={p.icon} active={p.active} href={withMock(hrefOf(p.to), location.search)} onClick={navigate(p.to)}>
       {p.label}
     </SidebarItem>
   );
