@@ -887,6 +887,15 @@ conn.close()
     await page.getByRole("img", { name: "accuracy metric history" }).waitFor({ state: "visible", timeout: 15000 });
     assert.ok((await page.locator("body").innerText()).includes("depth"), "Run parameters should be visible");
 
+    // MLflow's own screens, framed: the same experiment, in MLflow's page, through the door that answers to this person's cookie only.
+    await page.getByRole("button", { name: "Open in MLflow" }).click();
+    const mlflow = page.frameLocator("iframe[title='MLflow']");
+    await mlflow.locator(`text=nyc.main.${experimentName} >> visible=true`).first().waitFor({ state: "visible", timeout: 30000 });
+    await mlflow.locator("text=console demo >> visible=true").first().waitFor({ state: "visible", timeout: 30000 });
+    assert.ok(page.url().includes("/mlflow-view/experiments"), "the console's address follows MLflow's");
+    pass("MLflow's own screen shows the experiment and its run, framed in the console");
+    await page.goBack();
+
     pass("Function and MLflow run created through the API; experiment screen shows its run and metric history");
 
     // =========================================================================

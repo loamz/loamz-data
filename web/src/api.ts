@@ -531,3 +531,6 @@ export interface RunSecret {
 export const runSecrets = async (ws: string) => (await json<{ items: RunSecret[] }>(send("GET", `${W(ws)}/run-secrets`))).items;
 export const saveRunSecret = (ws: string, name: string, value: string) => send("PUT", `${W(ws)}/run-secrets/${enc(name)}`, { value }).then(() => undefined);
 export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W(ws)}/run-secrets/${enc(name)}`).then(() => undefined);
+
+/** Opens the person's session for MLflow's own screens (a cookie for `/mlflow-ui/`), before they are framed. */
+export const openMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/session`, {}).then(() => undefined);

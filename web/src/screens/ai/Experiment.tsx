@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, BarChart3, Database } from "lucide-react";
+import { Activity, ArrowLeft, BarChart3, Database, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { useLoad } from "@/hooks";
 import { Body, Badge, Button, DataTable, DetailBlock, DetailRow, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, type Column } from "@/design";
@@ -43,7 +43,14 @@ export function Experiment({ ws, id, tab, traceId }: { ws: string; id: string; t
         crumbs={[{ label: "Catalog", onClick: () => go({ screen: "catalog", ws, id: experiment.item.parent_id || null }) }]}
         icon={Activity}
         title={experiment.item.name}
-        actions={<Badge tone="neutral">Experiment</Badge>}
+        actions={
+          <>
+            <Badge tone="neutral">Experiment</Badge>
+            <Button variant="secondary" size="sm" onClick={() => go({ screen: "mlflow-view", ws, to: `experiments/${experiment.experimentId}/${tab === "traces" ? "traces" : "runs"}` })}>
+              <ExternalLink /> Open in MLflow
+            </Button>
+          </>
+        }
       />
       <Tabs value={tab} onValueChange={changeTab} className="flex min-h-0 flex-1 flex-col">
         <TabsList aria-label="Experiment views">

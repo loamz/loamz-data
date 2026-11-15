@@ -12,7 +12,8 @@ export default defineConfig({
     proxy: {
       "/api": process.env.DATA_URL ?? "http://127.0.0.1:8020",
       // MLflow's own screens, framed in the console: the Data server is the door (it answers only to the person's cookie).
-      "/mlflow-ui": process.env.DATA_URL ?? "http://127.0.0.1:8020",
+      // `xfwd` tells it which site the browser used: the door only answers on the workspace's own site.
+      "/mlflow-ui": { target: process.env.DATA_URL ?? "http://127.0.0.1:8020", xfwd: true },
       // The optional ask box on Home: with VITE_AGENTS_URL=/agents the browser reaches an agents server on this origin too.
       // The Workspace editor: the page's own address, through Caddy, which asks the Data server who may come in (deploy/dev/Caddyfile).
       "/ide": { target: process.env.IDE_PROXY_URL ?? "http://127.0.0.1:8099", ws: true },

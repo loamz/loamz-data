@@ -56,6 +56,13 @@ The editor is one container per person behind a door. MLflow is one shared serve
 - Static files are kept in memory (up to 64 MiB) and asked for again once if `MLflow` drops one: a page asks for dozens at once and a single-worker `MLflow` dropped some.
 - Checked in a real browser against the real UI with a seeded experiment, runs, a trace, a model and an artifact: the experiment, run, run comparison, artifacts, traces list, trace detail with spans, model registry and prompts pages all load with nothing failing but the three 404s above. Trace text shows our "[content not kept]" rule.
 
+## Stage 4 built (15 Nov)
+
+- `MlflowView` (`/mlflow-view/<where>`): opens the person's session, then frames `/mlflow-ui/#/<where>` full height under a slim "Back" bar. The console's address follows where you are in MLflow, so back, reload and a shared link return to the same place.
+- "Open in MLflow" on our experiment page (runs or traces, as open) and on model and prompt pages. Our pages stay the entry; the lists keep names, not ids.
+- Dev: the Vite proxy for `/mlflow-ui` sends `x-forwarded-host` (`xfwd`), without which the door cannot tell which workspace's site the browser used.
+- Known: MLflow's "send your first trace" card shows a tracking address that is the console's, not the gateway's `/api/v1/workspaces/{ws}/mlflow`. MLflow's page is light-only, so a dark console shows a white frame.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.

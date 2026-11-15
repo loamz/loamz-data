@@ -1,4 +1,4 @@
-import { Box, Database, Sparkles } from "lucide-react";
+import { Box, Database, ExternalLink, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useLoad } from "@/hooks";
 import { Badge, Body, Button, DetailBlock, Input, ObjectHeader, Page, PageEmpty, Select, toast } from "@/design";
@@ -65,7 +65,14 @@ export function Registry({ ws, id, prompt }: { ws: string; id: string; prompt: b
         crumbs={[{ label: "Catalog", onClick: () => go({ screen: "catalog", ws, id: item.parent_id || null }) }]}
         icon={prompt ? Sparkles : Box}
         title={item.name}
-        actions={<Badge>{prompt ? "Prompt" : "Model"}</Badge>}
+        actions={
+          <>
+            <Badge>{prompt ? "Prompt" : "Model"}</Badge>
+            <Button variant="secondary" size="sm" onClick={() => go({ screen: "mlflow-view", ws, to: `${prompt ? "prompts" : "models"}/${registryName}` })}>
+              <ExternalLink /> Open in MLflow
+            </Button>
+          </>
+        }
       />
       {loaded.error && <p role="alert" className="text-sm text-danger">{loaded.error.message}</p>}
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,1fr)]">

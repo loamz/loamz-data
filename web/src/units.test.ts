@@ -68,6 +68,12 @@ describe("routes", () => {
     expect(parseRoute("/account/acme/nonsense", "account")).toEqual({ screen: "account", org: "acme", tab: "workspaces" });
     expect(parseRoute("/catalog", "account")).toEqual({ screen: "home" });
   });
+  it("keeps where you are in MLflow's own screens as one part of the address", () => {
+    const r = { screen: "mlflow-view", ws: WS, to: "experiments/3/runs/abc?x=1" } as const;
+    expect(hrefOf(r)).toBe("/mlflow-view/experiments%2F3%2Fruns%2Fabc%3Fx%3D1");
+    expect(parseRoute(hrefOf(r), "workspace", WS)).toEqual(r);
+    expect(parseRoute("/mlflow-view", "workspace", WS)).toEqual({ screen: "mlflow-view", ws: WS, to: "" });
+  });
   it("reads a workspace site's addresses", () => {
     expect(parseRoute("/", "workspace", WS)).toEqual({ screen: "workspace", ws: WS });
     expect(parseRoute("/catalog", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
