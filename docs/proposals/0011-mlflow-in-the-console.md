@@ -48,6 +48,14 @@ The editor is one container per person behind a door. MLflow is one shared serve
 - **MLflow must run with `--static-prefix /mlflow-ui`, and `LOAMZ_DATA_MLFLOW_URL` ends in `/mlflow-ui`.** With a prefix, MLflow's API moves below it too, so the gateway's upstream address carries it. Changed in `dev.sh`, `e2e-run.sh` and `compute-smoke.py`. **`loamz-deploy` (the production template) needs the same two changes, and the reverse proxy must send `/mlflow-ui/` to the Data server.**
 - Checked against the real MLflow 3.18 UI on a throwaway stack: the page and its static files load through the door with the chrome hidden, and its API calls are 404.
 
+## Stage 3 built (15 Nov)
+
+- `ai/mlflow/ui.rs`: each call the page makes is turned into one of the gateway's own operations, so it gets the same checks and the same names. Only reads are allowed (a list of 16 operations); every write is 404. The page's `GET` searches become the gateway's search; a model-versions search that is not by one model's name answers an empty list.
+- Not governed yet, so empty lists (they tell nobody anything): evaluation datasets, scorers, issues, trace metrics, the recent-traces widget. `/users/current`, `/ui-telemetry` and `/assistant/*` are 404 and the page is fine.
+- **GraphQL** is answered only for the two queries the pages send, matched word for word (`graphql/*.graphql`, white space ignored), with exactly one id as the variable, checked against what the person may see. The workspace prefix is taken off every name and `artifactLocation`/`artifactUri` are blanked. A known name over another query, extra variables, another workspace's id, introspection: 404 and nothing reaches `MLflow`.
+- Static files are kept in memory (up to 64 MiB) and asked for again once if `MLflow` drops one: a page asks for dozens at once and a single-worker `MLflow` dropped some.
+- Checked in a real browser against the real UI with a seeded experiment, runs, a trace, a model and an artifact: the experiment, run, run comparison, artifacts, traces list, trace detail with spans, model registry and prompts pages all load with nothing failing but the three 404s above. Trace text shows our "[content not kept]" rule.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.

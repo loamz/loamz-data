@@ -4,14 +4,14 @@
 //! from `MLflow` and hold no tenant data; every other call the UI makes is refused until it has its own check (stage 3).
 
 use axum::{
-    body::Body,
-    extract::{Path, State},
+    body::{Body, Bytes},
+    extract::{Path, RawQuery, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
 
-use super::service::fetch_raw;
+use super::{service::fetch_raw, ui};
 use crate::{
     governance::{context::WsCtx, workspaces::ui_session},
     kernel::{
@@ -131,18 +131,55 @@ fn plain(path: &str) -> bool {
             .all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
+/// The page's compiled files never change while `MLflow` is the same, and a page asks for dozens at once: keep what was fetched (up to
+/// 64 MiB in all), and ask again once if `MLflow` drops one request.
+async fn static_file(app: &Shared, path: &str) -> Result<(Option<String>, Vec<u8>)> {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
+    type Kept = Mutex<(HashMap<String, (Option<String>, Vec<u8>)>, usize)>;
+    static KEPT: OnceLock<Kept> = OnceLock::new();
+    const LIMIT: usize = 64 << 20;
+    let kept = KEPT.get_or_init(Mutex::default);
+    if let Some(hit) = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0
+        .get(path)
+    {
+        return Ok(hit.clone());
+    }
+    let got = match fetch_raw(app, path).await {
+        Ok(got) => got,
+        Err(_) => fetch_raw(app, path).await?,
+    };
+    let (status, kind, bytes) = got;
+    if status != 200 {
+        return Err(Error::NotFound("not found".into()));
+    }
+    let mut guard = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.1 + bytes.len() <= LIMIT {
+        guard.1 += bytes.len();
+        guard
+            .0
+            .insert(path.to_owned(), (kind.clone(), bytes.clone()));
+    }
+    Ok((kind, bytes))
+}
+
 async fn below(
     State(app): State<Shared>,
     headers: HeaderMap,
     Path(path): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> Result<Response> {
-    who(&app, &headers).await?;
+    let identity = who(&app, &headers).await?;
     // Compiled pages, scripts, styles, fonts and icons: the same for everyone, so they are the one thing passed straight through.
     if let Some(file) = path.strip_prefix("static-files/").filter(|f| plain(f)) {
-        let (status, kind, bytes) = fetch_raw(&app, &format!("static-files/{file}")).await?;
-        if status != 200 {
-            return Err(Error::NotFound("not found".into()));
-        }
+        let (kind, bytes) = static_file(&app, &format!("static-files/{file}")).await?;
         let mut response = Response::new(Body::from(bytes));
         if let Some(kind) = kind.and_then(|k| HeaderValue::from_str(&k).ok()) {
             response.headers_mut().insert(header::CONTENT_TYPE, kind);
@@ -154,8 +191,27 @@ async fn below(
         frame_headers(&mut response);
         return Ok(response);
     }
-    // Everything else the page asks for is refused until it has its own check (stage 3 of the plan).
-    Err(Error::NotFound("not found".into()))
+    // Everything else the page asks for is one of the gateway's own operations, read-only, with its checks.
+    let c = ws_of(&app, identity).await?;
+    Ok(ui::serve(&app, &c, "GET", &path, query, &[]).await)
+}
+
+/// The page's `POST`s (searches, and its one GraphQL endpoint), with a body the size of any tracking call.
+async fn post_below(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(path): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> Result<Response> {
+    let identity = who(&app, &headers).await?;
+    let c = ws_of(&app, identity).await?;
+    Ok(ui::serve(&app, &c, "POST", &path, query, &body).await)
+}
+
+async fn ws_of(app: &Shared, identity: Identity) -> Result<WsCtx> {
+    let ws = identity.confined_to.clone().ok_or(Error::Unauthorized)?;
+    WsCtx::open(app, identity, &ws).await
 }
 
 /// The routes of the door.
@@ -166,4 +222,5 @@ pub fn routes() -> Routes {
         .delete("/api/v1/workspaces/{ws}/mlflow-ui/session", close)
         .get("/mlflow-ui/", shell)
         .get("/mlflow-ui/{*path}", below)
+        .post("/mlflow-ui/{*path}", post_below)
 }

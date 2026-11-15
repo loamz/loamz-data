@@ -1,0 +1,25 @@
+query MlflowGetExperimentQuery($input: MlflowGetExperimentInput!) @component(name: "MLflow.ExperimentRunTracking") {
+  mlflowGetExperiment(input: $input) {
+    apiError {
+      code
+      message
+      __typename
+    }
+    experiment {
+      artifactLocation
+      creationTime
+      effectiveTraceArchivalRetention
+      experimentId
+      lastUpdateTime
+      lifecycleStage
+      name
+      tags {
+        key
+        value
+        __typename
+      }
+      __typename
+    }
+    __typename
+  }
+}

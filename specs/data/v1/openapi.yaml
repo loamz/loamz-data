@@ -461,8 +461,27 @@ paths:
         '404':
           $ref: '#/components/responses/Problem'
   /mlflow-ui/{path}:
+    post:
+      summary: A search or GraphQL query the framed page makes (read-only).
+      description: >-
+        Answers to the cookie `loamz_ml` like the page. Each call is one of the gateway's own operations, with its checks and its names, or
+        an empty list for what is not governed yet. GraphQL is answered only for the two queries the page sends, word for word, for an
+        experiment or run the person may see. Every operation that writes is 404 here.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The answer, in MLflow's own shape
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
     get:
-      summary: A static file of MLflow's page (scripts, styles, fonts, icons), the same for everyone. Every other path is 404 until it has its own check.
+      summary: A static file of MLflow's page (scripts, styles, fonts, icons), the same for everyone; or one of the page's reads, with the gateway's checks (see POST).
       parameters:
       - name: path
         in: path

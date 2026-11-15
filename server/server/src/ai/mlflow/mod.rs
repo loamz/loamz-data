@@ -12,3 +12,4 @@ mod registry;
 pub mod service;
 mod store;
 mod traces;
+mod ui;

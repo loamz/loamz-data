@@ -113,6 +113,23 @@ async fn start() -> (String, Shared) {
             }),
         )
         .route(
+            "/graphql",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                let mut f = f.lock().unwrap();
+                f.seen.push(("graphql".into(), b.clone()));
+                let (id, name) = if b["operationName"] == "GetRun" {
+                    let run = b["variables"]["data"]["runId"].as_str().unwrap();
+                    let exp = &f.runs.iter().find(|r| r.0 == run).unwrap().1;
+                    (exp.clone(), f.experiments.iter().find(|e| &e.0 == exp).unwrap().1.clone())
+                } else {
+                    let id = b["variables"]["input"]["experimentId"].as_str().unwrap().to_owned();
+                    let name = f.experiments.iter().find(|e| e.0 == id).unwrap().1.clone();
+                    (id, name)
+                };
+                Json(json!({"data": {"mlflowGetExperiment": {"experiment": {"experimentId": id, "name": name, "artifactLocation": "/srv/mlflow/internal"}}}}))
+            }),
+        )
+        .route(
             "/api/2.0/mlflow/runs/log-batch",
             post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
                 f.lock().unwrap().seen.push(("runs/log-batch".into(), b));
@@ -1808,8 +1825,8 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
     assert_eq!(js.header("content-type"), "application/javascript");
     for path in [
         "/mlflow-ui/static-files/%2e%2e/version",
-        "/mlflow-ui/ajax-api/2.0/mlflow/experiments/search",
-        "/mlflow-ui/graphql",
+        "/mlflow-ui/ajax-api/2.0/mlflow/users/current",
+        "/mlflow-ui/ajax-api/2.0/mlflow/nothing",
     ] {
         assert_eq!(
             get(path, Some(cookie.clone()), host.clone()).await.status,
@@ -1880,6 +1897,336 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
     assert!(log.iter().any(|a| a == "workspace.mlflow-ui.open"));
 }
 
+/// What the framed screens may ask: reads, through the gateway's own checks; never a write; GraphQL only in the two known queries.
+async fn the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more(
+    s: Server,
+    fake: Shared,
+) {
+    let l = lab(&s).await;
+    let made = s
+        .post(
+            &l.url("api/2.0/mlflow/experiments/create"),
+            &ana(),
+            json!({"name": "ai.main.churn"}),
+        )
+        .await;
+    let exp = made.json()["experiment_id"].as_str().unwrap().to_owned();
+    let run = s
+        .post(
+            &l.url("api/2.0/mlflow/runs/create"),
+            &ana(),
+            json!({"experiment_id": exp, "user_id": "ana"}),
+        )
+        .await;
+    let run_id = run.json()["run"]["info"]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fake.lock()
+        .unwrap()
+        .experiments
+        .push(("900".into(), format!("{}.ai.main.hidden", l.ws), true));
+
+    let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
+    let host = format!("w-{}.data.test", l.ws);
+    let cookie_of = |who: &Who| {
+        let (s, session) = (&s, session.clone());
+        let who = who.clone();
+        async move { ui_cookie(&s.post(&session, &who, json!({})).await) }
+    };
+    let ana_cookie = cookie_of(&ana()).await;
+    let bob_cookie = cookie_of(&bob()).await;
+    let ui = |method: &'static str, path: String, cookie: String, body: Option<Value>| {
+        let (s, host) = (&s, host.clone());
+        async move {
+            let cookie = format!("loamz_ml={cookie}");
+            let mut extra = vec![
+                ("x-forwarded-host", host.as_str()),
+                ("cookie", cookie.as_str()),
+            ];
+            if body.is_some() {
+                extra.push(("content-type", "application/json"));
+            }
+            let body = body.map_or_else(axum::body::Body::empty, |b| {
+                axum::body::Body::from(b.to_string())
+            });
+            s.send_with_headers(method, &format!("/mlflow-ui/{path}"), None, body, &extra)
+                .await
+        }
+    };
+
+    // A read the gateway already knows: answered with the names people gave, for the person who may see it; Bob may not, so for him it is not there.
+    let get = ui(
+        "GET",
+        format!("ajax-api/2.0/mlflow/experiments/get?experiment_id={exp}"),
+        ana_cookie.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(get.status, 200, "{}", get.text());
+    assert_eq!(get.json()["experiment"]["name"], "ai.main.churn");
+    assert_eq!(
+        ui(
+            "GET",
+            format!("ajax-api/2.0/mlflow/experiments/get?experiment_id={exp}"),
+            bob_cookie.clone(),
+            None
+        )
+        .await
+        .status,
+        404
+    );
+    // The list the page asks for with a `GET` is the gateway's search: only what the catalog knows, here.
+    let list = ui(
+        "GET",
+        "ajax-api/2.0/mlflow/experiments/search?max_results=25&order_by=name+ASC".into(),
+        ana_cookie.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(list.status, 200, "{}", list.text());
+    let names: Vec<String> = list.json()["experiments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["ai.main.churn"]);
+
+    // Features we do not govern yet answer with nothing; calls the page makes that nobody needs are 404.
+    let scorers = ui(
+        "GET",
+        "ajax-api/3.0/mlflow/scorers/list?experiment_id=1".into(),
+        ana_cookie.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            scorers.status,
+            scorers.json()["scorers"].as_array().map(Vec::len)
+        ),
+        (200, Some(0))
+    );
+    for path in [
+        "ajax-api/2.0/mlflow/users/current",
+        "ajax-api/3.0/mlflow/assistant/config",
+        "ajax-api/2.0/mlflow/nothing",
+        "api/2.0/mlflow/experiments/get?experiment_id=1",
+    ] {
+        assert_eq!(
+            ui("GET", path.into(), ana_cookie.clone(), None)
+                .await
+                .status,
+            404,
+            "{path}"
+        );
+    }
+    // A model-versions search the gateway cannot answer (not by one model's name) is empty, not an error.
+    let versions = ui(
+        "GET",
+        "ajax-api/2.0/mlflow/model-versions/search?filter=run_id%3D%27x%27".into(),
+        ana_cookie.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            versions.status,
+            versions.json()["model_versions"].as_array().map(Vec::len)
+        ),
+        (200, Some(0))
+    );
+
+    // The frame never writes: every write the gateway has is 404 here, and the experiment is still there.
+    for (path, body) in [
+        (
+            "ajax-api/2.0/mlflow/experiments/delete",
+            json!({"experiment_id": exp}),
+        ),
+        ("ajax-api/2.0/mlflow/runs/delete", json!({"run_id": run_id})),
+        (
+            "ajax-api/2.0/mlflow/runs/set-tag",
+            json!({"run_id": run_id, "key": "a", "value": "b"}),
+        ),
+        (
+            "ajax-api/2.0/mlflow/experiments/create",
+            json!({"name": "ai.main.sneaky"}),
+        ),
+        (
+            "ajax-api/2.0/mlflow/registered-models/create",
+            json!({"name": "ai.main.m"}),
+        ),
+    ] {
+        assert_eq!(
+            ui("POST", path.into(), ana_cookie.clone(), Some(body))
+                .await
+                .status,
+            404,
+            "{path}"
+        );
+    }
+    assert!(
+        calls(&fake, "experiments/delete").is_empty() && calls(&fake, "runs/delete").is_empty()
+    );
+    assert_eq!(
+        s.get(
+            &l.url(&format!(
+                "api/2.0/mlflow/experiments/get?experiment_id={exp}"
+            )),
+            &ana()
+        )
+        .await
+        .status,
+        200
+    );
+
+    // GraphQL: the two queries the pages send, word for word, for what the caller may see. Anything else is 404 before MLflow sees it.
+    let experiment_query =
+        include_str!("../../src/ai/mlflow/graphql/MlflowGetExperimentQuery.graphql");
+    let run_query = include_str!("../../src/ai/mlflow/graphql/GetRun.graphql");
+    let ask = |name: &'static str, query: String, variables: Value, cookie: String| {
+        let body = json!({"operationName": name, "query": query, "variables": variables});
+        ui("POST", "graphql".into(), cookie, Some(body))
+    };
+    let good = ask(
+        "MlflowGetExperimentQuery",
+        experiment_query.into(),
+        json!({"input": {"experimentId": exp}}),
+        ana_cookie.clone(),
+    )
+    .await;
+    assert_eq!(good.status, 200, "{}", good.text());
+    let shown = &good.json()["data"]["mlflowGetExperiment"]["experiment"];
+    assert_eq!(shown["name"], "ai.main.churn", "no workspace prefix");
+    assert_eq!(
+        shown["artifactLocation"], "",
+        "nothing of where MLflow keeps files"
+    );
+    let good = ask(
+        "GetRun",
+        run_query.into(),
+        json!({"data": {"runId": run_id}}),
+        ana_cookie.clone(),
+    )
+    .await;
+    assert_eq!(good.status, 200, "{}", good.text());
+    assert_eq!(calls(&fake, "graphql").len(), 2);
+    // Reformatted, it is still the same query; a changed one, a wrong name, extra variables, an id that is not ours or not visible: 404, and nothing sent.
+    let reformatted = experiment_query.replace("  ", " ").replace('\n', " ");
+    assert_eq!(
+        ask(
+            "MlflowGetExperimentQuery",
+            reformatted,
+            json!({"input": {"experimentId": exp}}),
+            ana_cookie.clone()
+        )
+        .await
+        .status,
+        200
+    );
+    let before = calls(&fake, "graphql").len();
+    let widened = experiment_query.replace(
+        "lifecycleStage",
+        "lifecycleStage tags { key } storageSecret",
+    );
+    assert_eq!(
+        ask(
+            "MlflowGetExperimentQuery",
+            widened,
+            json!({"input": {"experimentId": exp}}),
+            ana_cookie.clone()
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        ask(
+            "GetRun",
+            experiment_query.into(),
+            json!({"data": {"runId": run_id}}),
+            ana_cookie.clone()
+        )
+        .await
+        .status,
+        404,
+        "a known name over another query"
+    );
+    assert_eq!(
+        ask(
+            "MlflowGetExperimentQuery",
+            experiment_query.into(),
+            json!({"input": {"experimentId": exp, "extra": 1}}),
+            ana_cookie.clone()
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        ask(
+            "MlflowGetExperimentQuery",
+            experiment_query.into(),
+            json!({"input": {"experimentId": "900"}}),
+            ana_cookie.clone()
+        )
+        .await
+        .status,
+        404,
+        "MLflow has it, this workspace never made it"
+    );
+    assert_eq!(
+        ask(
+            "MlflowGetExperimentQuery",
+            experiment_query.into(),
+            json!({"input": {"experimentId": exp}}),
+            bob_cookie.clone()
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        ask(
+            "GetRun",
+            run_query.into(),
+            json!({"data": {"runId": run_id}}),
+            bob_cookie.clone()
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        ask(
+            "Introspection",
+            "{ __schema { types { name } } }".into(),
+            json!({}),
+            ana_cookie.clone()
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        calls(&fake, "graphql").len(),
+        before,
+        "none of those reached MLflow"
+    );
+    // Nothing without the cookie.
+    let anon = s
+        .send_with_headers(
+            "POST",
+            "/mlflow-ui/graphql",
+            None,
+            axum::body::Body::from("{}"),
+            &[("x-forwarded-host", host.as_str())],
+        )
+        .await;
+    assert_eq!(anon.status, 401);
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -1909,6 +2256,7 @@ macro_rules! with_fake {
 
 with_fake!(the_gateway_decides_for_every_request);
 with_fake!(the_framed_page_answers_only_to_the_persons_cookie_on_their_site);
+with_fake!(the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog);
 with_fake!(spans_sent_by_opentelemetry_get_the_same_rules_as_logged_traces);

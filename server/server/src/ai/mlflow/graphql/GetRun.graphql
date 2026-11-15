@@ -1,0 +1,98 @@
+query GetRun($data: MlflowGetRunInput!) @component(name: "MLflow.ExperimentRunTracking") {
+  mlflowGetRun(input: $data) {
+    apiError {
+      helpUrl
+      code
+      message
+      __typename
+    }
+    run {
+      info {
+        runName
+        status
+        runUuid
+        experimentId
+        artifactUri
+        endTime
+        lifecycleStage
+        startTime
+        userId
+        __typename
+      }
+      experiment {
+        experimentId
+        name
+        tags {
+          key
+          value
+          __typename
+        }
+        artifactLocation
+        lifecycleStage
+        lastUpdateTime
+        __typename
+      }
+      modelVersions {
+        status
+        version
+        name
+        source
+        __typename
+      }
+      data {
+        metrics {
+          key
+          value
+          step
+          timestamp
+          __typename
+        }
+        params {
+          key
+          value
+          __typename
+        }
+        tags {
+          key
+          value
+          __typename
+        }
+        __typename
+      }
+      inputs {
+        datasetInputs {
+          dataset {
+            digest
+            name
+            profile
+            schema
+            source
+            sourceType
+            __typename
+          }
+          tags {
+            key
+            value
+            __typename
+          }
+          __typename
+        }
+        modelInputs {
+          modelId
+          __typename
+        }
+        __typename
+      }
+      outputs {
+        modelOutputs {
+          modelId
+          step
+          __typename
+        }
+        __typename
+      }
+      __typename
+    }
+    __typename
+  }
+}

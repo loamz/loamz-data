@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// An error as `MLflow`'s client reads it: `{"error_code", "message"}`.
-struct Refused(Error);
+pub(super) struct Refused(pub(super) Error);
 
 impl From<Error> for Refused {
     fn from(e: Error) -> Self {
@@ -82,7 +82,7 @@ impl IntoResponse for Refused {
     }
 }
 
-fn pairs(query: Option<String>) -> Vec<(String, String)> {
+pub(super) fn pairs(query: Option<String>) -> Vec<(String, String)> {
     query
         .map(|q| {
             reqwest::Url::parse(&format!("http://x/?{q}"))
