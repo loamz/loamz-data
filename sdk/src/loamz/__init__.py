@@ -54,7 +54,7 @@ def run(
     *,
     script: str | None = None,
     compute: str | None = None,
-    python_path: Sequence[str] = (),
+    python_path: Sequence[str | tuple[str, str]] = (),
     inputs: Sequence[str] = (),
     reads: Sequence[str] = (),
     output: str | None = None,

@@ -97,7 +97,7 @@ def test_run_a_local_file_with_everything_resolved(tmp_path: Path) -> None:
     handle = ws.run(
         script,
         compute="this-machine",
-        python_path=["common"],
+        python_path=["nyc.main.code:common"],
         inputs=["nyc.main.trips"],
         reads=["nyc.main.code"],
         output="nyc.main.results",
@@ -109,7 +109,7 @@ def test_run_a_local_file_with_everything_resolved(tmp_path: Path) -> None:
         "script": "print('hello')\n",
         "title": "daily.py",
         "target": MACHINE,
-        "python_path": ["common"],
+        "python_path": [{"volume": CODE, "path": "common"}],
         "inputs": [TRIPS],
         "reads": [CODE],
         "output": OUT,
@@ -163,11 +163,11 @@ def test_schedules_cron_interval_sql_and_file_job() -> None:
     assert ws.schedules()[0].name == "nightly"
     ws.schedule("nightly", cron="0 2 * * *", sql="SELECT 1")
     assert fake.last("POST", "/schedules").body == {"name": "nightly", "cron": "0 2 * * *", "sql": "SELECT 1"}
-    ws.schedule("hourly", every=3600, file="nyc.main.code:etl/daily.py", compute="this-machine", output="nyc.main.results", python_path=["common"])
+    ws.schedule("hourly", every=3600, file="nyc.main.code:etl/daily.py", compute="this-machine", output="nyc.main.results", python_path=["nyc.main.code:common"])
     assert fake.last("POST", "/schedules").body == {
         "name": "hourly",
         "interval_seconds": 3600,
-        "job": {"file": {"volume": CODE, "path": "etl/daily.py"}, "title": "hourly", "target": MACHINE, "python_path": ["common"], "output": OUT},
+        "job": {"file": {"volume": CODE, "path": "etl/daily.py"}, "title": "hourly", "target": MACHINE, "python_path": [{"volume": CODE, "path": "common"}], "output": OUT},
     }
     sid = "ssssssss-0000-0000-0000-000000000001"
     ws.pause_schedule(sid)
@@ -226,3 +226,15 @@ def test_the_default_session_uses_the_environment(monkeypatch: pytest.MonkeyPatc
     loamz.sql("SELECT 3 AS n")
     assert fake.last("POST", "/sql/statements").body["target"] == MACHINE
     assert NYC  # the catalog fixture is used by the lookups above
+
+
+def test_python_path_needs_a_volume_and_a_folder() -> None:
+    ws = make(FakeServer(run_states=["succeeded"])).workspace("Main")
+    with pytest.raises(ValueError, match="catalog.schema.volume:folder"):
+        ws.run(script="print(1)", python_path=["common"])
+
+
+def test_python_path_of_a_whole_volume() -> None:
+    fake = FakeServer(run_states=["succeeded"])
+    make(fake).workspace("Main").run(script="print(1)", python_path=["nyc.main.code:."])
+    assert fake.last("POST", "/runs").body["python_path"] == [{"volume": CODE, "path": ""}]

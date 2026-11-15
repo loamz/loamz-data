@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/build-editor-extension.sh >/dev/null
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
-cp deploy/ide/Dockerfile deploy/ide/settings.json deploy/ide/start.sh "$stage/"
+cp deploy/ide/Dockerfile deploy/ide/settings.json deploy/ide/start.sh deploy/ide/sync.sh "$stage/"
 cp editor-extension/loamz.vsix "$stage/"
 mkdir "$stage/sdk"; cp -r sdk/pyproject.toml sdk/README.md sdk/src "$stage/sdk/"
 docker build -t "${1:-loamz-ide:dev}" "$stage"

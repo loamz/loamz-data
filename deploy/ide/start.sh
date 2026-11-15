@@ -8,4 +8,7 @@ mkdir -p "$DATA/Machine" "$DATA/User"
 cp /opt/ide-settings.json "$DATA/Machine/settings.json"
 [ -f "$DATA/User/settings.json" ] || cp /opt/ide-settings.json "$DATA/User/settings.json"
 "$ROOT/bin/openvscode-server" --install-extension /opt/loamz.vsix --force >/dev/null 2>&1 || true
+# Home and Shared are folders of volumes: kept in step in the background while the editor runs.
+mkdir -p /home/workspace/Home /home/workspace/Shared
+if [ -n "${LOAMZ_URL:-}" ]; then /bin/sh /opt/sync.sh >>/home/workspace/.loamz-sync.log 2>&1 & fi
 exec "$ROOT/bin/openvscode-server" --host 0.0.0.0 --server-base-path /ide --default-folder /home/workspace --without-connection-token --disable-workspace-trust "$@"

@@ -421,13 +421,21 @@ class WorkspaceHandle:
         """Stop a run (at once if it has not started, else when its compute next checks in)."""
         return Run.from_dict(obj(self.client._send("POST", self._path(f"/runs/{run_id}/cancel"), json={})))
 
+    def _python_dir(self, entry: str | tuple[str, str]) -> JsonObject:
+        """A folder the code may import from: `catalog.schema.volume:folder` (or a `(volume, folder)` pair), as the server wants it."""
+        volume, sep, folder = (entry if isinstance(entry, str) else f"{entry[0]}:{entry[1]}").partition(":")
+        if not sep:
+            raise ValueError(f"{entry!r} is not a folder to import from: write `catalog.schema.volume:folder` (`volume:.` is the whole volume), for example `workspace.files.shared:.`")
+        folder = folder.strip("/")
+        return {"volume": self.volume_id(volume), "path": "" if folder == "." else folder}
+
     def _job(
         self,
         file: str | Path | tuple[str, str] | None,
         script: str | None,
         *,
         compute: str | None,
-        python_path: Sequence[str],
+        python_path: Sequence[str | tuple[str, str]],
         inputs: Sequence[str],
         reads: Sequence[str],
         output: str | None,
@@ -466,7 +474,7 @@ class WorkspaceHandle:
         if target:
             job["target"] = target
         if python_path:
-            job["python_path"] = list(python_path)
+            job["python_path"] = [self._python_dir(entry) for entry in python_path]
         if inputs:
             job["inputs"] = [self.securable_id(i) for i in inputs]
         if reads:
@@ -489,7 +497,7 @@ class WorkspaceHandle:
         *,
         script: str | None = None,
         compute: str | None = None,
-        python_path: Sequence[str] = (),
+        python_path: Sequence[str | tuple[str, str]] = (),
         inputs: Sequence[str] = (),
         reads: Sequence[str] = (),
         output: str | None = None,
@@ -538,7 +546,7 @@ class WorkspaceHandle:
         file: str | Path | tuple[str, str] | None = None,
         script: str | None = None,
         compute: str | None = None,
-        python_path: Sequence[str] = (),
+        python_path: Sequence[str | tuple[str, str]] = (),
         inputs: Sequence[str] = (),
         reads: Sequence[str] = (),
         output: str | None = None,

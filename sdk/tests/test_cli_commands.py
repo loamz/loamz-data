@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fake_server import MACHINE, FakeServer
+from fake_server import CODE, MACHINE, FakeServer
 
 from loamz import Client, cli
 
@@ -47,10 +47,10 @@ def test_sql_uses_the_compute_option(fake: FakeServer, capsys: pytest.CaptureFix
 def test_run_follow_prints_output(fake: FakeServer, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     script = tmp_path / "daily.py"
     script.write_text("print('hello')\n")
-    assert cli.main(["run", str(script), "-c", "this-machine", "--python-path", "common", "--output", "nyc.main.results", "--follow"]) == 0
+    assert cli.main(["run", str(script), "-c", "this-machine", "--python-path", "nyc.main.code:common", "--output", "nyc.main.results", "--follow"]) == 0
     assert capsys.readouterr().out == "hello\n"
     body = fake.last("POST", "/runs").body
-    assert body["target"] == MACHINE and body["python_path"] == ["common"]
+    assert body["target"] == MACHINE and body["python_path"] == [{"volume": CODE, "path": "common"}]
 
 
 def test_run_follow_exits_1_when_the_run_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

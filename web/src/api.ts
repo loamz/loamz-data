@@ -501,3 +501,15 @@ export interface EditorSession {
   url: string;
 }
 export const openEditor = (ws: string) => json<EditorSession>(send("POST", `${W(ws)}/ide/session`, {}));
+
+/** The reserved places of code in a workspace: the shared folder everyone works in, and the caller's own home. Made on first use. */
+export interface CodePlace {
+  id: string;
+  name: string;
+  path: string;
+}
+export interface CodePlaces {
+  shared: CodePlace;
+  home: CodePlace;
+}
+export const codePlaces = (ws: string) => json<CodePlaces>(send("PUT", `${W(ws)}/workspace-files`, {}));

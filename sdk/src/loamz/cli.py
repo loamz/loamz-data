@@ -123,7 +123,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", parents=[common], help="Run a Python file as a job on a compute")
     p.add_argument("file", help="A file on this machine, or one in a volume as catalog.schema.volume:path/to/file.py")
     p.add_argument("--compute", "-c", default=None, help="Compute name or id (default: LOAMZ_COMPUTE, else the server chooses)")
-    p.add_argument("--python-path", action="append", default=[], metavar="FOLDER", help="A folder the code may import from (repeat for more)")
+    p.add_argument("--python-path", action="append", default=[], metavar="VOLUME:FOLDER", help="A folder the code may import from, such as workspace.files.shared:common (repeat for more)")
     p.add_argument("--input", action="append", default=[], metavar="NAME", help="A table or volume the code may read (repeat)")
     p.add_argument("--read", action="append", default=[], metavar="VOLUME", help="A volume the code reads in place (repeat)")
     p.add_argument("--output", default=None, metavar="VOLUME", help="The volume the code's /workspace is saved to")
@@ -157,7 +157,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sql", default=None, help="The SQL statement to run")
     sp.add_argument("--file", default=None, help="A file on this machine, or catalog.schema.volume:path/to/file.py")
     sp.add_argument("--compute", "-c", default=None, help="Compute for a file job (default: LOAMZ_COMPUTE)")
-    sp.add_argument("--python-path", action="append", default=[], metavar="FOLDER", help="A folder the code may import from (repeat)")
+    sp.add_argument("--python-path", action="append", default=[], metavar="VOLUME:FOLDER", help="A folder the code may import from, such as workspace.files.shared:common (repeat)")
     sp.add_argument("--output", default=None, metavar="VOLUME", help="The volume the code's /workspace is saved to")
     for verb in ("pause", "resume", "run", "rm"):
         sp = ssub.add_parser(verb, parents=[common], help={"rm": "Delete a schedule"}.get(verb, f"{verb.capitalize()} a schedule"))
