@@ -189,3 +189,56 @@ export function gitStatus(items: { host: string; username: string }[]): { text: 
   const more = items.length > 1 ? ` +${items.length - 1}` : "";
   return { text: `$(github) ${first.username}${more}`, tooltip: items.map((i) => `${i.username} on ${i.host}`).join("\n") + "\nGit uses these through Loamz; change them in the console." };
 }
+
+export type KernelState = "starting" | "running" | "idle" | "dead";
+
+export interface Kernel {
+  id: string;
+  name?: string;
+  state: KernelState;
+  compute?: string;
+  created_ms: number;
+  last_active_ms: number;
+  idle_seconds?: number;
+}
+
+export function formatIdleTime(idleSeconds: number): string {
+  if (idleSeconds < 60) return `${Math.max(0, Math.floor(idleSeconds))}s`;
+  const mins = Math.floor(idleSeconds / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hours}h ${remMins}m`;
+}
+
+export function kernelStatusText(k: Kernel, now: number): { text: string; tooltip: string } {
+  const idleSecs = k.idle_seconds ?? Math.max(0, Math.floor((now - k.last_active_ms) / 1000));
+  const idleText = formatIdleTime(idleSecs);
+  const name = k.name || "Python 3";
+
+  if (k.state === "starting") {
+    return {
+      text: `$(sync~spin) Kernel: starting…`,
+      tooltip: `${name}: starting · Compute: ${k.compute ?? "default"}`,
+    };
+  }
+
+  if (k.state === "running") {
+    return {
+      text: `$(play) Kernel: ${name} (busy)`,
+      tooltip: `${name}: executing · Compute: ${k.compute ?? "default"}`,
+    };
+  }
+
+  if (k.state === "dead") {
+    return {
+      text: `$(circle-slash) Kernel: ${name} (dead)`,
+      tooltip: `${name}: terminated. Click to restart.`,
+    };
+  }
+
+  return {
+    text: `$(clock) Kernel: ${name} (${idleText} idle)`,
+    tooltip: `${name}: idle (${idleText}) · Auto-stops after 30m idle. Click to manage.`,
+  };
+}

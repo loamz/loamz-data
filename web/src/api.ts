@@ -2,6 +2,7 @@
 // server's own words, which are written to be shown to a person.
 
 import { signOut, token } from "./auth";
+import * as mockConnections from "./mocks/connections";
 
 export class ApiError extends Error {
   constructor(
@@ -600,3 +601,155 @@ export const knowledgeOutline = (ws: string, id: string, path: string) =>
 export const knowledgeSection = (ws: string, id: string, path: string, node: string) =>
   json<{ text: string }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/section?path=${enc(path)}&node_id=${enc(node)}`));
 export const knowledgeModels = (ws: string) => json<{ data: { id: string; kind: string }[] }>(send("GET", `${W(ws)}/gateway/v1/models`));
+
+// Connections, Ingestion, and Notebook Kernels (0020)
+export type ConnectionKind = "postgres" | "mysql" | "http" | "s3" | "sheets";
+
+export interface Connection {
+  name: string;
+  kind: ConnectionKind;
+  host: string;
+  port?: number;
+  database?: string;
+  username?: string;
+  secret?: string;
+  allowed_hosts?: string[];
+  last_tested_ms?: number | null;
+  status?: "ok" | "failed" | "untested";
+  used_by?: string[];
+  created_ms?: number;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  message?: string;
+  latency_ms?: number;
+  tables?: string[];
+  columns?: string[];
+  rows?: (string | number | boolean | null)[][];
+}
+
+export interface CreateConnectionRequest {
+  name: string;
+  kind: ConnectionKind;
+  host: string;
+  port?: number;
+  database?: string;
+  username?: string;
+  secret: string;
+  allowed_hosts?: string[];
+}
+
+export interface IngestRequest {
+  connection: string;
+  source: {
+    tables?: string[];
+    query?: string;
+    endpoint?: string;
+  };
+  target: string;
+  mode: "replace" | "append" | "merge";
+  key?: string;
+}
+
+export interface Kernel {
+  id: string;
+  name?: string;
+  state: "starting" | "running" | "idle" | "dead";
+  compute?: string;
+  created_ms: number;
+  last_active_ms: number;
+  idle_seconds?: number;
+}
+
+export interface CreateKernelRequest {
+  compute?: string;
+  environment?: string;
+  name?: string;
+}
+
+export const connections = async (ws: string): Promise<Connection[]> => {
+  if (mockConnections.isMockActive()) return mockConnections.getConnections(ws);
+  try {
+    const res = await json<{ items: Connection[] }>(send("GET", `${W(ws)}/connections`));
+    return res.items;
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.getConnections(ws);
+    throw err;
+  }
+};
+
+export const createConnection = async (ws: string, body: CreateConnectionRequest): Promise<Connection> => {
+  if (mockConnections.isMockActive()) return mockConnections.createConnection(ws, body);
+  try {
+    return await json<Connection>(send("POST", `${W(ws)}/connections`, body));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.createConnection(ws, body);
+    throw err;
+  }
+};
+
+export const deleteConnection = async (ws: string, name: string): Promise<void> => {
+  if (mockConnections.isMockActive()) return mockConnections.deleteConnection(ws, name);
+  try {
+    await send("DELETE", `${W(ws)}/connections/${enc(name)}`);
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.deleteConnection(ws, name);
+    throw err;
+  }
+};
+
+export const testConnection = async (
+  ws: string,
+  name: string,
+  options?: { table?: string; query?: string }
+): Promise<ConnectionTestResult> => {
+  if (mockConnections.isMockActive()) return mockConnections.testConnection(ws, name, options);
+  try {
+    return await json<ConnectionTestResult>(send("POST", `${W(ws)}/connections/${enc(name)}/test`, options ?? {}));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.testConnection(ws, name, options);
+    throw err;
+  }
+};
+
+export const submitIngest = async (ws: string, body: IngestRequest): Promise<Run> => {
+  if (mockConnections.isMockActive()) return mockConnections.submitIngest(ws, body);
+  try {
+    return await json<Run>(send("POST", `${W(ws)}/ingest`, body));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.submitIngest(ws, body);
+    throw err;
+  }
+};
+
+export const kernels = async (ws: string): Promise<Kernel[]> => {
+  if (mockConnections.isMockActive()) return mockConnections.getKernels(ws);
+  try {
+    const res = await json<{ items: Kernel[] }>(send("GET", `${W(ws)}/kernels`));
+    return res.items;
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.getKernels(ws);
+    throw err;
+  }
+};
+
+export const startKernel = async (ws: string, body: CreateKernelRequest = {}): Promise<Kernel> => {
+  if (mockConnections.isMockActive()) return mockConnections.startKernel(ws, body);
+  try {
+    return await json<Kernel>(send("POST", `${W(ws)}/kernels`, body));
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.startKernel(ws, body);
+    throw err;
+  }
+};
+
+export const deleteKernel = async (ws: string, id: string): Promise<void> => {
+  if (mockConnections.isMockActive()) return mockConnections.deleteKernel(ws, id);
+  try {
+    await send("DELETE", `${W(ws)}/kernels/${enc(id)}`);
+  } catch (err) {
+    if (mockConnections.shouldFallback(err)) return mockConnections.deleteKernel(ws, id);
+    throw err;
+  }
+};

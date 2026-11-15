@@ -14,7 +14,7 @@
 
 import type { MouseEvent } from "react";
 
-export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "entitlements" | "workspace";
+export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "connections" | "entitlements" | "workspace";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
 export type Route =
@@ -47,7 +47,7 @@ export type Route =
   | { screen: "settings"; ws: string; tab: SettingsTab }
   | { screen: "account"; org: string; tab: AccountTab };
 
-const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "entitlements", "workspace"];
+const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "connections", "entitlements", "workspace"];
 const TABS: AccountTab[] = ["workspaces", "people", "admins", "activity", "erase"];
 const WS = /^[0-9a-f-]{8,64}$/;
 
