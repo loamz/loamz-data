@@ -16,7 +16,7 @@ use axum::{
     body::Bytes,
     extract::{Path, RawQuery, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
@@ -262,6 +262,19 @@ async fn exchange(
     tool_door::exchange(&app, &TOOL, &headers, &q.ticket, q.quiet.is_some(), &to).await
 }
 
+/// A browser asking for a page (not a script's fetch).
+fn wants_page(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"))
+}
+
+/// The pages a viewer may open: the list of dashboards and a dashboard.
+fn viewer_page(path: &str) -> bool {
+    path.starts_with("dashboard/") || path.starts_with("superset/dashboard/")
+}
+
 /// What of Superset's own the framed page may reach: its pages, files and API, not its sign-in, its user and role administration or its API documents.
 fn passed(path: &str, method: &Method) -> bool {
     if path.is_empty() {
@@ -333,8 +346,18 @@ async fn through(
     }
     let (base, key) = configured(app)?;
     let workspace = ws_of(&identity)?;
-    let token = token_for(app, &identity, &workspace).await?;
     let role = workspaces::open(app, &identity, &workspace).await?.1.role();
+    // A viewer is shown dashboards and nothing else: any other page they ask for (Home with its charts, the chart list, the chart editor) is
+    // the list of dashboards instead. Only pages are turned away; what a dashboard itself fetches is its own business.
+    if role == Role::Viewer && method == Method::GET && wants_page(headers) && !viewer_page(path) {
+        let query = query
+            .as_deref()
+            .map_or_else(String::new, |q| format!("?{q}"));
+        return Ok(
+            Redirect::to(&format!("{}/dashboard/list/{query}", TOOL.prefix)).into_response(),
+        );
+    }
+    let token = token_for(app, &identity, &workspace).await?;
     let signed = identity_header(key, &identity.subject, &workspace, tier(role))
         .ok_or_else(|| Error::Internal("Superset's key is not usable".into()))?;
     let host = tool_door::host_of(headers)
