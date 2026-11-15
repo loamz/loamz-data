@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Input, SearchField } from "@/design";
+import { Input, SearchField, useSidebarCollapsed } from "@/design";
 import * as api from "@/api";
 import { go } from "@/route";
 import {
@@ -38,7 +38,8 @@ const ICON_MAP: Record<string, LucideIcon> = {
   job: Briefcase,
 };
 
-export function GlobalSearch({ ws }: { ws: string }) {
+export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolean }) {
+  const collapsed = useSidebarCollapsed();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -173,13 +174,38 @@ export function GlobalSearch({ ws }: { ws: string }) {
 
   return (
     <>
-      <div className="w-full max-w-md mx-auto" onClick={() => setOpen(true)}>
-        <SearchField
-          placeholder="Search catalog, queries, jobs…"
-          hint="Ctrl P"
-          onFocus={() => setOpen(true)}
-        />
-      </div>
+      {inSidebar ? (
+        collapsed ? (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-label="Search catalog, queries, jobs (Ctrl+P)"
+            title="Search (Ctrl+P)"
+            className="flex size-8 mx-auto cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-card-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Search className="size-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-label="Search catalog, queries, jobs"
+            className="flex h-control-md w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-background/50 px-2 text-xs text-muted transition-colors hover:border-border-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Search className="size-3.5 shrink-0 text-muted" aria-hidden />
+            <span className="flex-1 truncate text-left">Search…</span>
+            <kbd className="pointer-events-none rounded border border-border px-1 py-0.5 text-2xs text-muted">Ctrl P</kbd>
+          </button>
+        )
+      ) : (
+        <div className="w-full max-w-md mx-auto" onClick={() => setOpen(true)}>
+          <SearchField
+            placeholder="Search catalog, queries, jobs…"
+            hint="Ctrl P"
+            onFocus={() => setOpen(true)}
+          />
+        </div>
+      )}
 
       {open && (
         <div

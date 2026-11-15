@@ -36,7 +36,6 @@ export function AccountShell() {
           </Tooltip>
         ))}
         <div className="hidden flex-1 md:block" />
-        <ThemeButton />
         <UserMenu me={me}>
           {anAdmin && (
             <MenuItem onSelect={() => go({ screen: "account", org: anAdmin.id, tab: "workspaces" })}>

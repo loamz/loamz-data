@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LockKeyhole,
   MessageSquareQuote,
+  PanelLeft,
   Play,
   Settings as Gear,
   TerminalSquare,
@@ -19,14 +20,14 @@ import {
 } from "lucide-react";
 import { Suspense, lazy } from "react";
 import { centralOrigin } from "./site";
-import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn } from "@/design";
+import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn, useSidebarCollapsed } from "@/design";
 import * as api from "./api";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
 import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
-import { hrefOf, navigate, parseRoute, type Route } from "./route";
+import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
 import { JobDetail } from "./screens/JobDetail";
@@ -44,6 +45,41 @@ const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m
 const MlflowExperiment = lazy(() => import("./screens/ai/Experiment").then((m) => ({ default: m.Experiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
 const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
+
+function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () => void }) {
+  if (collapsed) {
+    return (
+      <div className="flex w-full items-center justify-center">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label="Expand sidebar"
+          title="Expand sidebar"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-card-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <PanelLeft className="size-4" />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex w-full items-center justify-between px-2.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <Mark size={22} />
+        <span className="truncate text-sm font-semibold tracking-tight text-foreground">Loamz Data</span>
+      </div>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label="Collapse sidebar"
+        title="Collapse sidebar"
+        className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-card-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <PanelLeft className="size-4" />
+      </button>
+    </div>
+  );
+}
 
 /**
  * One workspace, as a website of its own. Everything in it belongs to this workspace, and nothing links back out: not to Home, not to the
@@ -68,6 +104,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "workspace", ws }, label: "Home", icon: LayoutDashboard, active: route.screen === "workspace", show: true, group: "top" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
 
+    // Compute
+    { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
+
     // SQL
     { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: route.screen === "sql", show: true, group: "sql" },
     { to: { screen: "queries", ws }, label: "Queries", icon: FileCode2, active: route.screen === "queries", show: true, group: "sql" },
@@ -82,12 +121,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "models", ws }, label: "Models", icon: Box, active: route.screen === "models", show: true, group: "ai" },
     { to: { screen: "prompts", ws }, label: "Prompts", icon: MessageSquareQuote, active: route.screen === "prompts", show: true, group: "ai" },
     { to: { screen: "functions", ws }, label: "Functions", icon: Variable, active: route.screen === "functions", show: true, group: "ai" },
-
-    // Compute
-    { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
-
-    // Settings
-    { to: { screen: "settings", ws, tab: "members" }, label: "Settings", icon: Gear, active: route.screen === "settings", show: Boolean(mine?.admin), group: "admin" },
   ];
 
   const shown = places.filter((p) => p.show);
@@ -100,34 +133,30 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   return (
     <div className="workspace-shell h-full">
       <Workbench
-        top={
-          <TopBar
-            left={
-              <span className="inline-flex items-center gap-2">
-                <Mark size={26} />
-                {me && <WorkspaceSwitcher current={ws} all={me.workspaces} />}
-              </span>
-            }
-            center={<GlobalSearch ws={ws} />}
-            right={
-              <>
-                <ThemeButton />
-                <UserMenu me={me} note={mine ? `${mine.name} · ${mine.org_alias === "Personal" ? "your own space" : mine.org_alias}` : undefined}>
-                  <MenuItem onSelect={() => location.assign(centralOrigin)}>
-                    <Building2 /> Organizations
-                  </MenuItem>
-                </UserMenu>
-              </>
-            }
-          />
-        }
         side={
-          <Sidebar footer={shown.filter((p) => p.group === "admin").map(item)}>
+          <Sidebar
+            header={({ collapsed, toggle }) => <SidebarHeader collapsed={collapsed} toggle={toggle} />}
+            footer={
+              <UserMenu me={me} currentWs={ws} allWs={me?.workspaces} sidebar>
+                {mine?.admin && (
+                  <MenuItem onSelect={() => go({ screen: "settings", ws, tab: "members" })}>
+                    <Gear /> Settings
+                  </MenuItem>
+                )}
+                <MenuItem onSelect={() => location.assign(centralOrigin)}>
+                  <Building2 /> Organizations
+                </MenuItem>
+              </UserMenu>
+            }
+          >
+            <div className="pb-1">
+              <GlobalSearch ws={ws} inSidebar />
+            </div>
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
+            <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
             <SidebarGroup label="SQL">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
             <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
             <SidebarGroup label="AI/ML">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
-            <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
           </Sidebar>
         }
       >

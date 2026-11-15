@@ -513,3 +513,21 @@ export interface CodePlaces {
   home: CodePlace;
 }
 export const codePlaces = (ws: string) => json<CodePlaces>(send("PUT", `${W(ws)}/workspace-files`, {}));
+
+export interface GitSignIn {
+  host: string;
+  username: string;
+  created_ms: number;
+}
+export const gitSignIns = (ws: string) => json<{ items: GitSignIn[]; hosts: string[] }>(send("GET", `${W(ws)}/git-credentials`));
+export const saveGitSignIn = (ws: string, host: string, username: string, token: string) =>
+  send("PUT", `${W(ws)}/git-credentials/${enc(host)}`, { username, token }).then(() => undefined);
+export const removeGitSignIn = (ws: string, host: string) => send("DELETE", `${W(ws)}/git-credentials/${enc(host)}`).then(() => undefined);
+
+export interface RunSecret {
+  name: string;
+  created_ms: number;
+}
+export const runSecrets = async (ws: string) => (await json<{ items: RunSecret[] }>(send("GET", `${W(ws)}/run-secrets`))).items;
+export const saveRunSecret = (ws: string, name: string, value: string) => send("PUT", `${W(ws)}/run-secrets/${enc(name)}`, { value }).then(() => undefined);
+export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W(ws)}/run-secrets/${enc(name)}`).then(() => undefined);

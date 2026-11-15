@@ -1,4 +1,4 @@
-import { Building2, Bot, Database, KeyRound, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
+import { Building2, Bot, Database, KeyRound, Lock, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge, Body, Button, DataTable, Input, ObjectHeader, Page, PageEmpty, Select, SidebarItem, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
@@ -40,6 +40,7 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
   const sections: { tab: SettingsTab; label: string; icon: LucideIcon }[] = [
     { tab: "members", label: "Members", icon: Users },
     { tab: "principals", label: "Service principals", icon: Bot },
+    { tab: "secrets", label: "Secrets for jobs", icon: Lock },
     { tab: "storage", label: "Storage", icon: Database },
     { tab: "entitlements", label: "Entitlements", icon: KeyRound },
     ...(here.account_admin ? [{ tab: "workspace" as const, label: "Workspace", icon: Building2 }] : []),
@@ -60,6 +61,7 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
         <div className="min-w-0 max-w-3xl flex-1">
           {now === "members" && <Members ws={ws} orgId={here.org_id} />}
           {now === "principals" && <ServicePrincipals ws={ws} />}
+          {now === "secrets" && <RunSecrets ws={ws} />}
           {now === "storage" && <Storage ws={ws} />}
           {now === "entitlements" && <Entitlements ws={ws} />}
           {now === "workspace" && <Danger ws={ws} workspace={here} />}
@@ -79,6 +81,64 @@ function Section({ title, note, children }: { title: string; note: string; child
       </div>
       {children}
     </section>
+  );
+}
+
+/** Secrets for jobs: a database password or an API key a pipeline needs and its code must not hold. Write-only: saved once, never shown. */
+function RunSecrets({ ws }: { ws: string }) {
+  const list = useLoad(() => api.runSecrets(ws), ws);
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const columns: Column<api.RunSecret>[] = [
+    { key: "name", header: "Name", width: "fill", cell: (s) => <span className="font-mono text-xs">{s.name}</span> },
+    { key: "env", header: "In a job", cell: (s) => <span className="font-mono text-xs text-muted">loamz.secret("{s.name}")</span> },
+    {
+      key: "actions",
+      header: "",
+      cell: (s) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={async () => {
+            if (!(await confirmAction({ title: `Remove ${s.name}?`, description: "Jobs that ask for it can no longer be submitted.", confirmLabel: "Remove" }))) return;
+            try {
+              await api.deleteRunSecret(ws, s.name);
+              list.reload();
+            } catch (err) {
+              toast.error("Could not remove it", (err as Error).message);
+            }
+          }}
+        >
+          Remove
+        </Button>
+      ),
+    },
+  ];
+  return (
+    <Section title="Secrets for jobs" note="A database password or an API key a pipeline needs. Save it here once: it is kept in the vault and never shown again. A job asks for it by name (secrets=[...] or --secret) and reads it with loamz.secret(name); anyone who can run jobs here can use it, and it is scrubbed from the job's output.">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await api.saveRunSecret(ws, name.trim(), value);
+            toast.success(`Saved ${name.trim()}`);
+            setName("");
+            setValue("");
+            list.reload();
+          } catch (err) {
+            toast.error("Could not save it", (err as Error).message);
+          }
+        }}
+      >
+        <Input className="w-full sm:w-48" placeholder="pg_password" aria-label="Secret name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+        <Input className="w-full sm:w-64" type="password" placeholder="Value" aria-label="Secret value" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+        <Button variant="primary" type="submit" disabled={!name.trim() || !value}>
+          Save
+        </Button>
+      </form>
+      <DataTable columns={columns} rows={list.data ?? []} rowKey={(s) => s.name} count={`${(list.data ?? []).length} secrets`} empty="No secrets yet." />
+    </Section>
   );
 }
 

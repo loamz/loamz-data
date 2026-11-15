@@ -999,8 +999,22 @@ conn.close()
     const wsLink = page.getByRole("link", { name: "Workspace" }).first();
     await wsLink.waitFor({ state: "visible", timeout: 15000 });
     await wsLink.click();
-    // Workspace is the folders; Code (its own sidebar item) is the person's editor, with the whole screen.
-    await page.getByRole("link", { name: "Code", exact: true }).first().click();
+    // Git access: a token for a git host is saved once (kept in the vault), listed without the token, and removed.
+    await page.getByRole("button", { name: "Git access" }).click();
+    await page.getByLabel("User name").fill("ana-dev");
+    await page.getByLabel("Token").fill("ghp_e2e_not_a_real_token");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByText("as ana-dev").waitFor({ state: "visible", timeout: 15000 });
+    if ((await page.getByText("ghp_e2e_not_a_real_token").count()) > 0) throw new Error("the token is shown on the page");
+    await page.getByRole("button", { name: "Remove github.com" }).click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByText("as ana-dev").waitFor({ state: "detached", timeout: 15000 });
+    await page.getByRole("button", { name: "Close", exact: true }).first().click();
+    pass("Git access: a token is saved without being shown, then removed");
+
+    // Workspace is one tab bar: the Files tab (folders) and editor windows; + opens a folder in the editor.
+    await page.getByRole("button", { name: "Open a folder in the editor" }).click();
+    await page.getByRole("menuitem", { name: "Everything" }).click();
     const editor = page.frameLocator("iframe[title^='Workspace editor']");
     await editor.locator(".monaco-workbench").waitFor({ state: "visible", timeout: 60000 });
     await editor.getByRole("tab", { name: /Source Control/ }).first().waitFor({ state: "visible", timeout: 30000 });

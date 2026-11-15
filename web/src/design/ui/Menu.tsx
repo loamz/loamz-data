@@ -9,13 +9,13 @@ export const Menu = MenuPrimitive.Root;
 export const MenuTrigger = MenuPrimitive.Trigger;
 
 export const MenuContent = forwardRef<ElementRef<typeof MenuPrimitive.Content>, ComponentPropsWithoutRef<typeof MenuPrimitive.Content>>(
-  ({ className, sideOffset = 6, align = "start", ...props }, ref) => (
+  ({ className, sideOffset = 6, align = "start", collisionPadding = 8, ...props }, ref) => (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Content
         ref={ref}
         sideOffset={sideOffset}
         align={align}
-        collisionPadding={12}
+        collisionPadding={collisionPadding}
         className={cn("loamz-pop z-50 min-w-44 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg", className)}
         {...props}
       />
