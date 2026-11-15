@@ -19,8 +19,17 @@ RUN uv venv --python 3.12 /opt/venv \
 ENV PATH=/opt/venv/bin:$PATH
 COPY loamz.vsix /opt/loamz.vsix
 COPY settings.json /opt/ide-settings.json
+COPY defaults.json /opt/defaults.json
+COPY loamz-icon.svg icon-192.png /opt/brand/
 COPY start.sh /opt/start.sh
 COPY sync.sh /opt/sync.sh
+# Settings a person gets before they change anything: VS Code keeps user settings in the browser, so they go in the product's defaults.
+# The Loamz mark where VS Code shows its own: the title bar's corner, the browser tab, and the name.
+RUN cp /opt/brand/loamz-icon.svg /home/.openvscode-server/out/media/code-icon.svg \
+ && cp /opt/brand/icon-192.png /home/.openvscode-server/resources/server/code-192.png \
+ && cp /opt/brand/icon-192.png /home/.openvscode-server/resources/server/favicon.ico \
+ && sed -i 's/"nameShort": "OpenVSCode Server"/"nameShort": "Loamz Code"/; s/"nameLong": "OpenVSCode Server"/"nameLong": "Loamz Code"/' /home/.openvscode-server/product.json
+RUN python3 -c "import json;p='/home/.openvscode-server/product.json';d=json.load(open(p));d['configurationDefaults']=json.load(open('/opt/defaults.json'));json.dump(d,open(p,'w'),indent=2)"
 USER openvscode-server
 # Extensions come from Open VSX only (the image's default gallery).
 RUN ${OPENVSCODE_SERVER_ROOT}/bin/openvscode-server \

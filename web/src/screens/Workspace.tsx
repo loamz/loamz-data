@@ -1,8 +1,9 @@
-import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users } from "lucide-react";
+import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Minus, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
-import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, confirmAction, toast, type Column } from "@/design";
+import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
+import { Mark } from "@/Mark";
 import { go } from "@/route";
 
 type Root = "home" | "shared";
@@ -46,16 +47,15 @@ function openSession(ws: string): Promise<api.EditorSession> {
   return call;
 }
 
-const fileKey = (ws: string) => `loamz.code.file.${ws}`;
+const openKey = (ws: string) => `loamz.code.open.${ws}`;
 
-/** Opens a folder (and maybe a file in it) in the Code screen: the folder is remembered, the file is for this one visit. */
+/** Sends a folder (and maybe a file in it) to the Code screen, which opens it in a window of its own. */
 function openInCode(ws: string, folder: string, file?: string) {
   remember(ws, folder);
   try {
-    if (file) sessionStorage.setItem(fileKey(ws), file);
-    else sessionStorage.removeItem(fileKey(ws));
+    sessionStorage.setItem(openKey(ws), JSON.stringify({ folder, file }));
   } catch {
-    /* storage blocked: the folder opens without the file */
+    /* storage blocked: the Code screen opens the last folder */
   }
   go({ screen: "code", ws });
 }
@@ -67,23 +67,6 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
       <Files ws={ws} onOpenInCode={(folder, file) => openInCode(ws, folder, file)} />
     </div>
   );
-}
-
-/** Code: the person's own editor (VS Code in the browser) with the whole screen. It opens the folder last chosen in Workspace; inside it,
- * File > Open Folder reaches any other. It starts when the page is first opened and knows who the person is; see
- * docs/proposals/0010-workspace-and-git.md. */
-export function Code({ ws }: { ws: string }) {
-  const target = useMemo(() => {
-    let file: string | undefined;
-    try {
-      file = sessionStorage.getItem(fileKey(ws)) ?? undefined;
-      sessionStorage.removeItem(fileKey(ws));
-    } catch {
-      file = undefined;
-    }
-    return { folder: remembered(ws), file };
-  }, [ws]);
-  return <Editor ws={ws} target={target} />;
 }
 
 function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string, file?: string) => void }) {
@@ -305,12 +288,40 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
   );
 }
 
-/** The person's own editor, started when this tab is first opened and kept running while they browse. */
-function Editor({ ws, target }: { ws: string; target: { folder: string; file?: string } }) {
+/** The folders a person may open in an editor window: everything, My files, Shared, and every folder in them (to three levels). */
+function useFolders(ws: string): { value: string; label: string }[] {
+  const [options, setOptions] = useState<{ value: string; label: string }[]>([
+    { value: "/home/workspace", label: "Everything" },
+    { value: IN_EDITOR.home, label: ROOT_LABEL.home },
+    { value: IN_EDITOR.shared, label: ROOT_LABEL.shared },
+  ]);
+  useEffect(() => {
+    let live = true;
+    api.codePlaces(ws).then(async (places) => {
+      const out = [{ value: "/home/workspace", label: "Everything" }];
+      for (const root of ["home", "shared"] as Root[]) {
+        out.push({ value: IN_EDITOR[root], label: ROOT_LABEL[root] });
+        const dirs = new Set<string>();
+        for (const f of await api.files(ws, places[root].id).catch(() => [] as api.FileEntry[])) {
+          const parts = f.path.split("/").slice(0, -1);
+          for (let i = 1; i <= Math.min(parts.length, 3); i++) dirs.add(parts.slice(0, i).join("/"));
+        }
+        for (const d of [...dirs].sort()) out.push({ value: `${IN_EDITOR[root]}/${d}`, label: `${ROOT_LABEL[root]} / ${d.split("/").join(" / ")}` });
+      }
+      if (live) setOptions(out);
+    }, () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ws]);
+  return options;
+}
+
+/** The person's own editor: opens or wakes it, and says how it is doing. One editor serves any number of windows. */
+function useEditor(ws: string): { session: api.EditorSession | null; error: string | null; retry: () => void } {
   const [session, setSession] = useState<api.EditorSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -334,34 +345,182 @@ function Editor({ ws, target }: { ws: string; target: { folder: string; file?: s
       if (timer) clearTimeout(timer);
     };
   }, [ws, attempt]);
+  return { session, error, retry: () => setAttempt((n) => n + 1) };
+}
 
-  if (error || session?.state === "failed") {
-    return (
-      <Page title="Code">
-        <PageEmpty icon={Code2} title="Your editor could not be started" action={<Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}>
-          {error ?? "The editor service did not start. Ask an administrator to check it."}
-        </PageEmpty>
-      </Page>
-    );
+interface EditorWindow {
+  id: string;
+  folder: string;
+  file?: string;
+  minimized?: boolean;
+}
+
+const windowsKey = (ws: string) => `loamz.code.windows.${ws}`;
+const nameOf = (folder: string) => (folder === "/home/workspace" ? "Everything" : folder.split("/").pop() || folder);
+let counter = 0;
+const newId = () => `w${Date.now().toString(36)}${counter++}`;
+
+function loadWindows(ws: string): { windows: EditorWindow[]; active: string } {
+  let windows: EditorWindow[] = [];
+  try {
+    windows = (JSON.parse(localStorage.getItem(windowsKey(ws)) ?? "[]") as EditorWindow[]).filter((w) => typeof w.folder === "string").map((w) => ({ ...w, file: undefined }));
+  } catch {
+    windows = [];
   }
-  if (!session || session.state === "starting") {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="animate-spin" aria-hidden /> Starting your editor…
-      </div>
-    );
-  }
-  const query = new URLSearchParams({ folder: target.folder });
-  if (target.file) query.set("payload", JSON.stringify([["openFile", `vscode-remote://${location.host}${target.folder}/${target.file}`]]));
+  if (windows.length === 0) windows = [{ id: newId(), folder: remembered(ws) }];
+  return { windows, active: windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? "" };
+}
+
+/** Code: the person's own editor (VS Code in the browser) with the whole screen. A slim bar lists the editor windows: each is its own folder,
+ * minimized or closed on its own, and + opens another. They all run in the one editor, which knows who the person is; see
+ * docs/proposals/0010-workspace-and-git.md. */
+export function Code({ ws }: { ws: string }) {
+  const { session, error, retry } = useEditor(ws);
+  const folders = useFolders(ws);
+  const [state, setState] = useState(() => {
+    const start = loadWindows(ws);
+    // A folder or file sent from Workspace opens in a window of its own (or brings its window forward).
+    let asked: { folder: string; file?: string } | null = null;
+    try {
+      const raw = sessionStorage.getItem(openKey(ws));
+      if (raw) asked = JSON.parse(raw) as { folder: string; file?: string };
+      sessionStorage.removeItem(openKey(ws));
+    } catch {
+      asked = null;
+    }
+    if (asked) {
+      const found = start.windows.find((w) => w.folder === asked.folder);
+      if (found) {
+        found.minimized = false;
+        found.file = asked.file;
+        return { windows: start.windows, active: found.id };
+      }
+      const w: EditorWindow = { id: newId(), folder: asked.folder, file: asked.file };
+      return { windows: [...start.windows, w], active: w.id };
+    }
+    return start;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(windowsKey(ws), JSON.stringify(state.windows.map(({ id, folder, minimized }) => ({ id, folder, minimized }))));
+    } catch {
+      /* storage blocked: windows are not remembered */
+    }
+  }, [ws, state.windows]);
+
+  const open = (folder: string) => {
+    const w: EditorWindow = { id: newId(), folder };
+    remember(ws, folder);
+    setState((s) => ({ windows: [...s.windows, w], active: w.id }));
+  };
+  const close = async (id: string) => {
+    const ok = await confirmAction({ title: "Close this editor window?", description: "Unsaved changes in it are kept by the editor until you open the folder again.", confirmLabel: "Close" });
+    if (!ok) return;
+    setState((s) => {
+      const windows = s.windows.filter((w) => w.id !== id);
+      const active = s.active === id ? (windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? "") : s.active;
+      return { windows, active };
+    });
+  };
+  const minimize = (id: string) =>
+    setState((s) => {
+      const windows = s.windows.map((w) => (w.id === id ? { ...w, minimized: true } : w));
+      return { windows, active: s.active === id ? (windows.find((w) => !w.minimized)?.id ?? "") : s.active };
+    });
+  const show = (id: string) => setState((s) => ({ windows: s.windows.map((w) => (w.id === id ? { ...w, minimized: false } : w)), active: id }));
+
+  const current = state.windows.find((w) => w.id === state.active && !w.minimized);
   return (
-    <iframe
-      key={`${target.folder}|${target.file ?? ""}`}
-      title={`Workspace editor for ${ws}`}
-      src={`${session.url}?${query.toString()}`}
-      className="h-full w-full border-0 bg-background"
-      allow="clipboard-read; clipboard-write; fullscreen"
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="relative min-h-0 flex-1">
+        {session?.state === "running" && !error && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-9 items-center justify-between pl-[7.5rem] pr-1" role="tablist" aria-label="Editor windows">
+            <span className="pointer-events-none absolute left-3.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded bg-background" aria-hidden>
+              <Mark size={18} />
+            </span>
+            <div className="pointer-events-auto flex min-w-0 items-center gap-1">
+              {state.windows.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={w.id === state.active && !w.minimized}
+                  onClick={() => show(w.id)}
+                  title={w.folder}
+                  className={cn(
+                    "flex h-6 max-w-44 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs",
+                    w.id === state.active && !w.minimized ? "border-accent/50 bg-accent/15 font-medium text-foreground" : "border-transparent bg-black/10 text-muted hover:bg-black/20",
+                  )}
+                >
+                  <FolderOpen className="size-3.5 shrink-0" aria-hidden />
+                  <span className={cn("truncate", w.minimized && "italic")}>{nameOf(w.folder)}</span>
+                </button>
+              ))}
+              <Menu>
+                <MenuTrigger asChild>
+                  <button type="button" aria-label="Open another editor window" title="Open a folder in a new window" className="flex size-6 cursor-pointer items-center justify-center rounded-md bg-black/10 text-muted hover:bg-black/20 hover:text-foreground">
+                    <Plus className="size-4" />
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  <MenuLabel>Open in a new window</MenuLabel>
+                  {folders.map((f) => (
+                    <MenuItem key={f.value} onSelect={() => open(f.value)}>
+                      <FolderOpen /> {f.label}
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            </div>
+            {current && (
+              <div className="pointer-events-auto mr-0.5 flex shrink-0 items-center overflow-hidden rounded-md border border-border bg-card shadow-sm">
+                <button type="button" aria-label={`Minimize ${nameOf(current.folder)}`} title="Minimize this window" className="flex h-7 w-9 cursor-pointer items-center justify-center text-muted hover:bg-card-hover hover:text-foreground" onClick={() => minimize(current.id)}>
+                  <Minus className="size-4" />
+                </button>
+                <button type="button" aria-label={`Close ${nameOf(current.folder)}`} title="Close this window" className="flex h-7 w-9 cursor-pointer items-center justify-center text-muted hover:bg-danger hover:text-white" onClick={() => void close(current.id)}>
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {error || session?.state === "failed" ? (
+          <Page title="Code">
+            <PageEmpty icon={Code2} title="Your editor could not be started" action={<Button onClick={retry}>Try again</Button>}>
+              {error ?? "The editor service did not start. Ask an administrator to check it."}
+            </PageEmpty>
+          </Page>
+        ) : !session || session.state === "starting" ? (
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
+            <Loader2 className="animate-spin" aria-hidden /> Starting your editor…
+          </div>
+        ) : (
+          <>
+            {state.windows.map((w) => (
+              <iframe
+                key={w.id}
+                title={`Workspace editor for ${ws}: ${nameOf(w.folder)}`}
+                src={`${session.url}?${editorQuery(w)}`}
+                className={cn("absolute inset-0 h-full w-full border-0 bg-background", w.id !== state.active || w.minimized ? "hidden" : "")}
+                allow="clipboard-read; clipboard-write; fullscreen"
+              />
+            ))}
+            {!current && (
+              <PageEmpty icon={Code2} title="No editor window is showing" action={<Button onClick={() => open(remembered(ws))}>Open a window</Button>}>
+                Pick a minimized window above, or open a folder with +.
+              </PageEmpty>
+            )}
+          </>
+        )}
+      </div>
+    </div>
   );
+}
+
+function editorQuery(w: EditorWindow): string {
+  const q = new URLSearchParams({ folder: w.folder });
+  if (w.file) q.set("payload", JSON.stringify([["openFile", `vscode-remote://${location.host}${w.folder}/${w.file}`]]));
+  return q.toString();
 }
 
 export default Workspace;

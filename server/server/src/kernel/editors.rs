@@ -162,8 +162,18 @@ impl DockerCli {
 impl EditorHost for DockerCli {
     async fn ensure(&self, person: &str, workspace: &str, token: &str) -> Result<Editor> {
         let name = Self::name(person, workspace);
-        let (exists, _) =
+        let (mut exists, _) =
             Self::docker(&["inspect", "-f", "{{.State.Running}}", &name], None).await?;
+        if exists {
+            // A new image (an update of the editor, its extension or its settings) replaces the container; the person's files are in their volume.
+            let (_, have) = Self::docker(&["inspect", "-f", "{{.Image}}", &name], None).await?;
+            let (_, want) =
+                Self::docker(&["image", "inspect", "-f", "{{.Id}}", &self.image], None).await?;
+            if !want.is_empty() && have != want {
+                let _ = Self::docker(&["rm", "-f", &name], None).await?;
+                exists = false;
+            }
+        }
         if exists {
             let _ = Self::docker(&["start", &name], None).await?;
         } else {
