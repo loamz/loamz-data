@@ -1,11 +1,12 @@
 import { Cpu, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Body, Button, DataTable, Dialog, DialogContent, DialogFooter, Input, ObjectHeader, Select, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, toast, type Column } from "@/design";
 import * as api from "@/api";
 import { AccessList } from "@/components/AccessList";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
 import * as preview from "@/mocks/serving";
+import { invocationSample } from "./sample";
 
 const message = (error: api.ApiError) => error.status === 404 ? "You can't see this endpoint, or it is no longer available." : error.message;
 const call = async <T,>(mocked: () => T, real: () => Promise<T>): Promise<T> => preview.mock() ? mocked() : real();
@@ -59,16 +60,17 @@ export function Serving({ ws, id }: { ws: string; id: string | null }) {
 function Detail({ ws, id }: { ws: string; id: string }) {
   const loaded = useLoad(() => call(() => { const e = preview.endpoints.find((v) => v.id === id); if (!e) throw new api.ApiError(404, "Not found"); return e; }, async () => { const [endpoint, item] = await Promise.all([api.servingGet(ws, id), api.get(ws, id)]); return { ...endpoint, id, name: item.name, parent_id: item.parent_id }; }), `${ws}:${id}`);
   const [body, setBody] = useState('{"dataframe_records": []}'); const [result, setResult] = useState(""); const [busy, setBusy] = useState(false);
-  const logs = useLoad(() => call(() => ({ lines: [] as string[] }), () => api.servingLogs(ws, id)), `${ws}:${id}:logs`);
+  useEffect(() => { if (loaded.data) setBody(JSON.stringify(invocationSample(loaded.data.signature), null, 2)); }, [loaded.data]);
+  const logs = useLoad(() => call(() => ({ lines: ["Model loaded and waiting for requests."] }), () => api.servingLogs(ws, id)), `${ws}:${id}:logs`);
   if (loaded.error) return <Body><p className="text-sm text-danger">{message(loaded.error)}</p></Body>;
   if (!loaded.data) return <Body><p className="text-sm text-muted">Loading endpoint…</p></Body>;
   const endpoint = loaded.data;
   const send = async () => { let input: object; try { input = JSON.parse(body) as object; if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error(); } catch { toast.error("Enter a JSON object"); return; }
-    setBusy(true); const start = performance.now(); try { const response = await call(() => ({ predictions: [] }), () => api.servingInvoke(ws, id, input)); setResult(`${JSON.stringify(response, null, 2)}\n\n${Math.round(performance.now() - start)} ms`); } catch (e) { toast.error("Invocation failed", (e as Error).message); } finally { setBusy(false); } };
+    setBusy(true); const start = performance.now(); try { const response = await call(() => ({ predictions: [42] }), () => api.servingInvoke(ws, id, input)); setResult(`${JSON.stringify(response, null, 2)}\n\n${Math.round(performance.now() - start)} ms`); } catch (e) { toast.error("Invocation failed", (e as Error).message); } finally { setBusy(false); } };
   return <Body><ObjectHeader icon={Cpu} title={endpoint.name} /><Tabs defaultValue="overview"><TabsList variant="line"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="logs">Logs</TabsTrigger><TabsTrigger value="usage">Usage</TabsTrigger><TabsTrigger value="permissions">Permissions</TabsTrigger></TabsList>
     <TabsContent value="overview"><div className="flex flex-col gap-3 text-sm"><p>State: {endpoint.state} · Replicas: {endpoint.replicas} · Requests: {endpoint.requests_24h} · Errors: {endpoint.errors_24h}</p><p>Last request: {endpoint.last_request_ms ? new Date(endpoint.last_request_ms).toLocaleString() : "Never"}</p>{endpoint.error && <p className="text-danger">{endpoint.error}</p>}{endpoint.state === "stopped" && <p>The endpoint wakes on the first call. Starting can take up to 60 seconds.</p>}<h3 className="font-medium">Try it</h3><Textarea aria-label="Invocation JSON" value={body} onChange={(e) => setBody(e.target.value)} rows={8} /><div><Button variant="primary" disabled={busy} onClick={() => void send()}>Send</Button></div>{result && <pre className="overflow-auto whitespace-pre-wrap">{result}</pre>}</div></TabsContent>
     <TabsContent value="logs"><div className="flex flex-col gap-3"><Button variant="secondary" onClick={logs.reload}>Refresh</Button>{logs.loading ? "Loading logs…" : logs.error ? message(logs.error) : <pre className="whitespace-pre-wrap">{logs.data?.lines.join("\n") || "No logs yet."}</pre>}</div></TabsContent>
-    <TabsContent value="usage"><p className="text-sm text-muted">{endpoint.requests_24h} calls and {endpoint.errors_24h} errors in the last 24 hours. Daily and per-person usage is not available from this contract yet.</p></TabsContent>
+    <TabsContent value="usage">{preview.mock() ? <p className="text-sm">Preview: 12 calls today by Ana.</p> : <p className="text-sm text-muted">{endpoint.requests_24h} calls and {endpoint.errors_24h} errors in the last 24 hours. Daily and per-person usage is not available from this contract yet.</p>}</TabsContent>
     <TabsContent value="permissions">{preview.mock() ? <p className="text-sm text-muted">Permissions are managed by the catalog.</p> : <AccessList ws={ws} id={id} kind={"endpoint" as api.Kind} parent={endpoint.parent_id} />}</TabsContent>
   </Tabs></Body>;
 }
