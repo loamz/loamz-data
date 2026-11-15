@@ -616,6 +616,159 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/v1/chat/completions:
+    post:
+      summary: "Call a chat model through the AI gateway, as the caller"
+      description: >-
+        OpenAI shape in and out (`stream: true` streams). `model` is the endpoint's name. The caller must be a workspace admin or have been given access to the endpoint; anyone else gets 404. The call is made to MLflow as the person, which holds them to its own roles and traces the call.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/v1/embeddings:
+    post:
+      summary: "Embed text through an AI gateway endpoint, as the caller"
+      description: >-
+        `{model: <endpoint name>, input: [...]}`; same access rules as chat.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/v1/models:
+    get:
+      summary: "The endpoints the caller may use"
+      description: >-
+        `{object: list, data: [{id, provider, model, kind, budget_left_usd}]}`.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/endpoints:
+    get:
+      summary: "Endpoints (admins: all; members: the ones they may use)"
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: "Create an endpoint (workspace admins)"
+      description: >-
+        `{name, description?, kind: chat|embedding, models: [{provider, model, secret, weight?, fallback_order?}]}`. The named provider keys must exist. A refusal leaves nothing behind in MLflow.
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/endpoints/{id}:
+    delete:
+      summary: "Delete an endpoint with its model definitions and access (workspace admins)"
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/endpoints/{id}/access:
+    get:
+      summary: "Who may use an endpoint (workspace admins)"
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: "Replace who may use an endpoint (workspace admins)"
+      description: >-
+        `{principals: [{principal: user:<id>|group:<name>, can: use}]}`, at most 200. Synced to MLflow as USE on the endpoint's generated id.
+      parameters:
+      - *id002
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/secrets:
+    get:
+      summary: "Provider keys by name (workspace admins); never their values"
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: "Store a provider key (workspace admins)"
+      description: >-
+        `{name, provider, api_key, api_base?}`; the key is write-only and encrypted by MLflow with the passphrase from OpenBao. Answers 503 until `LOAMZ_DATA_GATEWAY_KEK_REF` is set. `api_base` must be https.
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/gateway/secrets/{name}:
+    put:
+      summary: "Change a provider key or its address (workspace admins)"
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: "Delete a provider key (workspace admins); 409 while an endpoint uses it"
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Done
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/people:
     get:
       summary: How to show people and service principals of the workspace (a name, and an email for a person).

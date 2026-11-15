@@ -61,8 +61,8 @@ if [ -x "$MLFLOW_PY" ]; then
     source scripts/lib-mlflow.sh
     mlflow_native "$PWD/.dev/mlflow-native" 5100 "$MLFLOW_PY"
     mlpid=$MLFLOW_PID
-    put loamz-data/mlflow "{\"door_key\": \"$(cat .dev/mlflow-native/door.key)\"}"
-    export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key
+    put loamz-data/mlflow "{\"door_key\": \"$(cat .dev/mlflow-native/door.key)\", \"kek\": \"$(cat .dev/mlflow-native/kek)\"}"
+    export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key LOAMZ_DATA_GATEWAY_KEK_REF=loamz-data/mlflow#kek
   else
     MLFLOW_DISABLE_AGENT_HINT=1 setsid "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port 5100 --backend-store-uri "sqlite:///$PWD/.dev/mlflow.db" --static-prefix /mlflow-ui --workers 1 >.dev/mlflow.log 2>&1 &
     mlpid=$!

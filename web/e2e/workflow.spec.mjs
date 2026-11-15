@@ -1065,6 +1065,29 @@ conn.close()
     assert.equal(state, "success", "both steps ran on the Data server as the owner");
     pass("A pipeline's steps run in order as its owner and the run succeeds");
 
+    // Step 15: the AI gateway: a provider key and an endpoint made by an admin, listed, and a chat call answered through the Data server's door.
+    console.log("\n--- Step 15: AI gateway ---");
+    const gw = await page.evaluate(async ({ ws, port }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const call = async (method, path, body) => {
+        const r = await fetch(`/api/v1/workspaces/${ws}/gateway${path}`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: body ? JSON.stringify(body) : undefined });
+        return { status: r.status, text: await r.text() };
+      };
+      const key = await call("POST", "/secrets", { name: "e2e-key", provider: "openai", api_key: "sk-e2e-provider-key-0123456789", api_base: `https://localhost:${port}/v1` }); // pragma: allowlist secret
+      const endpoint = await call("POST", "/endpoints", { name: "e2e-chat", description: "e2e", models: [{ provider: "openai", model: "gpt-4o-mini", secret: "e2e-key" }] });
+      const keys = await call("GET", "/secrets");
+      const models = await call("GET", "/v1/models");
+      const chat = await call("POST", "/v1/chat/completions", { model: "e2e-chat", messages: [{ role: "user", content: "hello" }] });
+      return { key, endpoint, keys, models, chat };
+    }, { ws: wsId, port: process.env.LOAMZ_E2E_PROVIDER_PORT });
+    assert.equal(gw.key.status, 201, gw.key.text);
+    assert.equal(gw.endpoint.status, 201, gw.endpoint.text);
+    assert.ok(!gw.keys.text.includes("sk-e2e-provider-key"), "a provider key is never shown");
+    assert.ok(gw.models.text.includes("e2e-chat"), gw.models.text);
+    assert.equal(gw.chat.status, 200, gw.chat.text);
+    assert.ok(gw.chat.text.includes("fake answer"), gw.chat.text);
+    pass("The AI gateway: an admin stores a provider key (never shown again), makes an endpoint, and a chat call is answered through the door");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);

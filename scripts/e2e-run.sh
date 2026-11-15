@@ -80,14 +80,21 @@ editors
 LOAMZ_API_UPSTREAM=host.docker.internal:$api_port docker compose -f deploy/dev/compose.yml up -d --force-recreate ide-door >/dev/null 2>&1 \
   || { echo "e2e: the editor door did not start: docker compose -f deploy/dev/compose.yml up -d ide-door" >&2; exit 2; }
 docker image inspect loamz-ide:dev >/dev/null 2>&1 || { echo "e2e: build the editor image first: scripts/build-ide-image.sh" >&2; exit 2; }
+# A fake model provider over https for the AI gateway step: MLflow only talks to https providers (trusting this certificate only) and refuses private
+# addresses unless told (proposal 0015, spike result).
+provider_port=$(free_port)
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$run/provider-key.pem" -out "$run/provider-cert.pem" 2>/dev/null
+setsid python3 scripts/fake_provider.py "$provider_port" "$run/provider-cert.pem" "$run/provider-key.pem" >/dev/null 2>&1 &
+pids+=($!)
+export SSL_CERT_FILE="$run/provider-cert.pem" REQUESTS_CA_BUNDLE="$run/provider-cert.pem" MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true LOAMZ_E2E_PROVIDER_PORT=$provider_port
 if "$MLFLOW_PY" -c "import flask_wtf" 2>/dev/null; then
   # MLflow with its own roles and workspaces, as in production (proposal 0013); the door's key goes to the vault and to the Data server by reference.
   source scripts/lib-mlflow.sh
   mlflow_native "$run/mlflow" "$mlflow_port" "$MLFLOW_PY"
   pids+=("$MLFLOW_PID")
-  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"door_key\": \"$(cat "$run/mlflow/door.key")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/mlflow \
+  curl -sf --max-time 5 -o /dev/null -X POST -H "X-Vault-Token: loamz-dev-only" -d "{\"data\": {\"door_key\": \"$(cat "$run/mlflow/door.key")\", \"kek\": \"$(cat "$run/mlflow/kek")\"}}" http://127.0.0.1:8200/v1/secret/data/loamz-data/mlflow \
     || { echo "e2e: could not store the MLflow door key in OpenBao" >&2; exit 2; }
-  export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key
+  export LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=loamz-data/mlflow#door_key LOAMZ_DATA_GATEWAY_KEK_REF=loamz-data/mlflow#kek
 else
   MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --static-prefix /mlflow-ui --workers 1 >"$run/mlflow.log" 2>&1
 fi

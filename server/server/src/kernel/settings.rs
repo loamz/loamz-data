@@ -65,6 +65,9 @@ pub struct Settings {
     /// `deploy/mlflow/loamz_auth.py` verifies with. Set: `MLflow` runs with its own roles and workspaces and the Data server speaks to it as
     /// each person (proposal 0013). Not set: the earlier gateway, with names made unique by a prefix.
     pub mlflow_door_key: Option<SecretRef>,
+    /// The passphrase `MLflow` encrypts the AI gateway's provider keys with (`LOAMZ_DATA_GATEWAY_KEK_REF`, the same value `MLflow` is started with as
+    /// `MLFLOW_CRYPTO_KEK_PASSPHRASE`). Without it the gateway refuses to store a key: `MLflow` would use its published development passphrase.
+    pub gateway_kek: Option<SecretRef>,
     /// Airflow (proposal 0014): its address (`LOAMZ_DATA_AIRFLOW_URL`, reached only from this server), the folder its pipeline files are written to
     /// (`LOAMZ_DATA_AIRFLOW_DAGS_DIR`), the key that signs people's Airflow session (`LOAMZ_DATA_AIRFLOW_KEY_REF`, the `[api_auth] jwt_secret`
     /// it verifies with) and the key Airflow's operator asks for steps with (`LOAMZ_DATA_AIRFLOW_STEP_KEY_REF`). Without them there are no pipelines.
@@ -109,6 +112,7 @@ pub struct Secrets {
     pub mlflow_door_key: Option<String>,
     pub airflow_key: Option<String>,
     pub airflow_step_key: Option<String>,
+    pub gateway_kek: Option<String>,
 }
 
 /// The git hosts people may save a sign-in for, from the environment.
@@ -202,6 +206,15 @@ impl Settings {
                 return Err("the MLflow door key must be at least 32 characters".into());
             }
             out.mlflow_door_key = Some(k);
+        }
+        if let Some(r) = &self.gateway_kek {
+            let k = fetch(vault, r).await?;
+            if k.len() < 32 {
+                return Err(
+                    "the gateway key-encryption passphrase must be at least 32 characters".into(),
+                );
+            }
+            out.gateway_kek = Some(k);
         }
         for (reference, slot, name) in [
             (&self.airflow_key, &mut out.airflow_key, "Airflow key"),
@@ -512,6 +525,7 @@ impl Settings {
             directory_secret: reference("LOAMZ_DATA_DIRECTORY_SECRET_REF")?,
             metrics_token: reference("LOAMZ_DATA_METRICS_TOKEN_REF")?,
             mlflow_door_key: reference("LOAMZ_DATA_MLFLOW_DOOR_KEY_REF")?,
+            gateway_kek: reference("LOAMZ_DATA_GATEWAY_KEK_REF")?,
             airflow_url: var("LOAMZ_DATA_AIRFLOW_URL"),
             airflow_dags_dir: var("LOAMZ_DATA_AIRFLOW_DAGS_DIR").map(Into::into),
             airflow_key: reference("LOAMZ_DATA_AIRFLOW_KEY_REF")?,

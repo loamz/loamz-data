@@ -5,6 +5,8 @@
 pub mod api;
 pub mod artifacts;
 pub mod door;
+pub mod gateway_access;
+pub mod gateway_client;
 mod guard;
 pub mod model;
 pub mod native;

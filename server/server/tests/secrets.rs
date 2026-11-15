@@ -58,6 +58,7 @@ fn settings(storage: Storage) -> Settings {
         mlflow_door_key: None,
         airflow_url: None,
         airflow_dags_dir: None,
+        gateway_kek: None,
         airflow_key: None,
         airflow_step_key: None,
         openbao: None,

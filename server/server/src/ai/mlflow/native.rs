@@ -472,6 +472,10 @@ async fn wanted_grants(app: &App, c: &WsCtx) -> Result<HashMap<(String, String),
             wanted.insert((resource.to_owned(), upstream), permission);
         }
     }
+    // The AI gateway's endpoints the person was given (proposal 0015): `USE`, keyed by MLflow's generated id.
+    for endpoint in super::gateway_access::usable_by(app, c).await? {
+        wanted.insert(("gateway_endpoint".to_owned(), endpoint), "USE");
+    }
     Ok(wanted)
 }
 
