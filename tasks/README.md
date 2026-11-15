@@ -18,3 +18,8 @@ One file per goal. The lead writes the brief; an agent is started with one line:
 - **Finish with a HANDOFF** (`tasks/HANDOFF.template.md`, saved as `notes/<name>-handoff.md`): what changed, decisions, limitations, what you did not test, risks.
 - Commit subjects under 100 characters, no Co-Authored-By lines, no secrets, and never print `.dev/accounts.json` or passwords.
 - Do not paste any output you did not just run. Say plainly what you did not do.
+
+## Index (who starts with what)
+
+Briefs are grouped by lane and wave in [the platform map's execution plan](../docs/product/platform-map.md#execution-plan). Prefixes: `ag-` Antigravity, `cx-` Codex, `cp-` Copilot; `jobs-mature` is Antigravity's.
+Migration numbers are reserved per task (see each brief) so branches never collide; shared-file rules are in [parallel-work.md](../docs/process/parallel-work.md).

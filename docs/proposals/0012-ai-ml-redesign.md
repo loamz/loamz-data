@@ -1,3 +1,5 @@
+> **Superseded**: the AI/ML sidebar is one MLflow item today and grows by [the platform map](../product/platform-map.md) (Playground, AI Gateway, Agents, Serving, Features, Knowledge). Kept for the Databricks notes.
+
 # 0012: The AI/ML area, redesigned like Databricks'
 
 Status: proposed 15 Nov. Owner: the lead. Builds on 0008 (AI phase), 0011 (MLflow in the console). Reference: the owner's Databricks screenshots (15 Nov).

@@ -1,3 +1,5 @@
+> **Superseded** with 0012; the new screens' wireframes are in their own briefs and proposals.
+
 # 0012 wireframes: AI/ML
 
 Boxes are the console. `[ ]` is a button or field, `( )` a tab, `▸` a menu item, `░░░` MLflow's own screen shown in the frame. Names are `catalog.schema.name`; owners are names, not ids.

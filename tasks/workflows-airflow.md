@@ -1,3 +1,5 @@
+> **Superseded** by [0014](../docs/proposals/0014-airflow-in-the-console.md): Airflow is built (15 Nov 2026). Do not start this brief.
+
 # Workflows with Airflow, first slice (branch task/workflows)
 
 Proposal docs/proposals/0009-workflows.md and notes/0009-review.md (its amendments are final). Use the Databricks Jobs & Pipelines UI
