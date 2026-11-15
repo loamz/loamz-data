@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Body, Button, DataTable, Dialog, DialogContent, DialogFooter, Input, ObjectHeader, Select, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, toast, type Column } from "@/design";
 import * as api from "@/api";
 import { AccessList } from "@/components/AccessList";
+import { PreviewPermissions } from "@/components/serving/PreviewPermissions";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
 import * as preview from "@/mocks/serving";
@@ -24,7 +25,7 @@ function Create({ ws, close, done }: { ws: string; close: () => void; done: () =
     try { if (preview.mock()) preview.addEndpoint(name, definition); else await api.createServing(ws, schema, name, definition); done(); }
     catch (e) { toast.error("Could not create endpoint", (e as Error).message); } finally { setBusy(false); }
   };
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent title="Create serving endpoint" description="Serve a registered model on workspace compute.">
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent title="Create serving endpoint" description="Serve a registered model on workspace compute." className="max-h-full overflow-y-auto">
     <div className="flex flex-col gap-3">
       <Input aria-label="Name" placeholder="Endpoint name" value={name} onChange={(e) => setName(e.target.value)} />
       <Select aria-label="Schema" value={schema} onValueChange={setSchema} options={preview.mock() ? [{ value: "preview-schema", label: "sales.main" }] : (schemas.data ?? []).map((s) => ({ value: s.id, label: s.path || s.name }))} placeholder="Choose schema" />
@@ -51,7 +52,7 @@ export function Serving({ ws, id }: { ws: string; id: string | null }) {
     { key: "requests", header: "Requests (24 h)", cell: (e) => e.requests_24h }, { key: "p95", header: "p95", cell: (e) => e.p95_ms === null ? "—" : `${e.p95_ms} ms` },
     { key: "actions", header: "", cell: (e) => <span onClick={(event) => event.stopPropagation()}><Button variant="secondary" size="sm" onClick={() => void power(e)}>{e.state === "ready" ? "Stop" : "Start"}</Button></span> },
   ];
-  const power = async (e: api.ServingEndpoint) => { try { if (preview.mock()) e.state = e.state === "ready" ? "stopped" : "ready"; else await api.servingPower(ws, e.id, e.state !== "ready"); loaded.reload(); } catch (err) { toast.error("Could not change endpoint", (err as Error).message); } };
+  const power = async (e: api.ServingEndpoint) => { try { if (preview.mock()) { e.state = e.state === "ready" ? "stopped" : "ready"; e.replicas = e.state === "ready" ? 1 : 0; } else await api.servingPower(ws, e.id, e.state !== "ready"); loaded.reload(); } catch (err) { toast.error("Could not change endpoint", (err as Error).message); } };
   return <Body><ObjectHeader title="Serving" icon={Cpu} actions={<Button variant="primary" onClick={() => setMaking(true)}><Plus /> Create endpoint</Button>} />
     {loaded.loading ? <p className="text-sm text-muted">Loading endpoints…</p> : loaded.error ? <p className="text-sm text-danger">{message(loaded.error)}</p> : <DataTable columns={columns} rows={loaded.data?.items ?? []} rowKey={(e) => e.id} onOpen={(e) => go({ screen: "serving", ws, id: e.id })} empty="No serving endpoints yet." />}
     {making && <Create ws={ws} close={() => setMaking(false)} done={() => { setMaking(false); loaded.reload(); }} />}</Body>;
@@ -66,11 +67,11 @@ function Detail({ ws, id }: { ws: string; id: string }) {
   if (!loaded.data) return <Body><p className="text-sm text-muted">Loading endpoint…</p></Body>;
   const endpoint = loaded.data;
   const send = async () => { let input: object; try { input = JSON.parse(body) as object; if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error(); } catch { toast.error("Enter a JSON object"); return; }
-    setBusy(true); const start = performance.now(); try { const response = await call(() => ({ predictions: [42] }), () => api.servingInvoke(ws, id, input)); setResult(`${JSON.stringify(response, null, 2)}\n\n${Math.round(performance.now() - start)} ms`); } catch (e) { toast.error("Invocation failed", (e as Error).message); } finally { setBusy(false); } };
+    setBusy(true); const start = performance.now(); try { const response = await call(() => preview.previewInvoke(id), () => api.servingInvoke(ws, id, input)); setResult(`${JSON.stringify(response, null, 2)}\n\n${Math.round(performance.now() - start)} ms`); if (preview.mock()) loaded.reload(); } catch (e) { toast.error("Invocation failed", (e as Error).message); } finally { setBusy(false); } };
   return <Body><ObjectHeader icon={Cpu} title={endpoint.name} /><Tabs defaultValue="overview"><TabsList variant="line"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="logs">Logs</TabsTrigger><TabsTrigger value="usage">Usage</TabsTrigger><TabsTrigger value="permissions">Permissions</TabsTrigger></TabsList>
     <TabsContent value="overview"><div className="flex flex-col gap-3 text-sm"><p>State: {endpoint.state} · Replicas: {endpoint.replicas} · Requests: {endpoint.requests_24h} · Errors: {endpoint.errors_24h}</p><p>Last request: {endpoint.last_request_ms ? new Date(endpoint.last_request_ms).toLocaleString() : "Never"}</p>{endpoint.error && <p className="text-danger">{endpoint.error}</p>}{endpoint.state === "stopped" && <p>The endpoint wakes on the first call. Starting can take up to 60 seconds.</p>}<h3 className="font-medium">Try it</h3><Textarea aria-label="Invocation JSON" value={body} onChange={(e) => setBody(e.target.value)} rows={8} /><div><Button variant="primary" disabled={busy} onClick={() => void send()}>Send</Button></div>{result && <pre className="overflow-auto whitespace-pre-wrap">{result}</pre>}</div></TabsContent>
     <TabsContent value="logs"><div className="flex flex-col gap-3"><Button variant="secondary" onClick={logs.reload}>Refresh</Button>{logs.loading ? "Loading logs…" : logs.error ? message(logs.error) : <pre className="whitespace-pre-wrap">{logs.data?.lines.join("\n") || "No logs yet."}</pre>}</div></TabsContent>
-    <TabsContent value="usage">{preview.mock() ? <p className="text-sm">Preview: 12 calls today by Ana.</p> : <p className="text-sm text-muted">{endpoint.requests_24h} calls and {endpoint.errors_24h} errors in the last 24 hours. Daily and per-person usage is not available from this contract yet.</p>}</TabsContent>
-    <TabsContent value="permissions">{preview.mock() ? <p className="text-sm text-muted">Permissions are managed by the catalog.</p> : <AccessList ws={ws} id={id} kind={"endpoint" as api.Kind} parent={endpoint.parent_id} />}</TabsContent>
+    <TabsContent value="usage">{preview.mock() ? <div className="flex flex-col gap-2 text-sm"><p className="text-muted">Preview usage</p>{preview.previewCalls(id).length ? preview.previewCalls(id).map((row, index) => <p key={index}>{new Date(row.at).toLocaleDateString()} · {row.person} · {row.latency} ms</p>) : <p>No calls yet.</p>}</div> : <p className="text-sm text-muted">{endpoint.requests_24h} calls and {endpoint.errors_24h} errors in the last 24 hours. Daily and per-person usage is not available from this contract yet.</p>}</TabsContent>
+    <TabsContent value="permissions">{preview.mock() ? <PreviewPermissions id={id} /> : <AccessList ws={ws} id={id} kind={"endpoint" as api.Kind} parent={endpoint.parent_id} />}</TabsContent>
   </Tabs></Body>;
 }
