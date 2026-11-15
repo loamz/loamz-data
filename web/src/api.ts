@@ -564,3 +564,17 @@ export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */
 export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/sync`, {}).then(() => undefined, () => undefined);
+
+// Serving and feature-store contract (0017).
+export interface ServingDefinition { model: string; version?: string; alias?: string; compute: string | null; memory_mb: number; cpu_millis: number; idle_minutes: number; min_instances: number; env: Record<string, string> }
+export interface ServingEndpoint { id: string; name: string; state: "stopped" | "starting" | "ready" | "failed"; model: string; version: string; compute: string | null; replicas: number; last_request_ms: number | null; requests_24h: number; errors_24h: number; p50_ms: number | null; p95_ms: number | null; error: string | null; parent_id?: string; signature?: unknown }
+export interface FeatureDefinition { entities: { name: string; key: string; type: string }[]; source: string; timestamp: string; features: { name: string; type: string; description: string }[]; ttl_hours: number | null; online: boolean }
+export const servingList = (ws: string) => json<{ items: ServingEndpoint[] }>(send("GET", `${W(ws)}/serving`));
+export const servingGet = (ws: string, id: string) => json<ServingEndpoint>(send("GET", `${W(ws)}/serving/${enc(id)}`));
+export const servingPower = (ws: string, id: string, start: boolean) => none(send("POST", `${W(ws)}/serving/${enc(id)}/${start ? "start" : "stop"}`));
+export const servingLogs = (ws: string, id: string) => json<{ lines: string[] }>(send("GET", `${W(ws)}/serving/${enc(id)}/logs?tail=200`));
+export const servingInvoke = (ws: string, id: string, body: object) => json<unknown>(send("POST", `${W(ws)}/serving/${enc(id)}/invocations`, body));
+export const createServing = (ws: string, parent_id: string, name: string, definition: ServingDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "endpoint", parent_id, name, definition }));
+export const createFeature = (ws: string, parent_id: string, name: string, definition: FeatureDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "feature_view", parent_id, name, definition }));
+export const materializeFeature = (ws: string, id: string) => json<{ id: string }>(send("POST", `${W(ws)}/features/${enc(id)}/materialize`, {}));
+export const onlineFeatures = (ws: string, views: string[], entities: object[]) => json<{ rows: object[] }>(send("POST", `${W(ws)}/features/online`, { views, entities }));
