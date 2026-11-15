@@ -51,41 +51,41 @@ macro_rules! both {
 }
 
 #[derive(Clone, Default)]
-struct FakeAirflowState {
-    dags: Arc<Mutex<HashMap<String, FakeDag>>>,
-    runs: Arc<Mutex<HashMap<String, Vec<FakeDagRun>>>>,
-    task_instances: Arc<Mutex<HashMap<(String, String), Vec<FakeTaskInstance>>>>,
+pub(crate) struct FakeAirflowState {
+    pub(crate) dags: Arc<Mutex<HashMap<String, FakeDag>>>,
+    pub(crate) runs: Arc<Mutex<HashMap<String, Vec<FakeDagRun>>>>,
+    pub(crate) task_instances: Arc<Mutex<HashMap<(String, String), Vec<FakeTaskInstance>>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct FakeDag {
-    dag_id: String,
-    is_paused: bool,
-    next_dagrun_run_after: Option<String>,
+pub(crate) struct FakeDag {
+    pub(crate) dag_id: String,
+    pub(crate) is_paused: bool,
+    pub(crate) next_dagrun_run_after: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct FakeDagRun {
-    dag_id: String,
-    dag_run_id: String,
-    state: String,
-    run_type: String,
-    triggered_by: Option<String>,
-    start_date: Option<String>,
-    end_date: Option<String>,
-    duration: Option<f64>,
+pub(crate) struct FakeDagRun {
+    pub(crate) dag_id: String,
+    pub(crate) dag_run_id: String,
+    pub(crate) state: String,
+    pub(crate) run_type: String,
+    pub(crate) triggered_by: Option<String>,
+    pub(crate) start_date: Option<String>,
+    pub(crate) end_date: Option<String>,
+    pub(crate) duration: Option<f64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct FakeTaskInstance {
-    task_id: String,
-    state: Option<String>,
-    try_number: u64,
-    start_date: Option<String>,
-    end_date: Option<String>,
+pub(crate) struct FakeTaskInstance {
+    pub(crate) task_id: String,
+    pub(crate) state: Option<String>,
+    pub(crate) try_number: u64,
+    pub(crate) start_date: Option<String>,
+    pub(crate) end_date: Option<String>,
 }
 
-async fn start_fake_airflow() -> (String, FakeAirflowState) {
+pub(crate) async fn start_fake_airflow() -> (String, FakeAirflowState) {
     let state = FakeAirflowState::default();
 
     let app = Router::new()
@@ -152,6 +152,13 @@ async fn start_fake_airflow() -> (String, FakeAirflowState) {
                             Json(json!({ "detail": "not found" })),
                         )
                     }
+                },
+            )
+            .delete(
+                |State(st): State<FakeAirflowState>, Path(dag_id): Path<String>| async move {
+                    st.dags.lock().unwrap().remove(&dag_id);
+                    st.runs.lock().unwrap().remove(&dag_id);
+                    (StatusCode::NO_CONTENT, Json(json!({})))
                 },
             ),
         )

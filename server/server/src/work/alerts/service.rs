@@ -579,17 +579,29 @@ async fn evaluate_and_record(app: &App, alert: &Alert, now: i64) -> Result<()> {
             "condition": alert.condition,
             "checked_ms": now,
         });
-        let send_res = match &alert.notify {
-            NotifyConfig::Webhook { reference } => {
-                Notify::send(app, "webhook", reference, &payload).await
-            }
-            NotifyConfig::Email { to } => {
-                let to_json = serde_json::to_string(to).unwrap_or_default();
-                Notify::send(app, "email", &to_json, &payload).await
-            }
-        };
+        let send_res = send_alert(app, &alert.notify, &payload).await;
         notified = send_res.is_ok();
     }
 
     record_check_result(app, alert, now, &value, verdict, notified, &error).await
+}
+
+/// Triggers an alert notification through the shared notifier.
+///
+/// # Errors
+/// Invalid target, DNS or private-address rejection, vault resolution failure, or delivery failure.
+pub async fn send_alert(
+    app: &App,
+    notify: &NotifyConfig,
+    payload: &serde_json::Value,
+) -> Result<()> {
+    match notify {
+        NotifyConfig::Webhook { reference } => {
+            Notify::send(app, "webhook", reference, payload).await
+        }
+        NotifyConfig::Email { to } => {
+            let to_json = serde_json::to_string(to).unwrap_or_default();
+            Notify::send(app, "email", &to_json, payload).await
+        }
+    }
 }

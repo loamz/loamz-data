@@ -542,7 +542,7 @@ async fn submit_step(
 /// Not a step's run.
 pub async fn status(app: &App, run_id: &str) -> Result<Value> {
     let gone = || Error::NotFound("no such step run".into());
-    store::pipeline_of_run(app.db.pool(), run_id)
+    let pipeline = store::pipeline_of_run(app.db.pool(), run_id)
         .await?
         .ok_or_else(gone)?;
     let mut run = crate::compute::store::run_by_id(app.db.pool(), run_id)
@@ -553,10 +553,192 @@ pub async fn status(app: &App, run_id: &str) -> Result<Value> {
         if let Some(reloaded) = crate::compute::store::run_by_id(app.db.pool(), run_id).await? {
             run = reloaded;
         }
+        if run.state == "failed" {
+            let _ = alert_failed_run(app, &pipeline, &run).await;
+        }
     }
     Ok(
         json!({"run_id": run.id, "state": run.state, "finished": is_terminal(&run.state), "error": run.error, "exit_code": run.exit_code}),
     )
+}
+
+/// Triggers an alert when a pipeline run has failed, if notification is configured.
+pub async fn alert_failed_run(
+    app: &App,
+    pipeline_id: &str,
+    run: &crate::compute::model::Run,
+) -> Result<bool> {
+    if run.state != "failed" {
+        return Ok(false);
+    }
+    let Some((definition, _)) = store::get(app.db.pool(), pipeline_id).await? else {
+        return Ok(false);
+    };
+    let notify_config = if let Some(n) = &definition.notify {
+        Some(n.clone())
+    } else {
+        definition
+            .webhook_ref
+            .as_ref()
+            .map(|w| crate::work::NotifyConfig::Webhook {
+                reference: w.clone(),
+            })
+    };
+    let Some(notify) = notify_config else {
+        return Ok(false);
+    };
+
+    let now = crate::kernel::now_ms();
+    let res = sqlx::query(
+        "INSERT INTO pipeline_failed_alerts (run_id, pipeline_id, notified_ms) VALUES ($1, $2, $3)",
+    )
+    .bind(&run.id)
+    .bind(pipeline_id)
+    .bind(now)
+    .execute(app.db.pool())
+    .await;
+    if res.is_err() {
+        return Ok(false);
+    }
+
+    let payload = json!({
+        "id": crate::kernel::new_id(),
+        "pipeline_id": pipeline_id,
+        "run_id": run.id,
+        "state": "failed",
+        "error": run.error,
+        "created_ms": now,
+    });
+
+    let sent = crate::work::send_alert(app, &notify, &payload).await;
+    if let Err(e) = sent {
+        tracing::warn!(pipeline_id, run_id = %run.id, error = %e, "could not deliver pipeline failure alert");
+        return Err(e);
+    }
+    Ok(true)
+}
+
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+/// Takes away what Airflow holds for a pipeline that has been deleted or dropped:
+/// its DAG and run history. Safe to run again (what is already gone is not an error).
+pub async fn forget_airflow(app: &App, id: &str) -> Result<()> {
+    let Some(base_url) = app.airflow_url.as_deref() else {
+        return Ok(());
+    };
+    let dag = dag_id(id);
+    let Ok(token) = super::door::system_token(app, &dag) else {
+        return Ok(());
+    };
+    let base = base_url.trim_end_matches('/');
+
+    let url = format!("{base}/api/v2/dags/{dag}");
+    let resp = http_client().delete(&url).bearer_auth(&token).send().await;
+
+    match resp {
+        Ok(reply) => {
+            let status = reply.status();
+            if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+                tracing::info!(pipeline_id = id, dag = %dag, "Airflow DAG and history deleted");
+                return Ok(());
+            }
+            tracing::warn!(status = %status, dag = %dag, "Airflow DELETE dags non-success; attempting dagRuns cleanup");
+            if let Ok(runs_resp) = http_client()
+                .get(format!("{base}/api/v2/dags/{dag}/dagRuns"))
+                .bearer_auth(&token)
+                .send()
+                .await
+                && let Ok(runs_json) = runs_resp.json::<Value>().await
+                && let Some(dag_runs) = runs_json["dag_runs"].as_array()
+            {
+                for run in dag_runs {
+                    if let Some(run_id) = run["dag_run_id"].as_str() {
+                        let _ = http_client()
+                            .delete(format!("{base}/api/v2/dags/{dag}/dagRuns/{run_id}"))
+                            .bearer_auth(&token)
+                            .send()
+                            .await;
+                    }
+                }
+                let _ = http_client().delete(&url).bearer_auth(&token).send().await;
+            }
+            Ok(())
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, dag = %dag, "could not reach Airflow to delete DAG history");
+            Ok(())
+        }
+    }
+}
+
+/// Takes away what Airflow and the file system hold for a pipeline that has been deleted or dropped:
+/// removes its file and erases its DAG run history. Safe to run any number of times.
+pub async fn forget(app: &App, id: &str) -> Result<()> {
+    remove_file(app, id);
+    forget_airflow(app, id).await?;
+    Ok(())
+}
+
+/// Deletes a pipeline, cleans up its Airflow file and run history, and removes its catalog entry in one audited Uow.
+pub async fn delete(app: &App, ctx: &WsCtx, id: &str) -> Result<()> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::Pipeline {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Select,
+        &target,
+    )
+    .await?;
+    let can_delete = iam::may(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Manage,
+        &target,
+    )
+    .await?
+        || iam::may(
+            app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            Privilege::Modify,
+            &target,
+        )
+        .await?;
+    if !can_delete {
+        return Err(Error::NotFound("not found".into()));
+    }
+
+    forget(app, id).await?;
+
+    let mut uow = Uow::begin(app).await?;
+    iam::forget_securable(&mut uow, ctx.org(), id).await?;
+    catalogs::remove_row(&mut uow, ctx.org(), id).await?;
+    uow.audit(
+        ctx.org(),
+        &Who::of(&ctx.identity),
+        "pipeline.delete",
+        &format!("pipeline {id}"),
+        "ok",
+    )
+    .await?;
+    uow.commit().await?;
+    Ok(())
 }
 
 /// The steps of a pipeline, for a console that shows them without the statements.
