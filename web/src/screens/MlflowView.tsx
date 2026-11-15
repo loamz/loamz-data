@@ -83,6 +83,12 @@ export function MlflowView({ ws, to, kind: given }: { ws: string; to: string; ki
   // The frame is loaded once, where it was asked to be; after that MLflow moves itself and the address follows.
   const first = useMemo(() => to, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    // MLflow keeps its light or dark choice in this browser's storage, which this page shares with the frame: hand it the console's.
+    try {
+      localStorage.setItem("_mlflow_dark_mode_toggle_enabled", String(document.documentElement.classList.contains("dark")));
+    } catch {
+      /* storage blocked: MLflow stays light */
+    }
     let live = true;
     setState("opening");
     api.openMlflowUi(ws).then(
