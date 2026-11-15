@@ -280,27 +280,49 @@ async fn search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
             upstream[key] = body[key].clone();
         }
     }
-    let found = send(
-        app,
-        Method::POST,
-        "api/3.0/mlflow/traces/search",
-        &[],
-        Some(&upstream),
-    )
-    .await?;
-    let mut kept = Vec::new();
-    for t in found["traces"].as_array().map_or(&[][..], Vec::as_slice) {
-        let Some(id) = t["trace_id"]
-            .as_str()
-            .or_else(|| t["trace_info"]["trace_id"].as_str())
-        else {
-            continue;
-        };
-        if trace_for(app, ctx, id, Privilege::Select).await.is_ok() {
-            kept.push(t.clone());
-            if kept.len() == want {
-                break;
+    // Ask for pages until the person has enough of their own: in a shared experiment the newest hundred may be someone else's.
+    let mut kept: Vec<Value> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut token: Option<String> = None;
+    for _ in 0..model::MAX_PAGES {
+        let mut page = upstream.clone();
+        if let Some(t) = &token {
+            page["page_token"] = json!(t);
+        }
+        let found = send(
+            app,
+            Method::POST,
+            "api/3.0/mlflow/traces/search",
+            &[],
+            Some(&page),
+        )
+        .await?;
+        let traces = found["traces"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut fresh = false;
+        for t in traces {
+            let Some(id) = t["trace_id"]
+                .as_str()
+                .or_else(|| t["trace_info"]["trace_id"].as_str())
+            else {
+                continue;
+            };
+            if !seen.insert(id.to_owned()) {
+                continue;
             }
+            fresh = true;
+            if trace_for(app, ctx, id, Privilege::Select).await.is_ok() {
+                kept.push(t.clone());
+                if kept.len() == want {
+                    return Ok(json!({"traces": kept}));
+                }
+            }
+        }
+        token = found["next_page_token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        if token.is_none() || !fresh {
+            break;
         }
     }
     Ok(json!({"traces": kept}))

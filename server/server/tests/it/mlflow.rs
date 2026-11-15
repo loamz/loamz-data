@@ -35,6 +35,10 @@ async fn start() -> (String, Shared) {
     let router = Router::new()
         .route("/version", get(|| async { "3.18.0" }))
         .route(
+            "/api/3.0/mlflow/server-info",
+            get(|| async { Json(json!({"store_type": "SqlStore", "features_enabled": {"gateway": true}})) }),
+        )
+        .route(
             "/",
             get(|| async {
                 axum::response::Html("<!doctype html><html><head><title>MLflow</title></head><body><div id=\"root\"></div></body></html>")
@@ -85,6 +89,20 @@ async fn start() -> (String, Shared) {
                     .map(|e| json!({"experiment_id": e.0, "name": e.1, "lifecycle_stage": "active"}))
                     .collect();
                 Json(json!({"experiments": all}))
+            }),
+        )
+        .route(
+            "/api/2.0/mlflow/runs/delete",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                f.lock().unwrap().seen.push(("runs/delete".into(), b));
+                Json(json!({}))
+            }),
+        )
+        .route(
+            "/api/2.0/mlflow/experiments/update",
+            post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
+                f.lock().unwrap().seen.push(("experiments/update".into(), b));
+                Json(json!({}))
             }),
         )
         .route(
@@ -2032,6 +2050,16 @@ async fn the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more(
             "{path}"
         );
     }
+    // The page's own switches: its AI Gateway is not governed here, so the answer says it is off.
+    let info = ui(
+        "GET",
+        "ajax-api/3.0/mlflow/server-info".into(),
+        ana_cookie.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(info.status, 200, "{}", info.text());
+    assert_eq!(info.json()["features_enabled"]["gateway"], false);
     // A model-versions search the gateway cannot answer (not by one model's name) is empty, not an error.
     let versions = ui(
         "GET",
@@ -2287,6 +2315,47 @@ async fn a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all(s: Serve
     assert_eq!(status(bobs).await, 200);
 }
 
+/// Dropping an experiment takes everything it holds in `MLflow` with it: its runs, and its name is freed for another.
+async fn dropping_an_experiment_removes_its_runs_upstream_and_frees_its_name(
+    s: Server,
+    fake: Shared,
+) {
+    let l = lab(&s).await;
+    let (experiment, run) = create_run(&s, &l, "ai.main.doomed").await;
+    let securable: String = sqlx::query_scalar(
+        "SELECT securable_id FROM mlflow_objects WHERE workspace_id = $1 AND kind = 'experiment' AND upstream_id = $2",
+    )
+    .bind(&l.ws)
+    .bind(&experiment)
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap();
+    loamz_data_server::ai::mlflow::service::forget(&s.app, &securable)
+        .await
+        .unwrap();
+    assert_eq!(calls(&fake, "runs/delete")[0]["run_id"], run);
+    let renamed = &calls(&fake, "experiments/update")[0];
+    assert_eq!(renamed["experiment_id"], experiment);
+    assert!(
+        renamed["new_name"]
+            .as_str()
+            .unwrap()
+            .starts_with("deleted-"),
+        "{renamed}"
+    );
+    assert_eq!(
+        calls(&fake, "experiments/delete")[0]["experiment_id"],
+        experiment
+    );
+    let left: i64 = sqlx::query("SELECT COUNT(*) AS n FROM mlflow_objects WHERE securable_id = $1")
+        .bind(&securable)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(left, 0);
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -2315,6 +2384,7 @@ macro_rules! with_fake {
 }
 
 with_fake!(the_gateway_decides_for_every_request);
+with_fake!(dropping_an_experiment_removes_its_runs_upstream_and_frees_its_name);
 with_fake!(the_framed_page_answers_only_to_the_persons_cookie_on_their_site);
 with_fake!(a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all);
 with_fake!(the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more);

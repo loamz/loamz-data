@@ -713,6 +713,60 @@ pub async fn forget(app: &App, securable_id: &str) -> Result<()> {
         .map(|(_, id)| id.clone())
         .collect();
     super::artifacts::forget_runs(app, &runs).await?;
+    // Then what the experiment holds upstream: its traces (gone for good), its runs (kept by `MLflow` until its own clean-up runs), and the
+    // experiment's name changed first, so the name is free again and the old one is not left in `MLflow`'s records.
+    if let Some((_, experiment)) = held.iter().find(|(kind, _)| kind == "experiment") {
+        let traces: Vec<&String> = held
+            .iter()
+            .filter(|(kind, _)| kind == "trace")
+            .map(|(_, id)| id)
+            .collect();
+        for batch in traces.chunks(100) {
+            let body = json!({"experiment_id": experiment, "request_ids": batch});
+            match send(
+                app,
+                Method::POST,
+                "api/2.0/mlflow/traces/delete-traces",
+                &[],
+                Some(&body),
+            )
+            .await
+            {
+                Ok(_) | Err(Error::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        for (kind, run) in &held {
+            if kind != "run" {
+                continue;
+            }
+            match send(
+                app,
+                Method::POST,
+                "api/2.0/mlflow/runs/delete",
+                &[],
+                Some(&json!({"run_id": run})),
+            )
+            .await
+            {
+                Ok(_) | Err(Error::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let gone = json!({"experiment_id": experiment, "new_name": format!("deleted-{}-{experiment}", crate::kernel::now_ms())});
+        match send(
+            app,
+            Method::POST,
+            "api/2.0/mlflow/experiments/update",
+            &[],
+            Some(&gone),
+        )
+        .await
+        {
+            Ok(_) | Err(Error::NotFound(_) | Error::Invalid(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
     for (kind, upstream) in &held {
         let (path, body) = match kind.as_str() {
             "experiment" => (

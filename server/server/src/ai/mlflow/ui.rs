@@ -323,7 +323,11 @@ async fn answer(
         }
         _ => {}
     }
-    let answer = service::handle(app, c, op, gateway.trim_matches('/'), &query, &body).await?;
+    let mut answer = service::handle(app, c, op, gateway.trim_matches('/'), &query, &body).await?;
+    if op == Op::ServerInfo {
+        // What the page may offer is told by this answer: its AI Gateway is not governed here, so it is switched off where `MLflow` looks.
+        answer["features_enabled"]["gateway"] = json!(false);
+    }
     Ok(match answer {
         Value::String(text) => {
             ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response()

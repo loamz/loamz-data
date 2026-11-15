@@ -71,6 +71,15 @@ Databricks opens an experiment straight into MLflow's own screens, with a sub-me
 
 The owner asked for MLflow's real sidebar beside the console's, not a menu of ours. So nothing of MLflow's page is hidden or changed: the door serves its page as it is (the style that hid the sidebar is gone, and so is the menu the console drew). MLflow's sidebar, with its GenAI / Model training switch, shows next to ours. The frame keeps the console's address in step by watching the frame's `pushState` (MLflow's router uses it, so there is no `hashchange`). Its sidebar's AI Gateway, Settings and Docs links lead to screens we do not govern yet and show errors or nothing.
 
+## Survey of MLflow 3.18's UI (15 Nov), what it means
+
+- **Theme** is read once into React state from `_mlflow_dark_mode_toggle_enabled`; no listener, no outside hook. The frame restarts when the console's theme changes.
+- **No embed mode**: no query flag, no postMessage, no `window.parent`. The only server-side switches are in the `server-info` answer: `features_enabled.gateway` hides AI Gateway (we set it false in the door); nothing hides Settings, Docs or the GenAI / Model training switch, so those links are hidden by a style (`NOT_YET` in `door.rs`).
+- The UI uses a hash router, relative API paths (so the page must load at `/mlflow-ui/` with the trailing slash) and fixed `X-Frame-Options: SAMEORIGIN` upstream.
+- **Workspaces are native**: `--enable-workspaces`, header `X-MLFLOW-WORKSPACE`, a `workspace` column on experiments, datasets, registry and gateway tables, SQL stores only. A candidate to replace our name prefix (a separate spike, because it changes storage and every gateway route).
+- **Cookies named `mlflow-request-header-<Name>` become request headers** on every UI fetch: a same-origin page can make the UI send headers. Another reason to give MLflow its own origin.
+- **External hosts a locked-down deployment must know**: `cdn.jsdelivr.net` (the Monaco editor, in the gateway and judges screens, which we hide), `cdn.plot.ly` (a map chart default). Everything else is a link, not a fetch. MLflow also sends UI telemetry; the server's telemetry opt-out covers it.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.
