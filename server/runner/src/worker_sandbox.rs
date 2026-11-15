@@ -89,6 +89,7 @@ async fn start_in(
         workspace,
         function_workspace: false,
         python_path: vec![],
+        secrets: vec![],
         args: vec!["/inputs/worker/loamz-worker".into()],
         memory_bytes: limits.memory_mb << 20,
         pids_max: 256,

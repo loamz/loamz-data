@@ -94,6 +94,8 @@ pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
         "workspace_quotas",
         "editor_tokens",
         "editor_sessions",
+        "git_credentials",
+        "run_secrets",
     ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1"))
             .bind(id)
@@ -483,4 +485,124 @@ pub async fn delete_service_principal(
             .await?
             .rows_affected(),
     )
+}
+
+/// One saved git sign-in: where its token is in the vault.
+pub struct GitCredential {
+    pub host: String,
+    pub username: String,
+    pub secret_path: String,
+    pub secret_version: i64,
+    pub created_ms: i64,
+}
+
+const GIT_COLUMNS: &str = "host, username, secret_path, secret_version, created_ms";
+
+fn git_credential(r: &sqlx::any::AnyRow) -> Result<GitCredential> {
+    Ok(GitCredential {
+        host: r.try_get("host")?,
+        username: r.try_get("username")?,
+        secret_path: r.try_get("secret_path")?,
+        secret_version: r.try_get("secret_version")?,
+        created_ms: r.try_get("created_ms")?,
+    })
+}
+
+pub async fn git_credentials<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    person: &str,
+    workspace: &str,
+) -> Result<Vec<GitCredential>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {GIT_COLUMNS} FROM git_credentials WHERE person = $1 AND workspace_id = $2 ORDER BY host"
+    ))
+    .bind(person)
+    .bind(workspace)
+    .fetch_all(e)
+    .await?;
+    rows.iter().map(git_credential).collect()
+}
+
+pub async fn git_credential_of<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    person: &str,
+    workspace: &str,
+    host: &str,
+) -> Result<Option<GitCredential>> {
+    let row = sqlx::query(&format!(
+        "SELECT {GIT_COLUMNS} FROM git_credentials WHERE person = $1 AND workspace_id = $2 AND host = $3"
+    ))
+    .bind(person)
+    .bind(workspace)
+    .bind(host)
+    .fetch_optional(e)
+    .await?;
+    row.as_ref().map(git_credential).transpose()
+}
+
+pub async fn put_git_credential(
+    c: &mut sqlx::AnyConnection,
+    person: &str,
+    workspace: &str,
+    g: &GitCredential,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM git_credentials WHERE person = $1 AND workspace_id = $2 AND host = $3",
+    )
+    .bind(person)
+    .bind(workspace)
+    .bind(&g.host)
+    .execute(&mut *c)
+    .await?;
+    sqlx::query(&format!(
+        "INSERT INTO git_credentials (person, workspace_id, {GIT_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7)"
+    ))
+    .bind(person)
+    .bind(workspace)
+    .bind(&g.host)
+    .bind(&g.username)
+    .bind(&g.secret_path)
+    .bind(g.secret_version)
+    .bind(g.created_ms)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_git_credential(
+    c: &mut sqlx::AnyConnection,
+    person: &str,
+    workspace: &str,
+    host: &str,
+) -> Result<bool> {
+    Ok(sqlx::query(
+        "DELETE FROM git_credentials WHERE person = $1 AND workspace_id = $2 AND host = $3",
+    )
+    .bind(person)
+    .bind(workspace)
+    .bind(host)
+    .execute(&mut *c)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
+/// Removes every git sign-in of a person (they were erased) and says where their tokens were, for the vault to destroy.
+pub async fn delete_git_credentials_of_person(
+    c: &mut sqlx::AnyConnection,
+    person: &str,
+) -> Result<Vec<String>> {
+    let paths: Vec<String> =
+        sqlx::query("SELECT secret_path FROM git_credentials WHERE person = $1")
+            .bind(person)
+            .fetch_all(&mut *c)
+            .await?
+            .iter()
+            .map(|r| r.try_get("secret_path"))
+            .collect::<std::result::Result<_, _>>()?;
+    sqlx::query("DELETE FROM git_credentials WHERE person = $1")
+        .bind(person)
+        .execute(&mut *c)
+        .await?;
+    Ok(paths)
 }

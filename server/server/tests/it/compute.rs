@@ -3011,3 +3011,103 @@ async fn expiry_removes_an_unreported_result_file(s: Server) {
     );
 }
 both!(expiry_removes_an_unreported_result_file);
+
+async fn a_job_is_handed_the_secrets_it_names_and_only_those(s: Server) {
+    let l = lab(&s).await;
+    let (secret, _) = attach(&s).await;
+    s.assign(&l.ws, &[&bob()]).await;
+    s.put(
+        &format!("/api/v1/workspaces/{}/entitlements", l.ws),
+        &ana(),
+        json!({"principal": "user:bob", "entitlement": "compute-create"}),
+    )
+    .await;
+    let secrets = format!("/api/v1/workspaces/{}/run-secrets", l.ws);
+    let value = "CANARY_DB_PASSWORD_1";
+
+    // Only an admin saves one; a name is plain; members see names, never values.
+    assert_eq!(
+        s.put(
+            &format!("{secrets}/pg_password"),
+            &bob(),
+            json!({"value": value})
+        )
+        .await
+        .status,
+        403
+    );
+    assert_eq!(
+        s.put(
+            &format!("{secrets}/Bad-Name"),
+            &ana(),
+            json!({"value": value})
+        )
+        .await
+        .status,
+        400
+    );
+    let saved = s
+        .put(
+            &format!("{secrets}/pg_password"),
+            &ana(),
+            json!({"value": value}),
+        )
+        .await;
+    assert_eq!(saved.status, 204, "{}", saved.text());
+    let listed = s.get(&secrets, &bob()).await;
+    assert_eq!(listed.status, 200);
+    assert_eq!(listed.json()["items"][0]["name"], "pg_password");
+    assert!(!listed.text().contains(value));
+    let in_db: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM run_secrets WHERE name = $1 OR secret_path = $1 OR created_by = $1",
+    )
+    .bind(value)
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(in_db, 0, "the value is only in the vault");
+
+    // A job may name only secrets that exist.
+    let url = format!("/api/v1/workspaces/{}/runs", l.ws);
+    let job = |names: Value| json!({"script": "print(1)", "secrets": names, "output": l.out, "timeout_s": 30});
+    let typo = s.post(&url, &ana(), job(json!(["pg_pasword"]))).await;
+    assert_eq!(typo.status, 400, "{}", typo.text());
+    let made = s.post(&url, &ana(), job(json!(["pg_password"]))).await;
+    assert_eq!(made.status, 202, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+
+    // The run's record holds the name, never the value; the machine is given the value as an environment variable.
+    let seen = s.get(&format!("{url}/{id}"), &ana()).await;
+    assert_eq!(seen.json()["spec"]["secrets"][0], "pg_password");
+    assert!(!seen.text().contains(value));
+    let lease = agent(&s, "POST", "/api/v1/agent/lease?wait_s=0", &secret, None).await;
+    assert_eq!(lease.status, 200, "{}", lease.text());
+    assert_eq!(lease.json()["secrets"]["LOAMZ_SECRET_PG_PASSWORD"], value);
+    assert!(
+        !s.get(&format!("{url}/{id}"), &ana())
+            .await
+            .text()
+            .contains(value)
+    );
+
+    // Removing it stops new jobs from naming it.
+    assert_eq!(
+        s.delete(&format!("{secrets}/pg_password"), &ana())
+            .await
+            .status,
+        204
+    );
+    assert_eq!(
+        s.post(&url, &ana(), job(json!(["pg_password"])))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        s.delete(&format!("{secrets}/pg_password"), &ana())
+            .await
+            .status,
+        404
+    );
+}
+both!(a_job_is_handed_the_secrets_it_names_and_only_those);

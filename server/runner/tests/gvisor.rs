@@ -63,6 +63,7 @@ impl Lab {
             workspace: ws.clone(),
             function_workspace: false,
             python_path: vec![],
+            secrets: vec![],
             args: vec!["python3".into(), "-c".into(), code.into()],
             memory_bytes: memory,
             pids_max: pids,

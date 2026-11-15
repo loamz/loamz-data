@@ -428,3 +428,28 @@ CREATE TABLE editor_tokens (
     expires_ms   BIGINT NOT NULL
 );
 CREATE INDEX editor_tokens_session ON editor_tokens (session_hash);
+
+-- A person's sign-in for a git host (a token, for `git clone` and `git push` over https in their editor). Only who, where and the vault
+-- address are here; the token itself is in the vault and never leaves it except to that person's own editor.
+CREATE TABLE git_credentials (
+    person         TEXT NOT NULL,
+    workspace_id   TEXT NOT NULL,
+    host           TEXT NOT NULL,
+    username       TEXT NOT NULL,
+    secret_path    TEXT NOT NULL,
+    secret_version BIGINT NOT NULL,
+    created_ms     BIGINT NOT NULL,
+    PRIMARY KEY (person, workspace_id, host)
+);
+
+-- A secret a workspace's admins keep for its jobs (a database password, an API key): write-only. The value is in the vault; a job that
+-- names it is handed the value as an environment variable when it starts, and the value is never in the run's record.
+CREATE TABLE run_secrets (
+    workspace_id   TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    secret_path    TEXT NOT NULL,
+    secret_version BIGINT NOT NULL,
+    created_by     TEXT NOT NULL,
+    created_ms     BIGINT NOT NULL,
+    PRIMARY KEY (workspace_id, name)
+);

@@ -235,6 +235,7 @@ pub async fn end_in(
 pub async fn forget_person(uow: &mut Uow<'_>, principal: &str) -> Result<()> {
     if let Some(person) = principal.strip_prefix("user:") {
         store::delete_editor_sessions_of_person(&mut uow.tx, person).await?;
+        store::delete_git_credentials_of_person(&mut uow.tx, person).await?;
     }
     Ok(())
 }

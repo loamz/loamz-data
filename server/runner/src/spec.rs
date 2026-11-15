@@ -13,6 +13,8 @@ pub struct Sandbox {
     pub inputs: Vec<(String, PathBuf)>,
     /// Folders the code imports from, as paths inside the sandbox (under `/inputs/<name>`): put on `PYTHONPATH` in this order.
     pub python_path: Vec<String>,
+    /// Secrets the job asked for, as environment variable name and value. Only `LOAMZ_SECRET_*` names are accepted (see `secret_env`).
+    pub secrets: Vec<(String, String)>,
     /// The one folder the code may write, mounted at `/workspace`.
     pub workspace: PathBuf,
     /// Use a bounded temporary filesystem for a function call.
@@ -23,6 +25,29 @@ pub struct Sandbox {
     /// Share of one CPU in thousandths (1000 = one full CPU).
     pub cpu_millis: u64,
     pub user: User,
+}
+
+/// Whether a name is one a job's secret may have: `LOAMZ_SECRET_` and then capitals, digits and underscores.
+#[must_use]
+pub fn secret_env(name: &str) -> bool {
+    name.strip_prefix("LOAMZ_SECRET_").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    })
+}
+
+/// Replaces every secret value in a piece of output with `***`, so a job that prints one does not leave it in its logs.
+#[must_use]
+pub fn scrub(text: &str, secrets: &[(String, String)]) -> String {
+    let mut out = text.to_owned();
+    for (_, value) in secrets {
+        if !value.is_empty() {
+            out = out.replace(value.as_str(), "***");
+        }
+    }
+    out
 }
 
 /// The user the code runs as inside the sandbox. Nobody: no files of its own, no privileges.
@@ -135,6 +160,12 @@ pub fn oci_config(s: &Sandbox) -> Result<Value, String> {
         env.push(format!("PYTHONPATH={}", s.python_path.join(":")));
         env.push("PYTHONDONTWRITEBYTECODE=1".to_owned());
     }
+    for (name, value) in &s.secrets {
+        if !secret_env(name) || value.contains('\0') {
+            return Err(format!("{name} is not a secret the sandbox may be given"));
+        }
+        env.push(format!("{name}={value}"));
+    }
     Ok(json!({
         "ociVersion": "1.0.2",
         "process": {
@@ -175,6 +206,7 @@ mod tests {
             inputs: vec![("sales".into(), "/data/sales".into())],
             function_workspace: false,
             python_path: vec![],
+            secrets: vec![],
             workspace: "/work/run1".into(),
             args: vec!["python3".into(), "analysis.py".into()],
             memory_bytes: 512 << 20,
@@ -237,6 +269,28 @@ mod tests {
         assert!(opts("/inputs/sales").contains(&"ro".to_owned()));
         assert!(opts("/workspace").contains(&"rw".to_owned()));
         assert!(opts("/workspace").contains(&"noexec".to_owned()));
+    }
+
+    #[test]
+    fn secrets_are_given_as_environment_and_scrubbed_from_output() {
+        let mut s = sandbox();
+        s.secrets = vec![("LOAMZ_SECRET_PG_PASSWORD".into(), "hunter2".into())];
+        let config = oci_config(&s).unwrap();
+        let env: Vec<&str> = config["process"]["env"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(env.contains(&"LOAMZ_SECRET_PG_PASSWORD=hunter2"));
+        assert_eq!(
+            scrub("login hunter2 ok hunter2", &s.secrets),
+            "login *** ok ***"
+        );
+        for bad in ["PATH", "LOAMZ_SECRET_", "LOAMZ_SECRET_a", "LD_PRELOAD"] {
+            s.secrets = vec![(bad.into(), "x".into())];
+            assert!(oci_config(&s).is_err(), "{bad}");
+        }
     }
 
     #[test]

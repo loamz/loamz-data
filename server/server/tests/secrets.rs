@@ -49,6 +49,8 @@ fn settings(storage: Storage) -> Settings {
         mlflow_url: None,
         ide_upstream: None,
         ide_image: None,
+        ide_idle_minutes: 0,
+        git_hosts: vec!["github.com".into()],
         agent_clients: vec![],
         directory_client: "loamz-data-directory".into(),
         directory_secret: Some("loamz-data/directory#secret".parse().unwrap()),

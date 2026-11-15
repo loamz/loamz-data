@@ -510,6 +510,7 @@ async fn lease(
                 "token": l.token,
                 "limits": {"memory_mb": l.limits.memory_mb, "cpu_millis": l.limits.cpu_millis, "timeout_s": l.limits.timeout_s},
                 "storage": l.storage,
+                "secrets": l.secrets,
             });
             return Ok(Json(body).into_response());
         }
@@ -549,6 +550,7 @@ async fn complete(
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
+        .merge(super::secrets::routes())
         .get("/api/v1/workspaces/{ws}/compute/targets", list_targets)
         .get("/api/v1/workspaces/{ws}/compute/providers", providers)
         .get("/api/v1/workspaces/{ws}/quota", get_quota)

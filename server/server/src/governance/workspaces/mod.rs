@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod editor;
+pub mod git_credentials;
 pub mod ide;
 pub mod model;
 pub mod principals;

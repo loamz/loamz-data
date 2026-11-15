@@ -49,6 +49,10 @@ pub struct Settings {
     /// An image to start one editor per person from (`LOAMZ_DATA_IDE_IMAGE`), with where the editor reaches this API (`LOAMZ_DATA_IDE_API_URL`) and the console
     /// (`LOAMZ_DATA_IDE_CONSOLE_URL`). Needs the Docker command line: development and the first beta host.
     pub ide_image: Option<(String, String, String)>,
+    /// Minutes with no browser connected after which a person's editor is stopped (`LOAMZ_DATA_IDE_IDLE_MINUTES`, default 30; 0 never).
+    pub ide_idle_minutes: u64,
+    /// The git hosts people may save a sign-in for (`LOAMZ_DATA_GIT_HOSTS`, comma separated; default github.com, gitlab.com, bitbucket.org).
+    pub git_hosts: Vec<String>,
     /// Keycloak clients that act for people (the agents server): a person's token issued to one is that agent acting for them.
     pub agent_clients: Vec<String>,
     /// The Keycloak service-account client the server uses to create organizations and people, and its secret by reference.
@@ -91,6 +95,28 @@ pub struct Secrets {
     pub serverless_token: Option<String>,
     pub directory_secret: Option<String>,
     pub metrics_token: Option<String>,
+}
+
+/// The git hosts people may save a sign-in for, from the environment.
+fn git_hosts() -> Vec<String> {
+    var("LOAMZ_DATA_GIT_HOSTS")
+        .unwrap_or_else(|| "github.com,gitlab.com,bitbucket.org".into())
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// The editor image and where its editors reach the API and the console, from the environment.
+fn ide_image() -> Option<(String, String, String)> {
+    var("LOAMZ_DATA_IDE_IMAGE").map(|image| {
+        (
+            image,
+            var("LOAMZ_DATA_IDE_API_URL")
+                .unwrap_or_else(|| "http://host.docker.internal:8020".to_owned()),
+            var("LOAMZ_DATA_IDE_CONSOLE_URL").unwrap_or_else(|| "http://localhost:5180".to_owned()),
+        )
+    })
 }
 
 impl Settings {
@@ -438,15 +464,11 @@ impl Settings {
             serverless_endpoint: var("LOAMZ_DATA_SERVERLESS_ENDPOINT"),
             mlflow_url: var("LOAMZ_DATA_MLFLOW_URL"),
             ide_upstream: var("LOAMZ_DATA_IDE_UPSTREAM"),
-            ide_image: var("LOAMZ_DATA_IDE_IMAGE").map(|image| {
-                (
-                    image,
-                    var("LOAMZ_DATA_IDE_API_URL")
-                        .unwrap_or_else(|| "http://host.docker.internal:8020".to_owned()),
-                    var("LOAMZ_DATA_IDE_CONSOLE_URL")
-                        .unwrap_or_else(|| "http://localhost:5180".to_owned()),
-                )
-            }),
+            ide_image: ide_image(),
+            git_hosts: git_hosts(),
+            ide_idle_minutes: var("LOAMZ_DATA_IDE_IDLE_MINUTES")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30),
             directory_client: var("LOAMZ_DATA_DIRECTORY_CLIENT")
                 .unwrap_or_else(|| "loamz-data-directory".into()),
             directory_secret: reference("LOAMZ_DATA_DIRECTORY_SECRET_REF")?,

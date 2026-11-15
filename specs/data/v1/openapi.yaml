@@ -422,6 +422,130 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/run-secrets:
+    get:
+      summary: The names of the workspace's secrets for jobs (never values). Members.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/run-secrets/{name}:
+    put:
+      summary: Save or replace a secret for jobs (body `value`). Workspace admins, in their own session.
+      description: Write-only. A job that names it in `secrets` is handed the value as the environment variable `LOAMZ_SECRET_<NAME>`
+        when it starts, and the machine scrubs the value from the output it reports. The value is in the vault, never in a run's record.
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: A secret's name, lower-case words, digits and underscores.
+      responses:
+        '204':
+          description: Saved
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: Remove a secret. Workspace admins, in their own session.
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+        description: A secret's name, lower-case words, digits and underscores.
+      responses:
+        '204':
+          description: Removed
+        '403':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/git-credentials:
+    get:
+      summary: The caller's saved git sign-ins in the workspace (hosts and user names, never tokens), and the hosts that are allowed.
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/git-credentials/{host}:
+    put:
+      summary: Save or replace the caller's token for a git host (body `username`, `token`).
+      description: Only a person's own session can do this, never their editor. The token goes to the vault; the database keeps only where it is.
+      parameters:
+      - *id002
+      - name: host
+        in: path
+        required: true
+        schema:
+          type: string
+        description: A git host the workspace allows, such as `github.com`.
+      responses:
+        '204':
+          description: Saved
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: Remove the caller's token for a git host.
+      parameters:
+      - *id002
+      - name: host
+        in: path
+        required: true
+        schema:
+          type: string
+        description: A git host the workspace allows, such as `github.com`.
+      responses:
+        '204':
+          description: Removed
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/git-credentials/{host}/secret:
+    get:
+      summary: The user name and token git needs for a host, for the caller's own editor (`git-credential-loamz`).
+      description: Audited every time. Only the person's editor token (or the person) gets an answer; an agent or a job acting for them does not.
+      parameters:
+      - *id002
+      - name: host
+        in: path
+        required: true
+        schema:
+          type: string
+        description: A git host the workspace allows, such as `github.com`.
+      responses:
+        '200':
+          description: The user name and the token
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/ide/session:
     post:
       summary: Open the caller's code editor in the workspace (a session), or renew it.

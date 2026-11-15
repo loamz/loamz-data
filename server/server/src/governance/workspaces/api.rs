@@ -3,6 +3,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
+    git_credentials,
     model::{Role, ServicePrincipal, Workspace},
     principals,
     service::{self, Standing},
@@ -210,6 +211,46 @@ async fn delete_service_principal(State(app): State<Shared>, c: WsCtx) -> Result
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct GitSignIn {
+    username: String,
+    token: String,
+}
+
+async fn git_list(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+    let items: Vec<Value> = git_credentials::list(&app, &c.identity, &c.workspace.id)
+        .await?
+        .iter()
+        .map(|g| json!({"host": g.host, "username": g.username, "created_ms": g.created_ms}))
+        .collect();
+    Ok(Json(json!({"items": items, "hosts": app.git_hosts})))
+}
+
+async fn git_save(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<StatusCode> {
+    let req: GitSignIn = body_json(&body)?;
+    git_credentials::save(
+        &app,
+        &c.identity,
+        &c.workspace.id,
+        &param(&c, "host")?,
+        &req.username,
+        &req.token,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn git_remove(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
+    git_credentials::remove(&app, &c.identity, &c.workspace.id, &param(&c, "host")?).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn git_secret(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+    let (username, token) =
+        git_credentials::reveal(&app, &c.identity, &c.workspace.id, &param(&c, "host")?).await?;
+    Ok(Json(json!({"username": username, "token": token})))
+}
+
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
@@ -243,6 +284,13 @@ pub fn routes() -> Routes {
         .delete(
             "/api/v1/workspaces/{ws}/service-principals/{id}",
             delete_service_principal,
+        )
+        .get("/api/v1/workspaces/{ws}/git-credentials", git_list)
+        .put("/api/v1/workspaces/{ws}/git-credentials/{host}", git_save)
+        .delete("/api/v1/workspaces/{ws}/git-credentials/{host}", git_remove)
+        .get(
+            "/api/v1/workspaces/{ws}/git-credentials/{host}/secret",
+            git_secret,
         )
         .merge(super::ide::routes())
 }

@@ -482,6 +482,9 @@ pub struct JobRequest {
     /// and only the files under that folder are fetched before it starts. Needs `READ` on each volume.
     #[serde(default)]
     pub python_path: Vec<PythonDir>,
+    /// Names of the workspace's secrets this job is handed, as environment variables `LOAMZ_SECRET_<NAME>` (see `secrets`). At most 8.
+    #[serde(default)]
+    pub secrets: Vec<String>,
     /// Commit what the script leaves in `/workspace/out` to a person's volume, under `threads/<thread>/runs/<run id>/`, each file with
     /// "create only" so nothing is overwritten. Needs `WRITE` on the volume. One such job runs per thread at a time. The run's result
     /// lists the files that were committed and the ones that were not.
@@ -1263,6 +1266,7 @@ pub async fn prepare_maintenance(
         inputs: Vec::new(),
         reads: Vec::new(),
         python_path: Vec::new(),
+        secrets: Vec::new(),
         commit: None,
         output: String::new(),
         fetch: None,
@@ -1414,6 +1418,7 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
         },
         reads: Vec::new(),
         python_path: Vec::new(),
+        secrets: Vec::new(),
         commit: None,
         output: String::new(),
         table_writes: vec![req.target.clone()],
@@ -1733,7 +1738,8 @@ pub async fn submit_job(app: &App, ctx: &Ctx<'_>, mut req: JobRequest) -> Result
     let limits = limits_for(&target, req.memory_mb, req.cpu_millis, req.timeout_s, 600)
         .map_err(Error::Invalid)?;
     let title = job_title(&req.title, &req.script);
-    let mut spec = json!({"as": As::of(ctx.identity), "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    super::secrets::check_names(app, &ctx.workspace.id, &req.secrets).await?;
+    let mut spec = json!({"as": As::of(ctx.identity), "secrets": req.secrets, "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
     if let Some(call) = &ctx.function_call {
         spec["function_args"] = call.arguments.clone();
         spec["function_id"] = json!(call.id);
@@ -2041,6 +2047,8 @@ pub struct Lease {
     pub limits: Limits,
     /// Where and how to read the run's tables: short-lived read-only credentials for exactly their folders. None if it reads none.
     pub storage: Option<Value>,
+    /// The secrets the job asked for, as environment variable name to value: read from the vault now, never stored with the run.
+    pub secrets: std::collections::BTreeMap<String, String>,
 }
 
 /// The tables a run reads, by id.
@@ -2639,11 +2647,42 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
             }
         }
     };
+    let wanted: Vec<String> = spec["secrets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(str::to_owned))
+        .collect();
+    let secrets = match super::secrets::values(app, &run.workspace_id, &wanted).await {
+        Ok(v) => v,
+        Err(e) => {
+            // Say why now, rather than start a job that would fail to connect with no explanation.
+            tracing::warn!(run = %run.id, error = ?e, "could not give a run its secrets");
+            let why = match e {
+                Error::Internal(_) | Error::Unavailable(_) => {
+                    "the secrets service did not answer, so this run could not start: try again"
+                        .to_owned()
+                }
+                other => other.to_string(),
+            };
+            let report = Report {
+                state: "failed".into(),
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: String::new(),
+                result: String::new(),
+                error: why,
+            };
+            complete(app, target, &run.id, report).await?;
+            return Ok(None);
+        }
+    };
     Ok(Some(Lease {
         run,
         token,
         limits,
         storage,
+        secrets,
     }))
 }
 

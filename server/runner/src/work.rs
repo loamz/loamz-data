@@ -34,6 +34,9 @@ pub struct Lease {
     /// How to read the run's tables: credentials limited to their folders, and where each one's current metadata is.
     #[serde(default)]
     pub storage: Option<Value>,
+    /// Secrets the job asked for: environment variable name to value. Given to the sandbox's environment and scrubbed from its output.
+    #[serde(default)]
+    pub secrets: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -900,6 +903,7 @@ async fn sandboxed(
         rootfs: machine.rootfs.clone(),
         inputs: staged.mounts,
         python_path: staged.python_path,
+        secrets: lease.secrets.clone().into_iter().collect(),
         workspace: workspace.to_path_buf(),
         function_workspace: (lease.run.kind == "job" && lease.run.spec["function_id"].is_string()),
         args: vec!["python3".into(), format!("/inputs/job/{}", staged.script)],
@@ -936,11 +940,12 @@ async fn sandboxed(
     )
     .await
     .map_err(|e| format!("could not start the sandbox: {e}"))?;
+    let secrets: Vec<(String, String)> = lease.secrets.clone().into_iter().collect();
     let mut report = Report {
         state: "failed".into(),
         exit_code: out.exit_code.map_or(-1, i64::from),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        stdout: crate::spec::scrub(&String::from_utf8_lossy(&out.stdout), &secrets),
+        stderr: crate::spec::scrub(&String::from_utf8_lossy(&out.stderr), &secrets),
         ..Report::default()
     };
     if (lease.run.kind == "job" && lease.run.spec["function_id"].is_string())

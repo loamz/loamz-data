@@ -491,3 +491,164 @@ async fn an_editor_token_is_the_person_in_one_workspace_and_cannot_change_access
     );
 }
 both!(an_editor_token_is_the_person_in_one_workspace_and_cannot_change_access);
+
+fn git_url(ws: &str, rest: &str) -> String {
+    format!("/api/v1/workspaces/{ws}/git-credentials{rest}")
+}
+
+async fn a_git_token_is_the_persons_own_kept_in_the_vault_and_given_only_to_their_editor(
+    s: Server,
+) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let secret = "ghp_CANARY_TOKEN_1";
+
+    // Ana saves a token for an allowed host; another host is refused.
+    let r = s
+        .put(
+            &git_url(&ws, "/github.com"),
+            &ana(),
+            json!({"username": "ana-dev", "token": secret}),
+        )
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    let r = s
+        .put(
+            &git_url(&ws, "/example.com"),
+            &ana(),
+            json!({"username": "a", "token": "t"}),
+        )
+        .await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    let r = s
+        .put(
+            &git_url(&ws, "/github.com"),
+            &ana(),
+            json!({"username": "", "token": "t"}),
+        )
+        .await;
+    assert_eq!(r.status, 400);
+
+    // She sees the host and her user name, never the token; Bob sees nothing of hers; an outsider finds nothing.
+    let mine = s.get(&git_url(&ws, ""), &ana()).await;
+    assert_eq!(mine.status, 200);
+    assert!(!mine.text().contains(secret));
+    assert_eq!(mine.json()["items"][0]["host"], "github.com");
+    assert_eq!(mine.json()["items"][0]["username"], "ana-dev");
+    assert_eq!(
+        s.get(&git_url(&ws, ""), &bob()).await.json()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(s.get(&git_url(&ws, ""), &cy()).await.status, 404);
+    // Nothing in the database holds the token.
+    let held: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM git_credentials WHERE username = $1 OR secret_path = $1 OR host = $1",
+    )
+    .bind(secret)
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(held, 0);
+
+    // Her own session cannot read the token back; her editor can, and can neither save nor remove one.
+    assert_eq!(
+        s.get(&git_url(&ws, "/github.com/secret"), &bob())
+            .await
+            .status,
+        404
+    );
+    let (_, ana_token) = open_editor(&s, &ws, &ana()).await;
+    let got = as_editor(
+        &s,
+        &ana_token,
+        "GET",
+        &git_url(&ws, "/github.com/secret"),
+        None,
+    )
+    .await;
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.json()["username"], "ana-dev");
+    assert_eq!(got.json()["token"], secret);
+    let put = as_editor(
+        &s,
+        &ana_token,
+        "PUT",
+        &git_url(&ws, "/github.com"),
+        Some(json!({"username": "x", "token": "y"})),
+    )
+    .await;
+    assert_eq!(put.status, 404);
+    assert_eq!(
+        as_editor(&s, &ana_token, "DELETE", &git_url(&ws, "/github.com"), None)
+            .await
+            .status,
+        404
+    );
+    // Bob's editor finds no token of Ana's.
+    let (_, bob_token) = open_editor(&s, &ws, &bob()).await;
+    assert_eq!(
+        as_editor(
+            &s,
+            &bob_token,
+            "GET",
+            &git_url(&ws, "/github.com/secret"),
+            None
+        )
+        .await
+        .status,
+        404
+    );
+
+    // A new token replaces the old; removing it ends it.
+    let r = s
+        .put(
+            &git_url(&ws, "/github.com"),
+            &ana(),
+            json!({"username": "ana-dev", "token": "ghp_CANARY_TOKEN_2"}),
+        )
+        .await;
+    assert_eq!(r.status, 204);
+    let got = as_editor(
+        &s,
+        &ana_token,
+        "GET",
+        &git_url(&ws, "/github.com/secret"),
+        None,
+    )
+    .await;
+    assert_eq!(got.json()["token"], "ghp_CANARY_TOKEN_2");
+    assert_eq!(
+        s.delete(&git_url(&ws, "/github.com"), &ana()).await.status,
+        204
+    );
+    assert_eq!(
+        as_editor(
+            &s,
+            &ana_token,
+            "GET",
+            &git_url(&ws, "/github.com/secret"),
+            None
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        s.delete(&git_url(&ws, "/github.com"), &ana()).await.status,
+        404
+    );
+
+    let log = actions(&s).await;
+    for a in [
+        "workspace.git-credential.save",
+        "workspace.git-credential.use",
+        "workspace.git-credential.remove",
+    ] {
+        assert!(log.iter().any(|x| x == a), "{a} not in {log:?}");
+    }
+    assert!(!format!("{log:?}").contains(secret));
+}
+both!(a_git_token_is_the_persons_own_kept_in_the_vault_and_given_only_to_their_editor);
