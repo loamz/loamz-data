@@ -260,6 +260,7 @@ mod tests {
             },
             storage: None,
             secrets: BTreeMap::new(),
+            egress: Vec::new(),
         };
 
         let staging = stage_kernel(&lease, &machine, &tmp.join("run-k1"))
