@@ -1,5 +1,6 @@
 import {
   Box,
+  BookOpen,
   Building2,
   Briefcase,
   Cpu,
@@ -34,6 +35,7 @@ import { Workspace } from "./screens/Workspace";
 import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
+const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) => ({ default: m.Knowledge })));
 const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
@@ -111,6 +113,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "pipelines", ws, to: "" }, label: "Pipelines", icon: Workflow, active: route.screen === "pipelines", show: true, group: "data" },
 
     // AI/ML
+    { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "ai" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
   ];
@@ -177,6 +180,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
+                {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
                 {route.screen === "sql" && <SqlEditor ws={ws} />}
                 {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
