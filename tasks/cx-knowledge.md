@@ -1,6 +1,6 @@
 # Knowledge base module (branch task/cx-knowledge)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-KNOW** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Knowledge bases: sources, indexing jobs that write ordinary tables, strategies (hybrid, tree, graph), and a grant-filtered search.

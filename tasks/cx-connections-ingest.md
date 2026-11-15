@@ -1,6 +1,6 @@
 # Connections and ingest step (server side) (branch task/cx-connections-ingest)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-DATA** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Admins keep connections to outside databases and apps; an `ingest` step and route read through them with dlt and write Iceberg tables. The egress door is the lead's; you build to its written interface.

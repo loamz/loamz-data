@@ -1,6 +1,6 @@
 # Review the doors, the access plug-ins and the pipelines module (branch task/cp-review-doors)
 
-Lane: **Copilot**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-CORE** (work item; suggested hands: Copilot). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 A hostile security and correctness review of what the lead built for MLflow and Airflow, with tests for what is missing.

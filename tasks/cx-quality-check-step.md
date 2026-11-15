@@ -1,6 +1,6 @@
 # Data-quality check step (branch task/cx-quality-check-step)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-DATA** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Pipelines can check data: a `check` step that fails or warns, and results a table page can show.

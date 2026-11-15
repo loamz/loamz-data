@@ -1,6 +1,6 @@
 # Feature store module (branch task/cx-features)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-SERVE** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Feature views as catalog objects with offline (point-in-time) and online retrieval, run by jobs with Feast.

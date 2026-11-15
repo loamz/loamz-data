@@ -33,34 +33,18 @@ How a tool is added: [integrating a tool](../process/integrating-a-tool.md). Loa
 
 ## Execution plan
 
-Build mode ([parallel-work.md](../process/parallel-work.md)): every task below has a brief in `tasks/` and its contract in the proposal named. Agents start with one line: `Do tasks/<name>.md.`
-Dependencies are only on the lead's items (doors, runner, spikes); everything else builds to the written contract with mocks and fakes.
+Work is organised in **tracks**, one developer each ([tracks.md](tracks.md)); each track has a brief `tasks/track-<name>.md` listing its work items in order. Start a developer with one line: `Do tasks/track-<name>.md.`
 
-| Wave | Task | Lane | Contract | Depends on |
-|---|---|---|---|---|
-| A | `jobs-mature` (Jobs list, job page, Run page) | Antigravity | its brief | none |
-| A | `ag-pipelines-pages` | Antigravity | 0014 addendum | mocks until `cx-pipelines-api` |
-| A | `cx-pipelines-api` | Codex | 0014 addendum | none |
-| A | `ag-gateway-pages` | Antigravity | 0015 contract | mocks until lead's door and `cx-gateway-usage-budgets` |
-| A | `cx-gateway-usage-budgets` | Codex | 0015 contract | none (fake trace source) |
-| A | `ag-alerts-quality-lineage-pages` | Antigravity | 0019, 0020 | mocks |
-| A | `cx-alerts-notify` | Codex | 0019 | none |
-| A | `cx-quality-check-step` | Codex | 0019 | none (owns `pipelines/{model,service}.rs` this wave) |
-| A | `cx-lineage` | Codex | 0020 | none |
-| A | `cp-review-doors` | Copilot | its brief | none |
-| A | lead: shared framed-tool door extraction; gateway door (`ai/gateway/{door,endpoints}.rs`), OpenBao passphrase, grant sync; Airflow Assets link and Triggerer light | lead | 0015 | none |
-| B | `cx-serving` + lead: runner `serve` run kind and relay | Codex, lead | 0017 | lead's runner half |
-| B | `ag-serving-features-pages` | Antigravity | 0017 | mocks |
-| B | `cx-features` | Codex | 0017 | none |
-| B | `cx-knowledge` + `ag-knowledge-pages` | Codex, Antigravity | 0018 | `cx-gateway-usage-budgets` (embeddings go through the gateway) |
-| B | `cx-mcp-server` | Codex | 0016 | `cx-knowledge` for the search tool (feature-gated) |
-| B | `ag-agents-page` and lead + Agents repo: the `agent` step and `X-Loamz-On-Behalf-Of` | Antigravity, lead | 0016 | Agents dev server |
-| C | Superset spike and door; `cx-sqlalchemy-driver` | lead, Codex | 0019 | spike result |
-| C | Egress door in the runner; `cx-connections-ingest`; Python environments | lead, Codex | 0020 | lead's egress door |
-| C | Kernels on the runner (relay shared with serving); `ag-dashboards-connections-notebooks` | lead, Antigravity | 0020 | serving relay |
-| D | Apps hosting, usage and cost dashboards, discovery, Git deploy, SSO/SCIM and audit export | lead, Antigravity, Codex | proposals to write when wave C is under way | |
+| Track | First work items (in order) | Wave |
+|---|---|---|
+| **T-CORE** | shared framed-tool door extraction; `jobs-mature`; `cp-review-doors`; integration | A, continuous |
+| **T-DATA** | `cx-pipelines-api` and `ag-pipelines-pages`; `cx-quality-check-step`, `cx-lineage` and their tabs; Airflow polish | A |
+| **T-AI** | gateway door and sync; `cx-gateway-usage-budgets`; `ag-gateway-pages`; `cx-mcp-server` | A to B |
+| **T-BI** | Superset spike; `cx-sqlalchemy-driver`; Superset door and `ag-dashboards-frame`; `cx-alerts-notify` and `ag-alerts-pages` | A (alerts, spike) to C |
+| **T-SERVE** | `cx-serving` with the runner relay; `ag-serving-features-pages`; `cx-features` | B |
+| **T-KNOW** | `cx-knowledge`; `ag-knowledge-pages`; strategy contract and evaluation set | B |
+| **T-DATA** (later) | egress door and `cx-connections-ingest`; kernels and environments; `ag-connections-notebooks` | C |
+| **T-AI** (later) | the Agents seams: `agent` step, Agents starting pipelines, traces and evals; `ag-agents-page` | B |
+| **T-CORE** (later) | apps hosting, usage and cost dashboards, discovery, Git deploy, SSO/SCIM and audit export | D |
 
-**What goes to each agent today** (they do not conflict: separate directories, see each brief):
-- Antigravity, one after another: `jobs-mature`, `ag-pipelines-pages`, `ag-gateway-pages`, `ag-alerts-quality-lineage-pages`.
-- Codex, one after another: `cx-pipelines-api`, `cx-gateway-usage-budgets`, `cx-lineage`, `cx-alerts-notify`, `cx-quality-check-step`.
-- Copilot: `cp-review-doors`.
+Waves are only a rough order; tracks start together. Interfaces that could block are listed in [tracks.md](tracks.md#interfaces-between-tracks-so-nobody-blocks) with a stand-in for each.

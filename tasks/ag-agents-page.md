@@ -1,6 +1,6 @@
 # Agents page (branch task/ag-agents-page)
 
-Lane: **Antigravity**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-AI** (work item; suggested hands: Antigravity). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 The console shows the Loamz Agents connected to this workspace: which agents there are, what Data tools they use, their triggers and runs, with links to traces.

@@ -1,6 +1,6 @@
 # Lineage edges and route (branch task/cx-lineage)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-DATA** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Record where tables come from and go to, and answer a lineage query without leaking objects the caller may not see.

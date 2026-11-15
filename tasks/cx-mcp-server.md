@@ -1,6 +1,6 @@
 # Data MCP server (branch task/cx-mcp-server)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-AI** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 A governed MCP server at `/api/v1/workspaces/{ws}/mcp` so any MCP client gets the caller's functions, SQL and knowledge search as tools.

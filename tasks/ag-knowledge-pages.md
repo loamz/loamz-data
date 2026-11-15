@@ -1,6 +1,6 @@
 # Knowledge pages (branch task/ag-knowledge-pages)
 
-Lane: **Antigravity**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-KNOW** (work item; suggested hands: Antigravity). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 People build knowledge bases from their folders and tables, index them, search them and see why a result came back.

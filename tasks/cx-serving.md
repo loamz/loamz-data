@@ -1,6 +1,6 @@
 # Serving module (server side) (branch task/cx-serving)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-SERVE** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Endpoints as catalog objects with a state machine, a request relay queue and the routes of the proposal. The runner side is the lead's; you build the server half to a written protocol.

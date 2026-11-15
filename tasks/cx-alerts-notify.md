@@ -1,6 +1,6 @@
 # Alerts and the shared notifier (branch task/cx-alerts-notify)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-BI** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Alerts on queries with webhook and email notifications, and one notifier that jobs, schedules and pipelines reuse.

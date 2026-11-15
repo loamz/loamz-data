@@ -1,6 +1,6 @@
 # Serving and Features pages (branch task/ag-serving-features-pages)
 
-Lane: **Antigravity**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-SERVE** (work item; suggested hands: Antigravity). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 People create and watch online model endpoints and feature views, and try them.

@@ -1,6 +1,6 @@
 # SQLAlchemy driver for Loamz SQL (branch task/cx-sqlalchemy-driver)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-BI** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 A `loamz://` SQLAlchemy dialect (Python, in `sdk/`) so BI tools and notebooks run governed SQL as the person.

@@ -21,5 +21,5 @@ One file per goal. The lead writes the brief; an agent is started with one line:
 
 ## Index (who starts with what)
 
-Briefs are grouped by lane and wave in [the platform map's execution plan](../docs/product/platform-map.md#execution-plan). Prefixes: `ag-` Antigravity, `cx-` Codex, `cp-` Copilot; `jobs-mature` is Antigravity's.
+Start a developer on a **track** (`tasks/track-<name>.md`, see [tracks](../docs/product/tracks.md)): it lists its work items in order, each a brief here. Prefixes: `ag-` console work, `cx-` server work, `cp-` review; the track owner does them all (suggested hands are in each brief).
 Migration numbers are reserved per task (see each brief) so branches never collide; shared-file rules are in [parallel-work.md](../docs/process/parallel-work.md).

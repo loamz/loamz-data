@@ -19,6 +19,10 @@ a gate on every branch. Each task still ships its focused tests and a hand-off, 
 5. **Work as the person.** Anything a feature does for a caller uses `WsCtx`, `iam::require`/`iam::may` and the person's rights now; nothing authorizes from the environment. A caller who may not see a thing gets 404.
 6. **Open source first.** If a task needs an engine, it uses the open-source one named in its proposal; it writes the seam, not the engine.
 
+## Tracks and lanes
+
+Work is organised in **tracks**: one developer owns one feature area end to end ([tracks.md](../product/tracks.md)). Within a track the lanes below are only skills; the same developer may do them all.
+
 ## Lanes
 
 | Lane | Does | Does not |

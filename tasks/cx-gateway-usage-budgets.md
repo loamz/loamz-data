@@ -1,6 +1,6 @@
 # Gateway usage, budgets and traces list (branch task/cx-gateway-usage-budgets)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-AI** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 Per-person and per-endpoint accounting and budgets for gateway calls, from the traces MLflow already writes.

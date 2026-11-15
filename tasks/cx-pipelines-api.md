@@ -1,6 +1,6 @@
 # Pipelines overview API (branch task/cx-pipelines-api)
 
-Lane: **Codex**. Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
+Track: **T-DATA** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
 ## Goal
 The routes our own pipelines pages need: list, runs with steps, trigger, cancel, retry a step, pause and resume.
