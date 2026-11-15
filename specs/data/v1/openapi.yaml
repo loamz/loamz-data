@@ -401,6 +401,97 @@ paths:
       responses:
         '200': {description: Finished function run}
         '202': {description: Function run is pending}
+  /api/v1/workspaces/{ws}/knowledge/{id}/index:
+    post:
+      summary: Queue a knowledge-base index run
+      description: Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '202': {description: The queued indexing run}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/knowledge/{id}/search:
+    post:
+      summary: Search a knowledge base
+      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string, maxLength: 4000}
+                strategy: {type: string, enum: [hybrid, tree, graph, auto], default: auto}
+                k: {type: integer, minimum: 1, maximum: 100, default: 8}
+                filters:
+                  type: object
+                  properties:
+                    path_prefix: {type: string, maxLength: 512}
+      responses:
+        '200': {description: Visible results and the search trace id}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/knowledge/{id}/outline:
+    get:
+      summary: List a knowledge base's visible outline
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+        - in: query
+          name: path
+          required: false
+          schema: {type: string}
+      responses:
+        '200': {description: Outline nodes whose sources are currently visible}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/knowledge/{id}/section:
+    get:
+      summary: Read one section of a knowledge base
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+        - in: query
+          name: path
+          required: true
+          schema: {type: string}
+        - in: query
+          name: node_id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: The section, only when its source is currently visible}
+        '404': {$ref: '#/components/responses/Problem'}
   /api/v1/workspaces/{ws}/pipelines/{id}:
     get:
       summary: A pipeline's definition
@@ -1611,7 +1702,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables:
     post:
-      summary: Create a catalog, schema, table, volume, view or function. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
+      summary: Create a catalog, schema, table, volume, view, function or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
         The creator owns it.
       parameters:
       - *id002

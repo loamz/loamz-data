@@ -260,6 +260,7 @@ where
         Kind::Prompt => Privilege::CreatePrompt,
         Kind::Function => Privilege::CreateFunction,
         Kind::Pipeline => Privilege::CreatePipeline,
+        Kind::KnowledgeBase => Privilege::CreateKnowledgeBase,
     };
     if system.is_none() {
         iam::require(app, identity, org, sides, need, &parent).await?;
@@ -294,7 +295,8 @@ where
         | Kind::Model
         | Kind::Prompt
         | Kind::Function
-        | Kind::Pipeline => String::new(),
+        | Kind::Pipeline
+        | Kind::KnowledgeBase => String::new(),
     };
     let entry = Securable {
         id,

@@ -10,6 +10,7 @@ mod erase;
 mod functions;
 mod gateway;
 mod ide;
+mod knowledge;
 mod limits;
 mod mlflow;
 mod mlflow_native;
