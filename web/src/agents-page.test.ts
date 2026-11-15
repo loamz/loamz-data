@@ -4,7 +4,7 @@ import { agents, tools } from "./mocks/agents";
 
 describe("Agents console", () => {
   it("round trips list and detail routes", () => {
-    expect(parseRoute("/agents", "workspace", "workspace")).toEqual({ screen: "agents", ws: "workspace", id: null });
+    expect(parseRoute("/ai/agents", "workspace", "workspace")).toEqual({ screen: "agents", ws: "workspace", id: null });
     const route = { screen: "agents", ws: "workspace", id: "an id" } as const;
     expect(parseRoute(hrefOf(route), "workspace", "workspace")).toEqual(route);
   });
