@@ -468,3 +468,17 @@ CREATE TABLE mlflow_ui_sessions (
     last_seen_ms BIGINT NOT NULL
 );
 CREATE INDEX mlflow_ui_sessions_person ON mlflow_ui_sessions (workspace_id, person);
+
+-- A one-time ticket to open MLflow's screens: the console asks for one (signed in as the person) and hands it to MLflow's own address, which
+-- turns it into a session cookie there. The console's address and MLflow's are different origins, so MLflow's scripts can never read the
+-- console's sign-in. A ticket lives a minute and works once; only its hash is kept.
+CREATE TABLE mlflow_ui_tickets (
+    id_hash      TEXT PRIMARY KEY,
+    org_id       TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    person       TEXT NOT NULL,
+    identity     TEXT NOT NULL,
+    created_ms   BIGINT NOT NULL,
+    expires_ms   BIGINT NOT NULL,
+    last_seen_ms BIGINT NOT NULL
+);

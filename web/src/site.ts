@@ -30,6 +30,9 @@ export const site: Site = siteOf(typeof location === "undefined" ? "localhost" :
 export const centralOrigin = typeof location === "undefined" ? "" : `${location.protocol}//${site.base}`;
 export const workspaceOrigin = (id: string) => `${location.protocol}//w-${id}.${site.base}`;
 
+/** Where MLflow's own screens are served for a workspace: a sibling of its site (`m-<id>`), so they are another origin than the console. */
+export const mlflowOrigin = (id: string) => `${location.protocol}//m-${id}.${site.base}`;
+
 /** Opens a workspace's own site. */
 export function openWorkspace(id: string, path = ""): void {
   location.assign(workspaceOrigin(id) + path);

@@ -436,11 +436,12 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/mlflow-ui/session:
     post:
-      summary: Open the caller's session for MLflow's own screens in the workspace (a cookie), or renew it.
+      summary: Ask for a one-time ticket to open MLflow's own screens in the workspace.
       description: >-
-        The caller must be a person in the workspace (not an editor, a job, a service or an agent). Sets the cookie `loamz_ml`
-        (HttpOnly, Secure, SameSite=Strict, path `/mlflow-ui/`) that the door in front of MLflow's screens reads. It lasts 12 hours and ends
-        when the person is unassigned or erased. Answers `expires_ms` and `url` (`/mlflow-ui/`).
+        The caller must be a person in the workspace (not an editor, a job, a service or an agent). Answers `ticket` (works once, for a
+        minute), `expires_ms` (when the session it opens will end, twelve hours on) and `url`. The console hands the ticket to MLflow's own
+        address (`m-<workspace id>.<base>`, a different origin from the console's, so MLflow's scripts cannot read the console's sign-in), which
+        turns it into the cookie `loamz_ml` there (`GET /mlflow-ui/exchange`). Brings MLflow's roles for the caller in step with the catalog.
       parameters:
       - *id002
       responses:
@@ -451,12 +452,44 @@ paths:
         '404':
           $ref: '#/components/responses/Problem'
     delete:
-      summary: End all of the caller's sessions for MLflow's screens here (sign-out). Fine when there are none. Clears the cookie.
+      summary: End all of the caller's sessions for MLflow's screens here (sign-out). Fine when there are none.
       parameters:
       - *id002
       responses:
         '204':
           description: Ended
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mlflow-ui/exchange:
+    get:
+      summary: Turn a one-time ticket into a session cookie on MLflow's own address, and go on to the page.
+      description: >-
+        Only on `m-<workspace id>.<base>`, and only for a ticket made for that workspace; a ticket is used up by any try. Sets the cookie
+        `loamz_ml` (HttpOnly, Secure, SameSite=Strict, path `/mlflow-ui/`) and redirects to `/mlflow-ui/` (the fragment of the address
+        survives). `dark` (`true` or `false`) starts the page in the console's theme. `quiet` answers 204 with the cookie, for renewing.
+      parameters:
+      - name: ticket
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: dark
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: quiet
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Renewed (quiet)
+        '303':
+          description: On to the page, with the cookie
         '401':
           $ref: '#/components/responses/Problem'
         '404':

@@ -101,10 +101,16 @@ Set `LOAMZ_DATA_MLFLOW_DOOR_KEY_REF` (a secret of 32 characters or more) and run
 - **The page** is opened at `#/<place>?workspace=<id>` (MLflow's router keeps the workspace in the query inside the `#`); its sidebar's workspace picker and account button are hidden (the workspace is a site of its own and the console shows the person).
 - Tests: `tests/it/mlflow_native.rs` (a fake MLflow with workspaces, roles and grants: signed identity, workspace, roles written from catalog grants and taken away again, framed calls as the person, refusals never reaching MLflow); the browser test runs against a real MLflow in this mode; checked by hand as ana, bob (a reader through the catalog) and cyd and pia (not in the workspace: no session).
 
+### Own address for MLflow (built)
+MLflow's screens are served on `m-<workspace id>.<base>`, a sibling of the console's `w-<workspace id>.<base>` (one more name under the same wildcard certificate). It is another origin, so MLflow's scripts cannot read the console's sign-in: checked, the page gets a `SecurityError` reading `window.parent.sessionStorage`. The console asks for a one-time ticket (`POST .../mlflow-ui/session`, a minute, used once, only its hash kept), hands it to the page's own address (`GET /mlflow-ui/exchange`), and gets the session cookie there (`HttpOnly`, `Secure`, `SameSite=Strict`; `None` only on `*.localhost`, where every name is a site of its own). Because the two are different origins the page is told things by message: a small script the door puts at the top of MLflow's page starts it in the console's light or dark (`?dark=`), reports where in MLflow the person is (so the console's address follows), changes the theme on request and takes a fresh ticket when the console renews. It only listens to the console's own site, and the page may be framed only by that site (`frame-ancestors w-<id>.<base>`).
+
+### Also built
+- Workspace admins in Loamz are MLflow's `admin` role in that workspace, and everyone else is not (that role is what lets someone run evaluation datasets, judges, review queues and the gateway, which have no catalog objects yet).
+- Runs show the person's name as their creator, not their id.
+- `loamz-deploy` (left uncommitted for review): MLflow runs with `mlflow[auth]`, `--app-name basic-auth --enable-workspaces --static-prefix /mlflow-ui`, its own `mlflow_auth` database, the plugin and door key files, the key in OpenBao for the Data server; Caddy sends `/mlflow-ui/*` on the workspace sites to the Data server and frames only that path; `scripts/wiring-check.py` checks all of it.
+
 ### Still to do
-- `loamz-deploy`: run MLflow as above (`mlflow[auth]`, `--app-name basic-auth --enable-workspaces --static-prefix /mlflow-ui`, the auth config, `MLFLOW_AUTH_ADMIN_PASSWORD`, the door key in OpenBao and the Data server's `LOAMZ_DATA_MLFLOW_DOOR_KEY_REF`), loopback only.
-- Move data made in the earlier mode (prefixed names in the default workspace) with `mlflow db move-resources`, and rewrite `mlflow_objects`; dev just starts afresh.
-- Evaluation datasets, scorers and judges, review queues, issues and gateway: they are now MLflow's to enforce, but our grants for them are not written yet (only experiments, models and prompts), so people see none of them. Add them as catalog kinds, one by one.
-- Show people's names, not their ids, in the frame (the MLflow user name is the person's id).
-- Runs, run creator names, logged models and model versions are not covered by the sync's grants beyond the experiment; check `run` and `trace` sub-tiers on real data.
+- Grants for evaluation datasets, scorers and judges, review queues, issues and the gateway for people who are not workspace admins (they need catalog kinds, one by one).
+- Nothing to migrate: the earlier prefixed-name mode never held real data; dev starts afresh when the mode changes.
 - The SDK path still goes through the gateway (our checks, then MLflow as the service); moving it to the person's own identity is a later step.
+- People are MLflow users named by their id; the name shows as run creator, but MLflow's own user menu is hidden for that reason.

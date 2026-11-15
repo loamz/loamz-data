@@ -4,6 +4,7 @@ import * as api from "@/api";
 import { Body, Page, PageEmpty } from "@/design";
 import { useLoad } from "@/hooks";
 import { go, hrefOf } from "@/route";
+import { mlflowOrigin } from "@/site";
 import { getExperiment, resolveCatalogObject } from "./ai/api";
 
 /** MLflow tells an experiment for building agents (GenAI) from one for training models by a tag; it opens on Traces or on Runs. */
@@ -48,43 +49,48 @@ function inWorkspace(place: string, ws: string): string {
  * `/mlflow-ui/` to this person's cookie, so everything it shows has been through the same checks as our own pages. Where you are in it is kept in
  * this page's address, so the back button, a reload and a shared link come back to the same place. */
 export function MlflowView({ ws, to }: { ws: string; to: string }) {
-  const [state, setState] = useState<"opening" | "ready" | { error: string }>("opening");
+  const [state, setState] = useState<"opening" | { src: string } | { error: string }>("opening");
   const frame = useRef<HTMLIFrameElement>(null);
   // The frame is loaded once, where it was asked to be; after that MLflow moves itself and the address follows.
   const first = useMemo(() => to, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  const origin = mlflowOrigin(ws);
   useEffect(() => {
-    // MLflow keeps its light or dark choice in this browser's storage, which this page shares with the frame: hand it the console's, now and
-    // whenever the console changes.
-    const hand = () => {
-      try {
-        localStorage.setItem("_mlflow_dark_mode_toggle_enabled", String(document.documentElement.classList.contains("dark")));
-      } catch {
-        /* storage blocked: MLflow stays light */
-      }
-    };
-    hand();
-    // MLflow reads that choice once, when it starts: so when the console changes, the frame starts again, where it was.
-    let dark = document.documentElement.classList.contains("dark");
+    const say = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, origin);
+    const isDark = () => document.documentElement.classList.contains("dark");
+    // MLflow is another origin than this page (so its scripts cannot read our sign-in) and cannot be reached into: it is told things by message.
+    // It reads its light or dark once, when it starts, so a change of the console's theme starts it again, where it was.
+    let dark = isDark();
     const watch = new MutationObserver(() => {
-      const now = document.documentElement.classList.contains("dark");
-      if (now === dark) return;
-      dark = now;
-      hand();
-      frame.current?.contentWindow?.location.reload();
+      if (isDark() === dark) return;
+      dark = isDark();
+      say({ loamz: "mlflow-theme", dark });
     });
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    // It says where in MLflow the person is, so this page's address (back, reload, a shared link) follows.
+    const heard = (e: MessageEvent) => {
+      const d = e.data as { loamz?: string; hash?: string } | null;
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
+      document.title = "MLflow · Loamz Data";
+      history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: d.hash.replace(/^#\/?/, "") }));
+    };
+    window.addEventListener("message", heard);
     let live = true;
     let renew: ReturnType<typeof setTimeout> | undefined;
-    // The cookie lasts 12 hours: make a new one well before that, so a screen left open all day does not turn into spinners.
-    const open = (first: boolean) =>
+    // A ticket opens the page at MLflow's own address; the session it makes lasts 12 hours: make another well before that and hand it to the
+    // page, so a screen left open all day does not turn into spinners.
+    const open = (firstTime: boolean) =>
       api.openMlflowUi(ws).then(
-        (expires) => {
+        ({ ticket, expires_ms }) => {
           if (!live) return;
-          if (first) setState("ready");
-          renew = setTimeout(() => void open(false), Math.max(60_000, expires - Date.now() - 30 * 60_000));
+          if (firstTime) {
+            setState({ src: `${origin}/mlflow-ui/exchange?ticket=${encodeURIComponent(ticket)}&dark=${dark}#/${inWorkspace(first, ws)}` });
+          } else {
+            say({ loamz: "mlflow-ticket", ticket });
+          }
+          renew = setTimeout(() => void open(false), Math.max(60_000, expires_ms - Date.now() - 30 * 60_000));
         },
         (e: unknown) => {
-          if (first && live) setState({ error: e instanceof Error ? e.message : "MLflow could not be opened." });
+          if (firstTime && live) setState({ error: e instanceof Error ? e.message : "MLflow could not be opened." });
           else if (live) renew = setTimeout(() => void open(false), 60_000);
         },
       );
@@ -99,31 +105,12 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
       clearTimeout(renew);
       clearInterval(sync);
       document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("message", heard);
       watch.disconnect();
     };
-  }, [ws]);
+  }, [ws, origin, first]);
 
-  const follow = () => {
-    const inner = frame.current?.contentWindow;
-    if (!inner) return;
-    document.title = "MLflow · Loamz Data";
-    const here = () => {
-      const now = inner.location.hash.replace(/^#\/?/, "");
-      history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: now }));
-    };
-    // MLflow's router moves with `pushState`, which says nothing; watch those calls as well as the events.
-    for (const name of ["pushState", "replaceState"] as const) {
-      const original = inner.history[name].bind(inner.history) as (...args: unknown[]) => void;
-      inner.history[name] = (...args: Parameters<History["pushState"]>) => {
-        original(...args);
-        here();
-      };
-    }
-    inner.addEventListener("hashchange", here);
-    inner.addEventListener("popstate", here);
-    here();
-  };
-  if (typeof state === "object") {
+  if (state !== "opening" && "error" in state) {
     return (
       <Page title="MLflow">
         <PageEmpty icon={Activity} title="MLflow could not be opened">
@@ -141,7 +128,7 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
               <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
             </div>
           ) : (
-            <iframe ref={frame} title="MLflow" src={`/mlflow-ui/#/${inWorkspace(first, ws)}`} onLoad={follow} className="absolute inset-0 h-full w-full border-0 bg-background" />
+            <iframe ref={frame} title="MLflow" src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
           )}
         </div>
       </div>

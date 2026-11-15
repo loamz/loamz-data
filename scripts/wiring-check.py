@@ -10,7 +10,7 @@ import json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEPLOY = os.path.abspath(os.path.join(ROOT, "..", "loamz-deploy"))
-KC, BAO, S3, MLFLOW = "http://127.0.0.1:8082", "http://127.0.0.1:8200", "http://127.0.0.1:9000", os.environ.get("LOAMZ_DATA_MLFLOW_URL", "http://127.0.0.1:5100")
+KC, BAO, S3, MLFLOW = "http://127.0.0.1:8082", "http://127.0.0.1:8200", "http://127.0.0.1:9000", os.environ.get("LOAMZ_DATA_MLFLOW_URL", "http://127.0.0.1:5100/mlflow-ui")
 results: list[tuple[str, str, str]] = []
 
 
@@ -96,6 +96,12 @@ def static() -> None:
     wired = "LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:{{ loamz_mlflow_port" in template
     say("ok" if wired and ml_port else "FAIL", "deploy points the server at its MLflow", f"port {ml_port.group(1)}" if ml_port else "no port")
 
+    # MLflow runs with its own roles under /mlflow-ui, and the server reaches it there and signs with the same door key (proposal 0013).
+    unit = read(f"{DEPLOY}/roles/mlflow/templates/mlflow.service.j2")
+    say("ok" if "--static-prefix /mlflow-ui" in unit and "--enable-workspaces" in unit and "--app-name basic-auth" in unit else "FAIL", "deploy starts MLflow with its own roles, workspaces and the /mlflow-ui prefix")
+    say("ok" if "loamz_mlflow_port | default(5000) }}/mlflow-ui" in template and "LOAMZ_DATA_MLFLOW_DOOR_KEY_REF=" in template else "FAIL", "deploy tells the server MLflow's prefix and where the door key is")
+    say("ok" if "/mlflow-ui/*" in read(f"{DEPLOY}/roles/caddy/templates/Caddyfile.j2") else "FAIL", "deploy sends /mlflow-ui/ to the Data server")
+
     # Development runs the same wiring as production, or says where it differs.
     dev = read(f"{ROOT}/scripts/dev.sh")
     say("ok" if "LOAMZ_DATA_MLFLOW_URL" in dev else "FAIL", "scripts/dev.sh points the server at an MLflow (else the console's MLflow screens fail)")
@@ -157,7 +163,7 @@ def live() -> None:
     else:
         say("ok" if code == 200 else "FAIL", "the Data server reports ready (database, OpenBao and the bucket reachable)", f"status {code}")
     if MLFLOW:
-        code, _ = http("GET", f"{MLFLOW}/version")
+        code, _ = http("GET", f"{MLFLOW}/health")
         say("ok" if code == 200 else "FAIL", "MLflow answers at LOAMZ_DATA_MLFLOW_URL", MLFLOW)
     else:
         say("skip", "MLflow", "LOAMZ_DATA_MLFLOW_URL is not set in this shell")

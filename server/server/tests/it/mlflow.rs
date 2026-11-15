@@ -1775,13 +1775,44 @@ fn ui_cookie(r: &common::Reply) -> String {
         .to_owned()
 }
 
+/// What the console does to open `MLflow`'s screens: a one-time ticket from the person's own session, redeemed at `MLflow`'s own address.
+/// Gives the redemption's answer (it sets the cookie).
+pub async fn redeem_ticket(s: &Server, ws: &str, who: &Who) -> common::Reply {
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/mlflow-ui/session"),
+            who,
+            json!({}),
+        )
+        .await;
+    assert_eq!(made.status, 200, "{}", made.text());
+    let ticket = made.json()["ticket"].as_str().unwrap().to_owned();
+    assert!(
+        made.header("set-cookie").is_empty(),
+        "no cookie on the console's own address"
+    );
+    s.send_with_headers(
+        "GET",
+        &format!("/mlflow-ui/exchange?ticket={ticket}"),
+        None,
+        axum::body::Body::empty(),
+        &[("x-forwarded-host", format!("m-{ws}.data.test").as_str())],
+    )
+    .await
+}
+
+/// The cookie a person gets by opening `MLflow`'s screens.
+pub async fn ui_cookie_for(s: &Server, ws: &str, who: &Who) -> String {
+    ui_cookie(&redeem_ticket(s, ws, who).await)
+}
+
 async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
     s: Server,
     _fake: Shared,
 ) {
     let l = lab(&s).await;
     let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
-    let host = format!("w-{}.data.test", l.ws);
+    let host = format!("m-{}.data.test", l.ws);
     let get = |path: &'static str, cookie: Option<String>, host: String| {
         let s = &s;
         async move {
@@ -1798,9 +1829,14 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
         }
     };
 
-    // A person opens a session: a cookie scripts cannot read, only for `/mlflow-ui/`.
-    let opened = s.post(&session, &ana(), json!({})).await;
-    assert_eq!(opened.status, 200, "{}", opened.text());
+    // A person opens it with a ticket, used once at MLflow's own address: the cookie that comes back scripts cannot read, only for `/mlflow-ui/`.
+    let opened = redeem_ticket(&s, &l.ws, &ana()).await;
+    assert!(
+        opened.status == 303 || opened.status == 302 || opened.status == 307,
+        "{} {}",
+        opened.status,
+        opened.text()
+    );
     let set = opened.header("set-cookie");
     for part in [
         "loamz_ml=",
@@ -1839,7 +1875,7 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
     );
     assert!(
         page.header("content-security-policy")
-            .contains("frame-ancestors 'self'")
+            .contains(&format!("frame-ancestors w-{}.data.test", l.ws))
     );
     assert_eq!(page.header("cache-control"), "no-store");
     // A static file passes through; a path that climbs, and every other call, is 404 until it has its own check.
@@ -1871,7 +1907,7 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
             .status,
         401
     );
-    let elsewhere = format!("w-{}.data.test", "00000000-0000-0000-0000-000000000000");
+    let elsewhere = format!("m-{}.data.test", "00000000-0000-0000-0000-000000000000");
     assert_eq!(
         get("/mlflow-ui/", Some(cookie.clone()), elsewhere)
             .await
@@ -1891,9 +1927,7 @@ async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
 
     // Someone outside the workspace cannot open one; a member can, and when they are unassigned theirs ends.
     assert_eq!(s.post(&session, &cy(), json!({})).await.status, 404);
-    let bobs = s.post(&session, &bob(), json!({})).await;
-    assert_eq!(bobs.status, 200);
-    let bob_cookie = ui_cookie(&bobs);
+    let bob_cookie = ui_cookie_for(&s, &l.ws, &bob()).await;
     assert_eq!(
         get("/mlflow-ui/", Some(bob_cookie.clone()), host.clone())
             .await
@@ -1955,12 +1989,12 @@ async fn the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more(
         .experiments
         .push(("900".into(), format!("{}.ai.main.hidden", l.ws), true));
 
-    let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
-    let host = format!("w-{}.data.test", l.ws);
+    let host = format!("m-{}.data.test", l.ws);
+    let ws_id = l.ws.clone();
     let cookie_of = |who: &Who| {
-        let (s, session) = (&s, session.clone());
+        let (s, ws_id) = (&s, ws_id.clone());
         let who = who.clone();
-        async move { ui_cookie(&s.post(&session, &who, json!({})).await) }
+        async move { ui_cookie_for(s, &ws_id, &who).await }
     };
     let ana_cookie = cookie_of(&ana()).await;
     let bob_cookie = cookie_of(&bob()).await;
@@ -2268,7 +2302,7 @@ async fn the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more(
 async fn a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all(s: Server, _fake: Shared) {
     let l = lab(&s).await;
     let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
-    let host = format!("w-{}.data.test", l.ws);
+    let host = format!("m-{}.data.test", l.ws);
     let status = |cookie: String| {
         let (s, host) = (&s, host.clone());
         async move {
@@ -2288,22 +2322,22 @@ async fn a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all(s: Serve
         }
     };
     // Another tab or device does not end the first one.
-    let first = ui_cookie(&s.post(&session, &ana(), json!({})).await);
-    let second = ui_cookie(&s.post(&session, &ana(), json!({})).await);
+    let first = ui_cookie_for(&s, &l.ws, &ana()).await;
+    let second = ui_cookie_for(&s, &l.ws, &ana()).await;
     assert_ne!(first, second);
     assert_eq!(status(first.clone()).await, 200);
     assert_eq!(status(second.clone()).await, 200);
     // Only the newest five are kept.
     let mut all = vec![first.clone(), second.clone()];
     for _ in 0..5 {
-        all.push(ui_cookie(&s.post(&session, &ana(), json!({})).await));
+        all.push(ui_cookie_for(&s, &l.ws, &ana()).await);
     }
     assert_eq!(status(first).await, 401, "the oldest went");
     assert_eq!(status(second).await, 401);
     assert_eq!(status(all[6].clone()).await, 200);
     // Bob's are his own: signing out is for the person who signs out.
     s.assign(&l.ws, &[&bob()]).await;
-    let bobs = ui_cookie(&s.post(&session, &bob(), json!({})).await);
+    let bobs = ui_cookie_for(&s, &l.ws, &bob()).await;
     assert_eq!(s.delete(&session, &ana()).await.status, 204);
     for cookie in &all[2..] {
         assert_eq!(
@@ -2356,6 +2390,73 @@ async fn dropping_an_experiment_removes_its_runs_upstream_and_frees_its_name(
     assert_eq!(left, 0);
 }
 
+async fn a_ticket_works_once_only_at_the_workspaces_own_mlflow_address(s: Server, _fake: Shared) {
+    let l = lab(&s).await;
+    let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
+    let at = |ticket: String, host: String| {
+        let s = &s;
+        async move {
+            s.send_with_headers(
+                "GET",
+                &format!("/mlflow-ui/exchange?ticket={ticket}"),
+                None,
+                axum::body::Body::empty(),
+                &[("x-forwarded-host", host.as_str())],
+            )
+            .await
+        }
+    };
+    let ticket = || async {
+        s.post(&session, &ana(), json!({})).await.json()["ticket"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // At the right address it works, once.
+    let t = ticket().await;
+    let first = at(t.clone(), format!("m-{}.data.test", l.ws)).await;
+    assert!(
+        first.header("set-cookie").starts_with("loamz_ml="),
+        "{}",
+        first.text()
+    );
+    assert_eq!(
+        at(t, format!("m-{}.data.test", l.ws)).await.status,
+        401,
+        "used up"
+    );
+    // Not at the console's own address, nor another workspace's: and a ticket tried in the wrong place is spent.
+    let t = ticket().await;
+    let console = at(t.clone(), format!("w-{}.data.test", l.ws)).await;
+    assert_eq!(console.status, 404, "the console's address cannot hold it");
+    assert!(console.header("set-cookie").is_empty());
+    assert_eq!(
+        at(t, format!("m-{}.data.test", l.ws)).await.status,
+        401,
+        "spent by the wrong try"
+    );
+    let t = ticket().await;
+    let elsewhere = at(t, "m-00000000-0000-0000-0000-000000000000.data.test".into()).await;
+    assert_eq!(elsewhere.status, 404);
+    // A made-up ticket, and one for a person who is not here.
+    assert_eq!(
+        at("mt_nope".into(), format!("m-{}.data.test", l.ws))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(s.post(&session, &cy(), json!({})).await.status, 404);
+    // Only a hash is kept.
+    let t = ticket().await;
+    let kept: i64 = sqlx::query("SELECT COUNT(*) AS n FROM mlflow_ui_tickets WHERE id_hash = $1")
+        .bind(&t)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(kept, 0);
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -2387,6 +2488,7 @@ with_fake!(the_gateway_decides_for_every_request);
 with_fake!(dropping_an_experiment_removes_its_runs_upstream_and_frees_its_name);
 with_fake!(the_framed_page_answers_only_to_the_persons_cookie_on_their_site);
 with_fake!(a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all);
+with_fake!(a_ticket_works_once_only_at_the_workspaces_own_mlflow_address);
 with_fake!(the_framed_screens_get_reads_with_the_gateways_checks_and_nothing_more);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog);

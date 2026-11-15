@@ -97,6 +97,7 @@ pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
         "git_credentials",
         "run_secrets",
         "mlflow_ui_sessions",
+        "mlflow_ui_tickets",
     ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1"))
             .bind(id)
@@ -663,6 +664,10 @@ pub async fn delete_ui_sessions_of(
 }
 
 pub async fn delete_ui_sessions_of_person(c: &mut sqlx::AnyConnection, person: &str) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_ui_tickets WHERE person = $1")
+        .bind(person)
+        .execute(&mut *c)
+        .await?;
     sqlx::query("DELETE FROM mlflow_ui_sessions WHERE person = $1")
         .bind(person)
         .execute(&mut *c)
@@ -694,4 +699,52 @@ pub async fn trim_ui_sessions(
     .execute(&mut *c)
     .await?;
     Ok(())
+}
+
+/// A one-time ticket for `MLflow`'s screens: the same columns as a session, in a table of their own.
+pub async fn insert_ui_ticket(c: &mut sqlx::AnyConnection, s: &EditorSession) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_ui_tickets WHERE expires_ms < $1")
+        .bind(s.created_ms)
+        .execute(&mut *c)
+        .await?;
+    sqlx::query(&format!(
+        "INSERT INTO mlflow_ui_tickets ({SESSION_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
+    ))
+    .bind(&s.id_hash)
+    .bind(&s.org_id)
+    .bind(&s.workspace_id)
+    .bind(&s.person)
+    .bind(&s.identity)
+    .bind(s.created_ms)
+    .bind(s.expires_ms)
+    .bind(s.last_seen_ms)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+/// Takes a ticket: it is gone whether or not it was still good, so it can only ever be tried once.
+pub async fn take_ui_ticket(
+    c: &mut sqlx::AnyConnection,
+    id_hash: &str,
+) -> Result<Option<EditorSession>> {
+    let r = sqlx::query(&format!(
+        "SELECT {SESSION_COLUMNS} FROM mlflow_ui_tickets WHERE id_hash = $1"
+    ))
+    .bind(id_hash)
+    .fetch_optional(&mut *c)
+    .await?;
+    let ticket = r.as_ref().map(editor_session).transpose()?;
+    if ticket.is_some() {
+        let gone = sqlx::query("DELETE FROM mlflow_ui_tickets WHERE id_hash = $1")
+            .bind(id_hash)
+            .execute(&mut *c)
+            .await?
+            .rows_affected();
+        // Two redeemers at once: only one of them deleted it.
+        if gone == 0 {
+            return Ok(None);
+        }
+    }
+    Ok(ticket)
 }

@@ -90,7 +90,13 @@ async fn answer(State(f): State<Shared>, req: Request<Body>) -> impl IntoRespons
             }
         }
         ("POST", "api/3.0/mlflow/workspaces") => {
-            f.workspaces.push(body["name"].as_str().unwrap().to_owned());
+            let name = body["name"].as_str().unwrap().to_owned();
+            // As `MLflow` does: a workspace starts with an `admin` and a `user` role.
+            for role in ["admin", "user"] {
+                let id = i64::try_from(f.roles.len()).unwrap() + 1;
+                f.roles.push((id, role.to_owned(), name.clone()));
+            }
+            f.workspaces.push(name);
             ok(json!({}))
         }
         ("POST", "api/2.0/mlflow/users/create") => {
@@ -265,10 +271,24 @@ async fn native_mlflow_is_spoken_to_signed_and_roles_follow_the_catalog(s: Serve
         vec![("experiment".into(), "7".into(), "MANAGE".into())]
     );
 
+    // The workspace's admin (ana) holds `MLflow`'s admin role there, and Bob, who is only a member, does not.
+    let holds_admin = |person: &str| {
+        let f = fake.lock().unwrap();
+        let admin = f
+            .roles
+            .iter()
+            .find(|r| r.1 == "admin" && r.2 == ws)
+            .unwrap()
+            .0;
+        f.assigned.contains(&(person.to_owned(), admin))
+    };
+    assert!(holds_admin("ana"));
+
     // Bob has nothing until the catalog says so.
     let session = format!("/api/v1/workspaces/{ws}/mlflow-ui/session");
     assert_eq!(s.post(&session, &bob(), json!({})).await.status, 200);
     assert_eq!(roles_of(&fake, "bob"), vec![], "no grant, no right");
+    assert!(!holds_admin("bob"));
     let reader = s
         .put(
             &format!("/api/v1/workspaces/{ws}/securables/{schema}/grants"),
@@ -323,11 +343,11 @@ async fn native_mlflow_is_spoken_to_signed_and_roles_follow_the_catalog(s: Serve
         json!({"principal": "user:bob", "role": "reader"}),
     )
     .await;
-    let cookie = {
-        let r = s.post(&session, &bob(), json!({})).await;
-        r.header("set-cookie").split(';').next().unwrap().to_owned()
-    };
-    let host = format!("w-{ws}.data.test");
+    let cookie = format!(
+        "loamz_ml={}",
+        crate::mlflow::ui_cookie_for(&s, &ws, &bob()).await
+    );
+    let host = format!("m-{ws}.data.test");
     let ui = |path: &'static str, method: &'static str| {
         let (s, cookie, host) = (&s, cookie.clone(), host.clone());
         async move {

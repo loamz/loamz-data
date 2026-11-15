@@ -79,10 +79,21 @@ pub struct EditorSession {
 /// forwarded hosts is the one the browser used.
 #[must_use]
 pub fn workspace_of_host(host: &str) -> Option<String> {
+    workspace_of_prefixed_host(host, "w-")
+}
+
+/// The workspace `MLflow`'s own address belongs to: `m-<id>.<base>`, a sibling of the workspace's site, so that what `MLflow` serves is
+/// another origin than the console.
+#[must_use]
+pub fn workspace_of_mlflow_host(host: &str) -> Option<String> {
+    workspace_of_prefixed_host(host, "m-")
+}
+
+fn workspace_of_prefixed_host(host: &str, prefix: &str) -> Option<String> {
     let first = host.split(',').next()?.trim();
     let name = first.split(':').next()?;
     let label = name.split('.').next()?.to_ascii_lowercase();
-    let id = label.strip_prefix("w-")?.to_owned();
+    let id = label.strip_prefix(prefix)?.to_owned();
     (!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .then_some(id)
 }

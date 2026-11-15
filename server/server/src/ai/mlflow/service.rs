@@ -272,6 +272,14 @@ fn show_name(ctx: &WsCtx, experiment: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// How a person is shown to others: their name, else their email, else their id.
+fn shown_person(ctx: &WsCtx) -> &str {
+    [ctx.identity.name.as_str(), ctx.identity.email.as_str()]
+        .into_iter()
+        .find(|v| !v.is_empty())
+        .unwrap_or(ctx.identity.subject.as_str())
+}
+
 /// The run id a request names, in either field `MLflow` uses.
 fn run_id_of(body: &Value) -> Result<&str> {
     let (a, b) = (text(body, "run_id"), text(body, "run_uuid"));
@@ -647,8 +655,9 @@ async fn run_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
         text(body, "experiment_id").ok_or_else(|| Error::Invalid("name the experiment".into()))?;
     let sec = experiment_for(app, ctx, eid, Privilege::Modify).await?;
     let mut upstream = body.clone();
-    // The run is the caller's: not whoever the client says.
-    upstream["user_id"] = json!(ctx.identity.subject);
+    // The run is the caller's: not whoever the client says. `MLflow` shows this as who made it, so it is the person's name (their ownership is
+    // kept in the catalog map by their id, not here).
+    upstream["user_id"] = json!(shown_person(ctx));
     let mut made = send(
         app,
         Method::POST,
@@ -670,7 +679,7 @@ async fn run_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
         &ctx.identity.subject,
     )
     .await?;
-    made["run"]["info"]["user_id"] = json!(ctx.identity.subject);
+    made["run"]["info"]["user_id"] = json!(shown_person(ctx));
     Ok(made)
 }
 

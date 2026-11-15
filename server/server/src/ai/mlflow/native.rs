@@ -352,6 +352,7 @@ async fn sync_person_in(app: &App, c: &WsCtx) -> Result<()> {
         .await,
     )?;
     let role = ensure_role(app, ws, person).await?;
+    follow_admin(app, c).await?;
     let wanted = wanted_grants(app, c).await?;
     apply_grants(app, role, wanted).await
 }
@@ -400,6 +401,57 @@ async fn ensure_role(app: &App, ws: &str, person: &str) -> Result<i64> {
     )?;
 
     Ok(role)
+}
+
+/// A workspace's admins here are its administrators there: `MLflow`'s seeded `admin` role (`MANAGE` on everything in the workspace) is what
+/// lets someone run its evaluation datasets, judges, review queues and gateway, which have no catalog objects of ours yet. Everyone else
+/// does not hold it.
+async fn follow_admin(app: &App, c: &WsCtx) -> Result<()> {
+    let ws = c.workspace.id.as_str();
+    let person = c.identity.subject.as_str();
+    let listed = send(
+        app,
+        Method::GET,
+        "api/3.0/mlflow/roles/list",
+        &[("workspace", ws)],
+        None,
+    )
+    .await?;
+    let Some(admin) = listed["roles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["name"] == "admin")
+        .and_then(|r| r["id"].as_i64())
+    else {
+        return Ok(());
+    };
+    let body = json!({"username": person, "role_id": admin});
+    if c.standing.is_admin() {
+        tolerate(
+            send(
+                app,
+                Method::POST,
+                "api/3.0/mlflow/roles/assign",
+                &[],
+                Some(&body),
+            )
+            .await,
+        )
+    } else {
+        match send(
+            app,
+            Method::DELETE,
+            "api/3.0/mlflow/roles/unassign",
+            &[],
+            Some(&body),
+        )
+        .await
+        {
+            Ok(_) | Err(Error::NotFound(_) | Error::Invalid(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 /// What the catalog says they may do with each object, as `MLflow` names it.

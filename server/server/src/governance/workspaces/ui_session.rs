@@ -4,7 +4,7 @@
 
 use super::{
     editor::{Snapshot, may_open, snapshot_of},
-    model::{EditorSession, workspace_of_host},
+    model::{EditorSession, workspace_of_mlflow_host},
     service::open,
     store,
 };
@@ -24,40 +24,99 @@ const LIFE_MS: i64 = 12 * 60 * 60 * 1000;
 /// How many a person may hold at once (another tab, another device). Renewing makes a new one, so this also keeps the table small.
 const MAX_SESSIONS: i64 = 5;
 
-/// What opening a session gave: when it ends and the cookie to set (shown once, never kept).
+/// A one-time ticket, and when the session it will open ends.
+pub struct Ticket {
+    pub ticket: String,
+    pub expires_ms: i64,
+}
+
+/// What redeeming a ticket gave: when the session ends and the cookie to set on `MLflow`'s own address (shown once, never kept).
 pub struct Opened {
     pub expires_ms: i64,
     pub cookie: String,
 }
 
-/// Makes or renews the caller's session for `MLflow`'s screens in a workspace.
+/// How long a ticket may wait to be used.
+const TICKET_MS: i64 = 60 * 1000;
+
+fn snapshot_json(identity: &Identity) -> Result<String> {
+    serde_json::to_string(&Snapshot::of(identity))
+        .map_err(|e| Error::Internal(format!("a person is not JSON: {e}")))
+}
+
+/// Gives the caller a one-time ticket for `MLflow`'s screens in a workspace. The console hands it to `MLflow`'s own address, which turns it
+/// into a session cookie there ([`redeem`]).
 ///
 /// # Errors
 /// Not a person of the workspace (an editor, a job, a service or an agent cannot open one).
-pub async fn open_session(app: &App, identity: &Identity, workspace: &str) -> Result<Opened> {
+pub async fn open_ticket(app: &App, identity: &Identity, workspace: &str) -> Result<Ticket> {
     let w = may_open(app, identity, workspace).await?;
-    let cookie = new_secret("ms_");
+    let ticket = new_secret("mt_");
     let now = now_ms();
-    let session = EditorSession {
-        id_hash: hash_secret(&cookie),
+    let row = EditorSession {
+        id_hash: hash_secret(&ticket),
         org_id: w.org_id.clone(),
         workspace_id: w.id.clone(),
         person: identity.subject.clone(),
-        identity: serde_json::to_string(&Snapshot::of(identity))
-            .map_err(|e| Error::Internal(format!("a person is not JSON: {e}")))?,
+        identity: snapshot_json(identity)?,
         created_ms: now,
-        expires_ms: now + LIFE_MS,
+        expires_ms: now + TICKET_MS,
         last_seen_ms: now,
     };
     let mut uow = Uow::begin(app).await?;
-    store::insert_ui_session(&mut uow.tx, &session).await?;
-    store::trim_ui_sessions(&mut uow.tx, &w.id, &identity.subject, MAX_SESSIONS, now).await?;
+    store::insert_ui_ticket(&mut uow.tx, &row).await?;
     uow.audit(
         &w.org_id,
         &Who::of(identity),
         "workspace.mlflow-ui.open",
         &format!("workspace {}", w.id),
         "ok",
+    )
+    .await?;
+    uow.commit().await?;
+    Ok(Ticket {
+        ticket,
+        expires_ms: now + LIFE_MS,
+    })
+}
+
+/// Turns a ticket into a session, on `MLflow`'s own address: the ticket is used up, must be fresh, and must have been made for the workspace
+/// this address belongs to.
+///
+/// # Errors
+/// `Unauthorized` (no such ticket, used, or too old, or the person has left the workspace), `NotFound` (another workspace's address).
+pub async fn redeem(app: &App, ticket: &str, forwarded_host: &str) -> Result<Opened> {
+    let mut uow = Uow::begin(app).await?;
+    let held = store::take_ui_ticket(&mut uow.tx, &hash_secret(ticket)).await?;
+    uow.commit().await?;
+    let row = held.ok_or(Error::Unauthorized)?;
+    let now = now_ms();
+    if row.expires_ms < now {
+        return Err(Error::Unauthorized);
+    }
+    if workspace_of_mlflow_host(forwarded_host).as_deref() != Some(row.workspace_id.as_str()) {
+        return Err(Error::NotFound("not found".into()));
+    }
+    let who = snapshot_of(&row)?.identity(&row.org_id, &row.workspace_id);
+    if open(app, &who, &row.workspace_id).await.is_err() {
+        return Err(Error::Unauthorized);
+    }
+    let cookie = new_secret("ms_");
+    let session = EditorSession {
+        id_hash: hash_secret(&cookie),
+        created_ms: now,
+        expires_ms: now + LIFE_MS,
+        last_seen_ms: now,
+        ..row
+    };
+    let mut uow = Uow::begin(app).await?;
+    store::insert_ui_session(&mut uow.tx, &session).await?;
+    store::trim_ui_sessions(
+        &mut uow.tx,
+        &session.workspace_id,
+        &session.person,
+        MAX_SESSIONS,
+        now,
     )
     .await?;
     uow.commit().await?;
@@ -106,7 +165,7 @@ pub async fn identity_of(app: &App, cookie: &str, forwarded_host: &str) -> Resul
     if session.expires_ms < now_ms() {
         return Err(Error::Unauthorized);
     }
-    if workspace_of_host(forwarded_host).as_deref() != Some(session.workspace_id.as_str()) {
+    if workspace_of_mlflow_host(forwarded_host).as_deref() != Some(session.workspace_id.as_str()) {
         return Err(Error::NotFound("not found".into()));
     }
     let who = snapshot_of(&session)?.identity(&session.org_id, &session.workspace_id);

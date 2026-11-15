@@ -58,9 +58,30 @@ fn hide_ungoverned() -> String {
     format!("<style>{}</style>", links.chain(parts).collect::<String>())
 }
 
-fn set_cookie(value: &str, max_age_s: i64) -> String {
+/// A small script put at the top of `MLflow`'s page, because the console and this page are different origins and cannot reach into each other.
+/// It does three things and nothing else, and speaks only to the console's own site: starts the page in the console's light or dark (the query
+/// `dark`); tells the console where in `MLflow` the person is (its router moves with `pushState`, which says nothing); and, when the console says
+/// so, changes the theme or renews the session with a fresh ticket.
+const BRIDGE: &str = r"<script>(function(){var key='_mlflow_dark_mode_toggle_enabled';try{var q=new URLSearchParams(location.search);if(q.has('dark')){localStorage.setItem(key,q.get('dark'));history.replaceState(null,'',location.pathname+location.hash)}}catch(e){}var parentOrigin=location.protocol+'//w-'+location.host.slice(2);function say(){try{parent.postMessage({loamz:'mlflow-place',hash:location.hash},parentOrigin)}catch(e){}}['pushState','replaceState'].forEach(function(n){var o=history[n];history[n]=function(){var r=o.apply(this,arguments);say();return r}});addEventListener('hashchange',say);addEventListener('popstate',say);addEventListener('load',say);addEventListener('message',function(e){if(e.origin!==parentOrigin||!e.data)return;if(e.data.loamz==='mlflow-theme'){try{localStorage.setItem(key,String(!!e.data.dark))}catch(x){}location.reload()}if(e.data.loamz==='mlflow-ticket'&&typeof e.data.ticket==='string'){fetch('/mlflow-ui/exchange?quiet=1&ticket='+encodeURIComponent(e.data.ticket),{credentials:'same-origin'})}})})();</script>";
+
+/// The cookie of `MLflow`'s own address. The console's site and this one are siblings (`w-<id>` and `m-<id>` under one base), so the browser
+/// sends a `Strict` cookie to the framed page; on `*.localhost`, where each name is a site of its own, only `None` is sent (development only).
+fn set_cookie(value: &str, max_age_s: i64, host: &str) -> String {
+    let name = host
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .split(':')
+        .next()
+        .unwrap_or("");
+    let same_site = if name.ends_with(".localhost") {
+        "None"
+    } else {
+        "Strict"
+    };
     format!(
-        "{COOKIE}={value}; Max-Age={max_age_s}; Path=/mlflow-ui/; HttpOnly; Secure; SameSite=Strict"
+        "{COOKIE}={value}; Max-Age={max_age_s}; Path=/mlflow-ui/; HttpOnly; Secure; SameSite={same_site}"
     )
 }
 
@@ -82,30 +103,64 @@ async fn sync(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
 }
 
 async fn open(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
-    let opened = ui_session::open_session(&app, &c.identity, &c.workspace.id).await?;
+    let opened = ui_session::open_ticket(&app, &c.identity, &c.workspace.id).await?;
     super::native::sync_person(&app, &c).await?;
-    let seconds = ((opened.expires_ms - crate::kernel::now_ms()) / 1000).max(0);
-    let mut response =
-        axum::Json(json!({"expires_ms": opened.expires_ms, "url": "/mlflow-ui/"})).into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&set_cookie(&opened.cookie, seconds))
-            .map_err(|_| Error::Internal("the cookie is not a header".into()))?,
-    );
+    let mut response = axum::Json(
+        json!({"ticket": opened.ticket, "expires_ms": opened.expires_ms, "url": "/mlflow-ui/exchange"}),
+    )
+    .into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
-async fn close(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
+async fn close(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     ui_session::close_session(&app, &c.identity, &c.workspace.id).await?;
-    let mut response = StatusCode::NO_CONTENT.into_response();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct Exchange {
+    ticket: String,
+    /// The console's light or dark, so the page starts in it (`true` or `false`).
+    dark: Option<String>,
+    /// Renewing from inside the page: answer with nothing but the cookie.
+    quiet: Option<String>,
+}
+
+/// Turns a ticket into a session cookie on `MLflow`'s own address, and sends the browser on to the page. The fragment of the address the
+/// browser came with (where in `MLflow` to be) survives the redirect.
+async fn exchange(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<Exchange>,
+) -> Result<Response> {
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let opened = ui_session::redeem(&app, &q.ticket, host).await?;
+    let seconds = ((opened.expires_ms - crate::kernel::now_ms()) / 1000).max(0);
+    let mut response = if q.quiet.is_some() {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        let to = match q.dark.as_deref() {
+            Some("true") => "/mlflow-ui/?dark=true",
+            Some("false") => "/mlflow-ui/?dark=false",
+            _ => "/mlflow-ui/",
+        };
+        axum::response::Redirect::to(to).into_response()
+    };
     response.headers_mut().insert(
         header::SET_COOKIE,
-        HeaderValue::from_str(&set_cookie("", 0))
+        HeaderValue::from_str(&set_cookie(&opened.cookie, seconds, host))
             .map_err(|_| Error::Internal("the cookie is not a header".into()))?,
     );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -121,11 +176,29 @@ async fn who(app: &Shared, headers: &HeaderMap) -> Result<Identity> {
 }
 
 /// What a framed page may do: be shown by the console's own site and nobody else's, load nothing from elsewhere, never be kept.
-fn frame_headers(response: &mut Response) {
+fn frame_headers(response: &mut Response, headers: &HeaderMap) {
+    // Only the console's own site for this workspace (`w-<id>.<base>`, the sibling of this address) may frame it.
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| h.split(',').next())
+        .map(str::trim)
+        .filter(|h| {
+            h.starts_with("m-")
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b))
+        })
+        .map(|h| format!("w-{}", &h[2..]));
+    let policy = format!(
+        "frame-ancestors {}; base-uri 'self'; object-src 'none'",
+        host.as_deref().unwrap_or("'none'")
+    );
     let h = response.headers_mut();
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'self'; base-uri 'self'; object-src 'none'"),
+        HeaderValue::from_str(&policy)
+            .unwrap_or_else(|_| HeaderValue::from_static("frame-ancestors 'none'")),
     );
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -146,7 +219,7 @@ async fn shell(State(app): State<Shared>, headers: HeaderMap) -> Result<Response
     }
     let page = String::from_utf8_lossy(&bytes).replacen(
         "</head>",
-        &format!("{}</head>", hide_ungoverned()),
+        &format!("{BRIDGE}{}</head>", hide_ungoverned()),
         1,
     );
     let mut response = (
@@ -158,7 +231,7 @@ async fn shell(State(app): State<Shared>, headers: HeaderMap) -> Result<Response
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    frame_headers(&mut response);
+    frame_headers(&mut response, &headers);
     Ok(response)
 }
 
@@ -229,7 +302,7 @@ async fn below(
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, max-age=3600"),
         );
-        frame_headers(&mut response);
+        frame_headers(&mut response, &headers);
         return Ok(response);
     }
     // Everything else the page asks for is one of the gateway's own operations, read-only, with its checks.
@@ -262,6 +335,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .post("/api/v1/workspaces/{ws}/mlflow-ui/session", open)
         .delete("/api/v1/workspaces/{ws}/mlflow-ui/session", close)
+        .get("/mlflow-ui/exchange", exchange)
         .get("/mlflow-ui/", shell)
         .get("/mlflow-ui/{*path}", below)
         .post(
