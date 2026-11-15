@@ -2,6 +2,16 @@
 // server's own words, which are written to be shown to a person.
 
 import { signOut, token } from "./auth";
+import {
+  mock as isKernelMock,
+  mockGetKernel,
+  mockInterruptKernel,
+  mockListKernels,
+  mockRestartKernel,
+  mockStartKernel,
+  mockStopKernel,
+  standardNotebookTemplate,
+} from "./mocks/kernels";
 
 export class ApiError extends Error {
   constructor(
@@ -600,3 +610,77 @@ export const knowledgeOutline = (ws: string, id: string, path: string) =>
 export const knowledgeSection = (ws: string, id: string, path: string, node: string) =>
   json<{ text: string }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/section?path=${enc(path)}&node_id=${enc(node)}`));
 export const knowledgeModels = (ws: string) => json<{ data: { id: string; kind: string }[] }>(send("GET", `${W(ws)}/gateway/v1/models`));
+
+// Notebooks and kernel lifecycle (proposal 0020).
+export type KernelState = "starting" | "idle" | "busy" | "stopped";
+export interface Kernel {
+  id: string;
+  workspace_id: string;
+  compute: string;
+  compute_name?: string;
+  state: KernelState;
+  created_at_ms: number;
+  last_activity_ms: number;
+  environment?: string;
+}
+export { standardNotebookTemplate };
+
+export const listKernels = async (ws: string): Promise<Kernel[]> => {
+  if (isKernelMock()) return mockListKernels(ws);
+  try {
+    return (await json<{ items: Kernel[] }>(send("GET", `${W(ws)}/kernels`))).items;
+  } catch (e) {
+    if (isKernelMock()) return mockListKernels(ws);
+    throw e;
+  }
+};
+
+export const getKernel = async (ws: string, id: string): Promise<Kernel> => {
+  if (isKernelMock()) return mockGetKernel(id);
+  try {
+    return await json<Kernel>(send("GET", `${W(ws)}/kernels/${enc(id)}`));
+  } catch (e) {
+    if (isKernelMock()) return mockGetKernel(id);
+    throw e;
+  }
+};
+
+export const startKernel = async (ws: string, compute: string, environment?: string, computeName?: string): Promise<Kernel> => {
+  if (isKernelMock()) return mockStartKernel(ws, compute, environment, computeName);
+  try {
+    return await json<Kernel>(send("POST", `${W(ws)}/kernels`, { compute, environment }));
+  } catch (e) {
+    if (isKernelMock()) return mockStartKernel(ws, compute, environment, computeName);
+    throw e;
+  }
+};
+
+export const stopKernel = async (ws: string, id: string): Promise<void> => {
+  if (isKernelMock()) return mockStopKernel(id);
+  try {
+    await none(send("DELETE", `${W(ws)}/kernels/${enc(id)}`));
+  } catch (e) {
+    if (isKernelMock()) return mockStopKernel(id);
+    throw e;
+  }
+};
+
+export const interruptKernel = async (ws: string, id: string): Promise<void> => {
+  if (isKernelMock()) return mockInterruptKernel(id);
+  try {
+    await none(send("POST", `${W(ws)}/kernels/${enc(id)}/interrupt`, {}));
+  } catch (e) {
+    if (isKernelMock()) return mockInterruptKernel(id);
+    throw e;
+  }
+};
+
+export const restartKernel = async (ws: string, id: string): Promise<Kernel> => {
+  if (isKernelMock()) return mockRestartKernel(id);
+  try {
+    return await json<Kernel>(send("POST", `${W(ws)}/kernels/${enc(id)}/restart`, {}));
+  } catch (e) {
+    if (isKernelMock()) return mockRestartKernel(id);
+    throw e;
+  }
+};

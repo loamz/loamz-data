@@ -12,10 +12,12 @@ import { registerRunFile, selectOutputVolume } from "./runFile";
 import { registerRunSql } from "./runSql";
 import { RunsView } from "./runsView";
 import { SqlNotebooks } from "./notebook";
+import { KernelManager } from "./kernels";
 
 export function activate(context: vscode.ExtensionContext): void {
   const core = new Core();
   const attach = new ComputeAttach(core, context);
+  const kernels = new KernelManager(core, attach, context);
   const results = new ResultsView();
   const runs = new RunsView(core);
   const cache = makeCatalogCache(core);
@@ -26,6 +28,7 @@ export function activate(context: vscode.ExtensionContext): void {
     new LoamzAccount(core),
     new GitAccounts(core),
     attach,
+    kernels,
     runs,
     catalog,
     new SqlNotebooks(core, attach),
@@ -39,6 +42,7 @@ export function activate(context: vscode.ExtensionContext): void {
         catalog.refresh();
         void runs.refresh();
         void attach.refreshStatus();
+        void kernels.sync();
       }
     }),
     vscode.commands.registerCommand("loamz.selectCompute", () => attach.select()),
@@ -51,6 +55,7 @@ export function activate(context: vscode.ExtensionContext): void {
         catalog.refresh();
         void runs.refresh();
         void attach.refreshStatus();
+        void kernels.sync();
       }
     }),
   );
