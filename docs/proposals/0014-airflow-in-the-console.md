@@ -1,6 +1,6 @@
 # 0014: Airflow in the console, the way MLflow is
 
-Status: proposed 15 Nov 2026. Owner: the lead. Replaces the gateway-only design of [0009](0009-workflows.md) where they differ; the review
+Status: proposed 15 Nov 2026; spike done the same day, **go** (below). Owner: the lead. Replaces the gateway-only design of [0009](0009-workflows.md) where they differ; the review
 amendments of 0009 (data not code, authorize every dispatch, separate identities, durable cross-database operations, ceilings) all stay.
 
 ## What changed since 0009
@@ -66,3 +66,25 @@ flowchart LR
 
 1. Pipelines are a **Data engineering sidebar item** next to Jobs (recommended), not a tab of Jobs.
 2. Beta **keeps a single Airflow** for all workspaces (teams), not one per workspace.
+
+## Spike result (15 Nov 2026): go
+
+`scripts/airflow-spike.sh` starts Airflow 3.4.0 in a throwaway folder (`multi_team`, two teams, a bundle per team, the YAML Dag importer on, one YAML
+pipeline each) with `deploy/airflow/loamz_airflow/auth_manager.py`, and checks two people of two teams. It passes and cleans up after itself.
+
+- **The auth manager is small** (about 130 lines): 8 abstract methods and `is_authorized_dag`; the rest refuse. Airflow derives every list filter
+  from it (`get_authorized_dag_ids`), so no list needed our code.
+- **Isolation held on every route class we tried**: `/api/v2/dags`, one Dag by id, its runs, tasks, versions, logs, event logs, Dag stats, the
+  UI grid, structure and dependency routes, `~` wildcard runs and task instances. A person of another team gets 403 by id and nothing in lists;
+  a person with no Dags gets 403 on the list. Trigger needs `run`, and was refused for the person without it.
+- **Admin things are refused for everyone**: connections, variables, pools, configuration, plugins, providers, assets, Dag source. The menu is
+  cut to "Dags". Global counts (`historical_metrics_data`) come back as zeros for a person with no runs, not other teams' numbers.
+- **The session is a JWT in the cookie `_token`** (audience `apache-airflow`, claims `exp`, `iat`, `nbf`); the Data server can mint it with the
+  shared `[api_auth] jwt_secret` (HS512). The UI and the API both accepted a cookie alone. The pages carry no `X-Frame-Options`, so the door's
+  `frame-ancestors` is the only rule.
+- **The YAML Dag format works as data**: `$schema: https://airflow.apache.org/schemas/dag/2026-10-30.json`, `dag_id`, `schedule`, `tasks`
+  (`id`, `uses`, `needs`). The importer is off by default (`[dag_processor] dag_importer_configs`).
+- **Seen, to handle at the door**: `/docs` and `/openapi.json` (Swagger) are open and the execution API (`/execution`, used by workers) must never
+  be reachable from outside; the door forwards only `/`, static assets, `/ui/*` and `/api/v2/*` (and not `/api/v2/{connections,variables,...}` anyway).
+- **Open questions for stage 3**: how the UI behaves with its cookie on the own origin under TLS (SameSite, as MLflow); task logs (the operator's
+  lines only); a token renewal that does not reload the page; the YAML builder's `uses:` accepting any import path (we only write the file).
