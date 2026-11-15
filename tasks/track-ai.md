@@ -2,6 +2,9 @@
 
 Start with one line: `Do tasks/track-ai.md.` You are the developer of this whole area: server, console, doors and runner pieces it needs, SDK, deploy, docs. Standing rules: `tasks/README.md`, `docs/process/parallel-work.md`, `docs/process/integrating-a-tool.md`, `docs/product/tracks.md`.
 
+## Reference implementations (read before you write)
+Read `docs/process/reference-implementations.md`: it says which file to copy for each step. For this track: MLflow section (identity header, grants synced from the catalog, the door and ticket/cookie) and Pipelines section for the definition and `Operator` key; gateway spike: `scripts/gateway-spike.sh`.
+
 ## Mission
 People call models, chat in a Playground, and Loamz Agents works with Data as the person: tools, triggers, pipelines, traces.
 

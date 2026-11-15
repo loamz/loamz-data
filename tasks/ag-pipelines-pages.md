@@ -2,6 +2,8 @@
 
 Track: **T-DATA** (work item; suggested hands: Antigravity). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
+Reference code to copy from: `docs/process/reference-implementations.md` (pipelines, MLflow, editor: it names the file for each step).
+
 ## Goal
 People manage pipelines in our own screens: a list, a page per pipeline with runs, the step graph, the definition and permissions; Airflow's framed UI stays one click away.
 

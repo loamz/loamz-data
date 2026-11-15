@@ -41,6 +41,8 @@ The lead integrates with `scripts/integrate.sh` and runs `scripts/full-check.sh`
 
 ## Where the code to copy is
 
+The step-by-step map of files and patterns, with the commits to `git show`, is [reference-implementations.md](reference-implementations.md). In short:
+
 `ai/mlflow/{door,native}.rs` and `compute/pipelines/{door,service}.rs` (doors), `governance/workspaces/ui_session.rs` (tickets and cookies),
 `deploy/mlflow/loamz_auth.py` and `deploy/airflow/loamz_airflow/` (access plug-ins), `scripts/lib-mlflow.sh` and `scripts/lib-airflow.sh`, `scripts/airflow-spike.sh`.
 The two doors share most of their code; extracting it into one framed-tool door is the first refactor (a tool then needs about 200 lines).

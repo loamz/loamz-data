@@ -2,6 +2,9 @@
 
 Start with one line: `Do tasks/track-core.md.` You are the developer of this whole area: server, console, doors and runner pieces it needs, SDK, deploy, docs. Standing rules: `tasks/README.md`, `docs/process/parallel-work.md`, `docs/process/integrating-a-tool.md`, `docs/product/tracks.md`.
 
+## Reference implementations (read before you write)
+Read `docs/process/reference-implementations.md`: it says which file to copy for each step. For this track: All three sections; the shared door comes from `ai/mlflow/door.rs` and `compute/pipelines/door.rs`.
+
 ## Mission
 The shell, Jobs, the shared door, the hardening of everything the other tracks add, and the platform pieces everyone needs (apps, discovery, cost, Git deploy, SSO).
 

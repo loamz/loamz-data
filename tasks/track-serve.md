@@ -2,6 +2,9 @@
 
 Start with one line: `Do tasks/track-serve.md.` You are the developer of this whole area: server, console, doors and runner pieces it needs, SDK, deploy, docs. Standing rules: `tasks/README.md`, `docs/process/parallel-work.md`, `docs/process/integrating-a-tool.md`, `docs/product/tracks.md`.
 
+## Reference implementations (read before you write)
+Read `docs/process/reference-implementations.md`: it says which file to copy for each step. For this track: Workspace editor section (a per-person process, `EditorHost`, idle sweep, token) and the runner's `door.rs`; Pipelines section for the `endpoint`/`feature_view` kinds and `dispatch`.
+
 ## Mission
 A registered model becomes a callable endpoint with grants and scale to zero; features are defined once and served for training and inference.
 

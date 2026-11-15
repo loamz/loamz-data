@@ -2,6 +2,8 @@
 
 Track: **T-CORE** (work item; suggested hands: Copilot). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
+Reference code to copy from: `docs/process/reference-implementations.md` (pipelines, MLflow, editor: it names the file for each step).
+
 ## Goal
 A hostile security and correctness review of what the lead built for MLflow and Airflow, with tests for what is missing.
 

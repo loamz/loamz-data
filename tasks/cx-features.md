@@ -2,6 +2,8 @@
 
 Track: **T-SERVE** (work item; suggested hands: Codex). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
+Reference code to copy from: `docs/process/reference-implementations.md` (pipelines, MLflow, editor: it names the file for each step).
+
 ## Goal
 Feature views as catalog objects with offline (point-in-time) and online retrieval, run by jobs with Feast.
 

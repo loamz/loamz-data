@@ -2,6 +2,8 @@
 
 Track: **T-KNOW** (work item; suggested hands: Antigravity). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
+Reference code to copy from: `docs/process/reference-implementations.md` (pipelines, MLflow, editor: it names the file for each step).
+
 ## Goal
 People build knowledge bases from their folders and tables, index them, search them and see why a result came back.
 

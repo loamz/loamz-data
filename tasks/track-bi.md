@@ -2,6 +2,9 @@
 
 Start with one line: `Do tasks/track-bi.md.` You are the developer of this whole area: server, console, doors and runner pieces it needs, SDK, deploy, docs. Standing rules: `tasks/README.md`, `docs/process/parallel-work.md`, `docs/process/integrating-a-tool.md`, `docs/product/tracks.md`.
 
+## Reference implementations (read before you write)
+Read `docs/process/reference-implementations.md`: it says which file to copy for each step. For this track: MLflow section (a tool with its own users and permissions: Superset's security manager plays the role of `loamz_auth.py`), the Airflow door and `AirflowView.tsx` for the frame; spike pattern: `scripts/airflow-spike.sh`.
+
 ## Mission
 People build charts and dashboards over governed data and get told when a number crosses a line.
 

@@ -2,7 +2,7 @@
 
 A **track** is one feature area owned end to end by one developer (an agent session or a person): contract, server, runner or door if the area needs one, console, SDK, deploy, docs.
 Tracks run in parallel in their own worktrees; they meet only at the written interfaces below. This replaces splitting work by layer: nobody waits for "the console agent" or "the backend agent".
-How a tool is added: [integrating a tool](../process/integrating-a-tool.md); how branches avoid collisions: [parallel-work.md](../process/parallel-work.md).
+Reference code for every pattern (pipelines, MLflow, the editor): [reference-implementations.md](../process/reference-implementations.md). How a tool is added: [integrating a tool](../process/integrating-a-tool.md); how branches avoid collisions: [parallel-work.md](../process/parallel-work.md).
 
 | Track | Mission | Proposals | Brief |
 |---|---|---|---|

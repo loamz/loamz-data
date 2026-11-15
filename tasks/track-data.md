@@ -2,6 +2,9 @@
 
 Start with one line: `Do tasks/track-data.md.` You are the developer of this whole area: server, console, doors and runner pieces it needs, SDK, deploy, docs. Standing rules: `tasks/README.md`, `docs/process/parallel-work.md`, `docs/process/integrating-a-tool.md`, `docs/product/tracks.md`.
 
+## Reference implementations (read before you write)
+Read `docs/process/reference-implementations.md`: it says which file to copy for each step. For this track: Pipelines section (the module you are extending), `server/runner/src/door.rs` (the egress door follows the catalog and storage doors), and the editor section for kernels.
+
 ## Mission
 Data engineers move, check and trace data: pipelines they manage in our own pages, checks that stop bad data, lineage, connections to outside systems, notebooks.
 

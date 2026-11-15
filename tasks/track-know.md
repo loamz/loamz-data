@@ -2,6 +2,9 @@
 
 Start with one line: `Do tasks/track-know.md.` You are the developer of this whole area: server, console, doors and runner pieces it needs, SDK, deploy, docs. Standing rules: `tasks/README.md`, `docs/process/parallel-work.md`, `docs/process/integrating-a-tool.md`, `docs/product/tracks.md`.
 
+## Reference implementations (read before you write)
+Read `docs/process/reference-implementations.md`: it says which file to copy for each step. For this track: Pipelines section (kind edits, definition table, `submit_step`-style jobs run as the person) and `compute/import_job.py` for a server-written job script.
+
 ## Mission
 People turn folders and tables into knowledge that agents and humans search with the right strategy, and never see what they may not read.
 

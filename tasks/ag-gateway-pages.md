@@ -2,6 +2,8 @@
 
 Track: **T-AI** (work item; suggested hands: Antigravity). Standing rules: `tasks/README.md` and `docs/process/parallel-work.md` (build mode: working feature and focused tests; depth of testing is a later hardening wave).
 
+Reference code to copy from: `docs/process/reference-implementations.md` (pipelines, MLflow, editor: it names the file for each step).
+
 ## Goal
 People chat with the models they may use, and workspace admins manage endpoints, keys, access, usage and budgets, in our own pages (not MLflow's).
 
