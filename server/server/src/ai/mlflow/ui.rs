@@ -197,6 +197,16 @@ pub(super) async fn serve(
     }
 }
 
+/// Is this call about traces, sessions or the numbers made from them? Those are private to who made them.
+fn about_traces(below: &str) -> bool {
+    below.split('/').any(|part| {
+        part.contains("trace")
+            || part.contains("session")
+            || part == "issues"
+            || part.starts_with("get-trace")
+    })
+}
+
 /// The calls that are not one of the gateway's operations but are built from its checks: files of a run or trace, charts of several runs, and
 /// GraphQL. None when the call is not one of these.
 async fn special(
@@ -206,6 +216,7 @@ async fn special(
     below: &str,
     query: &[(String, String)],
     json_body: &Value,
+    native: bool,
 ) -> Result<Option<Response>, Refused> {
     match (method, below) {
         ("GET", "ajax-api/2.0/mlflow/artifacts/list") => {
@@ -243,7 +254,7 @@ async fn special(
             h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
             return Ok(Some(res));
         }
-        ("GET", "ajax-api/2.0/mlflow/metrics/get-history-bulk") if !super::native::enabled(app) => {
+        ("GET", "ajax-api/2.0/mlflow/metrics/get-history-bulk") if !native => {
             // Several runs' metric values for the charts: every run named must be one the caller may see.
             let runs: Vec<&str> = query
                 .iter()
@@ -270,7 +281,7 @@ async fn special(
             .await?;
             return Ok(Some(Json(history).into_response()));
         }
-        ("POST", "graphql") if !super::native::enabled(app) => {
+        ("POST", "graphql") if !native => {
             return Ok(Some(
                 Json(graphql(app, c, json_body).await?).into_response(),
             ));
@@ -295,14 +306,16 @@ async fn answer(
     } else {
         serde_json::from_slice(body).map_err(|_| Error::Invalid("the body is not JSON".into()))?
     };
-    let native = super::native::enabled(app);
+    // `MLflow` decides everything but what is about traces, which are private to the person who made them (a rule it cannot express): those
+    // stay with this server's own per-person checks, as before.
+    let native = super::native::enabled(app) && !about_traces(below);
     if let Some(v) = empty(below)
         .filter(|_| method == "GET" || method == "POST")
         .filter(|_| !native)
     {
         return Ok(Json(v).into_response());
     }
-    if let Some(done) = special(app, c, method, below, &query, &json_body).await? {
+    if let Some(done) = special(app, c, method, below, &query, &json_body, native).await? {
         return Ok(done);
     }
     if native {

@@ -40,12 +40,22 @@ const NOT_YET: [&str; 10] = [
     "/playground",
 ];
 
+/// Parts of its page that are the console's business: which workspace this is (a site of its own) and who is signed in (its sidebar would show
+/// the person's id; the console's corner shows their name).
+const NOT_THEIRS: [&str; 3] = [
+    "[data-component-id=\"workspace_selector\"]",
+    "aside button[role=\"combobox\"]",
+    "aside button[aria-haspopup=\"menu\"]",
+];
+
 fn hide_ungoverned() -> String {
-    let rules: Vec<String> = NOT_YET
+    let links = NOT_YET
         .iter()
-        .map(|part| format!("aside a[href*=\"{part}\"]{{display:none!important}}"))
-        .collect();
-    format!("<style>{}</style>", rules.join(""))
+        .map(|part| format!("aside a[href*=\"{part}\"]{{display:none!important}}"));
+    let parts = NOT_THEIRS
+        .iter()
+        .map(|selector| format!("{selector}{{display:none!important}}"));
+    format!("<style>{}</style>", links.chain(parts).collect::<String>())
 }
 
 fn set_cookie(value: &str, max_age_s: i64) -> String {

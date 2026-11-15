@@ -578,6 +578,7 @@ pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Serv
         true,
         None,
         None,
+        None,
         TestRateLimit { per_minute, burst },
     )
     .await
@@ -592,6 +593,24 @@ pub async fn server_with_issuer(db: Db, issuer: Arc<dyn loamz_lake::grants::Issu
 /// A server whose AI gateway talks to the `MLflow` at this address.
 pub async fn server_with_mlflow(db: Db, url: String) -> Server {
     build_with(db, 1024 * 1024, 32, true, None, Some(url)).await
+}
+
+/// A server whose `MLflow` runs with its own access control (proposal 0013): it speaks to it signed with this key.
+pub async fn server_with_native_mlflow(db: Db, url: String, key: &str) -> Server {
+    build_with_rate_limit(
+        db,
+        1024 * 1024,
+        32,
+        true,
+        None,
+        Some(url),
+        Some(key.to_owned()),
+        TestRateLimit {
+            per_minute: 60_000,
+            burst: 1_000,
+        },
+    )
+    .await
 }
 
 pub async fn server_without_directory(db: Db) -> Server {
@@ -617,6 +636,7 @@ async fn build_with(
         directory,
         issuer,
         mlflow_url,
+        None,
         TestRateLimit {
             per_minute: 60_000,
             burst: 1_000,
@@ -625,6 +645,7 @@ async fn build_with(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_with_rate_limit(
     db: Db,
     max_upload: u64,
@@ -632,6 +653,7 @@ async fn build_with_rate_limit(
     directory: bool,
     issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
     mlflow_url: Option<String>,
+    mlflow_door_key: Option<String>,
     rate_limit: TestRateLimit,
 ) -> Server {
     let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
@@ -665,7 +687,11 @@ async fn build_with_rate_limit(
     };
     db.migrate(&MIGRATIONS).await.unwrap();
     let fake = Arc::new(FakeDirectory::default());
-    let mut app = App::new(&settings, &Secrets::default(), db).unwrap();
+    let secrets = Secrets {
+        mlflow_door_key,
+        ..Secrets::default()
+    };
+    let mut app = App::new(&settings, &secrets, db).unwrap();
     let vault = Arc::new(FakeVault::default());
     app.vault = Some(vault.clone());
     if issuer.is_some() {

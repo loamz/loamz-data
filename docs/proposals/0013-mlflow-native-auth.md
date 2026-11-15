@@ -86,3 +86,25 @@ MLflow 3.18.0 (`mlflow[auth]`) with `--app-name basic-auth --enable-workspaces`,
 ### Decision
 
 Go. Next: the sync design and prototype (catalog grants to roles and grants for experiments and models first), the door rewrite (identity header, workspace header, blocks, 404s, and the old whitelist removed), and a migration from the name prefix to native workspaces.
+
+## Built (15 Nov): native mode, behind a switch
+
+Set `LOAMZ_DATA_MLFLOW_DOOR_KEY_REF` (a secret of 32 characters or more) and run MLflow as `scripts/lib-mlflow.sh` does (`dev.sh` and `e2e-run.sh` do this when `mlflow[auth]` is installed). Without the key everything is as before.
+
+- **`deploy/mlflow/loamz_auth.py`** is MLflow's `authorization_function`: it accepts only `X-Loamz-Identity: person|seconds|hmac` signed with the door's key (two minutes of clock), and makes the person in MLflow on first sight with a password nobody knows. `auth.ini` sets `default_permission = NO_PERMISSIONS`; the admin is the service `loamz-data`.
+- **`ai/mlflow/native.rs`** (the Data server's half):
+  - every call to MLflow is signed as the service and names the workspace (a task-local scope); workspaces are made on first use, with no workspace named;
+  - names are the person's own (no `<ws>.` prefix) and searches need no `LIKE` filter, because MLflow's workspaces do that;
+  - `sync_person` writes, for the person, one role `loamz:<person>` per workspace holding one grant per experiment, model and prompt, at MANAGE, EDIT or READ from what the catalog says (Manage, Modify, Select), and removes what no longer holds. It runs when they open MLflow, every five minutes while the page is open and when it becomes visible again (`POST .../mlflow-ui/sync`), and after they create an experiment or model through the gateway;
+  - `pass` sends the framed page's calls (any method) to MLflow as the person; a refusal (403) is "not found", an identity MLflow did not accept is a 503, `artifactLocation` and `artifact_uri` are blanked; `refused` keeps the page away from the Assistant, roles, users (except its own name), workspace changes and telemetry.
+- **Traces stay private to their maker** (MLflow cannot say that): trace, session and issue calls are not passed through but answered by the gateway's own per-person checks, or empty.
+- **The page** is opened at `#/<place>?workspace=<id>` (MLflow's router keeps the workspace in the query inside the `#`); its sidebar's workspace picker and account button are hidden (the workspace is a site of its own and the console shows the person).
+- Tests: `tests/it/mlflow_native.rs` (a fake MLflow with workspaces, roles and grants: signed identity, workspace, roles written from catalog grants and taken away again, framed calls as the person, refusals never reaching MLflow); the browser test runs against a real MLflow in this mode; checked by hand as ana, bob (a reader through the catalog) and cyd and pia (not in the workspace: no session).
+
+### Still to do
+- `loamz-deploy`: run MLflow as above (`mlflow[auth]`, `--app-name basic-auth --enable-workspaces --static-prefix /mlflow-ui`, the auth config, `MLFLOW_AUTH_ADMIN_PASSWORD`, the door key in OpenBao and the Data server's `LOAMZ_DATA_MLFLOW_DOOR_KEY_REF`), loopback only.
+- Move data made in the earlier mode (prefixed names in the default workspace) with `mlflow db move-resources`, and rewrite `mlflow_objects`; dev just starts afresh.
+- Evaluation datasets, scorers and judges, review queues, issues and gateway: they are now MLflow's to enforce, but our grants for them are not written yet (only experiments, models and prompts), so people see none of them. Add them as catalog kinds, one by one.
+- Show people's names, not their ids, in the frame (the MLflow user name is the person's id).
+- Runs, run creator names, logged models and model versions are not covered by the sync's grants beyond the experiment; check `run` and `trace` sub-tiers on real data.
+- The SDK path still goes through the gateway (our checks, then MLflow as the service); moving it to the person's own identity is a later step.
