@@ -63,7 +63,7 @@ export function KindList({
       getName={(item) => item.name}
       getHref={(item) =>
         kind === "experiment"
-          ? { screen: "mlflow-experiment", ws, id: item.id, tab: "runs" }
+          ? { screen: "mlflow-experiment", ws, id: item.id }
           : kind === "model"
           ? { screen: "mlflow-model", ws, id: item.id }
           : kind === "prompt"

@@ -43,7 +43,7 @@ const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ defaul
 const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
 const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowView })));
-const MlflowExperiment = lazy(() => import("./screens/ai/Experiment").then((m) => ({ default: m.Experiment })));
+const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
 const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
 
@@ -190,7 +190,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "sql" && <SqlEditor ws={ws} />}
                 {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
-                {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} tab={route.tab} traceId={route.traceId} />}
+                {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}

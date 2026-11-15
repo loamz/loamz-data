@@ -63,6 +63,10 @@ The editor is one container per person behind a door. MLflow is one shared serve
 - Dev: the Vite proxy for `/mlflow-ui` sends `x-forwarded-host` (`xfwd`), without which the door cannot tell which workspace's site the browser used.
 - Known: MLflow's "send your first trace" card shows a tracking address that is the console's, not the gateway's `/api/v1/workspaces/{ws}/mlflow`. MLflow's page is light-only, so a dark console shows a white frame.
 
+## Stage 4 revised (15 Nov): as Databricks does it
+
+Databricks opens an experiment straight into MLflow's own screens, with a sub-menu (Runs, Models, Traces) beside them. We did the same: the Experiments list opens `MlflowExperiment`, which resolves the catalog name to MLflow's experiment id and frames `experiments/<id>/runs`. MLflow's own sidebar holds the experiment's navigation, which the console hides, so the console draws the menu (Runs, Traces, Evaluation runs, Models, Overview: the parts that work here) and moves the frame with `location.hash`. Our own experiment page, its run files viewer and their code are deleted. Model and prompt pages stay ours for now because they edit prompt aliases (the frame is read-only), with "Open in MLflow" on them.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.

@@ -29,51 +29,6 @@ export async function getExperiment(ws: string, name: string) {
   );
 }
 
-export async function searchRuns(ws: string, experimentId: string) {
-  return json<unknown>(
-    ws,
-    "POST",
-    "api/2.0/mlflow/runs/search",
-    {},
-    { experiment_ids: [experimentId], max_results: 100 },
-  );
-}
-
-export async function metricHistory(ws: string, runId: string, key: string) {
-  return json<unknown>(ws, "GET", "api/2.0/mlflow/metrics/get-history", {
-    run_id: runId,
-    metric_key: key,
-    max_results: "1000",
-  });
-}
-
-export async function searchTraces(ws: string, experimentId: string) {
-  return json<unknown>(
-    ws,
-    "POST",
-    "api/3.0/mlflow/traces/search",
-    {},
-    {
-      locations: [{ type: "MLFLOW_EXPERIMENT", mlflow_experiment: { experiment_id: experimentId } }],
-      max_results: 100,
-    },
-  );
-}
-
-export async function listRunFiles(ws: string, path: string) {
-  return json<unknown>(ws, "GET", "api/2.0/mlflow-artifacts/artifacts", { path });
-}
-
-export async function downloadArtifact(ws: string, path: string): Promise<Blob> {
-  const encoded = path.split("/").map(encodeURIComponent).join("/");
-  return (await mlflowRequest(ws, "GET", `api/2.0/mlflow-artifacts/artifacts/${encoded}`)).blob();
-}
-
-export async function traceArtifact(ws: string, experimentId: string, traceId: string): Promise<unknown> {
-  const path = [experimentId, "traces", traceId, "artifacts", "traces.json"].map(encodeURIComponent).join("/");
-  return json<unknown>(ws, "GET", `api/2.0/mlflow-artifacts/artifacts/${path}`);
-}
-
 export async function registryDetails(ws: string, name: string) {
   const [model, versions] = await Promise.all([
     json<unknown>(ws, "GET", "api/2.0/mlflow/registered-models/get", { name }),

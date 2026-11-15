@@ -34,7 +34,7 @@ export type Route =
   | { screen: "functions"; ws: string }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
-  | { screen: "mlflow-experiment"; ws: string; id: string; tab: "runs" | "traces"; traceId?: string }
+  | { screen: "mlflow-experiment"; ws: string; id: string }
   | { screen: "mlflow-prompt"; ws: string; id: string }
   | { screen: "mlflow-model"; ws: string; id: string }
   | { screen: "mlflow-view"; ws: string; to: string }
@@ -51,16 +51,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
     if (parts[0] === "mlflow-view") return { screen: "mlflow-view", ws, to: parts[1] ?? "" };
     if (parts[0] === "mlflow") {
-      if (parts[1] === "experiments" && parts[2]) {
-        const traces = parts[3] === "traces";
-        return {
-          screen: "mlflow-experiment",
-          ws,
-          id: parts[2],
-          tab: traces ? "traces" : "runs",
-          ...(traces && parts[4] ? { traceId: parts[4] } : {}),
-        };
-      }
+      if (parts[1] === "experiments" && parts[2]) return { screen: "mlflow-experiment", ws, id: parts[2] };
       if (parts[1] === "prompts" && parts[2]) return { screen: "mlflow-prompt", ws, id: parts[2] };
       if (parts[1] === "models" && parts[2]) return { screen: "mlflow-model", ws, id: parts[2] };
     }
@@ -103,7 +94,7 @@ export function hrefOf(r: Route): string {
     case "catalog":
       return `/catalog${r.id ? `/${r.id}` : ""}`;
     case "mlflow-experiment":
-      return `/mlflow/experiments/${encodeURIComponent(r.id)}${r.tab === "traces" ? `/traces${r.traceId ? `/${encodeURIComponent(r.traceId)}` : ""}` : ""}`;
+      return `/mlflow/experiments/${encodeURIComponent(r.id)}`;
     case "mlflow-view":
       return `/mlflow-view/${encodeURIComponent(r.to)}`;
     case "mlflow-prompt":

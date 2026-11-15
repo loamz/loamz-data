@@ -881,22 +881,16 @@ conn.close()
     assert.ok(createdSecurable, "MLflow experiment must also be visible in the catalog");
     await page.goto(`${wsOrigin}/catalog/${createdSecurable.id}`);
     await page.getByRole("link", { name: "Open experiment" }).click();
-    await page.waitForURL(`${wsOrigin}/mlflow/experiments/${createdSecurable.id}`);
-    await page.getByRole("heading", { name: experimentName }).waitFor({ state: "visible", timeout: 15000 });
-    await page.getByRole("table").getByText("console demo", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
-    await page.getByRole("img", { name: "accuracy metric history" }).waitFor({ state: "visible", timeout: 15000 });
-    assert.ok((await page.locator("body").innerText()).includes("depth"), "Run parameters should be visible");
-
-    // MLflow's own screens, framed: the same experiment, in MLflow's page, through the door that answers to this person's cookie only.
-    await page.getByRole("button", { name: "Open in MLflow" }).click();
+    // The experiment opens straight into MLflow's own screens (Runs first), with the sub-menu beside it, as in Databricks.
     const mlflow = page.frameLocator("iframe[title='MLflow']");
     await mlflow.locator(`text=nyc.main.${experimentName} >> visible=true`).first().waitFor({ state: "visible", timeout: 30000 });
     await mlflow.locator("text=console demo >> visible=true").first().waitFor({ state: "visible", timeout: 30000 });
-    assert.ok(page.url().includes("/mlflow-view/experiments"), "the console's address follows MLflow's");
-    pass("MLflow's own screen shows the experiment and its run, framed in the console");
-    await page.goBack();
+    await page.getByRole("navigation", { name: "Experiment" }).getByRole("button", { name: "Traces", exact: true }).click();
+    await page.waitForURL(/\/mlflow-view\/experiments%2F\d+%2Ftraces/, { timeout: 15000 });
+    await page.getByRole("navigation", { name: "Experiment" }).getByRole("button", { name: "Runs", exact: true }).click();
+    await page.waitForURL(/\/mlflow-view\/experiments%2F\d+%2Fruns/, { timeout: 15000 });
 
-    pass("Function and MLflow run created through the API; experiment screen shows its run and metric history");
+    pass("MLflow run made through the API opens in MLflow's own screens inside the console, with its sub-menu");
 
     // =========================================================================
     // Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page
