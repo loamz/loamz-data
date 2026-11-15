@@ -21,7 +21,7 @@ export async function resolveCatalogObject(ws: string, id: string, kind: Kind): 
 }
 
 export async function getExperiment(ws: string, name: string) {
-  return json<{ experiment: { experiment_id: string; name: string } }>(
+  return json<{ experiment: { experiment_id: string; name: string; tags?: { key: string; value: string }[] } }>(
     ws,
     "GET",
     "api/2.0/mlflow/experiments/get-by-name",
