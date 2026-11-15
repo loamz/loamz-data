@@ -41,6 +41,13 @@ The editor is one container per person behind a door. MLflow is one shared serve
 - **Hiding MLflow's header and sidebar** is CSS on `<aside>`, with no query option. Stock Caddy has no response rewriting (`sub_filter` is nginx's), so the Data server serves the shell page itself (MLflow's `index.html` with the style added) and only static files go straight to MLflow.
 - `/users/current`, `/ui-telemetry` and `/assistant/*` answer 404 and the UI is fine.
 
+## Stage 2 built (15 Nov)
+
+- `POST/DELETE /api/v1/workspaces/{ws}/mlflow-ui/session` sets and clears the cookie `loamz_ml` (path `/mlflow-ui/`), kept as a hash in `mlflow_ui_sessions`; it ends when the person is unassigned or erased. The prefix is `/mlflow-ui`, not `/mlflow`, because the console's own pages live under `/mlflow/…`.
+- The Data server is the door (`ai/mlflow/door.rs`): `GET /mlflow-ui/` is MLflow's page with its header and sidebar hidden, `static-files/*` passes through, and every other path is 404 until stage 3. No Caddy block is needed.
+- **MLflow must run with `--static-prefix /mlflow-ui`, and `LOAMZ_DATA_MLFLOW_URL` ends in `/mlflow-ui`.** With a prefix, MLflow's API moves below it too, so the gateway's upstream address carries it. Changed in `dev.sh`, `e2e-run.sh` and `compute-smoke.py`. **`loamz-deploy` (the production template) needs the same two changes, and the reverse proxy must send `/mlflow-ui/` to the Data server.**
+- Checked against the real MLflow 3.18 UI on a throwaway stack: the page and its static files load through the door with the chrome hidden, and its API calls are 404.
+
 ## Not in scope
 
 Rebuilding trace or evaluation screens; a second MLflow server per workspace; changing what the gateway allows for the REST client.

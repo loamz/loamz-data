@@ -34,7 +34,7 @@ const LIFE_MS: i64 = 12 * 60 * 60 * 1000;
 
 /// The person as they were when the editor was opened. The groups are the ones they had then: opening again renews them.
 #[derive(Serialize, Deserialize)]
-struct Snapshot {
+pub(super) struct Snapshot {
     subject: String,
     name: String,
     email: String,
@@ -42,7 +42,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn of(i: &Identity) -> Self {
+    pub(super) fn of(i: &Identity) -> Self {
         Self {
             subject: i.subject.clone(),
             name: i.name.clone(),
@@ -52,7 +52,7 @@ impl Snapshot {
     }
 
     /// The person, speaking from their editor: confined to the one workspace, with no roles and nobody acting for them.
-    fn identity(self, org: &str, workspace: &str) -> Identity {
+    pub(super) fn identity(self, org: &str, workspace: &str) -> Identity {
         Identity {
             subject: self.subject,
             kind: Kind::Person,
@@ -77,7 +77,7 @@ impl Snapshot {
     }
 }
 
-fn snapshot_of(s: &EditorSession) -> Result<Snapshot> {
+pub(super) fn snapshot_of(s: &EditorSession) -> Result<Snapshot> {
     serde_json::from_str(&s.identity).map_err(|e| {
         Error::Internal(format!(
             "an editor session holds a person that is not JSON: {e}"
@@ -92,7 +92,7 @@ pub struct Opened {
     pub cookie: String,
 }
 
-async fn may_open(app: &App, identity: &Identity, workspace: &str) -> Result<Workspace> {
+pub(super) async fn may_open(app: &App, identity: &Identity, workspace: &str) -> Result<Workspace> {
     let (w, _) = open(app, identity, workspace).await?;
     // A person opens their own editor: not an editor (it cannot make another), not a job, not a service, not an agent acting for them.
     if identity.kind != Kind::Person
@@ -214,6 +214,7 @@ pub async fn end_in(
     let Some(person) = principal.strip_prefix("user:") else {
         return Ok(false);
     };
+    store::delete_ui_sessions_of(&mut uow.tx, workspace, person).await?;
     let ended = store::delete_editor_sessions_of(&mut uow.tx, workspace, person).await?;
     if ended > 0 {
         uow.audit(
@@ -236,6 +237,7 @@ pub async fn forget_person(uow: &mut Uow<'_>, principal: &str) -> Result<()> {
     if let Some(person) = principal.strip_prefix("user:") {
         store::delete_editor_sessions_of_person(&mut uow.tx, person).await?;
         store::delete_git_credentials_of_person(&mut uow.tx, person).await?;
+        store::delete_ui_sessions_of_person(&mut uow.tx, person).await?;
     }
     Ok(())
 }

@@ -80,9 +80,9 @@ editors
 LOAMZ_API_UPSTREAM=host.docker.internal:$api_port docker compose -f deploy/dev/compose.yml up -d --force-recreate ide-door >/dev/null 2>&1 \
   || { echo "e2e: the editor door did not start: docker compose -f deploy/dev/compose.yml up -d ide-door" >&2; exit 2; }
 docker image inspect loamz-ide:dev >/dev/null 2>&1 || { echo "e2e: build the editor image first: scripts/build-ide-image.sh" >&2; exit 2; }
-MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --workers 1 >"$run/mlflow.log" 2>&1
+MLFLOW_DISABLE_AGENT_HINT=1 start "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port "$mlflow_port" --backend-store-uri "sqlite:///$run/mlflow.db" --static-prefix /mlflow-ui --workers 1 >"$run/mlflow.log" 2>&1
 env LOAMZ_DATA_LISTEN=0.0.0.0:$api_port LOAMZ_DATA_FLIGHT_LISTEN=127.0.0.1:$flight_port LOAMZ_DATA_DATABASE_URL="sqlite:$run/data.db?mode=rwc" \
-  LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
+  LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:$mlflow_port/mlflow-ui LOAMZ_DATA_BUCKET=loamz-data LOAMZ_DATA_BUCKET_ENDPOINT=http://127.0.0.1:9000 \
   LOAMZ_DATA_BUCKET_STS_ENDPOINT=http://127.0.0.1:9000 LOAMZ_DATA_AGENT_CLIENTS=loamz-agents LOAMZ_DATA_OPENBAO_ADDR=http://127.0.0.1:8200 \
   LOAMZ_DATA_OPENBAO_TOKEN_FILE="$run/bao/token" LOAMZ_DATA_BUCKET_KEY_ID_REF=loamz-data/bucket#key_id LOAMZ_DATA_BUCKET_SECRET_REF=loamz-data/bucket#secret \
   LOAMZ_DATA_DIRECTORY_SECRET_REF=loamz-data/directory#secret LOAMZ_DATA_OIDC_ISSUER=http://127.0.0.1:8082/realms/loamz \

@@ -422,6 +422,60 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/mlflow-ui/session:
+    post:
+      summary: Open the caller's session for MLflow's own screens in the workspace (a cookie), or renew it.
+      description: >-
+        The caller must be a person in the workspace (not an editor, a job, a service or an agent). Sets the cookie `loamz_ml`
+        (HttpOnly, Secure, SameSite=Strict, path `/mlflow-ui/`) that the door in front of MLflow's screens reads. It lasts 12 hours and ends
+        when the person is unassigned or erased. Answers `expires_ms` and `url` (`/mlflow-ui/`).
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: The session, and the cookie
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: End the caller's session for MLflow's screens. Fine when there is none. Clears the cookie.
+      parameters:
+      - *id002
+      responses:
+        '204':
+          description: Ended
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mlflow-ui/:
+    get:
+      summary: MLflow's own page, framed by the console, with its header and sidebar hidden.
+      description: Answers only to the cookie `loamz_ml`, on the workspace's own site (401 without it, 404 on another workspace's site).
+      responses:
+        '200':
+          description: The page
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mlflow-ui/{path}:
+    get:
+      summary: A static file of MLflow's page (scripts, styles, fonts, icons), the same for everyone. Every other path is 404 until it has its own check.
+      parameters:
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The file
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/run-secrets:
     get:
       summary: The names of the workspace's secrets for jobs (never values). Members.

@@ -43,9 +43,10 @@ printf %s "$want" >.dev/migrations.sha
 # MLflow, behind the gateway, as in production (its own server on this computer only). Without it the console's MLflow screens say it is not set up.
 MLFLOW_PY=${LOAMZ_CACHE:-$HOME/.cache/loamz}/mlflow-venv/bin/python
 if [ -x "$MLFLOW_PY" ]; then
-  MLFLOW_DISABLE_AGENT_HINT=1 setsid "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port 5100 --backend-store-uri "sqlite:///$PWD/.dev/mlflow.db" --workers 1 >.dev/mlflow.log 2>&1 &
+  MLFLOW_DISABLE_AGENT_HINT=1 setsid "$MLFLOW_PY" -m mlflow server --host 127.0.0.1 --port 5100 --backend-store-uri "sqlite:///$PWD/.dev/mlflow.db" --static-prefix /mlflow-ui --workers 1 >.dev/mlflow.log 2>&1 &
   mlpid=$!
-  export LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:5100
+  # Under /mlflow-ui because MLflow serves its screens and its API below one prefix; the gateway and the framed screens both use it.
+  export LOAMZ_DATA_MLFLOW_URL=http://127.0.0.1:5100/mlflow-ui
 else
   echo "dev: no MLflow (the venv ~/.cache/loamz/mlflow-venv is missing); the MLflow screens will say it is not set up" >&2
 fi

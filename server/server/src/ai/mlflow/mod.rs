@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod artifacts;
+pub mod door;
 mod guard;
 pub mod model;
 mod otlp;

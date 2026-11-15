@@ -91,6 +91,34 @@ pub(super) async fn send(
     })
 }
 
+/// A file from the upstream as it is, for the framed UI's own shell and static files: the status, its content type and the bytes. These hold
+/// no tenant data; what the UI asks for after that goes through the gateway.
+pub(super) async fn fetch_raw(app: &App, path: &str) -> Result<(u16, Option<String>, Vec<u8>)> {
+    let base = app
+        .mlflow_url
+        .as_deref()
+        .ok_or_else(|| Error::Unavailable("MLflow is not set up on this server".into()))?;
+    let reply = http()
+        .get(format!("{}/{path}", base.trim_end_matches('/')))
+        .send()
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "MLflow did not answer");
+            Error::Unavailable("MLflow did not answer".into())
+        })?;
+    let status = reply.status().as_u16();
+    let kind = reply
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let bytes = reply
+        .bytes()
+        .await
+        .map_err(|_| Error::Unavailable("MLflow did not answer".into()))?;
+    Ok((status, kind, bytes.to_vec()))
+}
+
 /// Passes bytes to the upstream as they are (the OTLP endpoint's cleaned request).
 pub(super) async fn send_bytes(
     app: &App,

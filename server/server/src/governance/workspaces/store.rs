@@ -96,6 +96,7 @@ pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
         "editor_sessions",
         "git_credentials",
         "run_secrets",
+        "mlflow_ui_sessions",
     ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1"))
             .bind(id)
@@ -605,4 +606,66 @@ pub async fn delete_git_credentials_of_person(
         .execute(&mut *c)
         .await?;
     Ok(paths)
+}
+
+/// The sessions of `MLflow`'s framed screens: the same columns as an editor session, in a table of their own.
+pub async fn insert_ui_session(c: &mut sqlx::AnyConnection, s: &EditorSession) -> Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO mlflow_ui_sessions ({SESSION_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
+    ))
+    .bind(&s.id_hash)
+    .bind(&s.org_id)
+    .bind(&s.workspace_id)
+    .bind(&s.person)
+    .bind(&s.identity)
+    .bind(s.created_ms)
+    .bind(s.expires_ms)
+    .bind(s.last_seen_ms)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+pub async fn ui_session_by_hash<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id_hash: &str,
+) -> Result<Option<EditorSession>> {
+    let r = sqlx::query(&format!(
+        "SELECT {SESSION_COLUMNS} FROM mlflow_ui_sessions WHERE id_hash = $1"
+    ))
+    .bind(id_hash)
+    .fetch_optional(e)
+    .await?;
+    r.as_ref().map(editor_session).transpose()
+}
+
+pub async fn delete_ui_session(c: &mut sqlx::AnyConnection, id_hash: &str) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_ui_sessions WHERE id_hash = $1")
+        .bind(id_hash)
+        .execute(&mut *c)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_ui_sessions_of(
+    c: &mut sqlx::AnyConnection,
+    workspace: &str,
+    person: &str,
+) -> Result<u64> {
+    Ok(
+        sqlx::query("DELETE FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2")
+            .bind(workspace)
+            .bind(person)
+            .execute(&mut *c)
+            .await?
+            .rows_affected(),
+    )
+}
+
+pub async fn delete_ui_sessions_of_person(c: &mut sqlx::AnyConnection, person: &str) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_ui_sessions WHERE person = $1")
+        .bind(person)
+        .execute(&mut *c)
+        .await?;
+    Ok(())
 }

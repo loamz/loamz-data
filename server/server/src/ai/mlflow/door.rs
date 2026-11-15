@@ -1,0 +1,169 @@
+//! The door in front of `MLflow`'s own screens, framed in the console at `/mlflow-ui/` (proposal 0011). The browser holds the cookie
+//! `loamz_ml` (`HttpOnly`, Secure, `SameSite=Strict`, path `/mlflow-ui/`) that `POST /api/v1/workspaces/{ws}/mlflow-ui/session` set; every
+//! request here is checked against it, on the workspace's own site, and answers as that person. The page's shell and its static files come
+//! from `MLflow` and hold no tenant data; every other call the UI makes is refused until it has its own check (stage 3).
+
+use axum::{
+    body::Body,
+    extract::{Path, State},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+use super::service::fetch_raw;
+use crate::{
+    governance::{context::WsCtx, workspaces::ui_session},
+    kernel::{
+        auth::Identity,
+        error::{Error, Result},
+        http::Routes,
+        state::Shared,
+    },
+};
+
+/// The cookie the browser sends to `/mlflow-ui/`.
+pub const COOKIE: &str = "loamz_ml";
+
+/// Hides `MLflow`'s own header and sidebar (the console has its own) and lets the page use the whole frame. `MLflow` has no option for this.
+const CHROME_CSS: &str = "<style>aside{display:none!important}main{width:100%!important;max-width:100%!important;margin:0!important}</style>";
+
+fn set_cookie(value: &str, max_age_s: i64) -> String {
+    format!(
+        "{COOKIE}={value}; Max-Age={max_age_s}; Path=/mlflow-ui/; HttpOnly; Secure; SameSite=Strict"
+    )
+}
+
+fn cookie_of(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .find(|v| !v.is_empty())
+}
+
+async fn open(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
+    let opened = ui_session::open_session(&app, &c.identity, &c.workspace.id).await?;
+    let seconds = ((opened.expires_ms - crate::kernel::now_ms()) / 1000).max(0);
+    let mut response =
+        axum::Json(json!({"expires_ms": opened.expires_ms, "url": "/mlflow-ui/"})).into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&set_cookie(&opened.cookie, seconds))
+            .map_err(|_| Error::Internal("the cookie is not a header".into()))?,
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+async fn close(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
+    ui_session::close_session(&app, &c.identity, &c.workspace.id).await?;
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&set_cookie("", 0))
+            .map_err(|_| Error::Internal("the cookie is not a header".into()))?,
+    );
+    Ok(response)
+}
+
+/// Who is asking: the person the cookie stands for, on the site it was sent to.
+async fn who(app: &Shared, headers: &HeaderMap) -> Result<Identity> {
+    let cookie = cookie_of(headers).ok_or(Error::Unauthorized)?;
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    ui_session::identity_of(app, cookie, host).await
+}
+
+/// What a framed page may do: be shown by the console's own site and nobody else's, load nothing from elsewhere, never be kept.
+fn frame_headers(response: &mut Response) {
+    let h = response.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'self'; base-uri 'self'; object-src 'none'"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+}
+
+/// `MLflow`'s page, with the style that hides its own chrome.
+async fn shell(State(app): State<Shared>, headers: HeaderMap) -> Result<Response> {
+    who(&app, &headers).await?;
+    let (status, _, bytes) = fetch_raw(&app, "").await?;
+    if status != 200 {
+        return Err(Error::Unavailable("MLflow could not show its page".into()));
+    }
+    let page =
+        String::from_utf8_lossy(&bytes).replacen("</head>", &format!("{CHROME_CSS}</head>"), 1);
+    let mut response = (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        page,
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    frame_headers(&mut response);
+    Ok(response)
+}
+
+/// A file under `static-files/`: only plain names (no `..`, no backslash).
+fn plain(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 256
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+async fn below(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Path(path): Path<String>,
+) -> Result<Response> {
+    who(&app, &headers).await?;
+    // Compiled pages, scripts, styles, fonts and icons: the same for everyone, so they are the one thing passed straight through.
+    if let Some(file) = path.strip_prefix("static-files/").filter(|f| plain(f)) {
+        let (status, kind, bytes) = fetch_raw(&app, &format!("static-files/{file}")).await?;
+        if status != 200 {
+            return Err(Error::NotFound("not found".into()));
+        }
+        let mut response = Response::new(Body::from(bytes));
+        if let Some(kind) = kind.and_then(|k| HeaderValue::from_str(&k).ok()) {
+            response.headers_mut().insert(header::CONTENT_TYPE, kind);
+        }
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, max-age=3600"),
+        );
+        frame_headers(&mut response);
+        return Ok(response);
+    }
+    // Everything else the page asks for is refused until it has its own check (stage 3 of the plan).
+    Err(Error::NotFound("not found".into()))
+}
+
+/// The routes of the door.
+#[must_use]
+pub fn routes() -> Routes {
+    Routes::new()
+        .post("/api/v1/workspaces/{ws}/mlflow-ui/session", open)
+        .delete("/api/v1/workspaces/{ws}/mlflow-ui/session", close)
+        .get("/mlflow-ui/", shell)
+        .get("/mlflow-ui/{*path}", below)
+}

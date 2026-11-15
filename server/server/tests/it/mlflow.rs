@@ -35,6 +35,16 @@ async fn start() -> (String, Shared) {
     let router = Router::new()
         .route("/version", get(|| async { "3.18.0" }))
         .route(
+            "/",
+            get(|| async {
+                axum::response::Html("<!doctype html><html><head><title>MLflow</title></head><body><div id=\"root\"></div></body></html>")
+            }),
+        )
+        .route(
+            "/static-files/static/js/main.js",
+            get(|| async { ([("content-type", "application/javascript")], "console.log(1)") }),
+        )
+        .route(
             "/api/2.0/mlflow/experiments/create",
             post(|State(f): State<Shared>, Json(b): Json<Value>| async move {
                 let mut f = f.lock().unwrap();
@@ -1721,6 +1731,155 @@ async fn traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog(
     assert_eq!(left, 0, "its file went with it");
 }
 
+/// The cookie a session answer set.
+fn ui_cookie(r: &common::Reply) -> String {
+    r.header("set-cookie")
+        .strip_prefix("loamz_ml=")
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or("")
+        .to_owned()
+}
+
+async fn the_framed_page_answers_only_to_the_persons_cookie_on_their_site(
+    s: Server,
+    _fake: Shared,
+) {
+    let l = lab(&s).await;
+    let session = format!("/api/v1/workspaces/{}/mlflow-ui/session", l.ws);
+    let host = format!("w-{}.data.test", l.ws);
+    let get = |path: &'static str, cookie: Option<String>, host: String| {
+        let s = &s;
+        async move {
+            let mut headers = vec![("x-forwarded-host".to_owned(), host)];
+            if let Some(c) = cookie {
+                headers.push(("cookie".to_owned(), format!("a=b; loamz_ml={c}; c=d")));
+            }
+            let extra: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            s.send_with_headers("GET", path, None, axum::body::Body::empty(), &extra)
+                .await
+        }
+    };
+
+    // A person opens a session: a cookie scripts cannot read, only for `/mlflow-ui/`.
+    let opened = s.post(&session, &ana(), json!({})).await;
+    assert_eq!(opened.status, 200, "{}", opened.text());
+    let set = opened.header("set-cookie");
+    for part in [
+        "loamz_ml=",
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+        "Path=/mlflow-ui/",
+    ] {
+        assert!(set.contains(part), "{part} missing from {set}");
+    }
+    let cookie = ui_cookie(&opened);
+    assert!(cookie.len() > 30);
+    let kept: i64 = sqlx::query("SELECT COUNT(*) AS n FROM mlflow_ui_sessions WHERE id_hash = $1")
+        .bind(&cookie)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(kept, 0, "only the hash is kept");
+
+    // The page: MLflow's, with its header and sidebar hidden, and not for anyone else's frame.
+    let page = get("/mlflow-ui/", Some(cookie.clone()), host.clone()).await;
+    assert_eq!(page.status, 200, "{}", page.text());
+    assert!(
+        page.text().contains("<title>MLflow</title>") && page.text().contains("aside{display:none")
+    );
+    assert!(
+        page.header("content-security-policy")
+            .contains("frame-ancestors 'self'")
+    );
+    assert_eq!(page.header("cache-control"), "no-store");
+    // A static file passes through; a path that climbs, and every other call, is 404 until it has its own check.
+    let js = get(
+        "/mlflow-ui/static-files/static/js/main.js",
+        Some(cookie.clone()),
+        host.clone(),
+    )
+    .await;
+    assert_eq!(js.status, 200);
+    assert_eq!(js.header("content-type"), "application/javascript");
+    for path in [
+        "/mlflow-ui/static-files/%2e%2e/version",
+        "/mlflow-ui/ajax-api/2.0/mlflow/experiments/search",
+        "/mlflow-ui/graphql",
+    ] {
+        assert_eq!(
+            get(path, Some(cookie.clone()), host.clone()).await.status,
+            404,
+            "{path}"
+        );
+    }
+
+    // No cookie, a made-up one, or another workspace's site: nothing.
+    assert_eq!(get("/mlflow-ui/", None, host.clone()).await.status, 401);
+    assert_eq!(
+        get("/mlflow-ui/", Some("ms_nope".into()), host.clone())
+            .await
+            .status,
+        401
+    );
+    let elsewhere = format!("w-{}.data.test", "00000000-0000-0000-0000-000000000000");
+    assert_eq!(
+        get("/mlflow-ui/", Some(cookie.clone()), elsewhere)
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        get(
+            "/mlflow-ui/static-files/static/js/main.js",
+            None,
+            host.clone()
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Someone outside the workspace cannot open one; a member can, and when they are unassigned theirs ends.
+    assert_eq!(s.post(&session, &cy(), json!({})).await.status, 404);
+    let bobs = s.post(&session, &bob(), json!({})).await;
+    assert_eq!(bobs.status, 200);
+    let bob_cookie = ui_cookie(&bobs);
+    assert_eq!(
+        get("/mlflow-ui/", Some(bob_cookie.clone()), host.clone())
+            .await
+            .status,
+        200
+    );
+    let gone = s
+        .delete(
+            &format!("/api/v1/workspaces/{}/members/user:bob", l.ws),
+            &ana(),
+        )
+        .await;
+    assert!(gone.status == 204 || gone.status == 200, "{}", gone.text());
+    assert_eq!(
+        get("/mlflow-ui/", Some(bob_cookie), host.clone())
+            .await
+            .status,
+        401
+    );
+
+    // Ending a session ends it, and the audit log has both.
+    assert_eq!(s.delete(&session, &ana()).await.status, 204);
+    assert_eq!(get("/mlflow-ui/", Some(cookie), host).await.status, 401);
+    let log: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit WHERE action LIKE 'workspace.mlflow-ui.%'")
+            .fetch_all(s.app.db.pool())
+            .await
+            .unwrap();
+    assert!(log.iter().any(|a| a == "workspace.mlflow-ui.open"));
+}
+
 macro_rules! with_fake {
     ($name:ident) => {
         mod $name {
@@ -1749,6 +1908,7 @@ macro_rules! with_fake {
 }
 
 with_fake!(the_gateway_decides_for_every_request);
+with_fake!(the_framed_page_answers_only_to_the_persons_cookie_on_their_site);
 with_fake!(run_files_are_authorized_counted_and_kept_in_the_catalog);
 with_fake!(traces_are_private_to_their_maker_cleaned_and_kept_in_the_catalog);
 with_fake!(spans_sent_by_opentelemetry_get_the_same_rules_as_logged_traces);
