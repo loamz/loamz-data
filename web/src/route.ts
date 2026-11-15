@@ -40,6 +40,9 @@ export type Route =
   | { screen: "pipeline"; ws: string; id: string }
   | { screen: "pipelines-airflow"; ws: string; to: string }
   | { screen: "settings"; ws: string; tab: SettingsTab }
+  | { screen: "alerts"; ws: string }
+  | { screen: "alert"; ws: string; id: string }
+  | { screen: "alert-new"; ws: string; queryId?: string }
   | { screen: "account"; org: string; tab: AccountTab };
 
 const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "entitlements", "workspace"];
@@ -77,6 +80,11 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "models") return { screen: "models", ws };
     if (parts[0] === "prompts") return { screen: "prompts", ws };
     if (parts[0] === "compute") return { screen: "compute", ws };
+    if (parts[0] === "alerts") {
+      if (parts[1] === "new") return { screen: "alert-new", ws, queryId: new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("query") ?? undefined };
+      if (parts[1]) return { screen: "alert", ws, id: parts[1] };
+      return { screen: "alerts", ws };
+    }
     if (parts[0] === "catalog") return { screen: "catalog", ws, id: parts[1] && WS.test(parts[1]) ? parts[1] : null };
     return { screen: "files", ws };
   }
@@ -133,6 +141,12 @@ export function hrefOf(r: Route): string {
       return `/runs/${encodeURIComponent(r.id)}`;
     case "compute":
       return "/compute";
+    case "alerts":
+      return "/alerts";
+    case "alert":
+      return `/alerts/${encodeURIComponent(r.id)}`;
+    case "alert-new":
+      return r.queryId ? `/alerts/new?query=${encodeURIComponent(r.queryId)}` : "/alerts/new";
     case "account":
       return `/account/${encodeURIComponent(r.org)}/${r.tab}`;
   }
