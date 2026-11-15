@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Page, Select, Textarea } from "@/design";
 import { ApiError, search } from "@/api";
-import { chat, functions, models, request, type Message, type Model, type Tool } from "./client";
+import { chat, functions, mock, models, request, type Message, type Model, type Tool } from "./client";
 
 type Answer = { id: string; prompt: string; model: string; text: string; tokens?: number; cost?: number; latency: number; trace?: string; calls: string[] };
 export function Playground({ ws }: { ws: string }) {
@@ -16,7 +16,7 @@ export function Playground({ ws }: { ws: string }) {
     setRunning(true); setError(""); setPrompt("");
 
     const sendOne = async (name: string) => {
-      const start = Date.now(); const id = crypto.randomUUID(); let result = ""; let tokens: number | undefined; let cost: number | undefined; let trace: string | undefined;
+      const start = Date.now(); const id = crypto.randomUUID(); let result = ""; let roundText = ""; let tokens: number | undefined; let cost: number | undefined; let trace: string | undefined;
       setAnswers((old) => [...old, { id, prompt: text, model: name, text: "", latency: 0, calls: [] }]);
       const calls = new Map<number, { id: string; name: string; arguments: string }>();
       const history: Message[] = answers.filter((x) => x.model === name).flatMap((x) => [{ role: "user" as const, content: x.prompt }, { role: "assistant" as const, content: x.text }]);
@@ -24,25 +24,27 @@ export function Playground({ ws }: { ws: string }) {
       const selected = tools.filter((t) => enabled.includes(t.name));
       const schemas = selected.map((t, index) => ({ type: "function", function: { name: `tool_${index}`, description: `${t.name}: ${t.description}`, parameters: t.input_schema } }));
       const invoke = async () => chat(ws, { model: name, messages, stream: true, temperature: Number(temperature), max_tokens: Number(maxTokens), ...(schemas.length ? { tools: schemas } : {}) }, (chunk) => {
-        const delta = chunk.choices?.[0]?.delta; result += delta?.content ?? "";
+        const delta = chunk.choices?.[0]?.delta; result += delta?.content ?? ""; roundText += delta?.content ?? "";
         for (const part of delta?.tool_calls ?? []) { const call = calls.get(part.index) ?? { id: "", name: "", arguments: "" }; call.id += part.id ?? ""; call.name += part.function?.name ?? ""; call.arguments += part.function?.arguments ?? ""; calls.set(part.index, call); }
         setAnswers((old) => old.map((a) => a.id === id ? { ...a, text: result, latency: Date.now() - start } : a));
         tokens = chunk.usage?.total_tokens ?? (chunk.usage ? (chunk.usage.prompt_tokens ?? 0) + (chunk.usage.completion_tokens ?? 0) : tokens); cost = chunk.usage?.cost_usd ?? cost; trace = chunk.trace_id ?? trace;
       });
       await invoke(); const labels: string[] = [];
-      if (calls.size) {
+      for (let round = 0; calls.size && round < 4; round++) {
         const pending = [...calls.values()];
-        messages.push({ role: "assistant", content: result, tool_calls: pending.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })) });
+        messages.push({ role: "assistant", content: roundText, tool_calls: pending.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })) });
         for (const c of pending) {
           const index = /^tool_(\d+)$/.exec(c.name); const selectedTool = index ? selected[Number(index[1])] : undefined;
           if (!selectedTool) throw new Error("The model requested a tool that was not enabled.");
-          const hits = await search(ws, { kind: "function", q: selectedTool.name.split(".").pop() }); const found = hits.find((h) => h.path === selectedTool.name);
-          if (!found) throw new Error(`Cannot find the selected function ${selectedTool.name}.`);
-          const value = await request<unknown>(ws, `/functions/${encodeURIComponent(found.id)}/call`, "POST", { arguments: JSON.parse(c.arguments), wait_s: 60 });
+          const hits = mock() ? [] : await search(ws, { kind: "function", q: selectedTool.name.split(".").pop() }); const found = hits.find((h) => h.path === selectedTool.name);
+          const functionId = mock() ? selectedTool.name : found?.id;
+          if (!functionId) throw new Error(`Cannot find the selected function ${selectedTool.name}.`);
+          const value = await request<unknown>(ws, `/functions/${encodeURIComponent(functionId)}/call`, "POST", { arguments: JSON.parse(c.arguments), wait_s: 60 });
           labels.push(selectedTool.name); messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(value) });
         }
-        calls.clear(); await invoke();
+        calls.clear(); roundText = ""; await invoke();
       }
+      if (calls.size) throw new Error("The model requested too many tool calls. Try a simpler request.");
       setAnswers((old) => old.map((a) => a.id === id ? { ...a, text: result, tokens, cost, latency: Date.now() - start, trace, calls: labels } : a));
     };
     try { await Promise.all((compare ? [model, second] : [model]).map(sendOne)); } catch (e) { setError(message(e)); } finally { setRunning(false); }

@@ -32,6 +32,7 @@ export async function chat(ws: string, body: object, onChunk: (chunk: Record<str
     buffer += decoder.decode(value, { stream: !done });
     const events = buffer.split(/\r?\n\r?\n/);
     buffer = events.pop() ?? "";
+    if (done && buffer.trim()) { events.push(buffer); buffer = ""; }
     for (const event of events) {
       const data = event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
       if (data && data !== "[DONE]") onChunk(JSON.parse(data));
