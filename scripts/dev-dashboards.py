@@ -58,8 +58,8 @@ SOURCE = (
     "SELECT trip_id, CAST(CAST(pickup_ts AS TIMESTAMP) AS DATE) AS day, CAST(hour(CAST(pickup_ts AS TIMESTAMP)) AS INTEGER) AS pickup_hour, "
     "CAST(round(distance) AS INTEGER) AS miles, distance, fare FROM nyc.main.trips"
 )
-dataset = existing("dataset", "table_name", "taxi_trips") or su(
-    "POST", "dataset/", {"database": database, "schema": "nyc.main", "table_name": "taxi_trips", "sql": SOURCE}
+dataset = existing("dataset", "table_name", f"taxi_trips_{ws[:8]}") or su(
+    "POST", "dataset/", {"database": database, "schema": "nyc.main", "table_name": f"taxi_trips_{ws[:8]}", "sql": SOURCE}
 )["id"]
 if isinstance(dataset, dict):
     dataset = dataset["id"]
@@ -93,7 +93,7 @@ charts = [
 title = "Taxi trips"
 dash = existing("dashboard", "dashboard_title", title)
 if not dash:
-    dash = su("POST", "dashboard/", {"dashboard_title": title, "slug": "taxi", "published": True})["id"]
+    dash = su("POST", "dashboard/", {"dashboard_title": title, "slug": f"taxi-{ws[:8]}", "published": True})["id"]
 for c in charts:
     su("PUT", f"chart/{c}", {"dashboards": [dash]})
 print(f"dashboard '{title}' with {len(charts)} charts in acme / Main: open Dashboards in the console")
