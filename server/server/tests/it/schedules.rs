@@ -48,7 +48,7 @@ async fn schedules_can_be_managed_without_returning_the_webhook_reference(s: Ser
         "name": "morning",
         "cron": "0 9 * * 1-5",
         "sql": "SELECT 1",
-        "webhook_ref": "loamz-data/alerts#hook"
+        "webhook_ref": format!("webhooks/{ws}/alerts#hook")
     });
     let created = s
         .post(
@@ -58,7 +58,7 @@ async fn schedules_can_be_managed_without_returning_the_webhook_reference(s: Ser
         )
         .await;
     assert_eq!(created.status, 201, "{}", created.text());
-    assert!(!created.text().contains("loamz-data/alerts#hook"));
+    assert!(!created.text().contains("alerts#hook"));
     let id = created.json()["id"].as_str().unwrap().to_owned();
 
     let listed = s
@@ -68,7 +68,7 @@ async fn schedules_can_be_managed_without_returning_the_webhook_reference(s: Ser
     assert_eq!(items(&listed).len(), 1);
     assert_eq!(items(&listed)[0]["id"], id);
     assert_eq!(items(&listed)[0]["alerts_enabled"], true);
-    assert!(!listed.text().contains("loamz-data/alerts#hook"));
+    assert!(!listed.text().contains("alerts#hook"));
 
     let paused = s
         .put(
@@ -150,7 +150,7 @@ both!(invalid_cadence_or_definition_is_refused);
 async fn webhook_references_are_validated_but_never_reflected(s: Server) {
     let ws = s.acme().await;
     let mut request = sql_schedule("webhook");
-    request["webhook_ref"] = json!("loamz-data/alerts#hook");
+    request["webhook_ref"] = json!(format!("webhooks/{ws}/alerts#hook"));
     let created = s
         .post(
             &format!("/api/v1/workspaces/{ws}/schedules"),
@@ -160,10 +160,10 @@ async fn webhook_references_are_validated_but_never_reflected(s: Server) {
         .await;
     assert_eq!(created.status, 201, "{}", created.text());
     assert!(created.json()["alerts_enabled"].as_bool().unwrap());
-    assert!(!created.text().contains("loamz-data/alerts#hook"));
+    assert!(!created.text().contains("alerts#hook"));
 
     let mut invalid = sql_schedule("insecure webhook");
-    invalid["webhook_ref"] = json!("loamz-data/alerts#insecure");
+    invalid["webhook_ref"] = json!(format!("webhooks/{ws}/alerts#insecure"));
     let refused = s
         .post(
             &format!("/api/v1/workspaces/{ws}/schedules"),
@@ -224,7 +224,7 @@ async fn erasing_the_owner_clears_the_saved_definition_and_webhook_reference(s: 
                 "name": "bob-private",
                 "interval_seconds": 60,
                 "sql": "SELECT 1",
-                "webhook_ref": "loamz-data/alerts#hook"
+                "webhook_ref": format!("webhooks/{ws}/alerts#hook")
             }),
         )
         .await;
@@ -488,6 +488,7 @@ async fn a_paused_schedule_discards_an_already_queued_firing(s: Server) {
     .bind(&task)
     .bind(&id)
     .bind(now)
+    .bind(format!("webhooks/{ws}/alerts#private"))
     .execute(s.app.db.pool())
     .await
     .unwrap();
@@ -697,12 +698,13 @@ async fn webhook_delivery_rejects_private_addresses_and_stops_after_bounded_retr
     let now = now_ms();
     sqlx::query(
         "INSERT INTO schedule_alerts (id, org_id, workspace_id, schedule_id, run_id, destination_ref, state, attempts, next_try_ms, created_ms, sent_ms, last_error) \
-         VALUES ($1, 'acme', $2, $3, 'run-test', 'loamz-data/alerts#private', 'pending', 7, $4, $4, 0, '')",
+         VALUES ($1, 'acme', $2, $3, 'run-test', $5, 'pending', 7, $4, $4, 0, '')",
     )
     .bind(&alert)
     .bind(&ws)
     .bind(&id)
     .bind(now)
+    .bind(format!("webhooks/{ws}/alerts#private"))
     .execute(s.app.db.pool())
     .await
     .unwrap();

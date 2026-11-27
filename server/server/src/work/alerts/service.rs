@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use serde_json::{Value, json};
+
 use super::{
     model::{
         Alert, AlertHistoryItem, Draft, NotifyConfig, UpdateDraft, cron_expression, next_after_due,
@@ -22,7 +24,6 @@ use crate::{
         auth::{Identity, Kind as IdentityKind, OrgRef},
         error::{Error, Result},
         new_id, now_ms,
-        secrets::SecretRef,
         state::App,
     },
 };
@@ -31,8 +32,68 @@ fn alert_owner(identity: &Identity) -> String {
     format!("user:{}", identity.subject)
 }
 
+/// The person whose data rights the alert runs with, signed in as themselves. Only they choose what it asks, when, and who hears.
+fn is_owner(identity: &Identity, alert: &Alert) -> bool {
+    identity.kind == IdentityKind::Person
+        && identity.actor.is_none()
+        && alert.owner == alert_owner(identity)
+}
+
+/// Who may stop an alert: its owner, or a workspace admin (who may not change or run it).
 fn can_manage(identity: &Identity, standing: workspaces::Standing, alert: &Alert) -> bool {
-    standing.is_admin() || alert.owner == alert_owner(identity) || alert.owner == identity.subject
+    standing.is_admin() || is_owner(identity, alert)
+}
+
+/// The alert, for its owner alone: anyone else is told there is none, and the refusal is audited.
+async fn owned(app: &App, ctx: &WsCtx, id: &str, action: &'static str) -> Result<Alert> {
+    let alert = store::get(app.db.pool(), &ctx.workspace.id, id)
+        .await?
+        .ok_or_else(missing)?;
+    if is_owner(&ctx.identity, &alert) {
+        return Ok(alert);
+    }
+    crate::governance::audit::service::record(
+        app,
+        &ctx.workspace.org_id,
+        &Who::of(&ctx.identity),
+        action,
+        &format!("alert {id}"),
+        "denied",
+    )
+    .await?;
+    Err(missing())
+}
+
+/// What a caller sees of an alert. The owner sees all of it. What it asks and answers is data read with the owner's rights, so others see
+/// it only while they may read all of it themselves; who is told stays the owner's. Everyone else who may know of it sees name and state.
+async fn view(app: &App, ctx: &WsCtx, alert: &Alert) -> Result<Value> {
+    let mut seen = json!(alert);
+    let owner = is_owner(&ctx.identity, alert);
+    let readable = owner || reads(app, ctx, alert).await?;
+    if let Some(fields) = seen.as_object_mut() {
+        if !owner {
+            fields.remove("notify");
+        }
+        if !readable {
+            for hidden in ["sql", "condition", "last_value", "last_state", "last_error"] {
+                fields.remove(hidden);
+            }
+        }
+        fields.insert("redacted".into(), Value::Bool(!readable));
+    }
+    Ok(seen)
+}
+
+async fn reads(app: &App, ctx: &WsCtx, alert: &Alert) -> Result<bool> {
+    compute::may_read_all(
+        app,
+        &ctx.identity,
+        &ctx.workspace.id,
+        &ctx.workspace.org_id,
+        &ctx.sides,
+        &alert.sql,
+    )
+    .await
 }
 
 fn can_view(identity: &Identity, standing: workspaces::Standing, alert: &Alert) -> bool {
@@ -66,12 +127,10 @@ fn scheduled_identity(alert: &Alert, subject: &str, groups: Vec<String>) -> Iden
     }
 }
 
-async fn validate_notify(app: &App, notify: &NotifyConfig) -> Result<()> {
+async fn validate_notify(app: &App, workspace: &str, notify: &NotifyConfig) -> Result<()> {
     match notify {
         NotifyConfig::Webhook { reference } => {
-            let secret_ref: SecretRef = reference.parse().map_err(|_| {
-                Error::Invalid("webhook reference must be a vault secret reference".into())
-            })?;
+            let secret_ref = crate::kernel::addresses::webhook_reference(workspace, reference)?;
             let vault = app.vault.as_deref().ok_or_else(|| {
                 Error::Unavailable("this installation has no vault for webhook secrets".into())
             })?;
@@ -84,9 +143,13 @@ async fn validate_notify(app: &App, notify: &NotifyConfig) -> Result<()> {
             })?;
         }
         NotifyConfig::Email { to } => {
-            if to.is_empty() {
+            if to.is_empty()
+                || !to
+                    .iter()
+                    .all(|a| crate::kernel::addresses::valid_recipient(a))
+            {
                 return Err(Error::Invalid(
-                    "at least one email recipient is required".into(),
+                    "email notification needs recipients that are email addresses".into(),
                 ));
             }
         }
@@ -147,7 +210,7 @@ pub async fn create(app: &App, ctx: &WsCtx, draft: Draft) -> Result<Alert> {
         }));
     }
 
-    validate_notify(app, &draft.notify).await?;
+    validate_notify(app, &ctx.workspace.id, &draft.notify).await?;
     let (cadence_kind, cadence) = draft_cadence(&draft)?;
     let now = now_ms();
     let next_run_ms =
@@ -198,42 +261,39 @@ pub async fn create(app: &App, ctx: &WsCtx, draft: Draft) -> Result<Alert> {
 ///
 /// # Errors
 /// `NotFound` if not found or the caller has no access.
-pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Alert> {
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
     let alert = store::get(app.db.pool(), &ctx.workspace.id, id)
         .await?
         .ok_or_else(missing)?;
     if can_view(&ctx.identity, ctx.standing, &alert) {
-        Ok(alert)
+        view(app, ctx, &alert).await
     } else {
         Err(missing())
     }
 }
 
 /// Lists alerts in the workspace visible to the caller.
-pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Alert>> {
-    let all = store::list(app.db.pool(), &ctx.workspace.id).await?;
-    Ok(all
-        .into_iter()
-        .filter(|a| can_view(&ctx.identity, ctx.standing, a))
-        .collect())
+pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
+    let mut seen = Vec::new();
+    for alert in store::list(app.db.pool(), &ctx.workspace.id).await? {
+        if can_view(&ctx.identity, ctx.standing, &alert) {
+            seen.push(view(app, ctx, &alert).await?);
+        }
+    }
+    Ok(seen)
 }
 
-/// Updates an alert. Only owner or workspace admin may update.
+/// Updates an alert. Only its owner may.
 ///
 /// # Errors
 /// `NotFound` or invalid update parameters.
 pub async fn update(app: &App, ctx: &WsCtx, id: &str, draft: UpdateDraft) -> Result<Alert> {
-    let mut alert = store::get(app.db.pool(), &ctx.workspace.id, id)
-        .await?
-        .ok_or_else(missing)?;
-    if !can_manage(&ctx.identity, ctx.standing, &alert) {
-        return Err(missing());
-    }
+    let mut alert = owned(app, ctx, id, "alert.update").await?;
 
     if let Some(name) = draft.name {
-        if name.trim().is_empty() || name.chars().count() > super::model::MAX_NAME {
+        if !super::model::valid_name(&name) {
             return Err(Error::Invalid(
-                "an alert needs a name of at most 120 characters".into(),
+                "an alert needs a name of at most 120 characters, on one line".into(),
             ));
         }
         alert.name = name.trim().into();
@@ -253,7 +313,7 @@ pub async fn update(app: &App, ctx: &WsCtx, id: &str, draft: UpdateDraft) -> Res
         alert.condition = cond;
     }
     if let Some(notify) = draft.notify {
-        validate_notify(app, &notify).await?;
+        validate_notify(app, &ctx.workspace.id, &notify).await?;
         alert.notify = notify;
     }
     if let Some(shared) = draft.shared {
@@ -327,12 +387,18 @@ pub async fn delete(app: &App, ctx: &WsCtx, id: &str) -> Result<()> {
 }
 
 async fn set_alert_state(app: &App, ctx: &WsCtx, id: &str, state: &str) -> Result<()> {
-    let alert = store::get(app.db.pool(), &ctx.workspace.id, id)
-        .await?
-        .ok_or_else(missing)?;
-    if !can_manage(&ctx.identity, ctx.standing, &alert) {
-        return Err(missing());
-    }
+    // Resuming makes it run again with the owner's rights: that is the owner's to ask.
+    let alert = if state == "active" {
+        owned(app, ctx, id, "alert.resume").await?
+    } else {
+        let alert = store::get(app.db.pool(), &ctx.workspace.id, id)
+            .await?
+            .ok_or_else(missing)?;
+        if !can_manage(&ctx.identity, ctx.standing, &alert) {
+            return Err(missing());
+        }
+        alert
+    };
 
     let next_run = if state == "active" {
         next_fire_ms(&alert.cadence_kind, &alert.cadence, now_ms())
@@ -368,19 +434,12 @@ pub async fn resume(app: &App, ctx: &WsCtx, id: &str) -> Result<()> {
 ///
 /// # Errors
 /// `NotFound` or internal compute failure.
-pub async fn check_now(app: &App, ctx: &WsCtx, id: &str) -> Result<Alert> {
-    let alert = store::get(app.db.pool(), &ctx.workspace.id, id)
-        .await?
-        .ok_or_else(missing)?;
-    if !can_manage(&ctx.identity, ctx.standing, &alert) {
-        return Err(missing());
-    }
+pub async fn check_now(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+    let alert = owned(app, ctx, id, "alert.check").await?;
 
     evaluate_and_record(app, &alert, now_ms()).await?;
 
-    store::get(app.db.pool(), &ctx.workspace.id, id)
-        .await?
-        .ok_or_else(missing)
+    get(app, ctx, id).await
 }
 
 /// Retrieves check history for an alert.
@@ -390,6 +449,9 @@ pub async fn history(app: &App, ctx: &WsCtx, id: &str) -> Result<Vec<AlertHistor
         .ok_or_else(missing)?;
     if !can_view(&ctx.identity, ctx.standing, &alert) {
         return Err(missing());
+    }
+    if !is_owner(&ctx.identity, &alert) && !reads(app, ctx, &alert).await? {
+        return Ok(Vec::new());
     }
     store::history(app.db.pool(), &ctx.workspace.id, id).await
 }
@@ -579,7 +641,7 @@ async fn evaluate_and_record(app: &App, alert: &Alert, now: i64) -> Result<()> {
             "condition": alert.condition,
             "checked_ms": now,
         });
-        let send_res = send_alert(app, &alert.notify, &payload).await;
+        let send_res = send_alert(app, &alert.workspace_id, &alert.notify, &payload).await;
         notified = send_res.is_ok();
     }
 
@@ -592,16 +654,9 @@ async fn evaluate_and_record(app: &App, alert: &Alert, now: i64) -> Result<()> {
 /// Invalid target, DNS or private-address rejection, vault resolution failure, or delivery failure.
 pub async fn send_alert(
     app: &App,
+    workspace: &str,
     notify: &NotifyConfig,
     payload: &serde_json::Value,
 ) -> Result<()> {
-    match notify {
-        NotifyConfig::Webhook { reference } => {
-            Notify::send(app, "webhook", reference, payload).await
-        }
-        NotifyConfig::Email { to } => {
-            let to_json = serde_json::to_string(to).unwrap_or_default();
-            Notify::send(app, "email", &to_json, payload).await
-        }
-    }
+    Notify::send(app, workspace, notify, payload).await
 }

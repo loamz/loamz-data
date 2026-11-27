@@ -6,12 +6,14 @@ use std::{
     time::Duration,
 };
 
-use base64::Engine;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use lettre::{
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor, message::header::ContentType,
+};
 
+use super::model::NotifyConfig;
 use crate::kernel::{
+    addresses::{valid_recipient, webhook_reference},
     error::{Error, Result},
-    secrets::SecretRef,
     state::App,
 };
 
@@ -24,28 +26,23 @@ impl Notify {
     /// Invalid target, DNS or private-address rejection, vault resolution failure, or delivery failure.
     pub async fn send(
         app: &App,
-        kind: &str,
-        target: &str,
+        workspace: &str,
+        to: &NotifyConfig,
         payload: &serde_json::Value,
     ) -> Result<()> {
-        match kind {
-            "webhook" => send_webhook(app, target, payload).await,
-            "email" => send_email(app, target, payload).await,
-            other => Err(Error::Invalid(format!(
-                "unknown notification kind '{other}'"
-            ))),
+        match to {
+            NotifyConfig::Webhook { reference } => {
+                send_webhook(app, workspace, reference, payload).await
+            }
+            NotifyConfig::Email { to } => send_email(app, to, payload).await,
         }
     }
-}
-
-/// Standalone function for convenience.
-pub async fn send(app: &App, kind: &str, target: &str, payload: &serde_json::Value) -> Result<()> {
-    Notify::send(app, kind, target, payload).await
 }
 
 /// Helper for lifecycle schedule alerts.
 pub async fn deliver_schedule_alert(
     app: &App,
+    workspace: &str,
     id: &str,
     schedule_id: &str,
     run_id: &str,
@@ -59,7 +56,7 @@ pub async fn deliver_schedule_alert(
         "state": "failed",
         "created_ms": created_ms,
     });
-    Notify::send(app, "webhook", reference, &payload)
+    send_webhook(app, workspace, reference, &payload)
         .await
         .is_ok()
 }
@@ -150,10 +147,14 @@ pub fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn send_webhook(app: &App, target: &str, payload: &serde_json::Value) -> Result<()> {
-    let reference: SecretRef = target.parse().map_err(|_| {
-        Error::Invalid("webhook target must be a valid vault secret reference".into())
-    })?;
+async fn send_webhook(
+    app: &App,
+    workspace: &str,
+    target: &str,
+    payload: &serde_json::Value,
+) -> Result<()> {
+    // Checked again when sent: a reference saved before the rule is not followed.
+    let reference = webhook_reference(workspace, target)?;
     let vault = app.vault.as_deref().ok_or_else(|| {
         Error::Unavailable("this installation has no vault for webhook secrets".into())
     })?;
@@ -187,274 +188,60 @@ async fn send_webhook(app: &App, target: &str, payload: &serde_json::Value) -> R
     ))
 }
 
-async fn resolve_smtp_url(app: &App) -> Result<String> {
-    let ref_str =
-        std::env::var("LOAMZ_DATA_SMTP_URL_REF").unwrap_or_else(|_| "loamz-data/smtp#url".into());
-    if !ref_str.trim().is_empty() {
-        if let Ok(secret_ref) = ref_str.parse::<SecretRef>()
-            && let Some(vault) = app.vault.as_deref()
-            && let Ok(val) = vault.get(&secret_ref).await
-        {
-            return Ok(val);
-        }
-        if ref_str.starts_with("smtp://") || ref_str.starts_with("smtps://") {
-            return Ok(ref_str);
-        }
-    }
-    if let Ok(url_str) = std::env::var("LOAMZ_DATA_SMTP_URL")
-        && !url_str.trim().is_empty()
-    {
-        return Ok(url_str);
-    }
-    Err(Error::Unavailable(
-        "no SMTP URL configured; set LOAMZ_DATA_SMTP_URL_REF in vault or LOAMZ_DATA_SMTP_URL"
-            .into(),
-    ))
-}
-
-async fn send_email(app: &App, target: &str, payload: &serde_json::Value) -> Result<()> {
-    let raw_url = resolve_smtp_url(app).await?;
-    let url = reqwest::Url::parse(&raw_url)
-        .map_err(|_| Error::Invalid("configured SMTP URL is invalid".into()))?;
-
-    let recipients: Vec<String> = if let Ok(serde_json::Value::Array(arr)) =
-        serde_json::from_str::<serde_json::Value>(target)
-    {
-        arr.into_iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect()
-    } else if target.contains(',') {
-        target
-            .split(',')
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .collect()
-    } else {
-        vec![target.trim().to_owned()]
+async fn send_email(app: &App, to: &[String], payload: &serde_json::Value) -> Result<()> {
+    let Some((url, from)) = &app.mail else {
+        return Err(Error::Unavailable(
+            "this installation has no mail server".into(),
+        ));
     };
-
-    if recipients.is_empty() {
-        return Err(Error::Invalid("no recipients specified for email".into()));
+    if to.is_empty() || !to.iter().all(|a| valid_recipient(a)) {
+        return Err(Error::Invalid("a recipient is not an email address".into()));
     }
-
-    let default_subject = format!(
-        "[Loamz Alert] {}: {}",
-        payload
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("Alert"),
-        payload
-            .get("state")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("triggered")
+    let text = |key: &str| payload.get(key).and_then(serde_json::Value::as_str);
+    let subject = text("subject").map_or_else(
+        || {
+            format!(
+                "[Loamz Alert] {}: {}",
+                text("name").unwrap_or("Alert"),
+                text("state").unwrap_or("triggered")
+            )
+        },
+        str::to_owned,
     );
-    let subject = payload
-        .get("subject")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or(&default_subject);
-
-    let default_body = format!(
-        "Alert '{}' triggered.\nValue: {}\nVerdict: {}\nPayload: {}",
-        payload
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(""),
-        payload
-            .get("value")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(""),
-        payload
-            .get("verdict")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(""),
-        payload
+    let body = text("body").map_or_else(
+        || {
+            format!(
+                "Alert '{}' triggered.\nValue: {}\nVerdict: {}\nPayload: {payload}",
+                text("name").unwrap_or(""),
+                text("value").unwrap_or(""),
+                text("verdict").unwrap_or("")
+            )
+        },
+        str::to_owned,
     );
-    let body = payload
-        .get("body")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or(&default_body);
-
-    let from = std::env::var("LOAMZ_DATA_SMTP_FROM").unwrap_or_else(|_| "alerts@loamz.test".into());
-
-    let mut last_err = None;
+    let unusable = || Error::Internal("the mail could not be written".into());
+    let mut message = Message::builder()
+        .from(from.parse().map_err(|_| unusable())?)
+        .subject(subject.replace(char::is_control, " "))
+        .header(ContentType::TEXT_PLAIN);
+    for address in to {
+        message = message.to(address.parse().map_err(|_| unusable())?);
+    }
+    let message = message.body(body).map_err(|_| unusable())?;
+    // The address was checked when the settings were read: TLS, except to this machine.
+    let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(url)
+        .map_err(|_| Error::Unavailable("the mail server address is not usable".into()))?
+        .timeout(Some(Duration::from_secs(10)))
+        .build();
+    let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(50 * (1 << attempt))).await;
         }
-        match send_smtp(&url, &from, &recipients, subject, body).await {
-            Ok(()) => return Ok(()),
-            Err(e) => last_err = Some(e),
+        match transport.send(message.clone()).await {
+            Ok(_) => return Ok(()),
+            Err(e) => last = e.to_string(),
         }
     }
-    Err(last_err.unwrap_or_else(|| Error::Unavailable("email delivery failed".into())))
-}
-
-#[allow(clippy::too_many_lines)]
-async fn send_smtp(
-    url: &reqwest::Url,
-    from: &str,
-    recipients: &[String],
-    subject: &str,
-    body: &str,
-) -> Result<()> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| Error::Invalid("SMTP URL missing host".into()))?;
-    let port = url.port().unwrap_or(25);
-
-    let mut stream = tokio::net::TcpStream::connect((host, port))
-        .await
-        .map_err(|e| Error::Unavailable(format!("smtp connect error: {e}")))?;
-
-    let (reader, mut writer) = stream.split();
-    let mut reader = BufReader::new(reader);
-    let mut line = String::new();
-
-    // 220 banner
-    line.clear();
-    reader
-        .read_line(&mut line)
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    if !line.starts_with("220") {
-        return Err(Error::Unavailable(format!(
-            "smtp server greeting failed: {line}"
-        )));
-    }
-
-    // EHLO
-    writer
-        .write_all(b"EHLO loamz-data\r\n")
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    writer
-        .flush()
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-
-    loop {
-        line.clear();
-        reader
-            .read_line(&mut line)
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        if line.starts_with("250 ") {
-            break;
-        }
-        if !line.starts_with("250-") {
-            return Err(Error::Unavailable(format!("ehlo failed: {line}")));
-        }
-    }
-
-    // AUTH if user/password
-    let username = url.username();
-    let password = url.password();
-    if !username.is_empty() {
-        let mut auth_bytes = Vec::new();
-        auth_bytes.push(0);
-        auth_bytes.extend_from_slice(username.as_bytes());
-        auth_bytes.push(0);
-        if let Some(pass) = password {
-            auth_bytes.extend_from_slice(pass.as_bytes());
-        }
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&auth_bytes);
-        writer
-            .write_all(format!("AUTH PLAIN {encoded}\r\n").as_bytes())
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        writer
-            .flush()
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        line.clear();
-        reader
-            .read_line(&mut line)
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        if !line.starts_with("235") {
-            return Err(Error::Unavailable(format!("smtp auth failed: {line}")));
-        }
-    }
-
-    // MAIL FROM
-    writer
-        .write_all(format!("MAIL FROM:<{from}>\r\n").as_bytes())
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    writer
-        .flush()
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    line.clear();
-    reader
-        .read_line(&mut line)
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    if !line.starts_with("250") {
-        return Err(Error::Unavailable(format!("mail from failed: {line}")));
-    }
-
-    // RCPT TO
-    for rcpt in recipients {
-        writer
-            .write_all(format!("RCPT TO:<{rcpt}>\r\n").as_bytes())
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        writer
-            .flush()
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        line.clear();
-        reader
-            .read_line(&mut line)
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        if !line.starts_with("250") && !line.starts_with("251") {
-            return Err(Error::Unavailable(format!("rcpt to failed: {line}")));
-        }
-    }
-
-    // DATA
-    writer
-        .write_all(b"DATA\r\n")
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    writer
-        .flush()
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    line.clear();
-    reader
-        .read_line(&mut line)
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    if !line.starts_with("354") {
-        return Err(Error::Unavailable(format!("data command rejected: {line}")));
-    }
-
-    let to_hdr = recipients.join(", ");
-    let msg = format!(
-        "From: {from}\r\nTo: {to_hdr}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n.\r\n"
-    );
-    writer
-        .write_all(msg.as_bytes())
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    writer
-        .flush()
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    line.clear();
-    reader
-        .read_line(&mut line)
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?;
-    if !line.starts_with("250") {
-        return Err(Error::Unavailable(format!("message data rejected: {line}")));
-    }
-
-    let _ = writer.write_all(b"QUIT\r\n").await;
-    let _ = writer.flush().await;
-
-    Ok(())
+    Err(Error::Unavailable(format!("email delivery failed: {last}")))
 }

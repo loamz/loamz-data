@@ -61,6 +61,8 @@ fn settings(storage: Storage) -> Settings {
         gateway_kek: None,
         superset_url: None,
         superset_data_url: None,
+        smtp_url: None,
+        smtp_from: None,
         superset_key: None,
         airflow_key: None,
         airflow_step_key: None,
