@@ -17,6 +17,7 @@ pub enum Kind {
     Function,
     /// Several steps with dependencies, run by Airflow (proposal 0014); named and granted like a table.
     Pipeline,
+    Endpoint,
     KnowledgeBase,
 }
 
@@ -34,6 +35,7 @@ impl Kind {
             Self::Prompt => "prompt",
             Self::Function => "function",
             Self::Pipeline => "pipeline",
+            Self::Endpoint => "endpoint",
             Self::KnowledgeBase => "knowledge_base",
         }
     }
@@ -51,6 +53,7 @@ impl Kind {
             "prompt" => Self::Prompt,
             "function" => Self::Function,
             "pipeline" => Self::Pipeline,
+            "endpoint" => Self::Endpoint,
             "knowledge_base" => Self::KnowledgeBase,
             _ => return None,
         })
@@ -76,6 +79,7 @@ impl Kind {
             | Self::Prompt
             | Self::Function
             | Self::Pipeline
+            | Self::Endpoint
             | Self::KnowledgeBase => Some(Self::Schema),
         }
     }

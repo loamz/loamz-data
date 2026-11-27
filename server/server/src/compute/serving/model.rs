@@ -1,0 +1,79 @@
+//! The saved model reference and resource settings of an endpoint.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{compute::model::valid_target_name, governance::catalogs::model::valid_name};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub model: String,
+    pub version: Option<String>,
+    pub alias: Option<String>,
+    pub compute: Option<String>,
+    #[serde(default = "memory")]
+    pub memory_mb: i64,
+    #[serde(default = "cpu")]
+    pub cpu_millis: i64,
+    #[serde(default = "idle")]
+    pub idle_minutes: i64,
+    #[serde(default)]
+    pub min_instances: u8,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+const fn memory() -> i64 {
+    1024
+}
+
+const fn cpu() -> i64 {
+    1000
+}
+
+const fn idle() -> i64 {
+    15
+}
+
+pub fn validate(def: &Definition) -> Result<(), &'static str> {
+    let parts: Vec<_> = def.model.split('.').collect();
+    if parts.len() != 3 || !parts.into_iter().all(valid_name) {
+        return Err("model must be named catalog.schema.model");
+    }
+    match (&def.version, &def.alias) {
+        (Some(version), None)
+            if version.len() <= 19
+                && version
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| matches!(b, b'1'..=b'9'))
+                && version.parse::<i64>().is_ok()
+                && version.bytes().all(|b| b.is_ascii_digit()) => {}
+        (None, Some(alias)) if valid_name(alias) => {}
+        _ => return Err("choose exactly one positive model version or model alias"),
+    }
+    if def
+        .compute
+        .as_deref()
+        .is_some_and(|name| !valid_target_name(name))
+    {
+        return Err("invalid compute name");
+    }
+    if !(128..=65536).contains(&def.memory_mb) || !(100..=64000).contains(&def.cpu_millis) {
+        return Err("invalid endpoint memory or CPU limit");
+    }
+    if !(1..=1440).contains(&def.idle_minutes) || def.min_instances > 1 {
+        return Err("invalid endpoint idle time or minimum instances");
+    }
+    if def.env.len() > 8
+        || def.env.iter().any(|(key, name)| {
+            !crate::compute::secrets::valid_name(name)
+                || key != &crate::compute::secrets::env_name(name)
+        })
+    {
+        return Err("env may only name workspace secrets using LOAMZ_SECRET_<NAME>");
+    }
+    Ok(())
+}

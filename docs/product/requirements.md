@@ -55,6 +55,7 @@ Status: **Built** is in the code today; **Planned** names its proposal and task 
 | C5 | SQL editor, saved queries and query history. | Built |
 | C6 | A warm engine with all cores, results streamed as Arrow, files pruned before reading. | Planned (0001 tasks 2 to 5) |
 | C7 | Jobs run on a schedule or after another run; a failed run can notify by email or webhook. | Under consideration |
+| C8 | Register serving endpoints in the catalog with a model version or alias and compute settings. | Catalog definitions built (0017) |
 
 ### Storage
 | id | requirement | status |

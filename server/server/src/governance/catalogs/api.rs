@@ -114,6 +114,13 @@ async fn create(
         let definition = serde_json::from_value(value)
             .map_err(|e| Error::Invalid(format!("invalid knowledge base definition: {e}")))?;
         crate::compute::knowledge::service::create(&app, &c, draft, definition).await?
+    } else if kind == Kind::Endpoint {
+        let value = req
+            .definition
+            .ok_or_else(|| Error::Invalid("an endpoint needs a definition".into()))?;
+        let definition = serde_json::from_value(value)
+            .map_err(|_| Error::Invalid("invalid endpoint definition".into()))?;
+        crate::compute::serving::service::create(&app, &c, draft, definition).await?
     } else if kind == Kind::Pipeline {
         let value = req
             .definition

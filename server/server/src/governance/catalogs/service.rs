@@ -260,6 +260,7 @@ where
         Kind::Prompt => Privilege::CreatePrompt,
         Kind::Function => Privilege::CreateFunction,
         Kind::Pipeline => Privilege::CreatePipeline,
+        Kind::Endpoint => Privilege::CreateEndpoint,
         Kind::KnowledgeBase => Privilege::CreateKnowledgeBase,
     };
     if system.is_none() {
@@ -296,6 +297,7 @@ where
         | Kind::Prompt
         | Kind::Function
         | Kind::Pipeline
+        | Kind::Endpoint
         | Kind::KnowledgeBase => String::new(),
     };
     let entry = Securable {

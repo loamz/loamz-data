@@ -17,6 +17,7 @@ mod mlflow_native;
 mod pipelines;
 mod roles;
 mod schedules;
+mod serving;
 mod token;
 mod webdav;
 mod work;
