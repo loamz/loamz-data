@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Page, Select, Textarea } from "@/design";
 import { ApiError, search } from "@/api";
-import { chat, functions, mock, models, request, type Message, type Model, type Tool } from "./client";
+import { chat, functions, models, request, type Message, type Model, type Tool } from "./client";
 
 type Answer = { id: string; prompt: string; model: string; text: string; tokens?: number; cost?: number; latency: number; trace?: string; calls: string[] };
 export function Playground({ ws }: { ws: string }) {
@@ -36,8 +36,8 @@ export function Playground({ ws }: { ws: string }) {
         for (const c of pending) {
           const index = /^tool_(\d+)$/.exec(c.name); const selectedTool = index ? selected[Number(index[1])] : undefined;
           if (!selectedTool) throw new Error("The model requested a tool that was not enabled.");
-          const hits = mock() ? [] : await search(ws, { kind: "function", q: selectedTool.name.split(".").pop() }); const found = hits.find((h) => h.path === selectedTool.name);
-          const functionId = mock() ? selectedTool.name : found?.id;
+          const hits = await search(ws, { kind: "function", q: selectedTool.name.split(".").pop() }); const found = hits.find((h) => h.path === selectedTool.name);
+          const functionId = found?.id;
           if (!functionId) throw new Error(`Cannot find the selected function ${selectedTool.name}.`);
           const value = await request<unknown>(ws, `/functions/${encodeURIComponent(functionId)}/call`, "POST", { arguments: JSON.parse(c.arguments), wait_s: 60 });
           labels.push(selectedTool.name); messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(value) });

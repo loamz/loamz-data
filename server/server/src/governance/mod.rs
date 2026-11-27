@@ -8,5 +8,6 @@ pub mod catalogs;
 pub mod context;
 pub mod iam;
 pub mod lifecycle;
+pub mod lineage;
 pub mod orgs;
 pub mod workspaces;

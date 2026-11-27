@@ -10,6 +10,7 @@ use loamz_data_server::{
     compute::{pipelines::service as pipelines, service as compute},
     governance::context::{WsCtx, identity_of},
 };
+use loamz_lake::sql::Db;
 use serde_json::{Value, json};
 
 macro_rules! both {
@@ -348,3 +349,211 @@ async fn the_files_are_written_again_and_a_drop_takes_the_file_away(s: Server) {
     );
 }
 both!(the_files_are_written_again_and_a_drop_takes_the_file_away);
+
+#[tokio::test]
+async fn door_hides_assets_and_triggerer_status() {
+    let hide = loamz_data_server::compute::pipelines::door::HIDE;
+    assert!(hide.contains("[data-testid=\"nav-assets-link\"]"));
+    assert!(hide.contains("[data-testid=\"assets-tab\"]"));
+    assert!(hide.contains("a[href*=\"/assets\"]"));
+    assert!(hide.contains("a[aria-label*=\"Assets\" i]"));
+    assert!(hide.contains("[data-testid=\"triggerer-status\"]"));
+    assert!(hide.contains("[data-testid=\"triggerer-health\"]"));
+    assert!(hide.contains("[data-testid=\"triggerer-badge\"]"));
+    assert!(hide.contains("[data-testid=\"health-triggerer\"]"));
+    assert!(hide.contains("[aria-label*=\"triggerer\" i]"));
+    assert!(hide.contains("[title*=\"triggerer\" i]"));
+    assert!(hide.contains(".triggerer-status"));
+    assert!(hide.contains("display:none!important"));
+}
+
+async fn pipeline_delete_endpoint_and_clean_removal(s: Server) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "etl").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let id = make_pipeline(&s, &ws, &schema, "to_delete", "SELECT 1").await;
+    let file = s
+        .airflow_dir()
+        .join(format!("p_{}.yaml", id.replace('-', "")));
+    assert!(file.exists());
+
+    // Bob (not granted) cannot delete:
+    let bob_delete = s
+        .delete(&format!("/api/v1/workspaces/{ws}/pipelines/{id}"), &bob())
+        .await;
+    assert_eq!(bob_delete.status, 404);
+
+    // Ana (owner) deletes:
+    let ana_delete = s
+        .delete(&format!("/api/v1/workspaces/{ws}/pipelines/{id}"), &ana())
+        .await;
+    assert_eq!(ana_delete.status, 204);
+
+    // Pipeline definition is gone:
+    let get_res = s
+        .get(&format!("/api/v1/workspaces/{ws}/pipelines/{id}"), &ana())
+        .await;
+    assert_eq!(get_res.status, 404);
+
+    // Airflow DAG file is removed:
+    assert!(!file.exists());
+
+    // Second delete returns 404:
+    let second_delete = s
+        .delete(&format!("/api/v1/workspaces/{ws}/pipelines/{id}"), &ana())
+        .await;
+    assert_eq!(second_delete.status, 404);
+}
+both!(pipeline_delete_endpoint_and_clean_removal);
+
+async fn failed_pipeline_run_triggers_alert(s: Server) {
+    let ws = s.acme().await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "etl").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+
+    let def_with_alert = json!({
+        "description": "orders with alert",
+        "steps": [
+            {"id": "step1", "kind": "sql", "sql": "SELECT 1"}
+        ],
+        "notify": {
+            "kind": "email",
+            "to": ["pipeline-team@example.test"]
+        }
+    });
+
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({
+                "kind": "pipeline",
+                "parent_id": schema,
+                "name": "alert_pipeline",
+                "definition": def_with_alert
+            }),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let pipeline_id = made.json()["id"].as_str().unwrap().to_owned();
+
+    online_target(&s, &ws).await;
+
+    // Dispatch step
+    let sent = call_operator(
+        &s,
+        "POST",
+        "/api/v1/airflow/steps",
+        Some(STEP_KEY),
+        json!({"pipeline": pipeline_id, "step": "step1", "run_key": "rk1"}),
+    )
+    .await;
+    assert_eq!(sent.status, 200);
+    let run_id = sent.json()["run_id"].as_str().unwrap().to_owned();
+
+    // Mark run as failed in database to simulate step failure
+    sqlx::query("UPDATE runs SET state = 'failed', error = 'disk full' WHERE id = $1")
+        .bind(&run_id)
+        .execute(s.app.db.pool())
+        .await
+        .unwrap();
+
+    // Poll status via operator endpoint
+    let status_res = call_operator(
+        &s,
+        "GET",
+        &format!("/api/v1/airflow/steps/{run_id}"),
+        Some(STEP_KEY),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status_res.status, 200);
+    assert_eq!(status_res.json()["state"], "failed");
+
+    // Verify email was received by mail server
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let emails = s.mail.received.lock().await.clone();
+    assert_eq!(emails.len(), 1, "alert email was sent on failure");
+    assert!(emails[0].contains("failed"));
+    assert!(emails[0].contains(&pipeline_id));
+
+    // Poll status again: verify deduplication (no second email sent)
+    let _ = call_operator(
+        &s,
+        "GET",
+        &format!("/api/v1/airflow/steps/{run_id}"),
+        Some(STEP_KEY),
+        json!({}),
+    )
+    .await;
+    let emails_after = s.mail.received.lock().await.clone();
+    assert_eq!(emails_after.len(), 1, "duplicate alert was suppressed");
+}
+both!(failed_pipeline_run_triggers_alert);
+
+async fn pipeline_delete_erases_airflow_history(db: Db) {
+    const AIRFLOW_KEY: &str = "test-airflow-key-test-airflow-key-0123456789";
+    let (af_url, af_state) = crate::pipelines_overview::start_fake_airflow().await;
+    let s = crate::common::server_with_airflow(db, af_url, AIRFLOW_KEY).await;
+
+    let ws = s.acme().await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "etl").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let id = make_pipeline(&s, &ws, &schema, "af_delete", "SELECT 1").await;
+    let dag = format!("p_{}", id.replace('-', ""));
+
+    // Populate DAG and run in fake Airflow
+    af_state.dags.lock().unwrap().insert(
+        dag.clone(),
+        crate::pipelines_overview::FakeDag {
+            dag_id: dag.clone(),
+            is_paused: false,
+            next_dagrun_run_after: None,
+        },
+    );
+    af_state.runs.lock().unwrap().insert(
+        dag.clone(),
+        vec![crate::pipelines_overview::FakeDagRun {
+            dag_id: dag.clone(),
+            dag_run_id: "run1".into(),
+            state: "success".into(),
+            run_type: "manual".into(),
+            triggered_by: Some("manual".into()),
+            start_date: None,
+            end_date: None,
+            duration: None,
+        }],
+    );
+    assert!(af_state.dags.lock().unwrap().contains_key(&dag));
+    assert!(af_state.runs.lock().unwrap().contains_key(&dag));
+
+    // Delete pipeline via DELETE /api/v1/workspaces/{ws}/pipelines/{id}
+    let del = s
+        .delete(&format!("/api/v1/workspaces/{ws}/pipelines/{id}"), &ana())
+        .await;
+    assert_eq!(del.status, 204);
+
+    // Verify Airflow DAG and runs history are erased
+    assert!(
+        !af_state.dags.lock().unwrap().contains_key(&dag),
+        "Airflow DAG was erased"
+    );
+    assert!(
+        !af_state.runs.lock().unwrap().contains_key(&dag),
+        "Airflow DAG runs were erased"
+    );
+}
+
+mod pipeline_delete_erases_airflow_history {
+    use super::*;
+    #[tokio::test]
+    async fn sqlite() {
+        super::pipeline_delete_erases_airflow_history(fresh_db(false).await).await;
+    }
+    #[tokio::test]
+    #[ignore = "needs LOAMZ_TEST_POSTGRES_URL"]
+    async fn postgres() {
+        super::pipeline_delete_erases_airflow_history(fresh_db(true).await).await;
+    }
+}

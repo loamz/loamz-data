@@ -9,6 +9,8 @@ import { CatalogCompute } from "@/components/CatalogCompute";
 import { TableRules } from "@/components/TableRules";
 import { FilesTab } from "@/components/FilesTab";
 import { SampleData, TableHistory, TableOverview } from "@/components/TableTab";
+import { QualityTab } from "@/components/quality";
+import { LineageTab } from "@/components/lineage";
 import { ImportDialog } from "@/components/ImportDialog";
 import { NewDialog } from "@/components/NewDialog";
 import { NewPipeline, PipelineEditor } from "@/components/PipelineEditor";
@@ -264,6 +266,7 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
   const names = (trail.data ?? []).map((t) => t.name);
   const isVolume = item.kind === "volume";
   const isTable = item.kind === "table";
+  const hasLineage = ["table", "view", "volume", "model", "feature_view", "endpoint"].includes(item.kind);
   const isContainer = canContain(item.kind);
   const mlflowPage =
     item.kind === "experiment"
@@ -393,7 +396,9 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
           <TabsTrigger value="audit">Audit</TabsTrigger>
           {item.kind === "catalog" && <TabsTrigger value="compute">Compute</TabsTrigger>}
           {isTable && <TabsTrigger value="rules">Rules</TabsTrigger>}
+          {isTable && <TabsTrigger value="quality">Quality</TabsTrigger>}
           {isTable && <TabsTrigger value="history">History</TabsTrigger>}
+          {hasLineage && <TabsTrigger value="lineage">Lineage</TabsTrigger>}
         </TabsList>
         {isVolume && (
           <TabsContent value="files">
@@ -454,6 +459,16 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
         {isTable && (
           <TabsContent value="history">
             <TableHistory ws={ws} id={item.id} />
+          </TabsContent>
+        )}
+        {isTable && (
+          <TabsContent value="quality">
+            <QualityTab ws={ws} tableId={item.id} tableName={item.name} />
+          </TabsContent>
+        )}
+        {hasLineage && (
+          <TabsContent value="lineage">
+            <LineageTab ws={ws} item={item} onOpen={onOpen} />
           </TabsContent>
         )}
       </Tabs>

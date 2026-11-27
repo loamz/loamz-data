@@ -6,8 +6,9 @@ import { useLoad } from "@/hooks";
 import { go } from "@/route";
 import { stateWords, span } from "./RunBits";
 import { SchemaBrowser } from "./SchemaBrowser";
+import { AlertStateDot } from "./alerts/AlertBits";
 
-type Pane = "catalog" | "queries" | "history";
+type Pane = "catalog" | "queries" | "alerts" | "history";
 
 const dot = (s: api.RunState) => (s === "succeeded" ? "bg-success" : s === "failed" || s === "timed_out" ? "bg-danger" : s === "running" || s === "queued" ? "animate-pulse bg-accent" : "bg-muted/50");
 
@@ -37,6 +38,7 @@ export function EditorPane({
         <TabsList variant="line">
           <TabsTrigger value="catalog">Catalog</TabsTrigger>
           <TabsTrigger value="queries">Queries</TabsTrigger>
+          <TabsTrigger value="alerts">Alerts</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
       </Tabs>
@@ -45,6 +47,7 @@ export function EditorPane({
         <SchemaBrowser ws={ws} onPick={onPick} onNames={onNames} />
       </div>
       {pane === "queries" && <Saved ws={ws} refreshKey={refreshKey} onOpen={onOpenQuery} />}
+      {pane === "alerts" && <AlertsPane ws={ws} refreshKey={refreshKey} />}
       {pane === "history" && <Recent ws={ws} refreshKey={refreshKey} onOpen={onOpenStatement} />}
     </div>
   );
@@ -77,6 +80,41 @@ function Saved({ ws, refreshKey, onOpen }: { ws: string; refreshKey: string; onO
         {items.length === 0 && <li className="px-2 py-4 text-xs text-muted">{list.error ? list.error.message : list.loading ? "Loading…" : "Nothing saved yet. Save a statement and it is here."}</li>}
       </ul>
       <Foot label="All queries" onClick={() => go({ screen: "queries", ws })} />
+    </>
+  );
+}
+
+function AlertsPane({ ws, refreshKey }: { ws: string; refreshKey: string }) {
+  const list = useLoad(() => api.listAlerts(ws), `${ws}/${refreshKey}`);
+  const items = list.data ?? [];
+  return (
+    <>
+      <ul className="scroll-area min-h-0 flex-1 px-1 pb-2 pt-1" aria-label="Alerts">
+        {items.map((a) => (
+          <li key={a.id}>
+            <button
+              type="button"
+              onClick={() => go({ screen: "alert", ws, id: a.id })}
+              title={a.name}
+              className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-card-hover"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <AlertStateDot state={a.state} lastState={a.last_state} />
+                <span className="truncate text-sm font-medium">{a.name}</span>
+              </span>
+              <span className="pl-4 text-2xs text-muted">
+                {a.last_checked_ms ? `Checked ${when(a.last_checked_ms)}` : "Not checked yet"}
+              </span>
+            </button>
+          </li>
+        ))}
+        {items.length === 0 && (
+          <li className="px-2 py-4 text-xs text-muted">
+            {list.error ? list.error.message : list.loading ? "Loading…" : "No alerts yet."}
+          </li>
+        )}
+      </ul>
+      <Foot label="All alerts" onClick={() => go({ screen: "alerts", ws })} />
     </>
   );
 }

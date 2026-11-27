@@ -4,5 +4,7 @@
 pub mod api;
 pub mod door;
 pub mod model;
+pub mod overview;
+pub mod quality;
 pub mod service;
 pub mod store;

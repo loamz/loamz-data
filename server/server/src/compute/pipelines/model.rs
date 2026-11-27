@@ -21,6 +21,12 @@ pub struct Definition {
     /// A cron expression of five fields, or none to run only when asked.
     #[serde(default)]
     pub schedule: Option<String>,
+    /// Optional notification configuration (webhook or email) when a pipeline run fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<crate::work::alerts::model::NotifyConfig>,
+    /// Optional webhook secret reference when a pipeline run fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_ref: Option<String>,
     pub steps: Vec<Step>,
 }
 
@@ -48,6 +54,12 @@ pub struct Step {
     /// `import`: `create` (default), `append` or `replace`.
     #[serde(default)]
     pub mode: String,
+    /// `check`: condition expected on the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+    /// `check`: whether to fail or warn if the condition does not hold (default: fail).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_fail: Option<OnFail>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -56,6 +68,151 @@ pub enum StepKind {
     Sql,
     Job,
     Import,
+    Check,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OnFail {
+    #[default]
+    Fail,
+    Warn,
+}
+
+impl OnFail {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Fail => "fail",
+            Self::Warn => "warn",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum ExpectOp {
+    #[serde(rename = "==", alias = "=")]
+    Eq,
+    #[serde(rename = "!=")]
+    Neq,
+    #[serde(rename = ">")]
+    Gt,
+    #[serde(rename = ">=")]
+    Gte,
+    #[serde(rename = "<")]
+    Lt,
+    #[serde(rename = "<=")]
+    Lte,
+    #[serde(rename = "rows_exist")]
+    RowsExist,
+    #[serde(rename = "no_rows")]
+    NoRows,
+}
+
+impl ExpectOp {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Eq => "==",
+            Self::Neq => "!=",
+            Self::Gt => ">",
+            Self::Gte => ">=",
+            Self::Lt => "<",
+            Self::Lte => "<=",
+            Self::RowsExist => "rows_exist",
+            Self::NoRows => "no_rows",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Expect {
+    #[serde(default)]
+    pub column: String,
+    pub op: ExpectOp,
+    #[serde(default)]
+    pub value: serde_json::Value,
+}
+
+impl Expect {
+    /// Evaluates this expectation against query result columns and rows.
+    /// Returns `(passed, actual_value_representation)`.
+    #[must_use]
+    pub fn evaluate(&self, columns: &[String], rows: &[Vec<serde_json::Value>]) -> (bool, String) {
+        match self.op {
+            ExpectOp::NoRows => (rows.is_empty(), format!("{} rows", rows.len())),
+            ExpectOp::RowsExist => (!rows.is_empty(), format!("{} rows", rows.len())),
+            ExpectOp::Eq
+            | ExpectOp::Neq
+            | ExpectOp::Gt
+            | ExpectOp::Gte
+            | ExpectOp::Lt
+            | ExpectOp::Lte => {
+                if rows.is_empty() {
+                    return (false, "no rows".to_owned());
+                }
+                let Some(col_idx) = columns
+                    .iter()
+                    .position(|c| c.eq_ignore_ascii_case(&self.column))
+                else {
+                    return (false, format!("column '{}' not found", self.column));
+                };
+                let cell = &rows[0].get(col_idx).unwrap_or(&serde_json::Value::Null);
+                let actual_str = match cell {
+                    serde_json::Value::Null => "null".to_owned(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                let passed = match self.op {
+                    ExpectOp::Eq => values_equal(cell, &self.value),
+                    ExpectOp::Neq => !values_equal(cell, &self.value),
+                    ExpectOp::Gt => compare_num(cell, &self.value).is_some_and(|cmp| cmp > 0),
+                    ExpectOp::Gte => compare_num(cell, &self.value).is_some_and(|cmp| cmp >= 0),
+                    ExpectOp::Lt => compare_num(cell, &self.value).is_some_and(|cmp| cmp < 0),
+                    ExpectOp::Lte => compare_num(cell, &self.value).is_some_and(|cmp| cmp <= 0),
+                    ExpectOp::NoRows | ExpectOp::RowsExist => unreachable!(),
+                };
+                (passed, actual_str)
+            }
+        }
+    }
+}
+
+fn to_f64(v: &serde_json::Value) -> Option<f64> {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => s.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn compare_num(a: &serde_json::Value, b: &serde_json::Value) -> Option<i8> {
+    let (na, nb) = (to_f64(a)?, to_f64(b)?);
+    if na < nb {
+        Some(-1)
+    } else if na > nb {
+        Some(1)
+    } else {
+        Some(0)
+    }
+}
+
+fn values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    if let (Some(na), Some(nb)) = (to_f64(a), to_f64(b)) {
+        return (na - nb).abs() < f64::EPSILON;
+    }
+    match (a, b) {
+        (serde_json::Value::Null, serde_json::Value::Null) => true,
+        (serde_json::Value::Bool(x), serde_json::Value::Bool(y)) => x == y,
+        (serde_json::Value::String(x), serde_json::Value::String(y)) => x == y,
+        (serde_json::Value::String(x), other) | (other, serde_json::Value::String(x)) => {
+            x == &other.to_string()
+        }
+        _ => a == b,
+    }
 }
 
 fn valid_step_id(id: &str) -> bool {
@@ -103,6 +260,7 @@ pub fn split_object(value: &str) -> Option<Vec<String>> {
     .then_some(parts)
 }
 
+#[allow(clippy::too_many_lines)]
 fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
     if !valid_step_id(&step.id) {
         return Err(format!(
@@ -130,7 +288,12 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
                     step.id
                 ));
             }
-            if !(step.file.is_empty() && step.output.is_empty() && step.target.is_empty()) {
+            if !(step.file.is_empty()
+                && step.output.is_empty()
+                && step.target.is_empty()
+                && step.expect.is_none()
+                && step.on_fail.is_none())
+            {
                 return Err(format!("step {}: a SQL step has only a statement", step.id));
             }
         }
@@ -148,7 +311,11 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
                     step.id
                 ));
             }
-            if !(step.sql.is_empty() && step.target.is_empty()) {
+            if !(step.sql.is_empty()
+                && step.target.is_empty()
+                && step.expect.is_none()
+                && step.on_fail.is_none())
+            {
                 return Err(format!(
                     "step {}: a job step has only a file and an output",
                     step.id
@@ -174,9 +341,52 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
                     step.id
                 ));
             }
-            if !(step.sql.is_empty() && step.output.is_empty()) {
+            if !(step.sql.is_empty()
+                && step.output.is_empty()
+                && step.expect.is_none()
+                && step.on_fail.is_none())
+            {
                 return Err(format!(
                     "step {}: an import step has only a file and a table",
+                    step.id
+                ));
+            }
+        }
+        StepKind::Check => {
+            if step.sql.trim().is_empty() || step.sql.len() > MAX_SQL {
+                return Err(format!(
+                    "step {}: a SQL statement of 1 to {MAX_SQL} characters",
+                    step.id
+                ));
+            }
+            let Some(expect) = &step.expect else {
+                return Err(format!(
+                    "step {}: a check step requires an expect condition",
+                    step.id
+                ));
+            };
+            if !matches!(expect.op, ExpectOp::RowsExist | ExpectOp::NoRows) {
+                if expect.column.trim().is_empty() || expect.column.len() > 128 {
+                    return Err(format!(
+                        "step {}: expect.column is required (up to 128 characters)",
+                        step.id
+                    ));
+                }
+                if matches!(
+                    expect.op,
+                    ExpectOp::Gt | ExpectOp::Gte | ExpectOp::Lt | ExpectOp::Lte
+                ) && to_f64(&expect.value).is_none()
+                {
+                    return Err(format!(
+                        "step {}: numeric comparison '{}' requires a numeric value",
+                        step.id,
+                        expect.op.as_str()
+                    ));
+                }
+            }
+            if !(step.file.is_empty() && step.output.is_empty() && step.target.is_empty()) {
+                return Err(format!(
+                    "step {}: a check step has only a statement and expect condition",
                     step.id
                 ));
             }
@@ -217,6 +427,25 @@ pub fn validate(definition: &Definition) -> Result<(), String> {
     }
     if has_cycle(&definition.steps) {
         return Err("the steps depend on each other in a circle".into());
+    }
+    if let Some(webhook_ref) = &definition.webhook_ref
+        && webhook_ref.trim().is_empty()
+    {
+        return Err("webhook_ref must not be empty".into());
+    }
+    if let Some(notify) = &definition.notify {
+        match notify {
+            crate::work::alerts::model::NotifyConfig::Webhook { reference } => {
+                if reference.trim().is_empty() {
+                    return Err("webhook notification needs a secret reference".into());
+                }
+            }
+            crate::work::alerts::model::NotifyConfig::Email { to } => {
+                if to.is_empty() || to.iter().any(|e| e.trim().is_empty()) {
+                    return Err("email notification needs at least one recipient address".into());
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -302,6 +531,8 @@ mod tests {
             output: String::new(),
             target: String::new(),
             mode: String::new(),
+            expect: None,
+            on_fail: None,
         }
     }
 
@@ -309,6 +540,8 @@ mod tests {
         Definition {
             description: String::new(),
             schedule: None,
+            notify: None,
+            webhook_ref: None,
             steps,
         }
     }
@@ -372,6 +605,116 @@ mod tests {
         assert!(validate(&pipeline(vec![import.clone()])).is_ok());
         import.mode = "upsert".into();
         assert!(validate(&pipeline(vec![import])).is_err());
+
+        let mut check = step("c", &[]);
+        check.kind = StepKind::Check;
+        check.sql = "SELECT count(*) AS bad FROM c.s.t WHERE id IS NULL".into();
+        check.expect = Some(Expect {
+            column: "bad".into(),
+            op: ExpectOp::Eq,
+            value: serde_json::json!(0),
+        });
+        check.on_fail = Some(OnFail::Fail);
+        assert!(validate(&pipeline(vec![check.clone()])).is_ok());
+
+        // Check without expect is rejected
+        let mut no_expect = check.clone();
+        no_expect.expect = None;
+        assert!(validate(&pipeline(vec![no_expect])).is_err());
+
+        // Check with extra fields is rejected
+        let mut bad_check = check.clone();
+        bad_check.file = "some.file/path".into();
+        assert!(validate(&pipeline(vec![bad_check])).is_err());
+
+        // Numeric comparison without numeric value is rejected
+        let mut non_num = check.clone();
+        non_num.expect = Some(Expect {
+            column: "bad".into(),
+            op: ExpectOp::Gt,
+            value: serde_json::json!("not_a_number"),
+        });
+        assert!(validate(&pipeline(vec![non_num])).is_err());
+
+        // SQL step cannot have expect or on_fail
+        let mut sql_with_expect = step("s", &[]);
+        sql_with_expect.expect = check.expect.clone();
+        assert!(validate(&pipeline(vec![sql_with_expect])).is_err());
+    }
+
+    #[test]
+    fn expect_evaluate_handles_all_operations() {
+        let cols = vec!["bad".to_owned(), "name".to_owned(), "score".to_owned()];
+        let rows = vec![vec![
+            serde_json::json!(0),
+            serde_json::json!("alice"),
+            serde_json::json!(95.5),
+        ]];
+
+        // Eq
+        let eq_pass = Expect {
+            column: "bad".into(),
+            op: ExpectOp::Eq,
+            value: serde_json::json!(0),
+        };
+        assert_eq!(eq_pass.evaluate(&cols, &rows), (true, "0".into()));
+
+        let eq_fail = Expect {
+            column: "bad".into(),
+            op: ExpectOp::Eq,
+            value: serde_json::json!(1),
+        };
+        assert_eq!(eq_fail.evaluate(&cols, &rows), (false, "0".into()));
+
+        // Case insensitivity
+        let eq_case = Expect {
+            column: "BAD".into(),
+            op: ExpectOp::Eq,
+            value: serde_json::json!(0),
+        };
+        assert_eq!(eq_case.evaluate(&cols, &rows), (true, "0".into()));
+
+        // Neq
+        let neq_pass = Expect {
+            column: "bad".into(),
+            op: ExpectOp::Neq,
+            value: serde_json::json!(1),
+        };
+        assert_eq!(neq_pass.evaluate(&cols, &rows), (true, "0".into()));
+
+        // Gt, Gte, Lt, Lte
+        let gt_pass = Expect {
+            column: "score".into(),
+            op: ExpectOp::Gt,
+            value: serde_json::json!(90),
+        };
+        assert!(gt_pass.evaluate(&cols, &rows).0);
+
+        let lt_pass = Expect {
+            column: "score".into(),
+            op: ExpectOp::Lt,
+            value: serde_json::json!(100),
+        };
+        assert!(lt_pass.evaluate(&cols, &rows).0);
+
+        // RowsExist, NoRows
+        let rows_exist = Expect {
+            column: String::new(),
+            op: ExpectOp::RowsExist,
+            value: serde_json::Value::Null,
+        };
+        assert!(rows_exist.evaluate(&cols, &rows).0);
+
+        let no_rows = Expect {
+            column: String::new(),
+            op: ExpectOp::NoRows,
+            value: serde_json::Value::Null,
+        };
+        assert!(!no_rows.evaluate(&cols, &rows).0);
+
+        let empty_rows: Vec<Vec<serde_json::Value>> = vec![];
+        assert!(!rows_exist.evaluate(&cols, &empty_rows).0);
+        assert!(no_rows.evaluate(&cols, &empty_rows).0);
     }
 
     #[test]

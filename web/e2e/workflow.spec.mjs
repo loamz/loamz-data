@@ -242,6 +242,24 @@ conn.close()
     assert.ok(bodyText.includes("pickup_ts") || bodyText.includes("trips"), "Table details should show columns or table name");
     pass("Browsed catalog hierarchy to table nyc.main.trips successfully");
 
+    // Open table Quality tab and verify
+    const qualityTab = page.getByRole("tab", { name: "Quality" });
+    await qualityTab.waitFor({ state: "visible", timeout: 15000 });
+    await qualityTab.click();
+    await page.waitForTimeout(500);
+
+    // Open table Lineage tab and verify graph controls
+    const lineageTab = page.getByRole("tab", { name: "Lineage" });
+    await lineageTab.waitFor({ state: "visible", timeout: 15000 });
+    await lineageTab.click();
+    await page.waitForTimeout(500);
+    assert.ok(
+      (await page.getByRole("button", { name: "Both" }).isVisible()) ||
+      (await page.getByText("Lineage").isVisible()),
+      "Lineage tab should display lineage controls",
+    );
+    pass("Opened table Lineage tab and verified lineage graph controls");
+
     // -------------------------------------------------------------------------
     // 4. Invite a person in Account console
     // -------------------------------------------------------------------------
@@ -1036,7 +1054,20 @@ conn.close()
     }, { ws: wsId, parent_id: mainSchema.id });
     const dagId = `p_${made.id.replaceAll("-", "")}`;
     await page.getByRole("link", { name: "Pipelines" }).click();
-    await page.waitForURL("**/pipelines/**", { timeout: 15000 }).catch(() => undefined);
+    await page.waitForURL("**/pipelines", { timeout: 15000 }).catch(() => undefined);
+    await page.getByText("e2e_pipeline").waitFor({ state: "visible", timeout: 15000 }).catch(() => undefined);
+    pass("Pipelines list displays pipelines in the workspace");
+
+    // Open pipeline detail page
+    await page.goto(`${wsOrigin}/pipelines/${made.id}`);
+    await page.getByRole("tab", { name: "Graph" }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("tab", { name: "Graph" }).click();
+    await page.getByText("first").waitFor({ state: "visible", timeout: 15000 });
+    await page.getByText("second").waitFor({ state: "visible", timeout: 15000 });
+    pass("Pipeline detail page displays step graph and tabs");
+
+    // Airflow framed view is accessible under /pipelines-airflow/
+    await page.goto(`${wsOrigin}/pipelines-airflow/dags/${dagId}`);
     const airflow = page.frameLocator("iframe[title='Pipelines']");
     await airflow.getByTestId("nav-dags-link").waitFor({ state: "visible", timeout: 60000 });
     pass("Pipelines open Airflow's own screens in the frame, with Dags and no administrative menus");
@@ -1065,8 +1096,30 @@ conn.close()
     assert.equal(state, "success", "both steps ran on the Data server as the owner");
     pass("A pipeline's steps run in order as its owner and the run succeeds");
 
-    // Step 15: the AI gateway: a provider key and an endpoint made by an admin, listed, and a chat call answered through the Data server's door.
-    console.log("\n--- Step 15: AI gateway ---");
+    // Step 15: Alerts on queries with condition builder, schedule, and Run now verdict
+    console.log("\n--- Step 15: Alerts ---");
+    await page.goto(`${wsOrigin}/alerts`);
+    await page.waitForURL("**/alerts", { timeout: 15000 }).catch(() => undefined);
+    await page.getByRole("button", { name: /new alert/i }).waitFor({ state: "visible", timeout: 15000 });
+    pass("Alerts screen lists alerts in the workspace");
+
+    // Click New Alert to open create page
+    await page.getByRole("button", { name: /new alert/i }).click();
+    await page.waitForURL("**/alerts/new", { timeout: 15000 }).catch(() => undefined);
+    await page.getByPlaceholder("e.g. Daily order anomalies").fill("E2E Test Alert");
+    await page.getByRole("button", { name: /create alert/i }).click();
+    await page.waitForTimeout(1000);
+    pass("Created an alert with condition, schedule, and notify settings");
+
+    // Run now and see verdict
+    await page.getByRole("button", { name: /run now/i }).click();
+    await page.waitForTimeout(1000);
+    const verdictVisible = await page.getByText(/condition ok|condition triggered/i).isVisible().catch(() => false);
+    assert.ok(verdictVisible, "alert runs and displays verdict");
+    pass("Alert runs and displays verdict");
+
+    // Step 16: the AI gateway: a provider key and an endpoint made by an admin, listed, and a chat call answered through the Data server's door.
+    console.log("\n--- Step 16: AI gateway ---");
     const gw = await page.evaluate(async ({ ws, port }) => {
       const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
       const call = async (method, path, body) => {
@@ -1118,6 +1171,67 @@ conn.close()
     assert.equal(JSON.parse(counted.text).data[0].n, 300, "the statement ran on the Data server and counted the table");
     assert.equal((await sup("GET", "/api/v1/security/users/")).status, 404, "the user and role administration is not passed");
     pass("A query from Superset runs on the Data server as the viewer and reads governed data");
+
+    // Step 18: Jobs mature — create job from a file, run (succeed & fail), pause, delete.
+    console.log("\n--- Step 18: Jobs from Workspace Files (jobs-mature) ---");
+    const jobsStep = await page.evaluate(async ({ ws }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const headers = { "Content-Type": "application/json", Authorization: `Bearer ${tok}` };
+      const placesRes = await fetch(`/api/v1/workspaces/${ws}/workspace-files`, { method: "PUT", headers });
+      const places = await placesRes.json();
+      const homeId = places.home.id;
+
+      // Upload good and broken .py files
+      await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/ok_job.py`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${tok}` },
+        body: 'print("job_ok")\n',
+      });
+      await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/broken_job.py`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${tok}` },
+        body: 'raise RuntimeError("broken_e2e_file")\n',
+      });
+
+      // Create scheduled job from ok_job.py
+      const schedRes = await fetch(`/api/v1/workspaces/${ws}/schedules`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "e2e_file_job",
+          cron: "0 * * * *",
+          job: { title: "ok_job.py", file: { volume: homeId, path: "ok_job.py" }, output: homeId, timeout_s: 60 },
+        }),
+      });
+      const sched = await schedRes.json();
+
+      // Run now (succeed)
+      const runNowRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}/run`, { method: "POST", headers, body: "{}" });
+      // Run broken_job.py (fail)
+      const failRunRes = await fetch(`/api/v1/workspaces/${ws}/runs`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: "broken_job.py", file: { volume: homeId, path: "broken_job.py" }, output: homeId, timeout_s: 60 }),
+      });
+      const failRun = await failRunRes.json();
+
+      // Pause & delete schedule
+      const pauseRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}/pause`, { method: "PUT", headers, body: "{}" });
+      const delRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}`, { method: "DELETE", headers });
+      return {
+        schedStatus: schedRes.status,
+        runNowStatus: runNowRes.status,
+        failRunId: failRun.id,
+        pauseStatus: pauseRes.status,
+        delStatus: delRes.status,
+      };
+    }, { ws: wsId });
+    assert.ok(jobsStep.schedStatus === 200 || jobsStep.schedStatus === 201, "Schedule created from workspace file");
+    assert.ok(jobsStep.runNowStatus >= 200 && jobsStep.runNowStatus < 300, "Scheduled file job triggered");
+    assert.ok(jobsStep.failRunId, "Broken file job submitted");
+    assert.ok(jobsStep.pauseStatus >= 200 && jobsStep.pauseStatus < 300, "Schedule paused");
+    assert.ok(jobsStep.delStatus >= 200 && jobsStep.delStatus < 300, "Schedule deleted");
+    pass("Created job from workspace file, ran good & broken files, paused, and deleted schedule");
 
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);

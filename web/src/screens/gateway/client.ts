@@ -1,5 +1,4 @@
-import { ApiError, send } from "@/api";
-import { mockRequest, mockStream } from "@/mocks/gateway";
+import { send } from "@/api";
 
 export type Model = { id: string; provider: string; model: string; kind: string; budget_left_usd: number | null };
 export type Endpoint = { id: string; name: string; description: string; kind: string; models: { provider: string; model: string; secret: string; weight: number; fallback_order: number }[]; used_by: number; created_ms: number };
@@ -10,17 +9,7 @@ export type Trace = { id: string; endpoint: string; person: string; at_ms: numbe
 export type Tool = { name: string; description: string; input_schema: Record<string, unknown> };
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content: string; tool_call_id?: string; tool_calls?: unknown[] };
 const root = (ws: string) => `/api/v1/workspaces/${encodeURIComponent(ws)}`;
-export const mock = () => new URLSearchParams(location.search).get("mock") === "1";
-/** Optional failure scenarios for browser previews; never used for live requests. */
-export function mockFailure(search: string, isChat = false): ApiError | null {
-  const mode = new URLSearchParams(search).get("mockError");
-  if (mode === "forbidden") return new ApiError(404, "Not found.");
-  if (mode === "error") return new ApiError(500, "The gateway is unavailable.");
-  if (mode === "budget" && isChat) return new ApiError(429, "Budget exceeded.");
-  return null;
-}
 export async function request<T>(ws: string, path: string, method = "GET", body?: object): Promise<T> {
-  if (mock()) { const failure = mockFailure(location.search); if (failure) throw failure; return mockRequest(ws, path, method, body) as Promise<T>; }
   const response = await send(method, `${root(ws)}${path}`, body);
   if (response.status === 204 || response.headers.get("content-length") === "0") return undefined as T;
   const text = await response.text();
@@ -29,7 +18,6 @@ export async function request<T>(ws: string, path: string, method = "GET", body?
 export const models = (ws: string) => request<{ data: Model[] }>(ws, "/gateway/v1/models");
 export const functions = (ws: string) => request<{ items: Tool[] }>(ws, "/functions");
 export async function chat(ws: string, body: object, onChunk: (chunk: Record<string, any>) => void) {
-  if (mock()) { const failure = mockFailure(location.search, true); if (failure) throw failure; return mockStream(ws, body, onChunk); }
   const response = await send("POST", `${root(ws)}/gateway/v1/chat/completions`, body);
   if (!response.body) throw new Error("The response did not contain a stream.");
   const reader = response.body.getReader();

@@ -1,0 +1,22 @@
+# cx-airflow-polish todo
+
+- [x] 1. Door polish in `server/server/src/compute/pipelines/door.rs`:
+  - Suppress Assets link, assets tabs, and Assets direct access
+  - Hide/suppress Triggerer health status and badges in Airflow UI navbar
+- [x] 2. Shared alerts notifier and failed run alerts:
+  - Add `send_alert` in `server/server/src/work/alerts/service.rs` and re-export in `server/server/src/work/mod.rs`
+  - Update `Definition` in `server/server/src/compute/pipelines/model.rs` to support `notify` and `webhook_ref`
+  - Add migration `server/server/migrations/0106_cx_airflow_polish.sql` for `pipeline_failed_alerts`
+  - Implement `alert_failed_run` and hook it into `status` and failure paths in `server/server/src/compute/pipelines/service.rs`
+- [x] 3. Airflow history drop and erase:
+  - Implement `forget_airflow`, `forget`, and `delete` in `server/server/src/compute/pipelines/service.rs`
+  - Add `DELETE /api/v1/workspaces/{ws}/pipelines/{id}` in `server/server/src/compute/pipelines/api.rs`
+  - Hook `service::forget` into `server/server/src/governance/lifecycle/service.rs`
+  - Update `specs/data/v1/openapi.yaml` with the DELETE route
+- [x] 4. Tests:
+  - Unit and integration tests for door CSS hiding (Assets and Triggerer status)
+  - Unit and integration tests for alert triggered on failed pipeline run
+  - Unit and integration tests for clean deletion and Airflow history erasure
+  - Run `cargo clippy` and `cargo test` across worktree
+- [x] 5. Documentation and handoff:
+  - Complete `notes/cx-airflow-polish-handoff.md`

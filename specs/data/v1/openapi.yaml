@@ -535,6 +535,21 @@ paths:
         '200': {description: Saved}
         '400': {description: The definition is not valid}
         '404': {description: No such pipeline, or not visible to the caller}
+    delete:
+      summary: Delete a pipeline and erase its Airflow history
+      description: Needs MANAGE or MODIFY. Removes the pipeline definition, deletes its Airflow file, and erases its DAG run history in Airflow.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '204': {description: Deleted}
+        '404': {description: No such pipeline, or not visible to the caller}
   /api/v1/airflow/steps:
     post:
       summary: Run one step of a pipeline (Airflow's operator only)
@@ -3663,6 +3678,358 @@ paths:
         '404':
           $ref: '#/components/responses/Problem'
         '409':
+          $ref: '#/components/responses/Problem'
+  # cx-pipelines-api
+  /api/v1/workspaces/{ws}/pipelines:
+    get:
+      summary: List pipelines in a workspace with their overview status
+      responses:
+        '200':
+          description: Pipelines list
+  /api/v1/workspaces/{ws}/pipelines/{id}/runs:
+    get:
+      summary: List runs of a pipeline with step details
+      responses:
+        '200':
+          description: Pipeline runs
+    post:
+      summary: Trigger a pipeline run
+      responses:
+        '202':
+          description: Run triggered
+        '409':
+          description: Pipeline is paused
+  /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel:
+    post:
+      summary: Cancel a pipeline run
+      responses:
+        '204':
+          description: Run cancelled
+  /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/steps/{step}/retry:
+    post:
+      summary: Retry a pipeline step
+      responses:
+        '204':
+          description: Step retried
+  /api/v1/workspaces/{ws}/pipelines/{id}/pause:
+    put:
+      summary: Pause a pipeline
+      responses:
+        '204':
+          description: Pipeline paused
+  /api/v1/workspaces/{ws}/pipelines/{id}/resume:
+    put:
+      summary: Resume a pipeline
+      responses:
+        '204':
+          description: Pipeline resumed
+  # Data-quality check step (cx-quality-check-step)
+  /api/v1/workspaces/{ws}/tables/{id}/quality:
+    get:
+      summary: Quality checks that name this table with their latest result and history
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Quality checks and run history
+        '404':
+          description: Not found
+  # cx-lineage
+  /api/v1/workspaces/{ws}/securables/{id}/lineage:
+    get:
+      summary: Lineage graph of a securable
+      description: Returns where a securable comes from and goes to. Nodes the caller may not BROWSE are omitted with their edges.
+      parameters:
+        - name: ws
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [up, down, both]
+            default: both
+        - name: depth
+          in: query
+          schema:
+            type: integer
+            default: 2
+      responses:
+        '200':
+          description: Lineage graph
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - nodes
+                  - edges
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - kind
+                        - name
+                        - path
+                      properties:
+                        id:
+                          type: string
+                        kind:
+                          type: string
+                        name:
+                          type: string
+                        path:
+                          type: string
+                  edges:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - src
+                        - dst
+                        - via
+                        - last_ms
+                        - count
+                      properties:
+                        src:
+                          type: string
+                        dst:
+                          type: string
+                        via:
+                          type: object
+                          required:
+                            - kind
+                            - id
+                            - name
+                          properties:
+                            kind:
+                              type: string
+                            id:
+                              type: string
+                            name:
+                              type: string
+                        last_ms:
+                          type: integer
+                        count:
+                          type: integer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+
+  # Alerts and notify (cx-alerts-notify)
+  /api/v1/workspaces/{ws}/alerts:
+    get:
+      summary: Alerts visible to the caller (their own, or shared, or all for workspace admins). What an alert asks and answers (`sql`, `condition`, `last_*`) is left out, and `redacted` is true, unless the caller owns it or may read every table it asks now; `notify` is the owner's alone.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Alerts list
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: Create an alert on a query.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/alerts/{id}:
+    get:
+      summary: One alert.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The alert
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: Update an alert.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Updated
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: Delete an alert.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/alerts/{id}/check:
+    post:
+      summary: Check an alert now. Its owner only (it runs with the owner's data rights).
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Checked
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/alerts/{id}/pause:
+    put:
+      summary: Pause an alert.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Paused
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/alerts/{id}/resume:
+    put:
+      summary: Resume an alert. Its owner only; an admin may pause or delete.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Resumed
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/alerts/{id}/history:
+    get:
+      summary: History of check runs for an alert.
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Alert check history
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
           $ref: '#/components/responses/Problem'
   # Serving endpoint definitions
   /api/v1/workspaces/{ws}/serving:

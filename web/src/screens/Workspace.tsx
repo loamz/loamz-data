@@ -1,11 +1,12 @@
-import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
+import { Calendar, ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, MoreHorizontal, Play, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
-import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
+import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Menu, MenuContent, MenuItem, MenuTrigger, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
 import { GitAccess } from "./GitAccess";
 import { Mark } from "@/Mark";
-import { go } from "@/route";
+import { RunFileJobDialog, type WorkspaceFileTarget } from "@/components/RunFileJobDialog";
+import { go as goRoute } from "@/route";
 
 type Root = "home" | "shared";
 const ROOT_LABEL: Record<Root, string> = { home: "My files", shared: "Shared" };
@@ -61,6 +62,7 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
   const [entries, setEntries] = useState<api.FileEntry[] | null>(null);
   const [filter, setFilter] = useState("");
   const [newFile, setNewFile] = useState<string | null>(null);
+  const [jobFile, setJobFile] = useState<{ target: WorkspaceFileTarget; mode: "run" | "schedule" } | null>(null);
 
   useEffect(() => {
     api.codePlaces(ws).then(setPlaces, (e: unknown) => setError(e instanceof Error ? e.message : "Could not load your files."));
@@ -176,14 +178,42 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
           align: "right",
           cell: (r) => {
             const row = r as Row;
+            const runnable = !row.folder && /\.(py|sql)$/i.test(row.name) && !!volume;
             return (
               <span className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                <Button size="sm" variant="ghost" onClick={() => (row.folder ? onOpenInCode(inEditor(row.path)) : onOpenInCode(inEditor(path), row.name))} title={row.folder ? "Open this folder in the editor" : "Open this file in the editor"}>
-                  <Code2 /> Open in Code
-                </Button>
-                <Button size="icon-sm" variant="ghost" aria-label={`Delete ${row.name}`} onClick={() => void remove(row)}>
-                  <Trash2 />
-                </Button>
+                {runnable && (
+                  <Menu>
+                    <MenuTrigger asChild>
+                      <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${row.name}`}>
+                        <MoreHorizontal />
+                      </Button>
+                    </MenuTrigger>
+                    <MenuContent align="end">
+                      <MenuItem onClick={() => setJobFile({ target: { volume: volume!, path: row.path, name: row.name }, mode: "run" })}>
+                        <Play /> Run
+                      </MenuItem>
+                      <MenuItem onClick={() => setJobFile({ target: { volume: volume!, path: row.path, name: row.name }, mode: "schedule" })}>
+                        <Calendar /> Schedule
+                      </MenuItem>
+                      <MenuItem onClick={() => onOpenInCode(inEditor(path), row.name)}>
+                        <Code2 /> Open in Code
+                      </MenuItem>
+                      <MenuItem className="text-danger" onClick={() => void remove(row)}>
+                        <Trash2 /> Delete
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                )}
+                {!runnable && (
+                  <>
+                    <Button size="sm" variant="ghost" onClick={() => (row.folder ? onOpenInCode(inEditor(row.path)) : onOpenInCode(inEditor(path), row.name))} title={row.folder ? "Open this folder in the editor" : "Open this file in the editor"}>
+                      <Code2 /> Open in Code
+                    </Button>
+                    <Button size="icon-sm" variant="ghost" aria-label={`Delete ${row.name}`} onClick={() => void remove(row)}>
+                      <Trash2 />
+                    </Button>
+                  </>
+                )}
               </span>
             );
           },
@@ -230,6 +260,37 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
             <Button variant="secondary" size="sm" onClick={() => onOpenInCode(inEditor(path))}>
               <FolderOpen /> Open this folder in Code
             </Button>
+            {rows.some((r) => !r.folder && /\.(py|sql)$/i.test(r.name)) && volume && (
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button variant="secondary" size="sm">
+                    <Play /> Run / Schedule
+                  </Button>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  {rows
+                    .filter((r) => !r.folder && /\.(py|sql)$/i.test(r.name))
+                    .map((r) => (
+                      <MenuItem
+                        key={`run-${r.key}`}
+                        onClick={() => setJobFile({ target: { volume, path: r.path, name: r.name }, mode: "run" })}
+                      >
+                        <Play /> Run {r.name}
+                      </MenuItem>
+                    ))}
+                  {rows
+                    .filter((r) => !r.folder && /\.(py|sql)$/i.test(r.name))
+                    .map((r) => (
+                      <MenuItem
+                        key={`sched-${r.key}`}
+                        onClick={() => setJobFile({ target: { volume, path: r.path, name: r.name }, mode: "schedule" })}
+                      >
+                        <Calendar /> Schedule {r.name}
+                      </MenuItem>
+                    ))}
+                </MenuContent>
+              </Menu>
+            )}
             <Button variant="secondary" size="sm" onClick={() => setNewFile("")}>
               <Plus /> New file
             </Button>
@@ -271,6 +332,22 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
           </form>
         </DialogContent>
       </Dialog>
+
+      <RunFileJobDialog
+        ws={ws}
+        open={jobFile !== null}
+        onOpenChange={(o) => !o && setJobFile(null)}
+        file={jobFile?.target ?? null}
+        initialMode={jobFile?.mode ?? "run"}
+        onRunStarted={(r) => {
+          toast.success("Job started");
+          goRoute({ screen: "run", ws, id: r.id });
+        }}
+        onScheduleCreated={(s) => {
+          toast.success("Schedule created", s.name);
+          goRoute({ screen: "job", ws, id: s.id });
+        }}
+      />
     </div>
   );
 }

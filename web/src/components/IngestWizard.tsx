@@ -614,7 +614,7 @@ export function IngestWizard({
               </Button>
             </DialogFooter>
           </form>
-        )}
+      )}
       </DialogContent>
     </Dialog>
   );

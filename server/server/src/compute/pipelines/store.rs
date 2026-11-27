@@ -171,3 +171,89 @@ pub async fn pipeline_of_run<'e, E: Executor<'e, Database = Any>>(
             .await?,
     )
 }
+
+pub struct PendingCheck {
+    pub run_id: String,
+    pub pipeline_id: String,
+    pub step: String,
+    pub run_key: String,
+}
+
+pub async fn record_pending_check<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    run_id: &str,
+    pipeline: &str,
+    step: &str,
+    run_key: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO quality_pending (run_id, pipeline_id, step, run_key) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(run_id)
+    .bind(pipeline)
+    .bind(step)
+    .bind(run_key)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+pub async fn get_pending_check<'e, E: Executor<'e, Database = Any>>(
+    executor: E,
+    run_id: &str,
+) -> Result<Option<PendingCheck>> {
+    let row = sqlx::query(
+        "SELECT run_id, pipeline_id, step, run_key FROM quality_pending WHERE run_id = $1",
+    )
+    .bind(run_id)
+    .fetch_optional(executor)
+    .await?;
+    row.map(|r| {
+        Ok(PendingCheck {
+            run_id: r.try_get("run_id")?,
+            pipeline_id: r.try_get("pipeline_id")?,
+            step: r.try_get("step")?,
+            run_key: r.try_get("run_key")?,
+        })
+    })
+    .transpose()
+}
+
+pub async fn finish_pending_check(
+    c: &mut sqlx::AnyConnection,
+    run_id: &str,
+    pipeline: &str,
+    step: &str,
+    run_key: &str,
+    passed: bool,
+    value: &str,
+) -> Result<()> {
+    let now = now_ms();
+    let id = crate::kernel::new_id();
+    sqlx::query("DELETE FROM quality_pending WHERE run_id = $1")
+        .bind(run_id)
+        .execute(&mut *c)
+        .await?;
+    let already: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM quality_results WHERE pipeline_id = $1 AND run_key = $2",
+    )
+    .bind(pipeline)
+    .bind(run_key)
+    .fetch_one(&mut *c)
+    .await?;
+    if already == 0 {
+        sqlx::query(
+            "INSERT INTO quality_results (id, pipeline_id, step, run_key, passed, value, at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(id)
+        .bind(pipeline)
+        .bind(step)
+        .bind(run_key)
+        .bind(i64::from(passed))
+        .bind(value)
+        .bind(now)
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
+}

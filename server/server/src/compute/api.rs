@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-fn ctx(c: &WsCtx) -> Ctx<'_> {
+pub(crate) fn ctx(c: &WsCtx) -> Ctx<'_> {
     Ctx {
         identity: &c.identity,
         workspace: &c.workspace,
@@ -47,7 +47,7 @@ fn json_of(text: &str) -> Value {
 }
 
 /// A run as people see it. A list leaves out what can be large; the one run has everything. Who it runs as is never shown.
-fn run_view(r: &Run, detail: bool) -> Value {
+pub(crate) fn run_view(r: &Run, detail: bool) -> Value {
     let mut v = json!({
         "id": r.id, "kind": r.kind, "state": r.state, "title": r.title,
         "requested_by": r.requested_by, "on_behalf_of": r.on_behalf_of, "target_id": r.target_id,

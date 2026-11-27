@@ -878,3 +878,231 @@ describe("until", () => {
     expect(when(now + 9 * 3_600_000, now)).toBe("in 9 h");
   });
 });
+
+import type { PipelineStep, SearchHit } from "./api";
+import { computeStepDepths } from "./components/pipelines/PipelineGraph";
+import {
+  pipelineDotColor,
+  pipelineRunColor,
+  pipelineScheduleToEnglish,
+  nextRunToEnglish,
+} from "./components/pipelines/PipelineBits";
+import { formatCatalogHit } from "./searchUtils";
+
+describe("pipeline DAG depth calculation", () => {
+  it("places steps with no dependencies at depth 0", () => {
+    const steps: PipelineStep[] = [
+      { id: "step_a", kind: "sql", sql: "SELECT 1" },
+      { id: "step_b", kind: "sql", sql: "SELECT 2" },
+    ];
+    const depths = computeStepDepths(steps);
+    expect(depths.get("step_a")).toBe(0);
+    expect(depths.get("step_b")).toBe(0);
+  });
+
+  it("computes depths correctly for linear dependencies", () => {
+    const steps: PipelineStep[] = [
+      { id: "load", kind: "import" },
+      { id: "transform", kind: "sql", needs: ["load"] },
+      { id: "report", kind: "job", needs: ["transform"] },
+    ];
+    const depths = computeStepDepths(steps);
+    expect(depths.get("load")).toBe(0);
+    expect(depths.get("transform")).toBe(1);
+    expect(depths.get("report")).toBe(2);
+  });
+
+  it("handles diamond dependencies with max depth", () => {
+    const steps: PipelineStep[] = [
+      { id: "raw", kind: "import" },
+      { id: "agg_a", kind: "sql", needs: ["raw"] },
+      { id: "agg_b", kind: "sql", needs: ["raw"] },
+      { id: "final", kind: "job", needs: ["agg_a", "agg_b"] },
+    ];
+    const depths = computeStepDepths(steps);
+    expect(depths.get("raw")).toBe(0);
+    expect(depths.get("agg_a")).toBe(1);
+    expect(depths.get("agg_b")).toBe(1);
+    expect(depths.get("final")).toBe(2);
+  });
+});
+
+describe("pipeline schedule and status formatting", () => {
+  it("formats cron schedules to plain English", () => {
+    expect(pipelineScheduleToEnglish(null)).toBe("Manual only");
+    expect(pipelineScheduleToEnglish(undefined)).toBe("Manual only");
+    expect(pipelineScheduleToEnglish("0 2 * * *")).toBe("Every day at 02:00 UTC");
+    expect(pipelineScheduleToEnglish("0 2 * * *", true)).toBe("Every day at 02:00 UTC (paused)");
+  });
+
+  it("formats next run timestamps relative to now", () => {
+    expect(nextRunToEnglish(null)).toBe("—");
+    expect(nextRunToEnglish(Date.now() + 100_000, true)).toBe("—");
+    expect(nextRunToEnglish(Date.now() - 1000)).toBe("Due now");
+    expect(nextRunToEnglish(Date.now() + 15 * 60_000)).toBe("in 15m");
+    expect(nextRunToEnglish(Date.now() + 3 * 3600_000)).toBe("in 3h");
+  });
+
+  it("maps pipeline states to consistent status colors", () => {
+    expect(pipelineDotColor("success")).toContain("emerald");
+    expect(pipelineDotColor("failed")).toContain("rose");
+    expect(pipelineDotColor("upstream_failed")).toContain("rose");
+    expect(pipelineDotColor("running")).toContain("sky");
+    expect(pipelineDotColor("queued")).toContain("amber");
+    expect(pipelineDotColor("skipped")).toContain("zinc");
+    expect(pipelineDotColor("none")).toContain("zinc");
+
+    expect(pipelineRunColor("success")).toContain("emerald");
+    expect(pipelineRunColor("failed")).toContain("rose");
+  });
+});
+
+describe("pipeline routes and search integration", () => {
+  it("parses pipelines routes correctly", () => {
+    expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
+    expect(parseRoute("/pipelines/p-123", "workspace", WS)).toEqual({ screen: "pipeline", ws: WS, id: "p-123" });
+    expect(parseRoute("/pipelines-airflow/dags/p_123", "workspace", WS)).toEqual({
+      screen: "pipelines-airflow",
+      ws: WS,
+      to: "dags/p_123",
+    });
+  });
+
+  it("generates hrefs for pipelines routes", () => {
+    expect(hrefOf({ screen: "pipelines", ws: WS })).toBe("/pipelines");
+    expect(hrefOf({ screen: "pipeline", ws: WS, id: "p-123" })).toBe("/pipelines/p-123");
+    expect(hrefOf({ screen: "pipelines-airflow", ws: WS, to: "dags/p_123" })).toBe("/pipelines-airflow/dags/p_123");
+  });
+
+  it("formats catalog search hit for pipeline to link to pipeline page", () => {
+    const hit: SearchHit = {
+      id: "p-ord-1",
+      parent_id: "sc-1",
+      kind: "pipeline",
+      name: "daily_orders",
+      description: "daily orders",
+      tags: [],
+      owner: "usr_1",
+      classification: "none",
+      placement: "none",
+      consistency: "strong",
+      created_ms: 0,
+      path: "nyc.main.daily_orders",
+    };
+    const res = formatCatalogHit(hit);
+    expect(res.groupTitle).toBe("Pipelines");
+    expect(res.path).toBe("/pipelines/p-ord-1");
+    expect(res.href).toBe("/pipelines/p-ord-1");
+  });
+});
+
+import {
+  evalCondition as evaluateCondition,
+  formatAlertNotify as formatNotifySummary,
+} from "./api";
+import { formatCondition } from "./components/alerts/AlertBits";
+
+describe("alert condition evaluation", () => {
+  it("evaluates rows_exist and no_rows correctly", () => {
+    expect(evaluateCondition({ op: "rows_exist" }, [{ a: 1 }])).toEqual({
+      verdict: "triggered",
+      value: 1,
+    });
+    expect(evaluateCondition({ op: "rows_exist" }, [])).toEqual({
+      verdict: "ok",
+      value: 0,
+    });
+    expect(evaluateCondition({ op: "no_rows" }, [])).toEqual({
+      verdict: "triggered",
+      value: 0,
+    });
+    expect(evaluateCondition({ op: "no_rows" }, [{ a: 1 }])).toEqual({
+      verdict: "ok",
+      value: 1,
+    });
+  });
+
+  it("evaluates numeric comparisons (>, >=, <, <=, ==, !=)", () => {
+    const rows = [{ count: 150 }];
+    expect(evaluateCondition({ column: "count", op: ">", value: 100 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: ">", value: 200 }, rows)).toEqual({
+      verdict: "ok",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: ">=", value: 150 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "<", value: 200 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "<=", value: 150 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "==", value: 150 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+    expect(evaluateCondition({ column: "count", op: "!=", value: 100 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 150,
+    });
+  });
+
+  it("falls back to the first column when column is not specified or missing", () => {
+    const rows = [{ total_orders: 42 }];
+    expect(evaluateCondition({ op: ">", value: 40 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 42,
+    });
+    expect(evaluateCondition({ column: "unknown_col", op: ">", value: 40 }, rows)).toEqual({
+      verdict: "triggered",
+      value: 42,
+    });
+  });
+
+  it("handles empty rows for value comparisons", () => {
+    expect(evaluateCondition({ column: "count", op: ">", value: 10 }, [])).toEqual({
+      verdict: "ok",
+      value: null,
+    });
+  });
+});
+
+describe("alert formatting helpers", () => {
+  it("formats notification summaries", () => {
+    expect(formatNotifySummary(null)).toBe("No notifications");
+    expect(formatNotifySummary({ kind: "webhook", ref: "loamz-data/hooks#ops" })).toBe("Webhook: loamz-data/hooks#ops");
+    expect(formatNotifySummary({ kind: "email", to: ["a@x.com", "b@x.com"] })).toBe("Email: a@x.com, b@x.com");
+    expect(
+      formatNotifySummary({ kind: "both", ref: "loamz-data/hooks#ops", to: ["a@x.com"] })
+    ).toBe("Webhook: loamz-data/hooks#ops · Email: a@x.com");
+  });
+
+  it("formats condition expressions into readable text", () => {
+    expect(formatCondition({ op: "rows_exist" })).toBe("Query returns rows");
+    expect(formatCondition({ op: "no_rows" })).toBe("Query returns no rows");
+    expect(formatCondition({ column: "count", op: ">", value: 100 })).toBe("count > 100");
+    expect(formatCondition({ op: "<=", value: 50 })).toBe("first column <= 50");
+  });
+});
+
+describe("alert routes and navigation", () => {
+  it("parses alerts routes correctly", () => {
+    expect(parseRoute("/alerts", "workspace", WS)).toEqual({ screen: "alerts", ws: WS });
+    expect(parseRoute("/alerts/alt-123", "workspace", WS)).toEqual({ screen: "alert", ws: WS, id: "alt-123" });
+    expect(parseRoute("/alerts/new", "workspace", WS)).toEqual({ screen: "alert-new", ws: WS, queryId: undefined });
+  });
+
+  it("generates hrefs for alerts routes", () => {
+    expect(hrefOf({ screen: "alerts", ws: WS })).toBe("/alerts");
+    expect(hrefOf({ screen: "alert", ws: WS, id: "alt-123" })).toBe("/alerts/alt-123");
+    expect(hrefOf({ screen: "alert-new", ws: WS })).toBe("/alerts/new");
+    expect(hrefOf({ screen: "alert-new", ws: WS, queryId: "q-456" })).toBe("/alerts/new?query=q-456");
+  });
+});

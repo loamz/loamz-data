@@ -72,6 +72,10 @@ pub struct Settings {
     /// (`LOAMZ_DATA_SUPERSET_DATA_URL`) and the key the door signs people's identity with (`LOAMZ_DATA_SUPERSET_KEY_REF`, the file Superset verifies with).
     pub superset_url: Option<String>,
     pub superset_data_url: Option<String>,
+    /// The mail server notifications go through, a secret because it holds a password (`LOAMZ_DATA_SMTP_URL_REF`): `smtps://user:pass@host`,
+    /// or `smtp://user:pass@host:587?tls=required`. And who they are from (`LOAMZ_DATA_SMTP_FROM`). Without them there is no email.
+    pub smtp_url: Option<SecretRef>,
+    pub smtp_from: Option<String>,
     pub superset_key: Option<SecretRef>,
     /// Airflow (proposal 0014): its address (`LOAMZ_DATA_AIRFLOW_URL`, reached only from this server), the folder its pipeline files are written to
     /// (`LOAMZ_DATA_AIRFLOW_DAGS_DIR`), the key that signs people's Airflow session (`LOAMZ_DATA_AIRFLOW_KEY_REF`, the `[api_auth] jwt_secret`
@@ -119,6 +123,7 @@ pub struct Secrets {
     pub airflow_step_key: Option<String>,
     pub gateway_kek: Option<String>,
     pub superset_key: Option<String>,
+    pub smtp_url: Option<String>,
 }
 
 /// The git hosts people may save a sign-in for, from the environment.
@@ -219,6 +224,13 @@ impl Settings {
                 return Err("the Superset door key must be at least 32 characters".into());
             }
             out.superset_key = Some(k);
+        }
+        if let Some(r) = &self.smtp_url {
+            let url = fetch(vault, r).await?;
+            if !valid_smtp_url(url.trim()) {
+                return Err("the mail server must be smtps://…, or smtp://…?tls=required (plain only on this machine)".into());
+            }
+            out.smtp_url = Some(url.trim().to_owned());
         }
         if let Some(r) = &self.gateway_kek {
             let k = fetch(vault, r).await?;
@@ -446,6 +458,23 @@ pub fn valid_issuer(value: &str) -> bool {
     )
 }
 
+/// Mail is encrypted or it is not sent: implicit TLS, or STARTTLS that must succeed. Plain text only to this machine itself.
+#[must_use]
+pub fn valid_smtp_url(value: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    if url.fragment().is_some() {
+        return false;
+    }
+    matches!(
+        (url.scheme(), url.host_str(), url.query()),
+        ("smtps", Some(_), None)
+            | ("smtp", Some(_), Some("tls=required"))
+            | ("smtp", Some("localhost" | "127.0.0.1" | "[::1]"), None)
+    )
+}
+
 impl Settings {
     /// # Errors
     /// A required setting is missing or malformed.
@@ -541,6 +570,8 @@ impl Settings {
             gateway_kek: reference("LOAMZ_DATA_GATEWAY_KEK_REF")?,
             superset_url: var("LOAMZ_DATA_SUPERSET_URL"),
             superset_data_url: var("LOAMZ_DATA_SUPERSET_DATA_URL"),
+            smtp_url: reference("LOAMZ_DATA_SMTP_URL_REF")?,
+            smtp_from: var("LOAMZ_DATA_SMTP_FROM"),
             superset_key: reference("LOAMZ_DATA_SUPERSET_KEY_REF")?,
             airflow_url: var("LOAMZ_DATA_AIRFLOW_URL"),
             airflow_dags_dir: var("LOAMZ_DATA_AIRFLOW_DAGS_DIR").map(Into::into),
@@ -562,7 +593,29 @@ impl Settings {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::valid_issuer;
+    use super::{valid_issuer, valid_smtp_url};
+
+    #[test]
+    fn mail_is_encrypted_unless_it_stays_on_this_machine() {
+        for good in [
+            "smtps://u:p@mail.example.com",
+            "smtp://u:p@mail.example.com:587?tls=required",
+            "smtp://127.0.0.1:2525",
+        ] {
+            assert!(valid_smtp_url(good), "{good}");
+        }
+        for bad in [
+            "smtp://u:p@mail.example.com",
+            "smtp://u:p@mail.example.com?tls=opportunistic",
+            "smtp://u:p@mail.example.com?tls=none",
+            "smtps://u:p@mail.example.com?tls=none",
+            "smtp://localhost.example.com",
+            "http://mail.example.com",
+            "not a url",
+        ] {
+            assert!(!valid_smtp_url(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn http_issuers_are_restricted_to_exact_local_hosts() {

@@ -4,6 +4,7 @@
 mod common;
 
 mod adversarial;
+mod alerts;
 mod api;
 mod compute;
 mod erase;
@@ -12,9 +13,12 @@ mod gateway;
 mod ide;
 mod knowledge;
 mod limits;
+mod lineage;
 mod mlflow;
 mod mlflow_native;
 mod pipelines;
+mod pipelines_overview;
+mod quality;
 mod roles;
 mod schedules;
 mod serving;

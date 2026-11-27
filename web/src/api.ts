@@ -351,6 +351,7 @@ export interface SubmitJobRequest {
   inputs?: string[];
   reads?: string[];
   output?: string;
+  table_writes?: string[];
   target?: string;
   timeout_s?: number;
 }
@@ -470,6 +471,7 @@ export interface CreateScheduleRequest {
     inputs?: string[];
     reads?: string[];
     output?: string;
+    table_writes?: string[];
     target?: string;
     timeout_s?: number;
   };
@@ -571,6 +573,357 @@ export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/
 
 /** Brings MLflow's idea of what the person may do in step with the catalog's (only matters where MLflow has its own roles). Never fails the page. */
 export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/sync`, {}).then(() => undefined, () => undefined);
+
+// Pipelines overview and operations (contract 0014 addendum)
+export type PipelineRunState = "queued" | "running" | "success" | "failed";
+export type PipelineStepState = "none" | "queued" | "running" | "success" | "failed" | "upstream_failed" | "skipped";
+export type PipelineTrigger = "manual" | "schedule" | "api";
+
+export interface PipelineLastRun {
+  id: string;
+  state: PipelineRunState;
+  started_ms: number;
+  duration_ms: number;
+}
+
+export interface PipelineSummary {
+  id: string;
+  name: string;
+  path: string;
+  description?: string;
+  owner: string;
+  schedule: string | null;
+  paused: boolean;
+  steps: number;
+  last_run: PipelineLastRun | null;
+  next_run_ms: number | null;
+}
+
+export interface PipelineStepRun {
+  id: string;
+  state: PipelineStepState;
+  loamz_run_id: string | null;
+  tries: number;
+  started_ms?: number | null;
+  finished_ms?: number | null;
+}
+
+export interface PipelineRun {
+  id: string;
+  state: PipelineRunState;
+  trigger: PipelineTrigger;
+  started_ms: number;
+  finished_ms?: number | null;
+  duration_ms: number;
+  steps: PipelineStepRun[];
+}
+
+export interface PipelineDetail {
+  id: string;
+  name: string;
+  path: string;
+  owner: string;
+  schedule: string | null;
+  paused: boolean;
+  definition: PipelineDefinition;
+}
+
+export async function listPipelines(
+  ws: string,
+  params?: { q?: string; state?: string; limit?: number },
+): Promise<PipelineSummary[]> {
+  const q = new URLSearchParams();
+  if (params?.q) q.set("q", params.q);
+  if (params?.state) q.set("state", params.state);
+  if (params?.limit) q.set("limit", String(params.limit));
+  const query = q.toString() ? `?${q.toString()}` : "";
+  const res = await json<{ items: PipelineSummary[] }>(send("GET", `${W(ws)}/pipelines${query}`));
+  return res.items;
+}
+
+export async function getPipelineDetail(ws: string, id: string): Promise<PipelineDetail> {
+  return await json<PipelineDetail>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
+}
+
+export async function listPipelineRuns(
+  ws: string,
+  id: string,
+  params?: { limit?: number; before_ms?: number },
+): Promise<PipelineRun[]> {
+  const q = new URLSearchParams();
+  if (params?.limit) q.set("limit", String(params.limit));
+  if (params?.before_ms) q.set("before_ms", String(params.before_ms));
+  const query = q.toString() ? `?${q.toString()}` : "";
+  const res = await json<{ items: PipelineRun[] }>(send("GET", `${W(ws)}/pipelines/${enc(id)}/runs${query}`));
+  return res.items;
+}
+
+export async function runPipeline(ws: string, id: string): Promise<{ id: string }> {
+  return await json<{ id: string }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs`, {}));
+}
+
+export async function cancelPipelineRun(ws: string, id: string, runId: string): Promise<void> {
+  await none(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/cancel`, {}));
+}
+
+export async function retryPipelineStep(ws: string, id: string, runId: string, stepId: string): Promise<void> {
+  await none(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/steps/${enc(stepId)}/retry`, {}));
+}
+
+export async function pausePipeline(ws: string, id: string): Promise<void> {
+  await none(send("PUT", `${W(ws)}/pipelines/${enc(id)}/pause`, {}));
+}
+
+export async function resumePipeline(ws: string, id: string): Promise<void> {
+  await none(send("PUT", `${W(ws)}/pipelines/${enc(id)}/resume`, {}));
+}
+
+// Data quality and lineage (contracts 0019, 0020)
+export interface QualityExpect {
+  column: string;
+  op: string;
+  value: string | number;
+}
+
+export interface QualityLatestResult {
+  run_key: string;
+  passed: boolean;
+  value: string;
+  at_ms: number;
+}
+
+export interface QualityCheckItem {
+  pipeline_id: string;
+  pipeline_name: string;
+  step_id: string;
+  sql: string;
+  expect: QualityExpect;
+  on_fail: "fail" | "warn" | string;
+  latest: QualityLatestResult | null;
+}
+
+export interface QualityHistoryItem {
+  pipeline_id: string;
+  pipeline_name: string;
+  step_id: string;
+  run_key: string;
+  passed: boolean;
+  value: string;
+  at_ms: number;
+}
+
+export interface TableQualityResponse {
+  table_id: string;
+  checks: QualityCheckItem[];
+  history: QualityHistoryItem[];
+}
+
+export interface LineageVia {
+  kind: "pipeline" | "run" | "job" | "sql" | string;
+  id: string;
+  name: string;
+  who?: string;
+}
+
+export interface LineageNode {
+  id: string;
+  kind: "table" | "view" | "volume" | "model" | "feature_view" | "endpoint" | string;
+  name: string;
+  path: string;
+}
+
+export interface LineageEdge {
+  src: string;
+  dst: string;
+  via: LineageVia;
+  last_ms: number;
+  count: number;
+}
+
+export interface LineageGraph {
+  nodes: LineageNode[];
+  edges: LineageEdge[];
+}
+
+export async function getTableQuality(ws: string, tableId: string): Promise<TableQualityResponse> {
+  return await json<TableQualityResponse>(send("GET", `${W(ws)}/tables/${enc(tableId)}/quality`));
+}
+
+export async function getLineage(
+  ws: string,
+  id: string,
+  params?: { direction?: "up" | "down" | "both"; depth?: number },
+): Promise<LineageGraph> {
+  const q = new URLSearchParams();
+  if (params?.direction) q.set("direction", params.direction);
+  if (params?.depth) q.set("depth", String(params.depth));
+  const query = q.toString() ? `?${q.toString()}` : "";
+  return await json<LineageGraph>(send("GET", `${W(ws)}/securables/${enc(id)}/lineage${query}`));
+}
+
+// Alerts API (contract 0019)
+export type AlertOperator = ">" | ">=" | "<" | "<=" | "==" | "!=" | "rows_exist" | "no_rows";
+export type AlertState = "active" | "paused";
+export type AlertVerdict = "ok" | "triggered" | "error";
+
+export interface AlertCondition {
+  column?: string;
+  op: AlertOperator;
+  value?: number | string;
+}
+
+export type AlertNotify =
+  | { kind: "webhook"; ref: string; to?: never }
+  | { kind: "email"; to: string[]; ref?: never }
+  | { kind: "both"; ref: string; to: string[] };
+
+export interface Alert {
+  id: string;
+  workspace_id: string;
+  name: string;
+  owner: string;
+  sql: string;
+  query_id?: string | null;
+  condition: AlertCondition;
+  cadence_kind: "cron" | "interval";
+  cadence: string;
+  notify: AlertNotify;
+  state: AlertState;
+  last_checked_ms: number | null;
+  last_state: AlertVerdict | null;
+  last_value: string | number | null;
+  shared?: boolean;
+  created_ms: number;
+  updated_ms: number;
+}
+
+export interface AlertDraft {
+  name: string;
+  sql: string;
+  query_id?: string | null;
+  condition: AlertCondition;
+  cadence_kind: "cron" | "interval";
+  cadence: string;
+  notify: AlertNotify;
+  shared?: boolean;
+}
+
+export interface AlertHistoryEntry {
+  id: string;
+  alert_id: string;
+  checked_ms: number;
+  verdict: AlertVerdict;
+  value: string | number | null;
+  error?: string | null;
+}
+
+export interface AlertCheckResult {
+  alert_id: string;
+  verdict: AlertVerdict;
+  checked_ms: number;
+  value: string | number | null;
+  error?: string | null;
+  rows?: Record<string, unknown>[];
+}
+
+export function evalCondition(
+  condition: AlertCondition,
+  rows: Record<string, unknown>[],
+): { verdict: "ok" | "triggered"; value: string | number | null } {
+  if (condition.op === "rows_exist") {
+    const triggered = rows.length > 0;
+    return { verdict: triggered ? "triggered" : "ok", value: rows.length };
+  }
+  if (condition.op === "no_rows") {
+    const triggered = rows.length === 0;
+    return { verdict: triggered ? "triggered" : "ok", value: rows.length };
+  }
+  if (rows.length === 0) {
+    return { verdict: "ok", value: null };
+  }
+  const firstRow = rows[0]!;
+  let rawVal: unknown;
+  if (condition.column && condition.column in firstRow) {
+    rawVal = firstRow[condition.column];
+  } else {
+    const values = Object.values(firstRow);
+    rawVal = values.length > 0 ? values[0] : null;
+  }
+  const numRow = Number(rawVal);
+  const numTarget = Number(condition.value);
+  const isNumeric = !isNaN(numRow) && !isNaN(numTarget) && condition.value !== "" && condition.value !== undefined;
+  let triggered = false;
+  switch (condition.op) {
+    case ">":
+      triggered = isNumeric ? numRow > numTarget : String(rawVal) > String(condition.value ?? "");
+      break;
+    case ">=":
+      triggered = isNumeric ? numRow >= numTarget : String(rawVal) >= String(condition.value ?? "");
+      break;
+    case "<":
+      triggered = isNumeric ? numRow < numTarget : String(rawVal) < String(condition.value ?? "");
+      break;
+    case "<=":
+      triggered = isNumeric ? numRow <= numTarget : String(rawVal) <= String(condition.value ?? "");
+      break;
+    case "==":
+      triggered = isNumeric ? numRow === numTarget : String(rawVal) === String(condition.value ?? "");
+      break;
+    case "!=":
+      triggered = isNumeric ? numRow !== numTarget : String(rawVal) !== String(condition.value ?? "");
+      break;
+  }
+  return { verdict: triggered ? "triggered" : "ok", value: rawVal as string | number | null };
+}
+
+export function formatAlertNotify(notify: AlertNotify | null | undefined): string {
+  if (!notify) return "No notifications";
+  if (notify.kind === "webhook") return `Webhook: ${notify.ref}`;
+  if (notify.kind === "email") return `Email: ${notify.to.join(", ")}`;
+  if (notify.kind === "both") return `Webhook: ${notify.ref} · Email: ${notify.to.join(", ")}`;
+  return "None";
+}
+
+export async function listAlerts(ws: string, query?: string): Promise<Alert[]> {
+  const q = query ? `?q=${encodeURIComponent(query)}` : "";
+  const res = await json<{ items: Alert[] } | Alert[]>(send("GET", `${W(ws)}/alerts${q}`));
+  return Array.isArray(res) ? res : res.items;
+}
+
+export async function getAlert(ws: string, id: string): Promise<Alert> {
+  return await json<Alert>(send("GET", `${W(ws)}/alerts/${enc(id)}`));
+}
+
+export async function createAlert(ws: string, draft: AlertDraft): Promise<Alert> {
+  return await json<Alert>(send("POST", `${W(ws)}/alerts`, draft));
+}
+
+export async function updateAlert(ws: string, id: string, draft: Partial<AlertDraft>): Promise<Alert> {
+  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}`, draft));
+}
+
+export async function deleteAlert(ws: string, id: string): Promise<void> {
+  await none(send("DELETE", `${W(ws)}/alerts/${enc(id)}`));
+}
+
+export async function checkAlert(ws: string, id: string): Promise<AlertCheckResult> {
+  return await json<AlertCheckResult>(send("POST", `${W(ws)}/alerts/${enc(id)}/check`, {}));
+}
+
+export async function pauseAlert(ws: string, id: string): Promise<Alert> {
+  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/pause`, {}));
+}
+
+export async function resumeAlert(ws: string, id: string): Promise<Alert> {
+  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/resume`, {}));
+}
+
+export async function getAlertHistory(ws: string, id: string): Promise<AlertHistoryEntry[]> {
+  const res = await json<{ items: AlertHistoryEntry[] } | AlertHistoryEntry[]>(
+    send("GET", `${W(ws)}/alerts/${enc(id)}/history`),
+  );
+  return Array.isArray(res) ? res : res.items;
+}
 
 // Function schemas visible and executable by the current caller.
 export type FunctionTool = { name: string; description: string; input_schema: unknown };

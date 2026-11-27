@@ -301,6 +301,21 @@ impl SecretStore for FakeVault {
         if r.key == "private" {
             return Ok("https://127.0.0.1/hook".into());
         }
+        if let Some(entry) = self
+            .versions
+            .lock()
+            .unwrap()
+            .get(&r.path)
+            .and_then(|v| v.last())
+            .and_then(|v| v.as_ref())
+        {
+            if let Some(val) = entry.get(&r.key).and_then(Value::as_str) {
+                return Ok(val.to_owned());
+            }
+            if let Some(val) = entry.as_str() {
+                return Ok(val.to_owned());
+            }
+        }
         match r.path.as_str() {
             "loamz-data/bucket" | "loamz-data/other" => Ok("a-secret".into()),
             _ => Err(format!("OpenBao has no secret {}", r.path)),
@@ -469,6 +484,7 @@ impl EditorHost for FakeEditorHost {
 
 #[derive(Clone)]
 pub struct Server {
+    pub mail: Arc<FakeMailServer>,
     pub app: Shared,
     pub directory: Arc<FakeDirectory>,
     pub editors: Arc<FakeEditorHost>,
@@ -582,6 +598,7 @@ pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Serv
         None,
         None,
         None,
+        None,
         TestRateLimit { per_minute, burst },
     )
     .await
@@ -608,6 +625,26 @@ pub async fn server_with_native_mlflow(db: Db, url: String, key: &str) -> Server
         None,
         Some(url),
         Some(key.to_owned()),
+        None,
+        TestRateLimit {
+            per_minute: 60_000,
+            burst: 1_000,
+        },
+    )
+    .await
+}
+
+/// A server whose pipelines talk to the Airflow at this address, signed with this key.
+pub async fn server_with_airflow(db: Db, url: String, key: &str) -> Server {
+    build_with_rate_limit(
+        db,
+        1024 * 1024,
+        32,
+        true,
+        None,
+        None,
+        None,
+        Some((url, key.to_owned())),
         TestRateLimit {
             per_minute: 60_000,
             burst: 1_000,
@@ -640,6 +677,7 @@ async fn build_with(
         issuer,
         mlflow_url,
         None,
+        None,
         TestRateLimit {
             per_minute: 60_000,
             burst: 1_000,
@@ -657,9 +695,14 @@ async fn build_with_rate_limit(
     issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
     mlflow_url: Option<String>,
     mlflow_door_key: Option<String>,
+    airflow: Option<(String, String)>,
     rate_limit: TestRateLimit,
 ) -> Server {
     let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
+    let (airflow_url, airflow_key) = match airflow {
+        Some((u, k)) => (Some(u), Some(k)),
+        None => (None, None),
+    };
     let settings = Settings {
         listen: "127.0.0.1:0".parse().unwrap(),
         database_url: String::new(),
@@ -689,8 +732,10 @@ async fn build_with_rate_limit(
         gateway_kek: None,
         superset_url: None,
         superset_data_url: None,
+        smtp_url: None,
+        smtp_from: Some("alerts@example.com".into()),
         superset_key: None,
-        airflow_url: None,
+        airflow_url,
         airflow_dags_dir: Some(dir.join("airflow-dags")),
         airflow_key: None,
         airflow_step_key: None,
@@ -698,10 +743,13 @@ async fn build_with_rate_limit(
     };
     db.migrate(&MIGRATIONS).await.unwrap();
     let fake = Arc::new(FakeDirectory::default());
+    let mail = Arc::new(FakeMailServer::start().await);
     let secrets = Secrets {
         mlflow_door_key,
+        airflow_key,
         airflow_step_key: Some(STEP_KEY.into()),
         gateway_kek: Some("k".repeat(40)),
+        smtp_url: Some(format!("smtp://127.0.0.1:{}", mail.port)),
         ..Secrets::default()
     };
     let mut app = App::new(&settings, &secrets, db).unwrap();
@@ -731,6 +779,7 @@ async fn build_with_rate_limit(
         routes,
         router: door,
         dir,
+        mail,
     }
 }
 
@@ -1031,4 +1080,80 @@ pub fn cy() -> Who {
 }
 pub fn zed() -> Who {
     member("zed")
+}
+
+/// A mail server on this machine that keeps what it is sent. Every test server sends to its own.
+pub struct FakeMailServer {
+    pub port: u16,
+    pub received: Arc<tokio::sync::Mutex<Vec<String>>>,
+    pub shutdown: tokio::sync::broadcast::Sender<()>,
+}
+
+impl FakeMailServer {
+    pub async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let received = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<()>(1);
+        let rec = received.clone();
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = rx.recv() => break,
+                    accept_res = listener.accept() => {
+                        let Ok((mut socket, _)) = accept_res else { break; };
+                        let rec_inner = rec.clone();
+                        tokio::spawn(async move {
+                            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+                            let (reader, mut writer) = socket.split();
+                            let mut reader = BufReader::new(reader);
+                            let mut line = String::new();
+
+                            let _ = writer.write_all(b"220 mail.example.test ESMTP\r\n").await;
+                            loop {
+                                line.clear();
+                                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                                    break;
+                                }
+                                if line.starts_with("EHLO") || line.starts_with("HELO") {
+                                    let _ = writer.write_all(b"250-mail.example.test\r\n250 HELP\r\n").await;
+                                } else if line.starts_with("MAIL FROM") {
+                                    let _ = writer.write_all(b"250 2.1.0 Ok\r\n").await;
+                                } else if line.starts_with("RCPT TO") {
+                                    let _ = writer.write_all(b"250 2.1.5 Ok\r\n").await;
+                                } else if line.starts_with("DATA") {
+                                    let _ = writer.write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n").await;
+                                    let mut email_data = String::new();
+                                    loop {
+                                        line.clear();
+                                        if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                                            break;
+                                        }
+                                        if line == ".\r\n" || line == ".\n" {
+                                            break;
+                                        }
+                                        email_data.push_str(&line);
+                                    }
+                                    // Undo quoted-printable (soft line breaks and "="), as a mail reader would.
+                                    let plain = email_data.replace("=\r\n", "").replace("=3D", "=");
+                                    rec_inner.lock().await.push(plain);
+                                    let _ = writer.write_all(b"250 2.0.0 Ok: queued\r\n").await;
+                                } else if line.starts_with("QUIT") {
+                                    let _ = writer.write_all(b"221 2.0.0 Bye\r\n").await;
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        });
+
+        Self {
+            port,
+            received,
+            shutdown: tx,
+        }
+    }
 }

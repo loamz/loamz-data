@@ -94,10 +94,12 @@ fn services_form_one_line_with_no_loop() {
         "locations",
         "iam",
         "catalogs",
+        "lineage",
         "volumes",
         "tables",
         "compute",
         "queries",
+        "alerts",
         "mlflow",
         "lifecycle",
     ];

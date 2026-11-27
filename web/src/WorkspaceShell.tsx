@@ -1,4 +1,5 @@
 import {
+  Bell,
   Bot,
   Box,
   BookOpen,
@@ -30,7 +31,7 @@ import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { mayOpen, startOf } from "./roles";
-import { go, hrefOf, navigate, parseRoute, withMock, type Route } from "./route";
+import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
 import { JobDetail } from "./screens/JobDetail";
@@ -56,6 +57,10 @@ const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ defa
 const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
 const MlflowModel = lazy(() => import("./screens/ai/Model").then((m) => ({ default: m.Model })));
+const PipelinesList = lazy(() => import("./screens/pipelines/PipelinesList").then((m) => ({ default: m.PipelinesList })));
+const PipelineDetail = lazy(() => import("./screens/pipelines/PipelineDetail").then((m) => ({ default: m.PipelineDetail })));
+const AlertsList = lazy(() => import("./screens/alerts/AlertsList").then((m) => ({ default: m.AlertsList })));
+const AlertDetail = lazy(() => import("./screens/alerts/AlertDetail").then((m) => ({ default: m.AlertDetail })));
 
 function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () => void }) {
   if (collapsed) {
@@ -123,7 +128,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
     // Data engineering
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
-    { to: { screen: "pipelines", ws, to: "" }, label: "Pipelines", icon: Workflow, active: route.screen === "pipelines", show: true, group: "data" },
+    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "pipelines-airflow"].includes(route.screen), show: true, group: "data" },
 
     // AI/ML
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "ai" },
@@ -134,6 +139,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
+
+    // Alerts
+    { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
   ];
 
   // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.
@@ -143,7 +151,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     if (mine && !mayOpen(role, route.screen)) go(startOf(role, ws));
   }, [mine, role, route.screen, ws]);
   const item = (p: (typeof places)[number]) => (
-    <SidebarItem key={p.label} icon={p.icon} active={p.active} href={withMock(hrefOf(p.to), location.search)} onClick={navigate(p.to)}>
+    <SidebarItem key={p.label} icon={p.icon} active={p.active} href={hrefOf(p.to)} onClick={navigate(p.to)}>
       {p.label}
     </SidebarItem>
   );
@@ -167,7 +175,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               </UserMenu>
             }
           >
-            <div className="pb-1">
+            <div className="px-2 pb-2">
               <GlobalSearch ws={ws} inSidebar />
             </div>
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
@@ -214,10 +222,15 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
-                {route.screen === "pipelines" && <AirflowView ws={ws} to={route.to} />}
+                {route.screen === "pipelines-airflow" && <AirflowView ws={ws} to={route.to} />}
+                {route.screen === "pipelines" && <PipelinesList ws={ws} me={me} />}
+                {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} viewer={role === "viewer"} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
+                {route.screen === "alerts" && <AlertsList ws={ws} me={me} />}
+                {route.screen === "alert" && <AlertDetail ws={ws} id={route.id} me={me} />}
+                {route.screen === "alert-new" && <AlertDetail ws={ws} queryId={route.queryId} me={me} />}
               </Suspense>
               {route.screen === "queries" && <Queries ws={ws} me={me} />}
               {route.screen === "jobs" && <Jobs ws={ws} initialTab="jobs" />}
