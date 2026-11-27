@@ -25,11 +25,13 @@ import {
   confirmAction,
   toast,
   type Column,
+  Select,
 } from "@/design";
 import * as api from "@/api";
+import { AccessList } from "@/components/AccessList";
 import { StateBadge, span } from "@/components/RunBits";
 import { Principal } from "@/components/Principal";
-import { cadenceToEnglish } from "@/cron";
+import { cadenceToEnglish, cronToEnglish } from "@/cron";
 import { paginateRuns } from "@/pagination";
 import { shortId } from "@/kinds";
 import { when } from "@/format";
@@ -130,13 +132,55 @@ export function JobDetail({
   const [startedBefore, setStartedBefore] = useState<string>("");
   const [copiedId, setCopiedId] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [showScript, setShowScript] = useState(false);
+  const [loadedFileScript, setLoadedFileScript] = useState<string | null>(null);
+  const [fileScriptError, setFileScriptError] = useState<string | null>(null);
+  const [loadingScript, setLoadingScript] = useState(false);
 
   const schedulesLoad = useLoad(() => api.schedules(ws), ws);
   const allRunsLoad = useLoad(() => api.runs(ws, { kind: "job", limit: 200 }), ws);
 
   const schedule = (schedulesLoad.data ?? []).find((s) => s.id === id);
+  const [editCron, setEditCron] = useState("");
+  const [editTimeout, setEditTimeout] = useState("300");
+  useEffect(() => {
+    if (!schedule) return;
+    setEditCron(schedule.cadence_kind === "cron" ? schedule.cadence : "");
+  }, [schedule]);
   const { reload: reloadSchedules } = schedulesLoad;
   const { reload: reloadRuns } = allRunsLoad;
+
+  const isOwner = Boolean(
+    me &&
+      schedule &&
+      (schedule.owner === me.subject || schedule.owner === `user:${me.subject}`),
+  );
+
+  const toggleScript = async () => {
+    if (showScript) {
+      setShowScript(false);
+      return;
+    }
+    setShowScript(true);
+    if (
+      schedule?.definition?.kind === "job" &&
+      !schedule.definition.script &&
+      schedule.definition.file &&
+      loadedFileScript === null &&
+      !loadingScript
+    ) {
+      setLoadingScript(true);
+      setFileScriptError(null);
+      try {
+        const blob = await api.download(ws, schedule.definition.file.volume, schedule.definition.file.path);
+        setLoadedFileScript(await blob.text());
+      } catch (err) {
+        setFileScriptError(err instanceof Error ? err.message : "Could not load script.");
+      } finally {
+        setLoadingScript(false);
+      }
+    }
+  };
 
   // Filter runs belonging to this job definition by schedule_id
   const jobRuns = (allRunsLoad.data ?? []).filter((r) => {
@@ -257,6 +301,16 @@ export function JobDetail({
       <Body>
         <p className="text-sm text-muted">Loading job details…</p>
       </Body>
+    );
+  }
+
+  if (schedulesLoad.error) {
+    return (
+      <Page title="Could not load job" onBack={() => go({ screen: "jobs", ws })}>
+        <PageEmpty icon={Briefcase} title="Could not load job details">
+          {schedulesLoad.error.message}
+        </PageEmpty>
+      </Page>
     );
   }
 
@@ -381,9 +435,11 @@ export function JobDetail({
       />
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList variant="line">
           <TabsTrigger value="runs">Runs</TabsTrigger>
           <TabsTrigger value="tasks">Tasks</TabsTrigger>
+          <TabsTrigger value="settings">Settings</TabsTrigger>
+          <TabsTrigger value="permissions">Permissions</TabsTrigger>
         </TabsList>
 
         <TabsContent value="runs" className="mt-4">
@@ -424,13 +480,19 @@ export function JobDetail({
                 </div>
               </div>
 
-              <DataTable
-                columns={runColumns}
-                rows={pagination.items}
-                rowKey={(r) => r.id}
-                onOpen={(r) => go({ screen: "run", ws, id: r.id })}
-                empty={jobRuns.length === 0 ? "No runs for this job yet." : "No runs match the filter."}
-              />
+              {allRunsLoad.error ? (
+                <PageEmpty icon={Briefcase} title="Could not load runs">
+                  {allRunsLoad.error.message}
+                </PageEmpty>
+              ) : (
+                <DataTable
+                  columns={runColumns}
+                  rows={pagination.items}
+                  rowKey={(r) => r.id}
+                  onOpen={(r) => go({ screen: "run", ws, id: r.id })}
+                  empty={jobRuns.length === 0 ? "No runs for this job yet." : "No runs match the filter."}
+                />
+              )}
 
               {pagination.totalPages > 1 && (
                 <div className="flex items-center justify-end gap-2 pt-2">
@@ -460,30 +522,73 @@ export function JobDetail({
           <div className="rounded-lg border border-border bg-card p-4 space-y-4">
             {schedule.definition?.kind === "job" && (
               <>
-                <div>
-                  <h2 className="text-sm font-semibold">Task 1: Python script</h2>
-                  <p className="text-xs text-muted">Read-only view of the code executed by this job.</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {schedule.definition.file ? `Python file: ${schedule.definition.file.path}` : "Python script"}
+                    </h2>
+                    <p className="text-xs text-muted">
+                      {schedule.definition.file
+                        ? `Volume: ${schedule.definition.file.volume}`
+                        : "Inline Python script executed by this job."}
+                    </p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => void toggleScript()}>
+                    {showScript ? "Hide script" : "Show script"}
+                  </Button>
                 </div>
-                <pre className="scroll-area max-h-96 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
-                  {schedule.definition.script}
-                </pre>
+                {showScript && (
+                  loadingScript ? (
+                    <p className="text-xs text-muted">Loading script…</p>
+                  ) : fileScriptError ? (
+                    <p className="text-xs text-danger">{fileScriptError}</p>
+                  ) : (
+                    <pre className="scroll-area max-h-96 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
+                      {schedule.definition.script ?? loadedFileScript ?? ""}
+                    </pre>
+                  )
+                )}
+                <div className="border-t border-border pt-3 text-xs">
+                  <span className="font-medium text-foreground">Output: </span>
+                  <span className="text-muted">
+                    {jobRuns[0]?.spec?.output
+                      ? `Volume ${jobRuns[0].spec.output} (under runs/<run id>/)`
+                      : "Configured output volume or table"}
+                  </span>
+                </div>
               </>
             )}
             {schedule.definition?.kind === "sql" && (
               <>
                 <div>
-                  <h2 className="text-sm font-semibold">Task 1: SQL statement</h2>
-                  <p className="text-xs text-muted">Read-only view of the statement executed by this job.</p>
+                  <h2 className="text-sm font-semibold">SQL statement</h2>
+                  <p className="text-xs text-muted">Statement executed on each run of this job.</p>
                 </div>
                 <pre className="scroll-area max-h-96 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
                   {schedule.definition.sql}
                 </pre>
+                <div className="border-t border-border pt-3 text-xs">
+                  <span className="font-medium text-foreground">Output: </span>
+                  <span className="text-muted">SQL query result table</span>
+                </div>
+              </>
+            )}
+            {schedule.definition?.kind === "ingest" && (
+              <>
+                <div>
+                  <h2 className="text-sm font-semibold">File import</h2>
+                  <p className="text-xs text-muted">Automated file ingestion into an Iceberg table.</p>
+                </div>
+                <div className="text-xs space-y-1">
+                  <p><span className="font-medium">Source folder:</span> {(schedule.definition.ingest ?? schedule.definition).folder || "/"}</p>
+                  <p><span className="font-medium">Output table:</span> {(schedule.definition.ingest ?? schedule.definition).target || "—"}</p>
+                </div>
               </>
             )}
             {schedule.definition?.kind === "maintenance" && (
               <>
                 <div>
-                  <h2 className="text-sm font-semibold">Task 1: Table maintenance</h2>
+                  <h2 className="text-sm font-semibold">Table maintenance</h2>
                   <p className="text-xs text-muted">Automated table compaction and snapshot expiration.</p>
                 </div>
                 <p className="text-xs text-foreground">
@@ -495,6 +600,68 @@ export function JobDetail({
               <p className="text-xs text-muted">No task definition available for this job.</p>
             )}
           </div>
+        </TabsContent>
+
+        <TabsContent value="settings" className="mt-4">
+          <div className="max-w-xl rounded-lg border border-border bg-card p-4 space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold">Schedule settings</h2>
+              <p className="text-xs text-muted">
+                {isOwner
+                  ? "Configure cron, timeout, and run identity."
+                  : "Read-only: only the owner can edit this job's settings."}
+              </p>
+            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-foreground">Cron (UTC)</span>
+              <Input
+                aria-label="Cron expression"
+                value={editCron}
+                onChange={(e) => setEditCron(e.target.value)}
+                disabled={!isOwner}
+                placeholder="0 * * * *"
+                spellCheck={false}
+              />
+              <span className="block text-2xs text-muted">
+                {editCron ? cronToEnglish(editCron) : cadenceToEnglish(schedule.cadence_kind, schedule.cadence)}
+              </span>
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-foreground">Timeout</span>
+              <Select
+                aria-label="Timeout"
+                value={editTimeout}
+                onValueChange={setEditTimeout}
+                disabled={!isOwner}
+                options={[
+                  { value: "60", label: "1 minute" },
+                  { value: "300", label: "5 minutes" },
+                  { value: "900", label: "15 minutes" },
+                  { value: "3600", label: "1 hour" },
+                ]}
+              />
+            </label>
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-foreground">Run as</span>
+              <div className="rounded-md border border-border bg-background/50 px-3 py-2 text-xs">
+                <Principal id={schedule.owner} />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <p className="text-2xs text-muted">
+                {isOwner
+                  ? "In-place updates require PUT /schedules/{id} on the server. Pause or delete and recreate to change."
+                  : "Read-only view."}
+              </p>
+              <Button variant="primary" size="sm" disabled>
+                Save changes
+              </Button>
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="permissions" className="mt-4">
+          <AccessList ws={ws} id={schedule.id} />
         </TabsContent>
       </Tabs>
     </Body>

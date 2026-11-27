@@ -351,6 +351,7 @@ export interface SubmitJobRequest {
   inputs?: string[];
   reads?: string[];
   output?: string;
+  table_writes?: string[];
   target?: string;
   timeout_s?: number;
 }
@@ -470,6 +471,7 @@ export interface CreateScheduleRequest {
     inputs?: string[];
     reads?: string[];
     output?: string;
+    table_writes?: string[];
     target?: string;
     timeout_s?: number;
   };

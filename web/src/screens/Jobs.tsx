@@ -1,5 +1,5 @@
-import { Briefcase, Calendar, MoreHorizontal, Play, Plus, Search, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Briefcase, FileCode, MoreHorizontal, Play, Plus, Search, TerminalSquare, Upload } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Badge,
   Body,
@@ -11,7 +11,9 @@ import {
   MenuItem,
   MenuTrigger,
   ObjectHeader,
+  PageEmpty,
   Segmented,
+  Select,
   Tabs,
   TabsContent,
   TabsList,
@@ -27,7 +29,8 @@ import { IngestWizard } from "@/components/IngestWizard";
 import { NewJob } from "@/components/NewJob";
 import { StateBadge, span } from "@/components/RunBits";
 import { Principal } from "@/components/Principal";
-import { cadenceToEnglish, triggerDescription } from "@/cron";
+import { cadenceToEnglish } from "@/cron";
+import { filterRuns, filterSchedules, summarizeLast24h, type JobsTabFilter, type RunsTimeFilter } from "@/jobRuns";
 import { shortId } from "@/kinds";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
@@ -49,12 +52,11 @@ function statusDotColor(state: api.RunState): string {
   }
 }
 
-/** Renders the last 5 runs of a job definition as small colored status dots with tooltips. */
-function StatusDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
+/** Renders the last run state dot (and up to 5 recent runs) with tooltips. */
+function LastRunDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
   if (runs.length === 0) {
     return <span className="text-xs text-muted">—</span>;
   }
-  // Up to 5 most recent runs, displayed chronologically (oldest to newest)
   const recent = [...runs].slice(0, 5).reverse();
 
   return (
@@ -63,10 +65,7 @@ function StatusDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
         {recent.map((r) => {
           const tip = `${r.state.replace("_", " ")} · ${when(r.created_ms)}${r.run_ms >= 0 ? ` · ${span(r.run_ms)}` : ""}`;
           return (
-            <Tooltip
-              key={r.id}
-              label={tip}
-            >
+            <Tooltip key={r.id} label={tip}>
               <button
                 type="button"
                 aria-label={`Run ${shortId(r.id)}: ${r.state}`}
@@ -75,7 +74,7 @@ function StatusDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
                   go({ screen: "run", ws, id: r.id });
                 }}
                 className={`h-2.5 w-2.5 rounded-full transition-transform hover:scale-125 focus:outline-none ${statusDotColor(
-                  r.state
+                  r.state,
                 )}`}
               />
             </Tooltip>
@@ -86,8 +85,62 @@ function StatusDots({ runs, ws }: { runs: api.Run[]; ws: string }) {
   );
 }
 
+/** A 24-hour status stripe (green, red, running) above the Runs table. */
+function LastDayStripe({ runs }: { runs: api.Run[] }) {
+  const summary = useMemo(() => summarizeLast24h(runs), [runs]);
+  if (summary.total === 0) {
+    return (
+      <div className="rounded-md border border-border bg-card px-3 py-2 text-xs text-muted">
+        Last 24 hours: no runs recorded.
+      </div>
+    );
+  }
+  const pct = (n: number) => `${Math.max(2, Math.round((n / summary.total) * 100))}%`;
+  return (
+    <div className="space-y-1.5 rounded-md border border-border bg-card px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-foreground">Last 24 hours</span>
+        <div className="flex flex-wrap items-center gap-3 text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            {summary.succeeded} succeeded
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
+            {summary.failed} failed
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-sky-500" />
+            {summary.running} running
+          </span>
+          {summary.cancelled > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-zinc-400" />
+              {summary.cancelled} cancelled
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-background/60" role="img" aria-label={`Last 24 hours: ${summary.succeeded} succeeded, ${summary.failed} failed, ${summary.running} running`}>
+        {summary.succeeded > 0 && (
+          <div style={{ width: pct(summary.succeeded) }} className="h-full bg-emerald-500" title={`${summary.succeeded} succeeded`} />
+        )}
+        {summary.running > 0 && (
+          <div style={{ width: pct(summary.running) }} className="h-full bg-sky-500" title={`${summary.running} running`} />
+        )}
+        {summary.failed > 0 && (
+          <div style={{ width: pct(summary.failed) }} className="h-full bg-rose-500" title={`${summary.failed} failed`} />
+        )}
+        {summary.cancelled > 0 && (
+          <div style={{ width: pct(summary.cancelled) }} className="h-full bg-zinc-400" title={`${summary.cancelled} cancelled`} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
- * Jobs & Pipelines Screen: Databricks-style job definitions list and flat runs history.
+ * Jobs Screen: job definitions list, flat runs history, and a placeholder for Pipelines (0009, hidden until offered).
  */
 export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jobs" | "runs" }) {
   const [topTab, setTopTab] = useState<string>(initialTab);
@@ -97,8 +150,17 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
   const [creating, setCreating] = useState(false);
   const [ingesting, setIngesting] = useState(false);
   const [nameFilter, setNameFilter] = useState("");
-  const [ownerFilter, setOwnerFilter] = useState<"all" | "mine">("all");
+  const [jobsTab, setJobsTab] = useState<JobsTabFilter>("all");
+
+  // Runs tab filters
   const [runListFilter, setRunListFilter] = useState("");
+  const [runStateFilter, setRunStateFilter] = useState<api.RunState | "all">("all");
+  const [runPersonFilter, setRunPersonFilter] = useState<string>("all");
+  const [runJobFilter, setRunJobFilter] = useState<string>("all");
+  const [runTimeFilter, setRunTimeFilter] = useState<RunsTimeFilter>("all");
+
+  // Multi-step DAG pipelines (proposal 0009) are hidden until the server offers them.
+  const pipelinesOffered = false;
 
   const whoAmI = useLoad(api.me, "me");
   const me = whoAmI.data;
@@ -120,28 +182,50 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     return () => clearInterval(t);
   }, [live, reloadRuns]);
 
-  // Group runs by schedule_id for the last-5 status dots
-  const runsByScheduleId = new Map<string, api.Run[]>();
-  for (const r of allRuns) {
-    if (!r.schedule_id) continue;
-    const list = runsByScheduleId.get(r.schedule_id);
-    if (list) list.push(r);
-    else runsByScheduleId.set(r.schedule_id, [r]);
-  }
+  const runsByScheduleId = useMemo(() => {
+    const map = new Map<string, api.Run[]>();
+    for (const r of allRuns) {
+      if (!r.schedule_id) continue;
+      const list = map.get(r.schedule_id);
+      if (list) list.push(r);
+      else map.set(r.schedule_id, [r]);
+    }
+    return map;
+  }, [allRuns]);
 
-  // Filtered schedules for the Jobs tab
-  const filteredSchedules = schedules.filter((s) => {
-    if (nameFilter.trim() && !s.name.toLowerCase().includes(nameFilter.trim().toLowerCase())) {
-      return false;
+  const filteredSchedules = useMemo(
+    () => filterSchedules(schedules, { tab: jobsTab, name: nameFilter, mySubject: me?.subject }),
+    [schedules, jobsTab, nameFilter, me?.subject],
+  );
+
+  const peopleOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allRuns) {
+      if (r.requested_by) set.add(r.requested_by);
     }
-    if (ownerFilter === "mine" && me) {
-      const myUser = `user:${me.subject}`;
-      if (s.owner && s.owner !== me.subject && s.owner !== myUser) {
-        return false;
-      }
-    }
-    return true;
-  });
+    return [{ value: "all", label: "Anyone" }, ...[...set].sort().map((p) => ({ value: p, label: p }))];
+  }, [allRuns]);
+
+  const jobFilterOptions = useMemo(
+    () => [
+      { value: "all", label: "All jobs" },
+      { value: "adhoc", label: "Ad-hoc runs" },
+      ...schedules.map((s) => ({ value: s.id, label: s.name })),
+    ],
+    [schedules],
+  );
+
+  const flatRuns = useMemo(
+    () =>
+      filterRuns(allRuns, {
+        text: runListFilter,
+        state: runStateFilter,
+        person: runPersonFilter,
+        job: runJobFilter,
+        time: runTimeFilter,
+      }),
+    [allRuns, runListFilter, runStateFilter, runPersonFilter, runJobFilter, runTimeFilter],
+  );
 
   const handleRunNow = async (s: api.Schedule, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -190,44 +274,34 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     }
   };
 
-  // Columns for the Job Definitions table
   const jobColumns: Column<api.Schedule>[] = [
     {
       key: "name",
       header: "Name",
       width: "fill",
-      cell: (s) => {
-        const ingest = s.definition?.kind === "ingest" ? (s.definition.ingest ?? s.definition) : null;
-        return (
-          <div className="flex flex-col gap-0.5">
-            <span className="font-medium text-accent hover:underline">
-              {s.name}
-            </span>
-            {ingest && (
-              <span className="text-2xs text-muted">
-                Ingest: {ingest.folder || "/"} → {ingest.target}
-              </span>
-            )}
-          </div>
-        );
-      },
+      cell: (s) => (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-accent hover:underline">{s.name}</span>
+          {s.last_error && (
+            <span className="line-clamp-1 text-2xs text-danger">{s.last_error}</span>
+          )}
+        </div>
+      ),
     },
     {
-      key: "trigger",
-      header: "Trigger",
-      cell: (s) => {
-        const desc = triggerDescription(s);
-        const isActive = s.state === "active";
-        return (
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-1.5">
-              <span className={`inline-block h-2 w-2 rounded-full ${isActive ? "bg-emerald-500" : "bg-amber-500"}`} />
-              <span className="text-xs font-medium text-foreground">{desc.status}</span>
-            </div>
-            <span className="text-2xs text-muted">{desc.cadenceText}</span>
-          </div>
-        );
-      },
+      key: "last_run",
+      header: "Last run",
+      cell: (s) => <LastRunDots runs={runsByScheduleId.get(s.id) ?? []} ws={ws} />,
+    },
+    {
+      key: "schedule",
+      header: "Schedule",
+      cell: (s) => (
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs text-foreground">{cadenceToEnglish(s.cadence_kind, s.cadence)}</span>
+          {s.state !== "active" && <Badge tone="neutral">paused</Badge>}
+        </div>
+      ),
     },
     {
       key: "owner",
@@ -235,18 +309,13 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
       cell: (s) => <Principal id={s.owner} />,
     },
     {
-      key: "tags",
-      header: "Tags",
+      key: "next_run",
+      header: "Next run",
       cell: (s) => (
         <span className="text-xs text-muted">
-          {s.tags && s.tags.length > 0 ? s.tags.join(", ") : "—"}
+          {s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused"}
         </span>
       ),
-    },
-    {
-      key: "recent_runs",
-      header: "Last 5 runs",
-      cell: (s) => <StatusDots runs={runsByScheduleId.get(s.id) ?? []} ws={ws} />,
     },
     {
       key: "actions",
@@ -254,21 +323,21 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
       align: "right",
       cell: (s) => (
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <Button variant="ghost" size="sm" onClick={(e) => handleRunNow(s, e)}>
-            <Play className="h-3.5 w-3.5" /> Run now
-          </Button>
           <Menu>
             <MenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted hover:text-foreground">
-                <MoreHorizontal className="h-4 w-4" />
+              <Button variant="ghost" size="icon" aria-label={`Actions for ${s.name}`}>
+                <MoreHorizontal />
               </Button>
             </MenuTrigger>
             <MenuContent align="end">
-              <MenuItem onClick={() => handlePauseResume(s)}>
-                {s.state === "active" ? "Pause schedule" : "Resume schedule"}
+              <MenuItem onClick={(e) => void handleRunNow(s, e)}>
+                <Play /> Run now
               </MenuItem>
-              <MenuItem className="text-danger" onClick={() => handleDelete(s)}>
-                Delete schedule
+              <MenuItem onClick={() => void handlePauseResume(s)}>
+                {s.state === "active" ? "Pause" : "Resume"}
+              </MenuItem>
+              <MenuItem className="text-danger" onClick={() => void handleDelete(s)}>
+                Delete
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -277,10 +346,6 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     },
   ];
 
-  // Columns for the Runs history tab (from original Jobs screen)
-  const flatRuns = allRuns.filter((r) =>
-    r.title.toLowerCase().includes(runListFilter.trim().toLowerCase())
-  );
   const runColumns: Column<api.Run>[] = [
     { key: "state", header: "Status", cell: (r) => <StateBadge state={r.state} /> },
     {
@@ -298,7 +363,7 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     },
     {
       key: "on",
-      header: "Sandbox on",
+      header: "Compute",
       cell: (r) => computesLoad.data?.find((c) => c.id === r.target_id)?.name ?? "removed",
     },
     { key: "at", header: "Started", cell: (r) => when(r.created_ms) },
@@ -310,13 +375,19 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     },
   ];
 
+  const showTwoWaysEmpty =
+    !schedulesLoad.loading &&
+    !schedulesLoad.error &&
+    schedules.length === 0 &&
+    !nameFilter.trim();
+
   return (
     <Body>
       <ObjectHeader
         icon={Briefcase}
         title="Jobs"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => setIngesting(true)}>
               <Upload /> Ingest data
             </Button>
@@ -328,32 +399,34 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
       />
 
       <Tabs value={topTab} onValueChange={setTopTab}>
-        <TabsList>
+        <TabsList variant="line">
           <TabsTrigger value="jobs">Jobs</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
+          {pipelinesOffered && <TabsTrigger value="pipelines">Pipelines</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="jobs" className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <div className="relative w-64">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted pointer-events-none" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                value={jobsTab}
+                onChange={(v) => setJobsTab(v as JobsTabFilter)}
+                label="Filter jobs"
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "mine", label: "Mine" },
+                  { value: "scheduled", label: "Scheduled" },
+                ]}
+              />
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-2.5 top-2 text-muted" aria-hidden />
                 <Input
                   value={nameFilter}
                   onChange={(e) => setNameFilter(e.target.value)}
                   placeholder="Filter by name…"
-                  className="pl-8 text-xs"
+                  className="pl-9 text-xs"
                 />
               </div>
-              <Segmented
-                value={ownerFilter}
-                onChange={(v) => setOwnerFilter(v as "all" | "mine")}
-                label="Filter by owner"
-                options={[
-                  { value: "all", label: "All" },
-                  { value: "mine", label: "Owned by me" },
-                ]}
-              />
             </div>
             <span className="text-xs text-muted">
               {schedulesLoad.loading && !schedulesLoad.data
@@ -362,41 +435,126 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
             </span>
           </div>
 
-          <DataTable
-            columns={jobColumns}
-            rows={filteredSchedules}
-            rowKey={(s) => s.id}
-            onOpen={(s) => go({ screen: "job", ws, id: s.id })}
-            empty={
-              schedulesLoad.error?.message ??
-              (nameFilter
-                ? "No matching jobs found."
-                : "No job definitions yet. Create a schedule to automate runs over your data.")
-            }
-          />
+          {schedulesLoad.error ? (
+            <PageEmpty icon={Briefcase} title="Could not load jobs">
+              {schedulesLoad.error.message}
+            </PageEmpty>
+          ) : showTwoWaysEmpty ? (
+            <PageEmpty
+              icon={Briefcase}
+              title="No jobs yet"
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="primary" onClick={() => go({ screen: "files", ws })}>
+                    <FileCode /> Start from a file
+                  </Button>
+                  <Button variant="secondary" onClick={() => go({ screen: "sql", ws })}>
+                    <TerminalSquare /> Start from SQL
+                  </Button>
+                </div>
+              }
+            >
+              Run or schedule a Python or SQL file from your Workspace, or schedule a query from the SQL editor.
+            </PageEmpty>
+          ) : (
+            <DataTable
+              columns={jobColumns}
+              rows={filteredSchedules}
+              rowKey={(s) => s.id}
+              onOpen={(s) => go({ screen: "job", ws, id: s.id })}
+              empty={
+                schedulesLoad.loading
+                  ? "Loading…"
+                  : "No matching jobs found."
+              }
+            />
+          )}
         </TabsContent>
 
-        <TabsContent value="runs" className="mt-4">
-          <DataTable
-            columns={runColumns}
-            rows={flatRuns}
-            rowKey={(r) => r.id}
-            onOpen={(r) => go({ screen: "run", ws, id: r.id })}
-            filter={runListFilter}
-            onFilter={setRunListFilter}
-            count={
-              runsLoad.loading && !runsLoad.data
-                ? "Loading…"
-                : `${flatRuns.length} ${flatRuns.length === 1 ? "run" : "runs"}`
-            }
-            empty={
-              runsLoad.error?.message ??
-              (runListFilter
-                ? "No matching runs."
-                : "No jobs yet. A job runs a Python script over tables and volumes you choose, and saves what it writes.")
-            }
-          />
+        <TabsContent value="runs" className="mt-4 space-y-4">
+          {!runsLoad.error && <LastDayStripe runs={allRuns} />}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-full sm:w-36">
+              <Select
+                aria-label="Filter by state"
+                value={runStateFilter}
+                onValueChange={(v) => setRunStateFilter(v as api.RunState | "all")}
+                options={[
+                  { value: "all", label: "All states" },
+                  { value: "succeeded", label: "Succeeded" },
+                  { value: "failed", label: "Failed" },
+                  { value: "running", label: "Running" },
+                  { value: "queued", label: "Queued" },
+                  { value: "cancelled", label: "Cancelled" },
+                  { value: "timed_out", label: "Timed out" },
+                ]}
+              />
+            </div>
+            <div className="w-full sm:w-40">
+              <Select
+                aria-label="Filter by person"
+                value={runPersonFilter}
+                onValueChange={setRunPersonFilter}
+                options={peopleOptions}
+              />
+            </div>
+            <div className="w-full sm:w-44">
+              <Select
+                aria-label="Filter by job"
+                value={runJobFilter}
+                onValueChange={setRunJobFilter}
+                options={jobFilterOptions}
+              />
+            </div>
+            <div className="w-full sm:w-36">
+              <Select
+                aria-label="Filter by time"
+                value={runTimeFilter}
+                onValueChange={(v) => setRunTimeFilter(v as RunsTimeFilter)}
+                options={[
+                  { value: "all", label: "All time" },
+                  { value: "24h", label: "Last 24 hours" },
+                  { value: "7d", label: "Last 7 days" },
+                  { value: "30d", label: "Last 30 days" },
+                ]}
+              />
+            </div>
+          </div>
+
+          {runsLoad.error ? (
+            <PageEmpty icon={Briefcase} title="Could not load runs">
+              {runsLoad.error.message}
+            </PageEmpty>
+          ) : (
+            <DataTable
+              columns={runColumns}
+              rows={flatRuns}
+              rowKey={(r) => r.id}
+              onOpen={(r) => go({ screen: "run", ws, id: r.id })}
+              filter={runListFilter}
+              onFilter={setRunListFilter}
+              count={
+                runsLoad.loading && !runsLoad.data
+                  ? "Loading…"
+                  : `${flatRuns.length} ${flatRuns.length === 1 ? "run" : "runs"}`
+              }
+              empty={
+                runListFilter || runStateFilter !== "all" || runPersonFilter !== "all" || runJobFilter !== "all" || runTimeFilter !== "all"
+                  ? "No matching runs."
+                  : "No runs yet. A job runs a Python script or SQL statement and saves what it writes."
+              }
+            />
+          )}
         </TabsContent>
+
+        {pipelinesOffered && (
+          <TabsContent value="pipelines" className="mt-4">
+            <PageEmpty icon={Briefcase} title="Multi-step pipelines live in Workflows">
+              DAG workflows with step dependencies (proposal 0009) will appear here once enabled by the server.
+            </PageEmpty>
+          </TabsContent>
+        )}
       </Tabs>
 
       <NewJob

@@ -1,4 +1,4 @@
-import type { Run } from "./api";
+import type { Run, RunState, Schedule } from "./api";
 
 /**
  * Filters runs belonging to a specific schedule definition by schedule_id.
@@ -85,4 +85,85 @@ export function parseImportJob(script: string, stdout?: string, title?: string):
   }
 
   return { target, source, format, mode, rows };
+}
+
+export type JobsTabFilter = "all" | "mine" | "scheduled";
+
+export function filterSchedules(
+  schedules: Schedule[],
+  opts: { tab: JobsTabFilter; name: string; mySubject?: string },
+): Schedule[] {
+  const q = opts.name.trim().toLowerCase();
+  const myUser = opts.mySubject ? `user:${opts.mySubject}` : "";
+  return schedules.filter((s) => {
+    if (q && !s.name.toLowerCase().includes(q)) return false;
+    if (opts.tab === "mine" && opts.mySubject) {
+      if (s.owner && s.owner !== opts.mySubject && s.owner !== myUser) return false;
+    }
+    if (opts.tab === "scheduled" && s.state !== "active") {
+      return false;
+    }
+    return true;
+  });
+}
+
+export type RunsTimeFilter = "all" | "24h" | "7d" | "30d";
+
+export interface RunsFilterOptions {
+  text?: string;
+  state?: RunState | "all";
+  person?: string;
+  job?: string;
+  time?: RunsTimeFilter;
+  nowMs?: number;
+}
+
+export function filterRuns(runs: Run[], opts: RunsFilterOptions): Run[] {
+  const q = (opts.text ?? "").trim().toLowerCase();
+  const now = opts.nowMs ?? Date.now();
+  const cutoff =
+    opts.time === "24h"
+      ? now - 24 * 3600_000
+      : opts.time === "7d"
+        ? now - 7 * 24 * 3600_000
+        : opts.time === "30d"
+          ? now - 30 * 24 * 3600_000
+          : 0;
+
+  return runs.filter((r) => {
+    if (q && !r.title.toLowerCase().includes(q)) return false;
+    if (opts.state && opts.state !== "all" && r.state !== opts.state) return false;
+    if (opts.person && opts.person !== "all" && r.requested_by !== opts.person) return false;
+    if (opts.job && opts.job !== "all") {
+      if (opts.job === "adhoc") {
+        if (r.schedule_id) return false;
+      } else if (r.schedule_id !== opts.job) {
+        return false;
+      }
+    }
+    if (cutoff > 0 && r.created_ms < cutoff) return false;
+    return true;
+  });
+}
+
+export interface Last24hSummary {
+  total: number;
+  succeeded: number;
+  failed: number;
+  running: number;
+  cancelled: number;
+}
+
+export function summarizeLast24h(runs: Run[], nowMs = Date.now()): Last24hSummary {
+  const cutoff = nowMs - 24 * 3600_000;
+  const out: Last24hSummary = { total: 0, succeeded: 0, failed: 0, running: 0, cancelled: 0 };
+  for (const r of runs) {
+    if (r.created_ms < cutoff) continue;
+    out.total += 1;
+    if (r.state === "succeeded") out.succeeded += 1;
+    else if (r.state === "failed" || r.state === "timed_out") out.failed += 1;
+    else if (r.state === "running" || r.state === "queued") out.running += 1;
+    else out.cancelled += 1;
+  }
+  return out;
 }
