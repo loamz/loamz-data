@@ -45,7 +45,6 @@ import { PipelineRunsTab } from "@/components/pipelines/PipelineRunsTab";
 import { PipelineAuditTab } from "@/components/pipelines/PipelineAuditTab";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
-import { isMockEnabled, mockStore } from "@/mocks/pipelines";
 
 export function PipelineDetail({
   ws,
@@ -123,15 +122,7 @@ export function PipelineDetail({
     if (!ok) return;
 
     try {
-      if (isMockEnabled()) {
-        mockStore.drop(id);
-      } else {
-        try {
-          await api.drop(ws, id);
-        } catch {
-          mockStore.drop(id);
-        }
-      }
+      await api.drop(ws, id);
       toast.success(`Dropped ${pipeline.name}`);
       go({ screen: "pipelines", ws });
     } catch (e) {
@@ -142,15 +133,7 @@ export function PipelineDetail({
   const handleTransfer = async () => {
     if (!pipeline || !heir) return;
     try {
-      if (isMockEnabled()) {
-        mockStore.changeOwner(id, heir);
-      } else {
-        try {
-          await api.transfer(ws, id, heir);
-        } catch {
-          mockStore.changeOwner(id, heir);
-        }
-      }
+      await api.transfer(ws, id, heir);
       setHanding(false);
       setHeir("");
       toast.success("The owner was changed");

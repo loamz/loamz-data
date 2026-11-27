@@ -21,16 +21,16 @@ import {
   TerminalSquare,
   type LucideIcon,
 } from "lucide-react";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy } from "react";
 import { centralOrigin } from "./site";
-import { Button, Dialog, DialogContent, DialogFooter, Input, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn, toast, useSidebarCollapsed } from "@/design";
+import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn, useSidebarCollapsed } from "@/design";
 import * as api from "./api";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
 import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
-import { go, hrefOf, navigate, parseRoute, withMock, type Route } from "./route";
+import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
 import { JobDetail } from "./screens/JobDetail";
@@ -105,31 +105,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   const who = useLoad(api.me, "me");
   const me = who.data;
   const mine = me?.workspaces.find((w) => w.id === ws);
-  const [newNotebookOpen, setNewNotebookOpen] = useState(false);
-  const [notebookName, setNotebookName] = useState("");
-  const [creatingNb, setCreatingNb] = useState(false);
-
-  const handleCreateNotebook = async () => {
-    let name = notebookName.trim().replace(/^\/+/, "");
-    if (!name) return;
-    if (!/\.ipynb$/i.test(name)) name = `${name}.ipynb`;
-    setCreatingNb(true);
-    try {
-      const places = await api.codePlaces(ws);
-      const volume = places.home.id;
-      const template = api.standardNotebookTemplate(name);
-      await api.upload(ws, volume, name, new Blob([template], { type: "application/json" }));
-      void api.startKernel(ws, "default").catch(() => undefined);
-      setNewNotebookOpen(false);
-      setNotebookName("");
-      toast.success("Created notebook", name);
-      go({ screen: "files", ws });
-    } catch (e) {
-      toast.error("Could not create notebook", e instanceof Error ? e.message : "");
-    } finally {
-      setCreatingNb(false);
-    }
-  };
 
   const places: {
     to: Route;
@@ -170,7 +145,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
   const shown = places.filter((p) => p.show);
   const item = (p: (typeof places)[number]) => (
-    <SidebarItem key={p.label} icon={p.icon} active={p.active} href={withMock(hrefOf(p.to), location.search)} onClick={navigate(p.to)}>
+    <SidebarItem key={p.label} icon={p.icon} active={p.active} href={hrefOf(p.to)} onClick={navigate(p.to)}>
       {p.label}
     </SidebarItem>
   );
@@ -194,17 +169,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               </UserMenu>
             }
           >
-            <div className="flex flex-col gap-1.5 px-2 pb-2">
+            <div className="px-2 pb-2">
               <GlobalSearch ws={ws} inSidebar />
-              <Button
-                variant="primary"
-                size="sm"
-                className="w-full justify-start gap-2 text-xs"
-                onClick={() => setNewNotebookOpen(true)}
-              >
-                <BookOpen className="size-3.5" />
-                <span>New notebook</span>
-              </Button>
             </div>
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
             <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
@@ -273,18 +239,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
           )}
         </div>
       </Workbench>
-
-      <Dialog open={newNotebookOpen} onOpenChange={(o) => !o && setNewNotebookOpen(false)}>
-        <DialogContent title="New notebook" description="Creates a standard .ipynb Jupyter notebook with Python 3 and Loamz SDK in your files.">
-          <form className="mt-4 space-y-4" onSubmit={(e) => { e.preventDefault(); void handleCreateNotebook(); }}>
-            <Input autoFocus value={notebookName} onChange={(e) => setNotebookName(e.target.value)} placeholder="analysis.ipynb" aria-label="Notebook name" />
-            <DialogFooter>
-              <Button type="button" variant="secondary" onClick={() => setNewNotebookOpen(false)}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={!notebookName.trim() || creatingNb}>Create notebook</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

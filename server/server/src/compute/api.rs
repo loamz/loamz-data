@@ -511,7 +511,6 @@ async fn lease(
                 "limits": {"memory_mb": l.limits.memory_mb, "cpu_millis": l.limits.cpu_millis, "timeout_s": l.limits.timeout_s},
                 "storage": l.storage,
                 "secrets": l.secrets,
-                "egress": l.egress,
             });
             return Ok(Json(body).into_response());
         }

@@ -6,13 +6,7 @@ import {
   COL_GAP,
   PADDING_X,
 } from "./components/lineage/LineageGraphLayout";
-import {
-  getMockLineage,
-  getMockTableQuality,
-  isMockEnabled,
-  type LineageNode,
-  type LineageEdge,
-} from "./mocks/lineage";
+import type { LineageNode, LineageEdge } from "./api";
 
 describe("Lineage Graph Layout", () => {
   const centerId = "table-center";
@@ -130,41 +124,5 @@ describe("Lineage Graph Layout", () => {
     const layout = computeGraphLayout(centerId, [nodes[2]], brokenEdges);
     expect(layout.nodes).toHaveLength(1);
     expect(layout.edges).toHaveLength(0); // broken edge dropped
-  });
-});
-
-describe("Mock Lineage & Quality", () => {
-  it("generates mock lineage respecting depth and direction", () => {
-    const upOnly = getMockLineage("tbl-trips", { direction: "up", depth: 1 });
-    expect(upOnly.nodes.some((n) => n.id === "tbl-trips")).toBe(true);
-    // Depth 1 upstream has direct sources (raw volume or stg table)
-    expect(upOnly.edges.every((e) => e.dst === "tbl-trips")).toBe(true);
-
-    const downOnly = getMockLineage("tbl-trips", { direction: "down", depth: 1 });
-    expect(downOnly.edges.every((e) => e.src === "tbl-trips")).toBe(true);
-
-    const fullBoth = getMockLineage("tbl-trips", { direction: "both", depth: 3 });
-    expect(fullBoth.nodes.length).toBeGreaterThan(3);
-    expect(fullBoth.edges.length).toBeGreaterThan(3);
-  });
-
-  it("generates mock table quality checks and history", () => {
-    const quality = getMockTableQuality("tbl-trips");
-    expect(quality.table_id).toBe("tbl-trips");
-    expect(quality.checks.length).toBeGreaterThan(0);
-    expect(quality.history.length).toBeGreaterThan(0);
-
-    const checkWithFail = quality.checks.find((c) => c.step_id === "check_fare_outliers");
-    expect(checkWithFail).toBeDefined();
-    expect(checkWithFail?.on_fail).toBe("warn");
-    expect(checkWithFail?.latest?.passed).toBe(false);
-
-    const passingCheck = quality.checks.find((c) => c.step_id === "check_no_null_keys");
-    expect(passingCheck).toBeDefined();
-    expect(passingCheck?.latest?.passed).toBe(true);
-  });
-
-  it("isMockEnabled returns false when window is undefined or mock!=1", () => {
-    expect(isMockEnabled()).toBe(false);
   });
 });

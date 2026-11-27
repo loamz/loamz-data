@@ -879,7 +879,6 @@ describe("until", () => {
   });
 });
 
-import { mockStore } from "./mocks/pipelines";
 import type { PipelineStep, SearchHit } from "./api";
 import { computeStepDepths } from "./components/pipelines/PipelineGraph";
 import {
@@ -997,53 +996,10 @@ describe("pipeline routes and search integration", () => {
   });
 });
 
-describe("pipeline mock store", () => {
-  it("lists, filters, and manages pipeline lifecycle", () => {
-    mockStore.reset();
-    const all = mockStore.list();
-    expect(all.length).toBeGreaterThanOrEqual(3);
-
-    const filtered = mockStore.list("orders");
-    expect(filtered.length).toBe(1);
-    expect(filtered[0].name).toBe("daily_orders");
-
-    const p = mockStore.get("p-daily-orders-001");
-    expect(p).not.toBeNull();
-    expect(p?.definition.steps.length).toBe(4);
-
-    const runs = mockStore.getRuns("p-daily-orders-001");
-    expect(runs.length).toBe(5);
-
-    // Pause / Resume
-    mockStore.pause("p-daily-orders-001");
-    expect(mockStore.get("p-daily-orders-001")?.paused).toBe(true);
-
-    // Running a paused pipeline throws 409
-    expect(() => mockStore.run("p-daily-orders-001")).toThrow(/paused/);
-
-    mockStore.resume("p-daily-orders-001");
-    expect(mockStore.get("p-daily-orders-001")?.paused).toBe(false);
-
-    // Running an active pipeline creates a run
-    const { id: newRunId } = mockStore.run("p-daily-orders-001");
-    expect(newRunId).toBeTruthy();
-
-    const updatedRuns = mockStore.getRuns("p-daily-orders-001");
-    expect(updatedRuns[0].id).toBe(newRunId);
-    expect(updatedRuns[0].state).toBe("running");
-
-    // Cancel run
-    mockStore.cancel("p-daily-orders-001", newRunId);
-    const cancelledRuns = mockStore.getRuns("p-daily-orders-001");
-    expect(cancelledRuns[0].state).toBe("failed");
-  });
-});
-
 import {
-  alertMockStore,
-  evaluateCondition,
-  formatNotifySummary,
-} from "./mocks/alerts";
+  evalCondition as evaluateCondition,
+  formatAlertNotify as formatNotifySummary,
+} from "./api";
 import { formatCondition } from "./components/alerts/AlertBits";
 
 describe("alert condition evaluation", () => {
@@ -1148,60 +1104,5 @@ describe("alert routes and navigation", () => {
     expect(hrefOf({ screen: "alert", ws: WS, id: "alt-123" })).toBe("/alerts/alt-123");
     expect(hrefOf({ screen: "alert-new", ws: WS })).toBe("/alerts/new");
     expect(hrefOf({ screen: "alert-new", ws: WS, queryId: "q-456" })).toBe("/alerts/new?query=q-456");
-  });
-});
-
-describe("alert mock store operations", () => {
-  it("manages alert lifecycle: list, create, update, pause, resume, check, delete", () => {
-    alertMockStore.reset();
-    const initial = alertMockStore.list(WS);
-    expect(initial.length).toBeGreaterThanOrEqual(3);
-
-    // Filter by name
-    const filtered = alertMockStore.list(WS, "spike");
-    expect(filtered.length).toBe(1);
-    expect(filtered[0].id).toBe("alt-order-spike-01");
-
-    // Get
-    const alert = alertMockStore.get(WS, "alt-order-spike-01");
-    expect(alert).not.toBeNull();
-    expect(alert?.name).toBe("High order volume");
-
-    // Check / Run now
-    const checkRes = alertMockStore.check(WS, "alt-order-spike-01", [{ order_count: 750 }]);
-    expect(checkRes.verdict).toBe("triggered");
-    expect(checkRes.value).toBe(750);
-
-    const history = alertMockStore.history(WS, "alt-order-spike-01");
-    expect(history.length).toBeGreaterThanOrEqual(1);
-    expect(history[0].value).toBe(750);
-    expect(history[0].verdict).toBe("triggered");
-
-    // Pause / Resume
-    alertMockStore.pause(WS, "alt-order-spike-01");
-    expect(alertMockStore.get(WS, "alt-order-spike-01")?.state).toBe("paused");
-
-    alertMockStore.resume(WS, "alt-order-spike-01");
-    expect(alertMockStore.get(WS, "alt-order-spike-01")?.state).toBe("active");
-
-    // Create
-    const created = alertMockStore.create(WS, {
-      name: "Custom Test Alert",
-      sql: "SELECT 1 AS val",
-      condition: { column: "val", op: "==", value: 1 },
-      cadence_kind: "cron",
-      cadence: "0 * * * *",
-      notify: { kind: "email", to: ["test@example.com"] },
-    });
-    expect(created.name).toBe("Custom Test Alert");
-    expect(alertMockStore.get(WS, created.id)).not.toBeNull();
-
-    // Update
-    const updated = alertMockStore.update(WS, created.id, { name: "Renamed Alert" });
-    expect(updated.name).toBe("Renamed Alert");
-
-    // Delete
-    alertMockStore.delete(WS, created.id);
-    expect(alertMockStore.get(WS, created.id)).toBeNull();
   });
 });

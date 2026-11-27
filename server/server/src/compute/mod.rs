@@ -3,9 +3,7 @@
 //! what the work declared.
 
 pub mod api;
-pub mod connections;
 pub mod functions;
-pub mod kernels;
 pub mod knowledge;
 pub mod model;
 pub mod pipelines;

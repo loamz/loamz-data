@@ -2,17 +2,6 @@
 // server's own words, which are written to be shown to a person.
 
 import { signOut, token } from "./auth";
-import * as mockConnections from "./mocks/connections";
-import {
-  mock as isKernelMock,
-  mockGetKernel,
-  mockInterruptKernel,
-  mockListKernels,
-  mockRestartKernel,
-  mockStartKernel,
-  mockStopKernel,
-  standardNotebookTemplate,
-} from "./mocks/kernels";
 
 export class ApiError extends Error {
   constructor(
@@ -581,56 +570,74 @@ export const closeMlflowUi = (ws: string) => send("DELETE", `${W(ws)}/mlflow-ui/
 export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/sync`, {}).then(() => undefined, () => undefined);
 
 // Pipelines overview and operations (contract 0014 addendum)
-export type {
-  PipelineRunState,
-  PipelineStepState,
-  PipelineTrigger,
-  PipelineLastRun,
-  PipelineSummary,
-  PipelineStepRun,
-  PipelineRun,
-  PipelineDetail,
-} from "./mocks/pipelines";
-import { isMockEnabled, mockStore, type PipelineSummary, type PipelineDetail, type PipelineRun } from "./mocks/pipelines";
+export type PipelineRunState = "queued" | "running" | "success" | "failed";
+export type PipelineStepState = "none" | "queued" | "running" | "success" | "failed" | "upstream_failed" | "skipped";
+export type PipelineTrigger = "manual" | "schedule" | "api";
+
+export interface PipelineLastRun {
+  id: string;
+  state: PipelineRunState;
+  started_ms: number;
+  duration_ms: number;
+}
+
+export interface PipelineSummary {
+  id: string;
+  name: string;
+  path: string;
+  description?: string;
+  owner: string;
+  schedule: string | null;
+  paused: boolean;
+  steps: number;
+  last_run: PipelineLastRun | null;
+  next_run_ms: number | null;
+}
+
+export interface PipelineStepRun {
+  id: string;
+  state: PipelineStepState;
+  loamz_run_id: string | null;
+  tries: number;
+  started_ms?: number | null;
+  finished_ms?: number | null;
+}
+
+export interface PipelineRun {
+  id: string;
+  state: PipelineRunState;
+  trigger: PipelineTrigger;
+  started_ms: number;
+  finished_ms?: number | null;
+  duration_ms: number;
+  steps: PipelineStepRun[];
+}
+
+export interface PipelineDetail {
+  id: string;
+  name: string;
+  path: string;
+  owner: string;
+  schedule: string | null;
+  paused: boolean;
+  definition: PipelineDefinition;
+}
 
 export async function listPipelines(
   ws: string,
   params?: { q?: string; state?: string; limit?: number },
 ): Promise<PipelineSummary[]> {
-  if (isMockEnabled()) {
-    return mockStore.list(params?.q, params?.state, params?.limit);
-  }
   const q = new URLSearchParams();
   if (params?.q) q.set("q", params.q);
   if (params?.state) q.set("state", params.state);
   if (params?.limit) q.set("limit", String(params.limit));
   const query = q.toString() ? `?${q.toString()}` : "";
-  try {
-    const res = await json<{ items: PipelineSummary[] }>(send("GET", `${W(ws)}/pipelines${query}`));
-    return res.items;
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return mockStore.list(params?.q, params?.state, params?.limit);
-    }
-    throw err;
-  }
+  const res = await json<{ items: PipelineSummary[] }>(send("GET", `${W(ws)}/pipelines${query}`));
+  return res.items;
 }
 
 export async function getPipelineDetail(ws: string, id: string): Promise<PipelineDetail> {
-  if (isMockEnabled()) {
-    const p = mockStore.get(id);
-    if (!p) throw new ApiError(404, "Pipeline not found.");
-    return p;
-  }
-  try {
-    return await json<PipelineDetail>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      const p = mockStore.get(id);
-      if (p) return p;
-    }
-    throw err;
-  }
+  return await json<PipelineDetail>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
 }
 
 export async function listPipelineRuns(
@@ -638,134 +645,103 @@ export async function listPipelineRuns(
   id: string,
   params?: { limit?: number; before_ms?: number },
 ): Promise<PipelineRun[]> {
-  if (isMockEnabled()) {
-    return mockStore.getRuns(id, params?.limit, params?.before_ms);
-  }
   const q = new URLSearchParams();
   if (params?.limit) q.set("limit", String(params.limit));
   if (params?.before_ms) q.set("before_ms", String(params.before_ms));
   const query = q.toString() ? `?${q.toString()}` : "";
-  try {
-    const res = await json<{ items: PipelineRun[] }>(send("GET", `${W(ws)}/pipelines/${enc(id)}/runs${query}`));
-    return res.items;
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return mockStore.getRuns(id, params?.limit, params?.before_ms);
-    }
-    throw err;
-  }
+  const res = await json<{ items: PipelineRun[] }>(send("GET", `${W(ws)}/pipelines/${enc(id)}/runs${query}`));
+  return res.items;
 }
 
 export async function runPipeline(ws: string, id: string): Promise<{ id: string }> {
-  if (isMockEnabled()) {
-    return mockStore.run(id);
-  }
-  try {
-    return await json<{ id: string }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs`, {}));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return mockStore.run(id);
-    }
-    throw err;
-  }
+  return await json<{ id: string }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs`, {}));
 }
 
 export async function cancelPipelineRun(ws: string, id: string, runId: string): Promise<void> {
-  if (isMockEnabled()) {
-    mockStore.cancel(id, runId);
-    return;
-  }
-  try {
-    await send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/cancel`, {});
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      mockStore.cancel(id, runId);
-      return;
-    }
-    throw err;
-  }
+  await none(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/cancel`, {}));
 }
 
 export async function retryPipelineStep(ws: string, id: string, runId: string, stepId: string): Promise<void> {
-  if (isMockEnabled()) {
-    mockStore.retryStep(id, runId, stepId);
-    return;
-  }
-  try {
-    await send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/steps/${enc(stepId)}/retry`, {});
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      mockStore.retryStep(id, runId, stepId);
-      return;
-    }
-    throw err;
-  }
+  await none(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs/${enc(runId)}/steps/${enc(stepId)}/retry`, {}));
 }
 
 export async function pausePipeline(ws: string, id: string): Promise<void> {
-  if (isMockEnabled()) {
-    mockStore.pause(id);
-    return;
-  }
-  try {
-    await send("PUT", `${W(ws)}/pipelines/${enc(id)}/pause`, {});
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      mockStore.pause(id);
-      return;
-    }
-    throw err;
-  }
+  await none(send("PUT", `${W(ws)}/pipelines/${enc(id)}/pause`, {}));
 }
 
 export async function resumePipeline(ws: string, id: string): Promise<void> {
-  if (isMockEnabled()) {
-    mockStore.resume(id);
-    return;
-  }
-  try {
-    await send("PUT", `${W(ws)}/pipelines/${enc(id)}/resume`, {});
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      mockStore.resume(id);
-      return;
-    }
-    throw err;
-  }
+  await none(send("PUT", `${W(ws)}/pipelines/${enc(id)}/resume`, {}));
 }
 
 // Data quality and lineage (contracts 0019, 0020)
-export type {
-  QualityExpect,
-  QualityLatestResult,
-  QualityCheckItem,
-  QualityHistoryItem,
-  TableQualityResponse,
-  LineageVia,
-  LineageNode,
-  LineageEdge,
-  LineageGraph,
-} from "./mocks/lineage";
-import {
-  isMockEnabled as isLineageMock,
-  getMockTableQuality,
-  getMockLineage,
-  type TableQualityResponse,
-  type LineageGraph,
-} from "./mocks/lineage";
+export interface QualityExpect {
+  column: string;
+  op: string;
+  value: string | number;
+}
+
+export interface QualityLatestResult {
+  run_key: string;
+  passed: boolean;
+  value: string;
+  at_ms: number;
+}
+
+export interface QualityCheckItem {
+  pipeline_id: string;
+  pipeline_name: string;
+  step_id: string;
+  sql: string;
+  expect: QualityExpect;
+  on_fail: "fail" | "warn" | string;
+  latest: QualityLatestResult | null;
+}
+
+export interface QualityHistoryItem {
+  pipeline_id: string;
+  pipeline_name: string;
+  step_id: string;
+  run_key: string;
+  passed: boolean;
+  value: string;
+  at_ms: number;
+}
+
+export interface TableQualityResponse {
+  table_id: string;
+  checks: QualityCheckItem[];
+  history: QualityHistoryItem[];
+}
+
+export interface LineageVia {
+  kind: "pipeline" | "run" | "job" | "sql" | string;
+  id: string;
+  name: string;
+  who?: string;
+}
+
+export interface LineageNode {
+  id: string;
+  kind: "table" | "view" | "volume" | "model" | "feature_view" | "endpoint" | string;
+  name: string;
+  path: string;
+}
+
+export interface LineageEdge {
+  src: string;
+  dst: string;
+  via: LineageVia;
+  last_ms: number;
+  count: number;
+}
+
+export interface LineageGraph {
+  nodes: LineageNode[];
+  edges: LineageEdge[];
+}
 
 export async function getTableQuality(ws: string, tableId: string): Promise<TableQualityResponse> {
-  if (isLineageMock()) {
-    return getMockTableQuality(tableId);
-  }
-  try {
-    return await json<TableQualityResponse>(send("GET", `${W(ws)}/tables/${enc(tableId)}/quality`));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return getMockTableQuality(tableId);
-    }
-    throw err;
-  }
+  return await json<TableQualityResponse>(send("GET", `${W(ws)}/tables/${enc(tableId)}/quality`));
 }
 
 export async function getLineage(
@@ -773,180 +749,175 @@ export async function getLineage(
   id: string,
   params?: { direction?: "up" | "down" | "both"; depth?: number },
 ): Promise<LineageGraph> {
-  if (isLineageMock()) {
-    return getMockLineage(id, params);
-  }
   const q = new URLSearchParams();
   if (params?.direction) q.set("direction", params.direction);
   if (params?.depth) q.set("depth", String(params.depth));
   const query = q.toString() ? `?${q.toString()}` : "";
-  try {
-    return await json<LineageGraph>(send("GET", `${W(ws)}/securables/${enc(id)}/lineage${query}`));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return getMockLineage(id, params);
-    }
-    throw err;
-  }
+  return await json<LineageGraph>(send("GET", `${W(ws)}/securables/${enc(id)}/lineage${query}`));
 }
 
 // Alerts API (contract 0019)
-export type {
-  AlertOperator,
-  AlertState,
-  AlertVerdict,
-  AlertCondition,
-  AlertNotify,
-  Alert,
-  AlertDraft,
-  AlertHistoryEntry,
-  AlertCheckResult,
-} from "./mocks/alerts";
-import {
-  alertMockStore,
-  evaluateCondition as evalCondition,
-  formatNotifySummary as formatAlertNotify,
-  type Alert,
-  type AlertDraft,
-  type AlertHistoryEntry,
-  type AlertCheckResult,
-} from "./mocks/alerts";
-export { evalCondition, formatAlertNotify };
+export type AlertOperator = ">" | ">=" | "<" | "<=" | "==" | "!=" | "rows_exist" | "no_rows";
+export type AlertState = "active" | "paused";
+export type AlertVerdict = "ok" | "triggered" | "error";
+
+export interface AlertCondition {
+  column?: string;
+  op: AlertOperator;
+  value?: number | string;
+}
+
+export type AlertNotify =
+  | { kind: "webhook"; ref: string; to?: never }
+  | { kind: "email"; to: string[]; ref?: never }
+  | { kind: "both"; ref: string; to: string[] };
+
+export interface Alert {
+  id: string;
+  workspace_id: string;
+  name: string;
+  owner: string;
+  sql: string;
+  query_id?: string | null;
+  condition: AlertCondition;
+  cadence_kind: "cron" | "interval";
+  cadence: string;
+  notify: AlertNotify;
+  state: AlertState;
+  last_checked_ms: number | null;
+  last_state: AlertVerdict | null;
+  last_value: string | number | null;
+  shared?: boolean;
+  created_ms: number;
+  updated_ms: number;
+}
+
+export interface AlertDraft {
+  name: string;
+  sql: string;
+  query_id?: string | null;
+  condition: AlertCondition;
+  cadence_kind: "cron" | "interval";
+  cadence: string;
+  notify: AlertNotify;
+  shared?: boolean;
+}
+
+export interface AlertHistoryEntry {
+  id: string;
+  alert_id: string;
+  checked_ms: number;
+  verdict: AlertVerdict;
+  value: string | number | null;
+  error?: string | null;
+}
+
+export interface AlertCheckResult {
+  alert_id: string;
+  verdict: AlertVerdict;
+  checked_ms: number;
+  value: string | number | null;
+  error?: string | null;
+  rows?: Record<string, unknown>[];
+}
+
+export function evalCondition(
+  condition: AlertCondition,
+  rows: Record<string, unknown>[],
+): { verdict: "ok" | "triggered"; value: string | number | null } {
+  if (condition.op === "rows_exist") {
+    const triggered = rows.length > 0;
+    return { verdict: triggered ? "triggered" : "ok", value: rows.length };
+  }
+  if (condition.op === "no_rows") {
+    const triggered = rows.length === 0;
+    return { verdict: triggered ? "triggered" : "ok", value: rows.length };
+  }
+  if (rows.length === 0) {
+    return { verdict: "ok", value: null };
+  }
+  const firstRow = rows[0]!;
+  let rawVal: unknown;
+  if (condition.column && condition.column in firstRow) {
+    rawVal = firstRow[condition.column];
+  } else {
+    const values = Object.values(firstRow);
+    rawVal = values.length > 0 ? values[0] : null;
+  }
+  const numRow = Number(rawVal);
+  const numTarget = Number(condition.value);
+  const isNumeric = !isNaN(numRow) && !isNaN(numTarget) && condition.value !== "" && condition.value !== undefined;
+  let triggered = false;
+  switch (condition.op) {
+    case ">":
+      triggered = isNumeric ? numRow > numTarget : String(rawVal) > String(condition.value ?? "");
+      break;
+    case ">=":
+      triggered = isNumeric ? numRow >= numTarget : String(rawVal) >= String(condition.value ?? "");
+      break;
+    case "<":
+      triggered = isNumeric ? numRow < numTarget : String(rawVal) < String(condition.value ?? "");
+      break;
+    case "<=":
+      triggered = isNumeric ? numRow <= numTarget : String(rawVal) <= String(condition.value ?? "");
+      break;
+    case "==":
+      triggered = isNumeric ? numRow === numTarget : String(rawVal) === String(condition.value ?? "");
+      break;
+    case "!=":
+      triggered = isNumeric ? numRow !== numTarget : String(rawVal) !== String(condition.value ?? "");
+      break;
+  }
+  return { verdict: triggered ? "triggered" : "ok", value: rawVal as string | number | null };
+}
+
+export function formatAlertNotify(notify: AlertNotify | null | undefined): string {
+  if (!notify) return "No notifications";
+  if (notify.kind === "webhook") return `Webhook: ${notify.ref}`;
+  if (notify.kind === "email") return `Email: ${notify.to.join(", ")}`;
+  if (notify.kind === "both") return `Webhook: ${notify.ref} · Email: ${notify.to.join(", ")}`;
+  return "None";
+}
 
 export async function listAlerts(ws: string, query?: string): Promise<Alert[]> {
-  if (isMockEnabled()) {
-    return alertMockStore.list(ws, query);
-  }
   const q = query ? `?q=${encodeURIComponent(query)}` : "";
-  try {
-    const res = await json<{ items: Alert[] } | Alert[]>(send("GET", `${W(ws)}/alerts${q}`));
-    return Array.isArray(res) ? res : res.items;
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.list(ws, query);
-    }
-    throw err;
-  }
+  const res = await json<{ items: Alert[] } | Alert[]>(send("GET", `${W(ws)}/alerts${q}`));
+  return Array.isArray(res) ? res : res.items;
 }
 
 export async function getAlert(ws: string, id: string): Promise<Alert> {
-  if (isMockEnabled()) {
-    const a = alertMockStore.get(ws, id);
-    if (!a) throw new ApiError(404, "Alert not found");
-    return a;
-  }
-  try {
-    return await json<Alert>(send("GET", `${W(ws)}/alerts/${enc(id)}`));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      const a = alertMockStore.get(ws, id);
-      if (a) return a;
-    }
-    throw err;
-  }
+  return await json<Alert>(send("GET", `${W(ws)}/alerts/${enc(id)}`));
 }
 
 export async function createAlert(ws: string, draft: AlertDraft): Promise<Alert> {
-  if (isMockEnabled()) {
-    return alertMockStore.create(ws, draft);
-  }
-  try {
-    return await json<Alert>(send("POST", `${W(ws)}/alerts`, draft));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.create(ws, draft);
-    }
-    throw err;
-  }
+  return await json<Alert>(send("POST", `${W(ws)}/alerts`, draft));
 }
 
 export async function updateAlert(ws: string, id: string, draft: Partial<AlertDraft>): Promise<Alert> {
-  if (isMockEnabled()) {
-    return alertMockStore.update(ws, id, draft);
-  }
-  try {
-    return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}`, draft));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.update(ws, id, draft);
-    }
-    throw err;
-  }
+  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}`, draft));
 }
 
 export async function deleteAlert(ws: string, id: string): Promise<void> {
-  if (isMockEnabled()) {
-    alertMockStore.delete(ws, id);
-    return;
-  }
-  try {
-    await send("DELETE", `${W(ws)}/alerts/${enc(id)}`);
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      alertMockStore.delete(ws, id);
-      return;
-    }
-    throw err;
-  }
+  await none(send("DELETE", `${W(ws)}/alerts/${enc(id)}`));
 }
 
 export async function checkAlert(ws: string, id: string): Promise<AlertCheckResult> {
-  if (isMockEnabled()) {
-    return alertMockStore.check(ws, id);
-  }
-  try {
-    return await json<AlertCheckResult>(send("POST", `${W(ws)}/alerts/${enc(id)}/check`, {}));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.check(ws, id);
-    }
-    throw err;
-  }
+  return await json<AlertCheckResult>(send("POST", `${W(ws)}/alerts/${enc(id)}/check`, {}));
 }
 
 export async function pauseAlert(ws: string, id: string): Promise<Alert> {
-  if (isMockEnabled()) {
-    return alertMockStore.pause(ws, id);
-  }
-  try {
-    return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/pause`, {}));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.pause(ws, id);
-    }
-    throw err;
-  }
+  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/pause`, {}));
 }
 
 export async function resumeAlert(ws: string, id: string): Promise<Alert> {
-  if (isMockEnabled()) {
-    return alertMockStore.resume(ws, id);
-  }
-  try {
-    return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/resume`, {}));
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.resume(ws, id);
-    }
-    throw err;
-  }
+  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/resume`, {}));
 }
 
 export async function getAlertHistory(ws: string, id: string): Promise<AlertHistoryEntry[]> {
-  if (isMockEnabled()) {
-    return alertMockStore.history(ws, id);
-  }
-  try {
-    const res = await json<{ items: AlertHistoryEntry[] } | AlertHistoryEntry[]>(
-      send("GET", `${W(ws)}/alerts/${enc(id)}/history`),
-    );
-    return Array.isArray(res) ? res : res.items;
-  } catch (err: any) {
-    if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-      return alertMockStore.history(ws, id);
-    }
-    throw err;
-  }
+  const res = await json<{ items: AlertHistoryEntry[] } | AlertHistoryEntry[]>(
+    send("GET", `${W(ws)}/alerts/${enc(id)}/history`),
+  );
+  return Array.isArray(res) ? res : res.items;
 }
 
 // Function schemas visible and executable by the current caller.
@@ -980,202 +951,3 @@ export const knowledgeOutline = (ws: string, id: string, path: string) =>
 export const knowledgeSection = (ws: string, id: string, path: string, node: string) =>
   json<{ text: string }>(send("GET", `${W(ws)}/knowledge/${enc(id)}/section?path=${enc(path)}&node_id=${enc(node)}`));
 export const knowledgeModels = (ws: string) => json<{ data: { id: string; kind: string }[] }>(send("GET", `${W(ws)}/gateway/v1/models`));
-
-// Connections and Ingestion (proposal 0020)
-export type ConnectionKind = "postgres" | "mysql" | "http" | "s3" | "sheets";
-
-export interface Connection {
-  name: string;
-  kind: ConnectionKind;
-  host: string;
-  port?: number;
-  database?: string;
-  username?: string;
-  secret?: string;
-  allowed_hosts?: string[];
-  last_tested_ms?: number | null;
-  status?: "ok" | "failed" | "untested";
-  used_by?: string[];
-  created_ms?: number;
-}
-
-export interface ConnectionTestResult {
-  ok: boolean;
-  message?: string;
-  latency_ms?: number;
-  tables?: string[];
-  columns?: string[];
-  rows?: (string | number | boolean | null)[][];
-}
-
-export interface CreateConnectionRequest {
-  name: string;
-  kind: ConnectionKind;
-  host: string;
-  port?: number;
-  database?: string;
-  username?: string;
-  secret: string;
-  allowed_hosts?: string[];
-}
-
-export interface IngestRequest {
-  connection: string;
-  source: {
-    tables?: string[];
-    query?: string;
-    endpoint?: string;
-  };
-  target: string;
-  mode: "replace" | "append" | "merge";
-  key?: string;
-}
-
-export const connections = async (ws: string): Promise<Connection[]> => {
-  if (mockConnections.isMockActive()) return mockConnections.getConnections(ws);
-  try {
-    const res = await json<{ items: Connection[] }>(send("GET", `${W(ws)}/connections`));
-    return res.items;
-  } catch (err) {
-    if (mockConnections.shouldFallback(err)) return mockConnections.getConnections(ws);
-    throw err;
-  }
-};
-
-export const createConnection = async (ws: string, body: CreateConnectionRequest): Promise<Connection> => {
-  if (mockConnections.isMockActive()) return mockConnections.createConnection(ws, body);
-  try {
-    return await json<Connection>(send("POST", `${W(ws)}/connections`, body));
-  } catch (err) {
-    if (mockConnections.shouldFallback(err)) return mockConnections.createConnection(ws, body);
-    throw err;
-  }
-};
-
-export const deleteConnection = async (ws: string, name: string): Promise<void> => {
-  if (mockConnections.isMockActive()) return mockConnections.deleteConnection(ws, name);
-  try {
-    await send("DELETE", `${W(ws)}/connections/${enc(name)}`);
-  } catch (err) {
-    if (mockConnections.shouldFallback(err)) return mockConnections.deleteConnection(ws, name);
-    throw err;
-  }
-};
-
-export const testConnection = async (
-  ws: string,
-  name: string,
-  options?: { table?: string; query?: string }
-): Promise<ConnectionTestResult> => {
-  if (mockConnections.isMockActive()) return mockConnections.testConnection(ws, name, options);
-  try {
-    return await json<ConnectionTestResult>(send("POST", `${W(ws)}/connections/${enc(name)}/test`, options ?? {}));
-  } catch (err) {
-    if (mockConnections.shouldFallback(err)) return mockConnections.testConnection(ws, name, options);
-    throw err;
-  }
-};
-
-export const submitIngest = async (ws: string, body: IngestRequest): Promise<Run> => {
-  if (mockConnections.isMockActive()) return mockConnections.submitIngest(ws, body);
-  try {
-    return await json<Run>(send("POST", `${W(ws)}/ingest`, body));
-  } catch (err) {
-    if (mockConnections.shouldFallback(err)) return mockConnections.submitIngest(ws, body);
-    throw err;
-  }
-};
-
-// Notebooks and kernel lifecycle (proposal 0020).
-export type KernelState = "starting" | "idle" | "busy" | "stopped";
-export interface Kernel {
-  id: string;
-  workspace_id?: string;
-  name?: string;
-  compute: string;
-  compute_name?: string;
-  state: KernelState;
-  created_at_ms?: number;
-  created_ms?: number;
-  last_activity_ms?: number;
-  last_active_ms?: number;
-  idle_seconds?: number;
-  environment?: string;
-}
-export interface CreateKernelRequest {
-  compute?: string;
-  environment?: string;
-  name?: string;
-}
-export { standardNotebookTemplate };
-
-export const listKernels = async (ws: string): Promise<Kernel[]> => {
-  if (isKernelMock()) return mockListKernels(ws);
-  try {
-    return (await json<{ items: Kernel[] }>(send("GET", `${W(ws)}/kernels`))).items;
-  } catch (e) {
-    if (isKernelMock()) return mockListKernels(ws);
-    throw e;
-  }
-};
-
-export const kernels = listKernels;
-
-export const getKernel = async (ws: string, id: string): Promise<Kernel> => {
-  if (isKernelMock()) return mockGetKernel(id);
-  try {
-    return await json<Kernel>(send("GET", `${W(ws)}/kernels/${enc(id)}`));
-  } catch (e) {
-    if (isKernelMock()) return mockGetKernel(id);
-    throw e;
-  }
-};
-
-export const startKernel = async (
-  ws: string,
-  computeOrReq: string | { compute?: string; environment?: string; name?: string } = {},
-  environment?: string,
-  computeName?: string
-): Promise<Kernel> => {
-  const compute = typeof computeOrReq === "string" ? computeOrReq : (computeOrReq.compute || "default");
-  const env = typeof computeOrReq === "string" ? environment : computeOrReq.environment;
-  if (isKernelMock()) return mockStartKernel(ws, compute, env, computeName);
-  try {
-    return await json<Kernel>(send("POST", `${W(ws)}/kernels`, { compute, environment: env }));
-  } catch (e) {
-    if (isKernelMock()) return mockStartKernel(ws, compute, env, computeName);
-    throw e;
-  }
-};
-
-export const stopKernel = async (ws: string, id: string): Promise<void> => {
-  if (isKernelMock()) return mockStopKernel(id);
-  try {
-    await none(send("DELETE", `${W(ws)}/kernels/${enc(id)}`));
-  } catch (e) {
-    if (isKernelMock()) return mockStopKernel(id);
-    throw e;
-  }
-};
-
-export const deleteKernel = stopKernel;
-
-export const interruptKernel = async (ws: string, id: string): Promise<void> => {
-  if (isKernelMock()) return mockInterruptKernel(id);
-  try {
-    await none(send("POST", `${W(ws)}/kernels/${enc(id)}/interrupt`, {}));
-  } catch (e) {
-    if (isKernelMock()) return mockInterruptKernel(id);
-    throw e;
-  }
-};
-
-export const restartKernel = async (ws: string, id: string): Promise<Kernel> => {
-  if (isKernelMock()) return mockRestartKernel(id);
-  try {
-    return await json<Kernel>(send("POST", `${W(ws)}/kernels/${enc(id)}/restart`, {}));
-  } catch (e) {
-    if (isKernelMock()) return mockRestartKernel(id);
-    throw e;
-  }
-};

@@ -17,14 +17,6 @@ One tab bar runs along the top. The first tab, **Files**, is always there: your 
 
 An editor with no browser tab open for 30 minutes (`LOAMZ_DATA_IDE_IDLE_MINUTES`, 0 turns it off) is stopped, and costs nothing until you open the Workspace again; your files are kept.
 
-## Jupyter Notebooks & Kernels
-
-Create and execute Jupyter notebooks directly in the Workspace:
-- **New notebook**: Click **New notebook** on the Files tab or sidebar dialog to create a standard `.ipynb` notebook.
-- **Kernel lifecycle**: Kernels run on customer compute with pre-configured `import loamz` (with caller token, `loamz.sql()`, and data path helpers).
-- **Extension integration**: The Loamz VS Code extension status bar displays active kernel status (idle, busy, starting, stopped), compute name, and quick actions (restart, interrupt, compute switcher).
-- **Idle shutdown**: Inactive kernels automatically shut down after 30 minutes of idle time.
-
 ## Git
 
 On the Files tab, **Git access** saves a token for a git host (GitHub, GitLab or Bitbucket; an administrator can change the list with `LOAMZ_DATA_GIT_HOSTS`). Type it once: it goes to the vault, is never shown again, and only you can save or remove it. In your editor, `git clone` and `git push` over https then work with no password prompt: git asks the `git-credential-loamz` helper, which asks the server for your token with the editor's own token (every use is in the audit log). A token is only for your own editor: a service principal, an agent or a job cannot read it, and the editor cannot save or change one. Your commits carry your name and email from your account.

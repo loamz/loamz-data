@@ -14,7 +14,7 @@
 
 import type { MouseEvent } from "react";
 
-export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "connections" | "entitlements" | "workspace";
+export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "entitlements" | "workspace";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
 export type Route =
@@ -52,7 +52,7 @@ export type Route =
   | { screen: "alert-new"; ws: string; queryId?: string }
   | { screen: "account"; org: string; tab: AccountTab };
 
-const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "connections", "entitlements", "workspace"];
+const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "entitlements", "workspace"];
 const TABS: AccountTab[] = ["workspaces", "people", "admins", "activity", "erase"];
 const WS = /^[0-9a-f-]{8,64}$/;
 
@@ -180,17 +180,9 @@ export function hrefOf(r: Route): string {
   }
 }
 
-/** Keep the explicit mock mode when navigating inside the workspace. */
-export function withMock(to: string, search: string): string {
-  if (!to.startsWith("/") || to.startsWith("//") || new URLSearchParams(search).get("mock") !== "1") return to;
-  const url = new URL(to, "https://workspace.invalid");
-  if (!url.searchParams.has("mock")) url.searchParams.set("mock", "1");
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 /** Moves to a screen without reloading the page. */
 export function go(r: Route | string): void {
-  const to = withMock(typeof r === "string" ? r : hrefOf(r), location.search);
+  const to = typeof r === "string" ? r : hrefOf(r);
   if (to !== `${location.pathname}${location.search}${location.hash}`) {
     history.pushState(null, "", to);
     dispatchEvent(new PopStateEvent("popstate"));

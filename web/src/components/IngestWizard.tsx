@@ -24,7 +24,6 @@ import {
 } from "@/design";
 import { go } from "@/route";
 import { cronToEnglish } from "@/cron";
-import { DatabaseIngest } from "./ingest/DatabaseIngest";
 import {
   deriveDefaultTableName,
   inferFormat,
@@ -404,7 +403,7 @@ export function IngestWizard({
 
         {/* Main form view (hidden during active execution or after success) */}
         {!isExecuting && !isSuccess && (
-          <div className="mt-4 space-y-4">
+          <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
             {/* 1. Source selection */}
             <div className="space-y-2">
               <span className="text-xs font-medium text-foreground">Source</span>
@@ -414,69 +413,55 @@ export function IngestWizard({
                   value={sourceType}
                   onChange={(v) => {
                     setSourceType(v);
-                    if (v !== "volume" && executionOption === "schedule") {
+                    if (v === "url" && executionOption === "schedule") {
                       setExecutionOption("run_now");
                     }
                   }}
                   options={[
                     { value: "volume", label: "Volume folder/file" },
                     { value: "url", label: "URL (https)" },
-                    { value: "connection", label: "From a database or app" },
                   ]}
                 />
               </div>
-            </div>
 
-            {sourceType === "connection" ? (
-              <DatabaseIngest
-                ws={ws}
-                onSuccess={(r) => {
-                  if (onSuccess) onSuccess({ type: "run", id: r.id, run: r });
-                  onOpenChange(false);
-                }}
-                onCancel={() => onOpenChange(false)}
-              />
-            ) : (
-              <form className="space-y-4" onSubmit={handleSubmit}>
-                <div className="space-y-2">
-                  {sourceType === "volume" ? (
-                    <div className="grid gap-3 sm:grid-cols-2 pt-1">
-                      <label className="block space-y-1.5">
-                        <span className="text-xs font-medium text-foreground">Volume</span>
-                        <Select
-                          value={chosenVolumeId}
-                          onValueChange={setChosenVolumeId}
-                          placeholder={volumesLoading ? "Loading volumes…" : "Select a volume"}
-                          options={volumeOptions}
-                          disabled={volumesLoading || volumeOptions.length === 0}
-                        />
-                      </label>
-                      <label className="block space-y-1.5">
-                        <span className="text-xs font-medium text-foreground">
-                          {executionOption === "schedule" ? "Folder in volume" : "Folder or file path"}
-                        </span>
-                        <Input
-                          value={volumePath}
-                          onChange={(e) => handlePathChange(e.target.value)}
-                          placeholder={executionOption === "schedule" ? "raw/incoming" : "data/orders.parquet"}
-                          spellCheck={false}
-                        />
-                      </label>
-                    </div>
-                  ) : (
-                    <div className="pt-1">
-                      <label className="block space-y-1.5">
-                        <span className="text-xs font-medium text-foreground">Web address (HTTPS)</span>
-                        <Input
-                          value={url}
-                          onChange={(e) => handleUrlChange(e.target.value)}
-                          placeholder="https://example.com/data.parquet"
-                          spellCheck={false}
-                        />
-                      </label>
-                    </div>
-                  )}
+              {sourceType === "volume" ? (
+                <div className="grid gap-3 sm:grid-cols-2 pt-1">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">Volume</span>
+                    <Select
+                      value={chosenVolumeId}
+                      onValueChange={setChosenVolumeId}
+                      placeholder={volumesLoading ? "Loading volumes…" : "Select a volume"}
+                      options={volumeOptions}
+                      disabled={volumesLoading || volumeOptions.length === 0}
+                    />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">
+                      {executionOption === "schedule" ? "Folder in volume" : "Folder or file path"}
+                    </span>
+                    <Input
+                      value={volumePath}
+                      onChange={(e) => handlePathChange(e.target.value)}
+                      placeholder={executionOption === "schedule" ? "raw/incoming" : "data/orders.parquet"}
+                      spellCheck={false}
+                    />
+                  </label>
                 </div>
+              ) : (
+                <div className="pt-1">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">Web address (HTTPS)</span>
+                    <Input
+                      value={url}
+                      onChange={(e) => handleUrlChange(e.target.value)}
+                      placeholder="https://example.com/data.parquet"
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
 
             {/* 2. Target table */}
             <label className="block space-y-1.5">
@@ -629,8 +614,6 @@ export function IngestWizard({
               </Button>
             </DialogFooter>
           </form>
-          )}
-        </div>
       )}
       </DialogContent>
     </Dialog>

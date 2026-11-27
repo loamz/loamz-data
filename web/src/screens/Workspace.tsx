@@ -1,10 +1,9 @@
-import { BookOpen, ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
+import { ChevronRight, Code2, FileCode, FileText, Folder, FolderOpen, Home, Loader2, Plus, RefreshCw, Trash2, Upload, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "@/api";
 import { Button, DataTable, Dialog, DialogContent, DialogFooter, FilePicker, Input, Page, PageEmpty, cn, confirmAction, toast, type Column } from "@/design";
 import { bytes } from "@/format";
 import { GitAccess } from "./GitAccess";
-import { NotebookKernelBar } from "@/components/NotebookKernelBar";
 import { Mark } from "@/Mark";
 import { go } from "@/route";
 
@@ -62,7 +61,6 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
   const [entries, setEntries] = useState<api.FileEntry[] | null>(null);
   const [filter, setFilter] = useState("");
   const [newFile, setNewFile] = useState<string | null>(null);
-  const [newNotebook, setNewNotebook] = useState<string | null>(null);
 
   useEffect(() => {
     api.codePlaces(ws).then(setPlaces, (e: unknown) => setError(e instanceof Error ? e.message : "Could not load your files."));
@@ -139,24 +137,6 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
       onOpenInCode(inEditor(path), name.includes("/") ? undefined : name);
     } catch (e) {
       toast.error("Could not create the file", e instanceof Error ? e.message : "");
-    }
-  };
-  const createNotebook = async () => {
-    let name = (newNotebook ?? "").trim().replace(/^\/+/, "");
-    const targetVolume = volume ?? (places ? places.home.id : null);
-    if (!targetVolume || !name) return;
-    if (!/\.ipynb$/i.test(name)) name = `${name}.ipynb`;
-    try {
-      const template = api.standardNotebookTemplate(name);
-      await api.upload(ws, targetVolume, path ? `${path}/${name}` : name, new Blob([template], { type: "application/json" }));
-      void api.startKernel(ws, "default").catch(() => undefined);
-      setNewNotebook(null);
-      load();
-      const editorFolder = root ? inEditor(path) : IN_EDITOR.home;
-      onOpenInCode(editorFolder, name.includes("/") ? undefined : name);
-      toast.success("Created notebook", name);
-    } catch (e) {
-      toast.error("Could not create the notebook", e instanceof Error ? e.message : "");
     }
   };
   const remove = async (r: Row) => {
@@ -245,9 +225,6 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
         </ol>
         <div className="flex items-center gap-2">
           <GitAccess ws={ws} />
-          <Button variant="primary" size="sm" onClick={() => setNewNotebook("")}>
-            <BookOpen className="size-4" /> New notebook
-          </Button>
           {root && (
             <>
             <Button variant="secondary" size="sm" onClick={() => onOpenInCode(inEditor(path))}>
@@ -290,18 +267,6 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
             <DialogFooter>
               <Button type="button" variant="secondary" onClick={() => setNewFile(null)}>Cancel</Button>
               <Button type="submit" variant="primary" disabled={!(newFile ?? "").trim()}>Create</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={newNotebook !== null} onOpenChange={(o) => !o && setNewNotebook(null)}>
-        <DialogContent title="New notebook" description={`In ${root ? ROOT_LABEL[root] : "My files"}${path ? ` / ${path}` : ""}. Creates a standard .ipynb notebook template and opens in Code.`}>
-          <form className="mt-4 space-y-4" onSubmit={(e) => { e.preventDefault(); void createNotebook(); }}>
-            <Input autoFocus value={newNotebook ?? ""} onChange={(e) => setNewNotebook(e.target.value)} placeholder="analysis.ipynb" aria-label="Notebook name" />
-            <DialogFooter>
-              <Button type="button" variant="secondary" onClick={() => setNewNotebook(null)}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={!(newNotebook ?? "").trim()}>Create notebook</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -565,8 +530,7 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
           </button>
         </div>
       </div>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {current && <NotebookKernelBar ws={ws} />}
+      <div className="relative min-h-0 flex-1">
         <div className={cn("h-full overflow-auto", current && "hidden")}>
           <Files ws={ws} onOpenInCode={open} />
         </div>
@@ -597,7 +561,7 @@ export function Workspace({ ws }: { ws: string; me?: unknown }) {
                     title={`Workspace editor for ${ws}: ${nameOf(w.folder)}`}
                     src={`${session.url}?${editorQuery(w)}`}
                     className={cn(
-                      "h-full w-full flex-1 border-0 bg-background",
+                      "absolute inset-0 h-full w-full border-0 bg-background",
                       w.id !== active && "hidden",
                     )}
                     allow="clipboard-read; clipboard-write; fullscreen"

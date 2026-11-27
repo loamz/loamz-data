@@ -510,29 +510,6 @@ async fn submit_step(
             };
             compute::submit_import(app, ctx, request).await?
         }
-        StepKind::Ingest => {
-            let source = step
-                .source
-                .clone()
-                .ok_or_else(|| Error::Invalid("missing ingest source".into()))?;
-            let request = crate::compute::connections::model::IngestRequest {
-                connection: step.connection.clone(),
-                source,
-                target: step.target.clone(),
-                mode: if step.mode.is_empty() {
-                    "create".into()
-                } else {
-                    step.mode.clone()
-                },
-                key: if step.key.is_empty() {
-                    None
-                } else {
-                    Some(step.key.clone())
-                },
-                target_compute: None,
-            };
-            crate::compute::connections::service::submit_ingest(app, ctx, request).await?
-        }
     })
 }
 

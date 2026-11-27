@@ -1,4 +1,4 @@
-import { Building2, Bot, Cable, Database, KeyRound, Lock, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
+import { Building2, Bot, Database, KeyRound, Lock, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge, Body, Button, DataTable, Input, ObjectHeader, Page, PageEmpty, Select, SidebarItem, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
@@ -9,7 +9,6 @@ import { ShownOnce } from "@/components/ShownOnce";
 import { useLoad } from "@/hooks";
 import { hrefOf, navigate, type Route, type SettingsTab } from "@/route";
 import { centralOrigin } from "@/site";
-import { Connections } from "./settings/Connections";
 
 const ROLES = [
   { value: "user", label: "User" },
@@ -42,7 +41,6 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
     { tab: "members", label: "Members", icon: Users },
     { tab: "principals", label: "Service principals", icon: Bot },
     { tab: "secrets", label: "Secrets for jobs", icon: Lock },
-    { tab: "connections", label: "Connections", icon: Cable },
     { tab: "storage", label: "Storage", icon: Database },
     { tab: "entitlements", label: "Entitlements", icon: KeyRound },
     ...(here.account_admin ? [{ tab: "workspace" as const, label: "Workspace", icon: Building2 }] : []),
@@ -64,7 +62,6 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
           {now === "members" && <Members ws={ws} orgId={here.org_id} />}
           {now === "principals" && <ServicePrincipals ws={ws} />}
           {now === "secrets" && <RunSecrets ws={ws} />}
-          {now === "connections" && <Connections ws={ws} admin={here.admin} />}
           {now === "storage" && <Storage ws={ws} />}
           {now === "entitlements" && <Entitlements ws={ws} />}
           {now === "workspace" && <Danger ws={ws} workspace={here} />}

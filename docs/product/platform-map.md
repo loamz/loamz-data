@@ -22,8 +22,8 @@ How a tool is added: [integrating a tool](../process/integrating-a-tool.md). Loa
 | SQL alerts and notifications | ours, shared SMTP/webhook | built | 3 | Codex, Antigravity | shared by jobs, pipelines, queries |
 | Data quality | checks as pipeline steps | built | 3 | Codex, Antigravity | quality tab on tables, expectation conditions |
 | Event workflows (email, webhook, file arrives) | Loamz Agents triggers and connectors (MCP) | in Agents | | Agents repo | writes into Data; can start a pipeline |
-| Notebooks | Jupyter kernels on our compute | built | 4 | lead, Antigravity | inside the editor and console, kernel status bar, lifecycle |
-| Ingestion connectors, federated reads | dlt (Apache-2.0), egress door | built | 4 | Codex, Antigravity | connections table, egress proxy door, ingest step |
+| Notebooks | Jupyter kernels on our compute | not built | 4 | lead, Antigravity | inside the editor |
+| Ingestion connectors, federated reads | dlt (Apache-2.0), DuckDB scanners | not built | 4 | Codex | an import step source; external Postgres and MySQL |
 | Lineage | edges from parsed SQL and declared job reads and writes (OpenLineage later) | built | 4 | Codex, Antigravity | a Lineage tab, up/down/both graph view |
 | Python environments | uv, per workspace | proposed | 4 | lead | |
 | Apps hosting | Streamlit, Gradio behind the door | proposed | 5 | lead, Antigravity | per-app grants |

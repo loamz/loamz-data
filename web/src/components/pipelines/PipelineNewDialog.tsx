@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Button, Dialog, DialogContent, DialogFooter, Input, Select, toast } from "@/design";
 import * as api from "@/api";
 import { STARTER } from "@/components/PipelineEditor";
-import { isMockEnabled, mockStore } from "@/mocks/pipelines";
 
 export function PipelineNewDialog({
   ws,
@@ -61,25 +60,9 @@ export function PipelineNewDialog({
     setBusy(true);
 
     try {
-      if (isMockEnabled()) {
-        const created = mockStore.create(trimmed, STARTER, schema);
-        toast.success("Pipeline created");
-        onCreated(created.id);
-        return;
-      }
-      try {
-        const res = await api.createPipeline(ws, schema, trimmed, STARTER);
-        toast.success("Pipeline created");
-        onCreated(res.id);
-      } catch (err: any) {
-        if (err?.status === 404 || err?.status === 501 || err?.message?.includes("404")) {
-          const created = mockStore.create(trimmed, STARTER, schema);
-          toast.success("Pipeline created");
-          onCreated(created.id);
-        } else {
-          throw err;
-        }
-      }
+      const res = await api.createPipeline(ws, schema, trimmed, STARTER);
+      toast.success("Pipeline created");
+      onCreated(res.id);
     } catch (e) {
       toast.error("Could not create pipeline", (e as Error).message);
     } finally {

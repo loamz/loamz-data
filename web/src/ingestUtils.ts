@@ -3,7 +3,7 @@
  * either on-demand or as automated recurring schedules.
  */
 
-export type IngestSourceType = "volume" | "url" | "connection";
+export type IngestSourceType = "volume" | "url";
 export type IngestMode = "create" | "append" | "replace";
 export type IngestExecutionOption = "run_now" | "schedule";
 
@@ -13,7 +13,6 @@ export interface IngestConfig {
   path?: string;
   folder?: string;
   url?: string;
-  connection?: string;
   target: string;
   mode?: IngestMode;
   format?: "csv" | "parquet";
@@ -118,12 +117,8 @@ export function validateIngestRequest(req: IngestConfig): { valid: boolean; erro
     if (!pathOrFolder) {
       return { valid: false, error: "Folder or file path is required." };
     }
-  } else if (req.sourceType === "connection") {
-    if (!req.connection || !req.connection.trim()) {
-      return { valid: false, error: "Connection is required." };
-    }
   } else {
-    return { valid: false, error: "Source type must be 'volume', 'url', or 'connection'." };
+    return { valid: false, error: "Source type must be 'volume' or 'url'." };
   }
 
   // 4. Schedule-specific validation

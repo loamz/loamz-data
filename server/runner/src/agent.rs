@@ -115,8 +115,6 @@ impl Agent {
                 )
             } else if lease.run.kind == "sql" {
                 warm.execute(&lease, Box::pin(stop)).await
-            } else if lease.run.kind == "kernel" {
-                crate::kernel::execute(&lease, &self.machine, &self.data_url, stop).await
             } else {
                 execute(&lease, &self.machine, &self.data_url, stop).await
             };
