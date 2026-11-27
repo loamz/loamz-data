@@ -650,7 +650,7 @@ export function JobDetail({
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
               <p className="text-2xs text-muted">
                 {isOwner
-                  ? "In-place updates require PUT /schedules/{id} on the server. Pause or delete and recreate to change."
+                  ? "These settings cannot be edited yet. To change them, delete the schedule and create it again."
                   : "Read-only view."}
               </p>
               <Button variant="primary" size="sm" disabled>
