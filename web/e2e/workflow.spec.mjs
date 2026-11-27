@@ -1172,6 +1172,67 @@ conn.close()
     assert.equal((await sup("GET", "/api/v1/security/users/")).status, 404, "the user and role administration is not passed");
     pass("A query from Superset runs on the Data server as the viewer and reads governed data");
 
+    // Step 18: Jobs mature — create job from a file, run (succeed & fail), pause, delete.
+    console.log("\n--- Step 18: Jobs from Workspace Files (jobs-mature) ---");
+    const jobsStep = await page.evaluate(async ({ ws }) => {
+      const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const headers = { "Content-Type": "application/json", Authorization: `Bearer ${tok}` };
+      const placesRes = await fetch(`/api/v1/workspaces/${ws}/workspace-files`, { method: "PUT", headers });
+      const places = await placesRes.json();
+      const homeId = places.home.id;
+
+      // Upload good and broken .py files
+      await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/ok_job.py`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${tok}` },
+        body: 'print("job_ok")\n',
+      });
+      await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/broken_job.py`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${tok}` },
+        body: 'raise RuntimeError("broken_e2e_file")\n',
+      });
+
+      // Create scheduled job from ok_job.py
+      const schedRes = await fetch(`/api/v1/workspaces/${ws}/schedules`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "e2e_file_job",
+          cron: "0 * * * *",
+          job: { title: "ok_job.py", file: { volume: homeId, path: "ok_job.py" }, output: homeId, timeout_s: 60 },
+        }),
+      });
+      const sched = await schedRes.json();
+
+      // Run now (succeed)
+      const runNowRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}/run`, { method: "POST", headers, body: "{}" });
+      // Run broken_job.py (fail)
+      const failRunRes = await fetch(`/api/v1/workspaces/${ws}/runs`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: "broken_job.py", file: { volume: homeId, path: "broken_job.py" }, output: homeId, timeout_s: 60 }),
+      });
+      const failRun = await failRunRes.json();
+
+      // Pause & delete schedule
+      const pauseRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}/pause`, { method: "PUT", headers, body: "{}" });
+      const delRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}`, { method: "DELETE", headers });
+      return {
+        schedStatus: schedRes.status,
+        runNowStatus: runNowRes.status,
+        failRunId: failRun.id,
+        pauseStatus: pauseRes.status,
+        delStatus: delRes.status,
+      };
+    }, { ws: wsId });
+    assert.ok(jobsStep.schedStatus === 200 || jobsStep.schedStatus === 201, "Schedule created from workspace file");
+    assert.ok(jobsStep.runNowStatus >= 200 && jobsStep.runNowStatus < 300, "Scheduled file job triggered");
+    assert.ok(jobsStep.failRunId, "Broken file job submitted");
+    assert.ok(jobsStep.pauseStatus >= 200 && jobsStep.pauseStatus < 300, "Schedule paused");
+    assert.ok(jobsStep.delStatus >= 200 && jobsStep.delStatus < 300, "Schedule deleted");
+    pass("Created job from workspace file, ran good & broken files, paused, and deleted schedule");
+
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
     console.log(`=================================================\n`);
