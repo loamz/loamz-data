@@ -9,6 +9,7 @@ One file per goal. The lead writes the brief; an agent is started with one line:
   your todo file and stop; otherwise keep going.
 - **Keep a todo file** `notes/<name>-todo.md` with every deliverable as `- [ ]`. After every commit, re-read it and start the next unchecked line.
   Ending your turn with an unchecked line is a failure of the task. Stop only when all lines are checked and the check below printed `PASS`.
+- **Tests take at most 2 minutes.** Run them under `timeout 120` (`full-check.sh` does; compiling is apart): longer means something hangs, so find it, do not wait. Start the services first (`docker compose -f deploy/dev/compose.yml up -d`): on WSL with mirrored networking a closed port on `127.0.0.1` hangs instead of refusing. While working run only the focused tests; the full check runs once. Add the fewest tests that prove the change, none that wait on a timeout or the network.
 - **Builds are incremental. Never `touch`, `cargo clean` or build `--release`.** Work in a loop of small checks:
   `scripts/heavy.sh cargo test --workspace --test it -- <subject>::` for the server, `cd web && pnpm test` for the console.
 - **Choose the cheapest check that gives enough confidence** (see docs/process/workflow.md): documentation only needs no test; one small change

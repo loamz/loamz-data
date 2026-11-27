@@ -35,8 +35,12 @@ summary() { grep -hE "test result|Tests " "$log/$1.log" 2>/dev/null | awk '{p+=$
 scripts/test-clean.sh > /dev/null 2>&1
 stage fmt        cargo fmt --check
 stage clippy     scripts/heavy.sh cargo clippy --workspace --all-targets -- -D warnings
-stage test-sqlite scripts/heavy.sh cargo test --workspace; [ $failed = 0 ] && summary test-sqlite
-stage test-postgres scripts/heavy.sh cargo test --workspace --test it -- --include-ignored; [ $failed = 0 ] && summary test-postgres
+# Running tests takes at most 2 minutes (compiling them is apart): a run that takes longer is hung, and fails. First the services must
+# answer: with WSL's mirrored networking a closed port on 127.0.0.1 hangs instead of refusing, so a stopped service looks like slow tests.
+stage services bash -c 'for p in 55434 9000; do timeout 2 bash -c "</dev/tcp/127.0.0.1/$p" 2>/dev/null || { echo "failed: nothing answers on 127.0.0.1:$p: docker compose -f deploy/dev/compose.yml up -d"; exit 1; }; done'
+stage build-tests scripts/heavy.sh cargo test --workspace --no-run
+stage test-sqlite scripts/heavy.sh timeout 120 cargo test --workspace; [ $failed = 0 ] && summary test-sqlite
+stage test-postgres scripts/heavy.sh timeout 120 cargo test --workspace --test it -- --include-ignored; [ $failed = 0 ] && summary test-postgres
 stage web        bash -c 'cd web && pnpm exec tsc --noEmit && pnpm test'
 if [ $quick = 0 ]; then
   # The smoke runs the debug binaries the tests already built (no slow optimized build); the SQL worker is built once and copied beside them.

@@ -13,6 +13,8 @@ Rules that are easy to break:
 - The migration is one file, `server/server/migrations/0001_init.sql`, edited in place (nothing is deployed). If you need a table, add it
   at the end under a comment block of your own.
 - A caller who may not see something gets 404, never 403. Every change and its audit entry are one transaction.
+- **Tests take at most 2 minutes.** Run them under `timeout 120` (`full-check.sh` does; compiling is apart): longer means something hangs, so find it, do not wait. Start the services first (`docker compose -f deploy/dev/compose.yml up -d`): on WSL with mirrored networking a closed port on `127.0.0.1` hangs instead of refusing. While working run only the focused tests; the full check runs once. Add the fewest tests that prove the change, none that wait on a timeout or the network.
+- No stand-ins: a feature is done only when a test runs the real thing. Never report a stub, a made-up result or a skipped check as built.
 - Never print or commit a secret. Secrets live in OpenBao and are named by reference (`path#key`).
 - Plain words in anything a user reads. The console never says "Data account"; say what the thing is.
 
