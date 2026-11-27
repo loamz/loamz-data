@@ -525,12 +525,19 @@ async fn lease(
     }
 }
 
+#[derive(Deserialize)]
+struct HeartbeatParams {
+    #[serde(default)]
+    ready: bool,
+}
+
 async fn heartbeat(
     State(app): State<Shared>,
     Agent(target): Agent,
     Path(id): Path<String>,
+    Query(params): Query<HeartbeatParams>,
 ) -> Result<Json<Value>> {
-    match service::heartbeat(&app, &target, &id).await? {
+    match service::heartbeat_agent(&app, &target, &id, params.ready).await? {
         Some(cancel) => Ok(Json(json!({"cancel": cancel}))),
         None => Err(Error::NotFound("this run is not yours any more".into())),
     }

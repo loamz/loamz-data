@@ -88,3 +88,241 @@ async fn endpoint_catalog_lifecycle(s: Server) {
     assert_eq!(s.get(&endpoint, &ana()).await.status, 404);
 }
 both!(endpoint_catalog_lifecycle);
+
+async fn create_model(s: &Server, ws: &str, schema_id: String) -> String {
+    use loamz_data_server::governance::{
+        catalogs::{
+            model::{Draft, Kind},
+            service as catalogs,
+        },
+        context::{WsCtx, identity_of},
+    };
+    let identity = identity_of(&s.app, &crate::common::token(&ana()))
+        .await
+        .unwrap();
+    let ctx = WsCtx::open(&s.app, identity, ws).await.unwrap();
+    catalogs::create(
+        &s.app,
+        &ctx.identity,
+        ws,
+        ctx.org(),
+        &ctx.sides,
+        Draft {
+            kind: Kind::Model,
+            parent_id: schema_id,
+            name: "score".into(),
+            classification: String::new(),
+            placement: String::new(),
+            consistency: String::new(),
+            location: None,
+            table: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+async fn online_agent(s: &Server, ws: &str, name: &str) -> String {
+    let target = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/compute/targets"),
+            &ana(),
+            json!({"name": name, "max_memory_mb": 1024, "max_cpu_millis": 1000}),
+        )
+        .await;
+    assert_eq!(target.status, 201, "{}", target.text());
+    let secret = target.json()["secret"].as_str().unwrap().to_owned();
+    loamz_data_server::compute::service::authenticate_agent(&s.app, &secret)
+        .await
+        .unwrap();
+    secret
+}
+
+#[allow(clippy::too_many_lines)]
+async fn serve_run_lifecycle(s: Server) {
+    use axum::body::Body;
+    use loamz_data_server::compute::serving::service::stop_idle;
+
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let schema = schema(&s, &ws).await;
+    let root = format!("/api/v1/workspaces/{ws}");
+    let mut def = definition();
+    def["compute"] = json!("model worker");
+    def["idle_minutes"] = json!(1);
+    let made = s
+        .post(
+            &format!("{root}/securables"),
+            &ana(),
+            json!({
+                "kind": "endpoint", "parent_id": schema, "name": "predictions", "definition": def
+            }),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let endpoint = format!("{root}/serving/{}", made.json()["id"].as_str().unwrap());
+    let start = format!("{endpoint}/start");
+    let stop = format!("{endpoint}/stop");
+    let secret = online_agent(&s, &ws, "model worker").await;
+    let other_agent = online_agent(&s, &ws, "other worker").await;
+
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "stopped");
+    assert_eq!(
+        s.get(&format!("{root}/serving"), &bob()).await.json()["items"],
+        json!([])
+    );
+    assert_eq!(s.post(&start, &bob(), json!({})).await.status, 404);
+    assert_eq!(s.post(&start, &ana(), json!({})).await.status, 404);
+    let model = create_model(&s, &ws, schema).await;
+
+    let queued = s.post(&start, &ana(), json!({})).await;
+    assert_eq!(queued.status, 200, "{}", queued.text());
+    assert_eq!(queued.json()["state"], "starting");
+    assert_eq!(
+        s.post(&stop, &ana(), json!({})).await.json()["state"],
+        "stopped"
+    );
+    let lease = "/api/v1/agent/lease?wait_s=0";
+    assert_eq!(
+        s.send("POST", lease, Some(&secret), Body::empty())
+            .await
+            .status,
+        204
+    );
+
+    let owner = ana();
+    let (a, b) = tokio::join!(
+        s.post(&start, &owner, json!({})),
+        s.post(&start, &owner, json!({}))
+    );
+    assert!(a.status == 200 || b.status == 200);
+    assert!(
+        matches!(a.status, 200 | 409) && matches!(b.status, 200 | 409),
+        "{} / {}",
+        a.text(),
+        b.text()
+    );
+    let leased = s.send("POST", lease, Some(&secret), Body::empty()).await;
+    assert_eq!(leased.status, 200, "{}", leased.text());
+    let leased = leased.json();
+    assert_eq!(leased["run"]["kind"], "serve");
+    assert_eq!(leased["run"]["spec"]["definition"]["alias"], "champion");
+    assert_eq!(leased["limits"]["timeout_s"], 0);
+    assert_eq!(leased["token"], "");
+    assert!(leased["storage"].is_null());
+    assert_eq!(
+        s.send("POST", lease, Some(&secret), Body::empty())
+            .await
+            .status,
+        204
+    );
+    let run = leased["run"]["id"].as_str().unwrap();
+    let heartbeat = format!("/api/v1/agent/runs/{run}/heartbeat");
+    let ready = format!("{heartbeat}?ready=true");
+    assert_eq!(
+        s.send("POST", &ready, Some(&other_agent), Body::empty())
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        s.send("POST", &heartbeat, Some(&secret), Body::empty())
+            .await
+            .status,
+        200
+    );
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "starting");
+    assert_eq!(
+        s.send("POST", &ready, Some(&secret), Body::empty())
+            .await
+            .status,
+        200
+    );
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "ready");
+
+    stop_idle(&s.app, loamz_data_server::kernel::now_ms())
+        .await
+        .unwrap();
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "ready");
+    stop_idle(&s.app, loamz_data_server::kernel::now_ms() + 60_000)
+        .await
+        .unwrap();
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "stopped");
+    assert_eq!(
+        s.send("POST", &heartbeat, Some(&secret), Body::empty())
+            .await
+            .json()["cancel"],
+        true
+    );
+    assert_eq!(s.post(&start, &ana(), json!({})).await.status, 409);
+
+    let complete = format!("/api/v1/agent/runs/{run}/complete");
+    let report = |state| Body::from(json!({"state": state, "exit_code": -1}).to_string());
+    assert_eq!(
+        s.send("POST", &complete, Some(&secret), report("cancelled"))
+            .await
+            .status,
+        204
+    );
+    assert_eq!(
+        s.post(&start, &ana(), json!({})).await.json()["state"],
+        "starting"
+    );
+    let replacement = s
+        .send("POST", lease, Some(&secret), Body::empty())
+        .await
+        .json();
+    let next = replacement["run"]["id"].as_str().unwrap();
+    assert_ne!(next, run);
+    assert_eq!(
+        s.send(
+            "POST",
+            &format!("/api/v1/agent/runs/{next}/complete"),
+            Some(&secret),
+            report("failed")
+        )
+        .await
+        .status,
+        204
+    );
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "failed");
+    assert_eq!(
+        s.post(&stop, &ana(), json!({})).await.json()["state"],
+        "stopped"
+    );
+
+    def["min_instances"] = json!(1);
+    assert_eq!(s.put(&endpoint, &ana(), def).await.status, 204);
+    assert_eq!(s.post(&start, &ana(), json!({})).await.status, 200);
+    let pinned = s
+        .send("POST", lease, Some(&secret), Body::empty())
+        .await
+        .json();
+    let pinned_run = pinned["run"]["id"].as_str().unwrap();
+    let pinned_heartbeat = format!("/api/v1/agent/runs/{pinned_run}/heartbeat?ready=true");
+    assert_eq!(
+        s.send("POST", &pinned_heartbeat, Some(&secret), Body::empty())
+            .await
+            .status,
+        200
+    );
+    stop_idle(&s.app, loamz_data_server::kernel::now_ms() + 60_000)
+        .await
+        .unwrap();
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "ready");
+    assert_eq!(
+        s.delete(&format!("{root}/securables/{model}"), &ana())
+            .await
+            .status,
+        202
+    );
+    assert_eq!(
+        s.send("POST", &pinned_heartbeat, Some(&secret), Body::empty())
+            .await
+            .json()["cancel"],
+        true
+    );
+    assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "stopped");
+}
+both!(serve_run_lifecycle);

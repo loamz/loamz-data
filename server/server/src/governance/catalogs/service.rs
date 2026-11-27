@@ -492,7 +492,7 @@ fn escape_like(value: &str) -> String {
     )
 }
 
-async fn display_path(app: &App, org: &str, entry: &Securable) -> Result<String> {
+pub(crate) async fn display_path(app: &App, org: &str, entry: &Securable) -> Result<String> {
     let current = store::get(app.db.pool(), org, &entry.id)
         .await?
         .filter(|s| s.state == "active" && s.workspace_id == entry.workspace_id)

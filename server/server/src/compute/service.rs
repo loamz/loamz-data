@@ -16,6 +16,7 @@ use super::{
         QUEUE_MS, Run, RunFilter, SERVERLESS, Target, cap, hash_secret, is_final_report,
         is_terminal, job_title, limits_for, mount_names, python_dir, valid_target_name,
     },
+    serving::{model::ServeSpec, service as serving},
     sql, store,
 };
 use crate::storage::tables::service as tables;
@@ -713,6 +714,53 @@ fn new_run(
     }
 }
 
+/// Queues a model server with the existing compute admission limits and the endpoint owner as its requester.
+pub(super) async fn submit_serve(
+    app: &App,
+    caller: &Ctx<'_>,
+    owner: &Identity,
+    spec: &ServeSpec,
+    title: &str,
+) -> Result<()> {
+    let workspace = &caller.workspace.id;
+    let limits = &spec.definition;
+    let target_id = if let Some(name) = &limits.compute {
+        Some(
+            store::targets_in(app.db.pool(), workspace)
+                .await?
+                .into_iter()
+                .find(|target| !target.serverless() && target.name == *name)
+                .ok_or_else(|| Error::NotFound("no such compute".into()))?
+                .id,
+        )
+    } else {
+        None
+    };
+    let policy = catalogs::compute_policy_of(app, &caller.workspace.org_id, &spec.model_id).await?;
+    let target = pick(
+        app,
+        workspace,
+        target_id.as_deref(),
+        Some(limits.memory_mb),
+        Some(limits.cpu_millis),
+        true,
+        &[policy],
+    )
+    .await?;
+    let owner_context = Ctx {
+        identity: owner,
+        workspace: caller.workspace,
+        standing: caller.standing,
+        sides: caller.sides,
+        schedule_task_id: None,
+        function_call: None,
+    };
+    let body = serde_json::to_value(spec)
+        .map_err(|_| Error::Internal("could not encode serving run".into()))?;
+    let run = new_run(&owner_context, new_id(), "serve", title, &target, &body);
+    queue(app, caller, &run, "serving.start", None).await
+}
+
 #[allow(clippy::too_many_lines)]
 async fn queue(
     app: &App,
@@ -786,6 +834,9 @@ async fn queue(
                 "at most eight function calls can run at once".into(),
             ));
         }
+    }
+    if run.kind == "serve" {
+        serving::attach(&mut uow.tx, run).await?;
     }
     if let Err(e) = store::insert_run(&mut *uow.tx, run).await {
         // End the unit of work first: its transaction is spoiled (PostgreSQL refuses more queries in it), and with SQLite it holds the
@@ -2556,6 +2607,9 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
     let Some(mut run) = leased else {
         return Ok(None);
     };
+    if run.kind == "serve" {
+        return lease_serve(app, target, run).await;
+    }
     let mut spec: Value = serde_json::from_str(&run.spec)
         .map_err(|e| Error::Internal(format!("a run has a spec that is not JSON: {e}")))?;
     let refresh = async {
@@ -2759,6 +2813,41 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
     }))
 }
 
+async fn lease_serve(app: &App, target: &Target, run: Run) -> Result<Option<Lease>> {
+    match serving::authorize_run(app, target, &run).await {
+        Ok(limits) => Ok(Some(Lease {
+            run,
+            limits,
+            token: String::new(),
+            storage: None,
+            secrets: Default::default(),
+        })),
+        Err(error) => {
+            tracing::warn!(run = %run.id, error = ?error, "serving run could not be authorized");
+            fail_unauthorized_lease(app, target, &run).await?;
+            Ok(None)
+        }
+    }
+}
+
+pub(super) async fn heartbeat_agent(
+    app: &App,
+    target: &Target,
+    id: &str,
+    ready: bool,
+) -> Result<Option<bool>> {
+    let Some(run) = store::run_by_id(app.db.pool(), id)
+        .await?
+        .filter(|run| run.target_id == target.id && run.state == "running")
+    else {
+        return Ok(None);
+    };
+    if run.kind == "serve" && (run.cancel || serving::heartbeat(app, target, &run, ready).await?) {
+        return Ok(Some(true));
+    }
+    heartbeat(app, target, id).await
+}
+
 /// Renews a run's lease. Returns whether the agent should stop, because the run was cancelled; None if this is not its run any more.
 ///
 /// # Errors
@@ -2954,6 +3043,9 @@ pub async fn work_forever(app: crate::kernel::state::Shared) {
     loop {
         if let Err(e) = reap(&app, now_ms()).await {
             tracing::error!(error = %e, "the compute reaper could not reach the database");
+        }
+        if let Err(error) = serving::stop_idle(&app, now_ms()).await {
+            tracing::error!(%error, "idle serving runs could not be stopped");
         }
         // Result files: looked at about once a minute.
         sweeps = sweeps.wrapping_add(1);

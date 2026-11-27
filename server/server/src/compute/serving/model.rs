@@ -77,3 +77,21 @@ pub fn validate(def: &Definition) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+/// The immutable definition and the resolved ownership and model of a serve run.
+#[derive(Deserialize, Serialize)]
+pub(in crate::compute) struct ServeSpec {
+    pub endpoint_id: String,
+    pub owner: String,
+    pub model_id: String,
+    pub definition: Definition,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum State {
+    Stopped,
+    Starting,
+    Ready,
+    Failed,
+}

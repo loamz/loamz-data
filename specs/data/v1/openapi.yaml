@@ -3630,6 +3630,10 @@ paths:
       security: *id010
       parameters:
       - *id008
+      - name: ready
+        in: query
+        schema: {type: boolean, default: false}
+        description: For a serve run, set true once the local model server is accepting requests.
       responses:
         '200':
           description: '`cancel` says whether to stop'
@@ -3661,17 +3665,25 @@ paths:
         '409':
           $ref: '#/components/responses/Problem'
   # Serving endpoint definitions
+  /api/v1/workspaces/{ws}/serving:
+    parameters:
+    - *id002
+    get:
+      summary: List endpoints the caller has SELECT on.
+      responses:
+        '200': {description: Visible endpoints and their current state}
   /api/v1/workspaces/{ws}/serving/{id}:
     parameters:
     - *id002
     - *id004
     get:
-      summary: Read a serving endpoint definition. Requires SELECT.
+      summary: Read a serving endpoint definition and current state. Requires SELECT.
       responses:
-        '200': {description: Endpoint id, name and definition}
+        '200': {description: 'Endpoint id, name, definition and current state (stopped, starting, ready or failed)'}
         '404': {description: Endpoint not found}
     put:
-      summary: Replace a serving endpoint definition. Requires MODIFY.
+      summary: Replace a stopped serving endpoint definition. Requires MODIFY.
+      description: Only the owner can change the model reference or environment.
       requestBody:
         required: true
         content:
@@ -3681,6 +3693,26 @@ paths:
       responses:
         '204': {description: Definition replaced}
         '400': {description: Invalid definition}
+        '404': {description: Endpoint not found}
+  /api/v1/workspaces/{ws}/serving/{id}/start:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Start a serving run on workspace compute. Requires MODIFY.
+      responses:
+        '200': {description: Endpoint id and current state}
+        '404': {description: Endpoint or model unavailable to the caller or owner}
+        '409': {description: Endpoint is stopping or no eligible compute is available}
+        '429': {description: Active run limit reached}
+  /api/v1/workspaces/{ws}/serving/{id}/stop:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Cancel the current serving run. Requires MODIFY.
+      responses:
+        '200': {description: Endpoint id and current state}
         '404': {description: Endpoint not found}
 components:
   securitySchemes:
