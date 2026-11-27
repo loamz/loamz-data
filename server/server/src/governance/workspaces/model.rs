@@ -2,27 +2,72 @@
 
 pub const ENTITLEMENTS: [&str; 3] = ["sql-access", "compute-create", "sandbox-access"];
 
+/// What a person is in a workspace, as one predefined bundle of the places they may use. What they may do to data inside those places is still
+/// the grants' (Unity Catalog privileges), and what a person may start at all is still the entitlements: roles never widen either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    Admin,
+    /// Sees dashboards and nothing else (clients, a chatbot's service principal). Read-only.
+    Viewer,
+    /// Viewer, plus the data catalog, SQL and saved queries, and makes dashboards.
+    Analyst,
+    /// Everything except administering the workspace: jobs, pipelines, compute, models, the AI gateway.
     User,
+    /// Everything, and the workspace's people, settings and keys.
+    Admin,
 }
 
 impl Role {
+    pub const ALL: [Self; 4] = [Self::Viewer, Self::Analyst, Self::User, Self::Admin];
+
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Admin => "admin",
+            Self::Viewer => "viewer",
+            Self::Analyst => "analyst",
             Self::User => "user",
+            Self::Admin => "admin",
         }
     }
 
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "admin" => Some(Self::Admin),
-            "user" => Some(Self::User),
-            _ => None,
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+
+    /// Higher holds more.
+    #[must_use]
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Viewer => 0,
+            Self::Analyst => 1,
+            Self::User => 2,
+            Self::Admin => 3,
+        }
+    }
+
+    /// Whether the role may use a route of the workspace: `rest` is what follows `/api/v1/workspaces/{ws}` ("" for the workspace itself). Anything
+    /// not named here is refused (a new route is closed to viewers and analysts until it is listed).
+    #[must_use]
+    pub fn allows(self, rest: &str, read: bool) -> bool {
+        let area = rest.trim_start_matches('/').split('/').next().unwrap_or("");
+        match self {
+            Self::User | Self::Admin => true,
+            Self::Viewer => (area.is_empty() && read) || area == "superset-ui",
+            Self::Analyst => {
+                matches!(area, "sql" | "queries" | "superset-ui")
+                    || (read
+                        && matches!(
+                            area,
+                            "" | "catalogs"
+                                | "securables"
+                                | "tables"
+                                | "volumes"
+                                | "functions"
+                                | "search"
+                                | "runs"
+                                | "iceberg"
+                        ))
+            }
         }
     }
 }
@@ -152,9 +197,8 @@ pub fn best_role(members: &[Member], principals: &[String]) -> Option<Role> {
         .iter()
         .filter(|m| principals.contains(&m.principal))
         .map(|m| m.role)
-        .fold(None, |best, r| match (best, r) {
-            (Some(Role::Admin), _) | (_, Role::Admin) => Some(Role::Admin),
-            _ => Some(Role::User),
+        .fold(None, |best: Option<Role>, r| {
+            Some(best.map_or(r, |b| if r.rank() > b.rank() { r } else { b }))
         })
 }
 
@@ -218,5 +262,48 @@ mod tests {
         );
         assert_eq!(best_role(&members, &["user:cy".into()]), Some(Role::User));
         assert_eq!(best_role(&members, &["user:zed".into()]), None);
+    }
+
+    #[test]
+    fn a_role_opens_its_places_and_no_others() {
+        assert!(Role::Viewer.allows("/superset-ui/session", false));
+        assert!(Role::Viewer.allows("", true));
+        assert!(!Role::Viewer.allows("", false));
+        assert!(!Role::Viewer.allows("/sql/statements", false));
+        assert!(!Role::Viewer.allows("/securables", true));
+        assert!(Role::Analyst.allows("/sql/statements", false));
+        assert!(Role::Analyst.allows("/securables", true));
+        assert!(!Role::Analyst.allows("/securables", false));
+        assert!(!Role::Analyst.allows("/gateway/endpoints", true));
+        assert!(!Role::Analyst.allows("/some-new-route", true));
+        assert!(Role::User.allows("/gateway/endpoints", false));
+        assert!(
+            Role::ALL
+                .iter()
+                .all(|r| Role::parse(r.as_str()) == Some(*r))
+        );
+    }
+
+    #[test]
+    fn the_highest_role_of_a_person_and_their_groups_holds() {
+        let m = |p: &str, role| Member {
+            principal: p.into(),
+            role,
+        };
+        let members = [
+            m("user:a", Role::Viewer),
+            m("group:g", Role::Analyst),
+            m("group:h", Role::User),
+        ];
+        assert_eq!(best_role(&members, &["user:a".into()]), Some(Role::Viewer));
+        assert_eq!(
+            best_role(&members, &["user:a".into(), "group:g".into()]),
+            Some(Role::Analyst)
+        );
+        assert_eq!(
+            best_role(&members, &["group:g".into(), "group:h".into()]),
+            Some(Role::User)
+        );
+        assert_eq!(best_role(&members, &["user:z".into()]), None);
     }
 }

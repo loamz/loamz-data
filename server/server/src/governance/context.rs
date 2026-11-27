@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use axum::{
     extract::{FromRequestParts, Path},
-    http::{header::AUTHORIZATION, request::Parts},
+    http::{Method, header::AUTHORIZATION, request::Parts},
 };
 
 use super::{
@@ -21,7 +21,7 @@ use super::{
 use crate::{
     compute::service as compute,
     kernel::{
-        auth::{AuthError, Identity, Kind, OrgRef},
+        auth::{AuthError, BI_CLIENT, Identity, Kind, OrgRef},
         authz::Side,
         error::Error,
         state::Shared,
@@ -182,6 +182,18 @@ impl WsCtx {
             .await
             .map_err(|e| Error::Invalid(e.to_string()))?;
         let mut ctx = Self::open(app, identity, &param(&params, "ws")?).await?;
+        // A role is a bundle of places (workspaces::model::Role::allows); outside them the route does not exist for the caller. The dashboards'
+        // own connection (client `bi`) asks its statements as the viewer, so it may run SQL whatever the viewer's role.
+        let path = parts.uri.path();
+        let rest = path
+            .split_once(&format!("/workspaces/{}", ctx.workspace.id))
+            .map_or("", |(_, rest)| rest);
+        let read = matches!(parts.method, Method::GET | Method::HEAD);
+        let area = rest.trim_start_matches('/').split('/').next().unwrap_or("");
+        let dashboards = ctx.identity.client == BI_CLIENT && matches!(area, "sql" | "runs");
+        if !ctx.standing.role().allows(rest, read) && !dashboards {
+            return Err(Error::NotFound("not found".into()));
+        }
         ctx.params = params;
         Ok(ctx)
     }

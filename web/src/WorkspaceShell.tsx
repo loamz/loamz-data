@@ -21,7 +21,7 @@ import {
   TerminalSquare,
   type LucideIcon,
 } from "lucide-react";
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { centralOrigin } from "./site";
 import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn, useSidebarCollapsed } from "@/design";
 import * as api from "./api";
@@ -30,6 +30,7 @@ import { Link, ThemeButton, UserMenu } from "./components/RailParts";
 import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
+import { mayOpen, startOf } from "./roles";
 import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
@@ -143,7 +144,12 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
   ];
 
-  const shown = places.filter((p) => p.show);
+  // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.
+  const role = mine?.role;
+  const shown = places.filter((p) => p.show && mayOpen(role, p.to.screen));
+  useEffect(() => {
+    if (mine && !mayOpen(role, route.screen)) go(startOf(role, ws));
+  }, [mine, role, route.screen, ws]);
   const item = (p: (typeof places)[number]) => (
     <SidebarItem key={p.label} icon={p.icon} active={p.active} href={hrefOf(p.to)} onClick={navigate(p.to)}>
       {p.label}
@@ -219,7 +225,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "pipelines-airflow" && <AirflowView ws={ws} to={route.to} />}
                 {route.screen === "pipelines" && <PipelinesList ws={ws} me={me} />}
                 {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
-                {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} />}
+                {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} viewer={role === "viewer"} />}
                 {route.screen === "mlflow-prompt" && <MlflowPrompt key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "alerts" && <AlertsList ws={ws} me={me} />}

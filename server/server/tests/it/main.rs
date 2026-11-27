@@ -19,6 +19,7 @@ mod mlflow_native;
 mod pipelines;
 mod pipelines_overview;
 mod quality;
+mod roles;
 mod schedules;
 mod token;
 mod webdav;

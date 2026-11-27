@@ -63,7 +63,10 @@ class LoamzDialect(default.DefaultDialect):
         if not url.username or not url.host:
             raise ValueError("a Loamz connection is loamz://<workspace id>@<host>[:port]/?scheme=https")
         host = f"{url.host}:{url.port}" if url.port else url.host
-        return [], {"host": host, "workspace": url.username, "scheme": str(url.query.get("scheme", "https"))}
+        args = {"host": host, "workspace": url.username, "scheme": str(url.query.get("scheme", "https"))}
+        if url.query.get("compute"):
+            args["compute"] = str(url.query["compute"])
+        return [], args
 
     def do_ping(self, dbapi_connection: Any) -> bool:
         return True  # a connection holds nothing open; the token travels with each request

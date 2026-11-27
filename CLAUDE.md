@@ -47,6 +47,7 @@ The governed data platform of Loamz, in Rust. Docs start at `docs/README.md`: `d
 - No backward compatibility, and no stand-ins in the product: nothing that skips real sign-in, and no authorization from the environment. Delete old code instead of shimming.
 - **Use open source first.** If an open-source service under Apache-2.0 or a similar licence fits, use it (MLflow, Keycloak, OpenBao, DuckDB, Iceberg, gVisor, OpenVSCode Server). We write the seam in front of it (sign-in, authorization, audit), never the engine, unless nothing offers the flexibility we need. A design says which candidates were looked at and why one was not used.
 - Never commit secrets. Pushes and releases are done by the owner.
+- **Tests take at most 2 minutes.** Run them under `timeout 120` (`full-check.sh` does; compiling is apart): longer means something hangs, so find it, do not wait. Start the services first (`docker compose -f deploy/dev/compose.yml up -d`): on WSL with mirrored networking a closed port on `127.0.0.1` hangs instead of refusing. While working run only the focused tests; the full check runs once. Add the fewest tests that prove the change, none that wait on a timeout or the network.
 
 ## Commands
 

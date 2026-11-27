@@ -8,10 +8,11 @@ import { supersetOrigin } from "@/site";
 /** Superset's own screens (dashboards) inside the console, the way MLflow's are (see MlflowView). The page is Superset's, served by the Data server's
  * door at `/superset-ui/` on its own address to this person's cookie; where you are in it is kept in this page's address, so the back button, a
  * reload and a shared link come back to the same place. */
-export function DashboardsView({ ws, to }: { ws: string; to: string }) {
+export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; viewer?: boolean }) {
   const [state, setState] = useState<"opening" | { src: string } | { error: string }>("opening");
   const frame = useRef<HTMLIFrameElement>(null);
-  const first = useMemo(() => to, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A viewer starts at the list of dashboards: Superset's Home also lists charts, which are only the parts a dashboard is made of.
+  const first = useMemo(() => to || (viewer ? "dashboard/list/" : ""), [ws]); // eslint-disable-line react-hooks/exhaustive-deps
   const origin = supersetOrigin(ws);
   useEffect(() => {
     const say = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, origin);

@@ -2,6 +2,7 @@
 // server's own words, which are written to be shown to a person.
 
 import { signOut, token } from "./auth";
+import type { WsRole } from "./roles";
 
 export class ApiError extends Error {
   constructor(
@@ -28,6 +29,7 @@ export interface WorkspaceInfo {
   org_id: string;
   org_alias: string;
   admin: boolean;
+  role: WsRole;
 }
 export interface Me {
   subject: string;
@@ -54,10 +56,11 @@ export interface Workspace {
   created_ms: number;
   admin: boolean;
   account_admin: boolean;
+  role: WsRole;
 }
 export interface Member {
   principal: string;
-  role: "admin" | "user";
+  role: WsRole;
 }
 export interface Securable {
   id: string;
@@ -225,7 +228,7 @@ export interface Shown {
 export const people = async (ws: string, ids: string[]) =>
   (await json<{ items: Shown[] }>(send("GET", `${W(ws)}/people?ids=${encodeURIComponent(ids.join(","))}`))).items;
 export const members = async (ws: string) => (await json<{ items: Member[] }>(send("GET", `${W(ws)}/members`))).items;
-export const assignMember = (ws: string, principal: string, role: "admin" | "user") => none(send("PUT", `${W(ws)}/members`, { principal, role }));
+export const assignMember = (ws: string, principal: string, role: WsRole) => none(send("PUT", `${W(ws)}/members`, { principal, role }));
 export const removeMember = (ws: string, principal: string) => none(send("DELETE", `${W(ws)}/members/${enc(principal)}`));
 export const entitlements = (ws: string) => json<{ items: { principal: string; entitlement: string }[]; available: string[] }>(send("GET", `${W(ws)}/entitlements`));
 export const entitle = (ws: string, principal: string, entitlement: string) => none(send("PUT", `${W(ws)}/entitlements`, { principal, entitlement }));

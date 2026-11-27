@@ -8,12 +8,10 @@ import { PrincipalField } from "@/components/PrincipalField";
 import { ShownOnce } from "@/components/ShownOnce";
 import { useLoad } from "@/hooks";
 import { hrefOf, navigate, type Route, type SettingsTab } from "@/route";
+import { ROLES, type WsRole } from "@/roles";
 import { centralOrigin } from "@/site";
 
-const ROLES = [
-  { value: "user", label: "User" },
-  { value: "admin", label: "Admin" },
-];
+const ROLE_OPTIONS = ROLES.map(({ value, label }) => ({ value, label }));
 
 /** A workspace's members and what they are entitled to. For the workspace's admins. */
 export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me | undefined }) {
@@ -334,13 +332,13 @@ function Members({ ws, orgId }: { ws: string; orgId: string }) {
           value={m.role}
           onValueChange={async (r) => {
             try {
-              await api.assignMember(ws, m.principal, r as "admin" | "user");
+              await api.assignMember(ws, m.principal, r as WsRole);
               list.reload();
             } catch (err) {
               toast.error("Could not change the role", (err as Error).message);
             }
           }}
-          options={ROLES}
+          options={ROLE_OPTIONS}
         />
       ),
     },
@@ -377,7 +375,7 @@ function Members({ ws, orgId }: { ws: string; orgId: string }) {
           setBusy(true);
           try {
             const made = await api.addPerson(orgId, email.trim(), name.trim());
-            await api.assignMember(ws, `user:${made.subject}`, role as "admin" | "user");
+            await api.assignMember(ws, `user:${made.subject}`, role as WsRole);
             toast.success(`Assigned ${name.trim() || email.trim()}`);
             setEmail("");
             setName("");
@@ -407,7 +405,7 @@ function Members({ ws, orgId }: { ws: string; orgId: string }) {
           onChange={(e) => setName(e.target.value)}
           className="w-full sm:w-44"
         />
-        <Select className="w-28" aria-label="Role" value={role} onValueChange={setRole} options={ROLES} />
+        <Select className="w-32" aria-label="Role" value={role} onValueChange={setRole} options={ROLE_OPTIONS} />
         <Button variant="primary" type="submit" disabled={busy || !email.trim() || !name.trim()}>
           Assign
         </Button>

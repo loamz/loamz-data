@@ -70,11 +70,13 @@ class Connection:
         host: str,
         workspace: str,
         scheme: str = "https",
+        compute: str | None = None,
         token: str | None = None,
         timeout: float = 120.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.workspace = workspace
+        self._compute = compute  # the compute this connection runs on (none: the workspace picks one)
         self._token = token or os.environ.get("LOAMZ_TOKEN")
         self._http = httpx.Client(base_url=f"{scheme}://{host}", timeout=timeout, transport=transport)
 
@@ -105,7 +107,7 @@ class Connection:
         return reply.json() if reply.content else {}
 
     def run_statement(self, sql: str, limit: int = 100000) -> tuple[list[tuple[str, str]], list[list[Any]]]:
-        run = self._call("POST", "/sql/statements", json={"sql": sql, "limit": limit, "wait_s": 60})
+        run = self._call("POST", "/sql/statements", json={"sql": sql, "limit": limit, "wait_s": 60, **({"target": self._compute} if self._compute else {})})
         started = time.monotonic()
         while run.get("state") not in ("succeeded", "failed", "cancelled", "canceled"):
             if time.monotonic() - started > 600:
