@@ -87,7 +87,7 @@ else
 fi
 # Superset, for dashboards (proposal 0019): its own server on this computer only, our security manager, the Data server as its door. Without the venv the
 # console says dashboards are not set up.
-SUPERSET_VENV=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-venv
+SUPERSET_VENV=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-venv-7
 if [ -x "$SUPERSET_VENV/bin/superset" ]; then
   source scripts/lib-superset.sh
   superset_start "$PWD/.dev/superset" 8097
@@ -95,7 +95,7 @@ if [ -x "$SUPERSET_VENV/bin/superset" ]; then
   put loamz-data/superset "{\"key\": \"$(cat .dev/superset/key)\"}"
   export LOAMZ_DATA_SUPERSET_URL=http://127.0.0.1:8097 LOAMZ_DATA_SUPERSET_DATA_URL=http://127.0.0.1:8020 LOAMZ_DATA_SUPERSET_KEY_REF=loamz-data/superset#key
 else
-  echo "dev: no Superset (the venv ~/.cache/loamz/superset-venv is missing); dashboards will say they are not set up" >&2
+  echo "dev: no Superset (the venv ~/.cache/loamz/superset-venv-7 is missing: scripts/build-superset.sh); dashboards will say they are not set up" >&2
 fi
 "$BIN/loamz-data" serve &
 if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then

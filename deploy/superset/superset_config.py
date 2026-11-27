@@ -34,6 +34,10 @@ SQLLAB_ASYNC_TIME_LIMIT_SEC = 300
 PREVENT_UNSAFE_DB_CONNECTIONS = not os.environ.get("LOAMZ_SUPERSET_SPIKE")
 ROW_LIMIT = 10000
 SQL_MAX_ROW = 100000
+# Superset's own read-only role for viewers, filled by `superset init`.
+PUBLIC_ROLE_LIKE = "Public"
+# `Public` is also what Superset would give a request with no identity: give those a role that has nothing instead (it is never made).
+AUTH_ROLE_PUBLIC = "loamz-anonymous"
 # Which databases a person may reach is Superset's own check of roles (see loamz_superset.security).
 
 

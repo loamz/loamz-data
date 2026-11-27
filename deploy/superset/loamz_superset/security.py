@@ -3,9 +3,9 @@
 Superset runs behind the Data server's door, on a private address. For each request the door puts one header,
 `X-Loamz-Identity: <person>|<workspace>|<tier>|<unix seconds>|<hmac-sha256 hex>`, signed with a key only the door and this process know (the file named by
 `LOAMZ_DOOR_KEY_FILE`). This manager accepts that header and nothing else: no password form, no cookie of Superset's own. A person is made on first
-sight, in the one role of their workspace and tier: an `editor` (analysts, engineers, admins) has `loamz:<workspace>`: what Gamma and SQL Lab give;
-a `viewer` has `loamz:<workspace>:viewer`: dashboards and the charts in them, read only, no SQL Lab. Both have access to the one database that is the
-workspace's own (`loamz-<workspace>`). Superset's rules then do the isolation: a dataset, chart or dashboard is listed only where the person can
+sight with Superset's own standard roles, never edited, so an upgrade keeps them right: a `viewer` has `Public` (read dashboards and charts,
+nothing else); an `editor` (analysts, engineers, admins) has `Gamma` and `sql_lab`, plus `loamz-datasets` (make datasets, which Gamma cannot).
+Which data they reach is one more role, `loamz-data:<workspace>`, that grants only the workspace's own database (`loamz-<workspace>`). Superset's rules then do the isolation: a dataset, chart or dashboard is listed only where the person can
 reach its database, and SQL Lab runs only against databases they can reach. Databases, datasets and connection settings are made by the Data
 server, never by people (Gamma cannot).
 """
@@ -33,23 +33,11 @@ if TYPE_CHECKING:
 HEADER = "X-Loamz-Identity"
 SERVICE_PERSON = "loamz-data"
 SERVICE_WORKSPACE = "_service"
-# What a person may do with datasets beyond Gamma: make them on their workspace's own database (the role has no other database).
-_EXTRA = (("can_write", "Dataset"), ("can_duplicate", "Dataset"), ("can_get_or_create_dataset", "Dataset"))
-TIERS = ("viewer", "editor")
-# What a viewer may do: Gamma's reading of dashboards and charts, and what a dashboard page itself needs (filters, permalinks, drill-down), and
-# nothing that writes a chart, a dashboard or a dataset, runs SQL, exports, or opens the chart editor.
-_VIEWER = frozenset(
-    {
-        ("can_dashboard", "Superset"), ("can_dashboard_permalink", "Superset"), ("can_explore_json", "Superset"), ("can_slice", "Superset"),
-        ("can_fetch_datasource_metadata", "Superset"), ("can_log", "Superset"), ("can_language_pack", "Superset"),
-        ("can_share_dashboard", "Superset"), ("can_share_chart", "Superset"), ("can_get", "Datasource"), ("can_external_metadata", "Datasource"),
-        ("can_external_metadata_by_name", "Datasource"), ("can_time_range", "Api"), ("can_query", "Api"), ("can_query_form_data", "Api"),
-        ("can_get_drill_info", "Dataset"), ("can_drill", "Dashboard"), ("can_view_chart_as_table", "Dashboard"), ("can_recent_activity", "Log"),
-        ("can_userinfo", "UserDBModelView"), ("can_get", "MenuApi"), ("menu_access", "Dashboards"), ("menu_access", "Home"),
-        ("can_write", "DashboardFilterStateRestApi"), ("can_write", "DashboardPermalinkRestApi"), ("can_write", "ExplorePermalinkRestApi"),
-        ("can_write", "ExploreFormDataRestApi"),
-    }
-)
+# The standard roles of each tier (made by `superset init`; `Public` needs PUBLIC_ROLE_LIKE = "Public").
+STANDARD_ROLES = {"viewer": ("Public",), "editor": ("Gamma", "sql_lab", "loamz-datasets")}
+TIERS = tuple(STANDARD_ROLES)
+# The one thing an editor needs beyond them: making datasets. They can only be made on a database the person reaches.
+_DATASETS = (("can_write", "Dataset"), ("can_duplicate", "Dataset"), ("can_get_or_create_dataset", "Dataset"))
 WINDOW_SECONDS = 120
 _SAFE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")
 
@@ -98,7 +86,17 @@ class LoamzSecurityManager(SupersetSecurityManager):
         if who is None:
             # No header, no user: the login form is never a way in (AUTH_TYPE is the database one only so that Flask-AppBuilder starts).
             return None
-        user = self._person(*who)
+        from flask import g
+
+        # Making a person writes rows that ask "who is signed in" for their audit columns, which asks this loader again, inside itself: the
+        # second ask is answered "nobody", or the two wait on each other for a database connection.
+        if getattr(g, "_loamz_signing_in", False):
+            return None
+        g._loamz_signing_in = True
+        try:
+            user = self._person(*who)
+        finally:
+            g._loamz_signing_in = False
         # The person's short token for the Data server travels with the person for this request (SQL Lab runs a statement in a worker thread,
         # where the request is gone but the user is not): the connection mutator in superset_config reads it from there.
         if user is not None:
@@ -116,7 +114,7 @@ class LoamzSecurityManager(SupersetSecurityManager):
             self._provision(username, person, workspace, tier)
             user = self.find_user(username=username)
         else:
-            self._provision_database(workspace, tier, username)
+            self._provision_roles(workspace, tier, username)
         return user
 
     def _service(self, person: str) -> Any:
@@ -148,8 +146,8 @@ class LoamzSecurityManager(SupersetSecurityManager):
         return user
 
     def _provision(self, username: str, person: str, workspace: str, tier: str) -> None:
-        """Makes the person and their workspace's role in a session of its own: this runs while a request is being set up, in the middle of Superset's
-        own transaction, and the framework's helpers (`add_user`, `add_role`) commit and fail there ("this transaction is closed")."""
+        """Makes the person in a session of its own: this runs while a request is being set up, in the middle of Superset's own transaction, and the
+        framework's helpers (`add_user`, `add_role`) commit and fail there ("this transaction is closed")."""
         from sqlalchemy.exc import IntegrityError
         from sqlalchemy.orm import Session
 
@@ -158,7 +156,7 @@ class LoamzSecurityManager(SupersetSecurityManager):
 
         with Session(db.engine) as session:
             try:
-                role = self._role_in(session, workspace, tier)
+                roles = self._roles_of(session, workspace, tier)
                 if session.query(self.user_model).filter_by(username=username).one_or_none() is None:
                     session.add(
                         self.user_model(
@@ -167,7 +165,7 @@ class LoamzSecurityManager(SupersetSecurityManager):
                             last_name=workspace[:64],
                             email=f"{person}.{workspace}@loamz.invalid"[:64],
                             active=True,
-                            roles=[role],
+                            roles=roles,
                             password=generate_password_hash(secrets.token_urlsafe(32)),
                         )
                     )
@@ -175,33 +173,37 @@ class LoamzSecurityManager(SupersetSecurityManager):
             except IntegrityError:
                 session.rollback()  # two requests made the same person at once: the other won
 
-    def _provision_database(self, workspace: str, tier: str, username: str) -> None:
-        """The role may use the workspace's database once the Data server has made it, which can be after the person first came. A person whose
-        role in the workspace changed (a viewer made an analyst) is moved to the role of their tier now, so the change holds on their next request."""
+    def _provision_roles(self, workspace: str, tier: str, username: str) -> None:
+        """Keeps the person's roles as their tier says now (a viewer made an analyst changes on the next request), and the workspace's role able
+        to reach its database, which the Data server may have made after the person first came."""
         from sqlalchemy.orm import Session
 
         from superset import db
 
         with Session(db.engine) as session:
-            role = self._role_in(session, workspace, tier)
+            roles = self._roles_of(session, workspace, tier)
             user = session.query(self.user_model).filter_by(username=username).one_or_none()
-            if user is not None and [r.name for r in user.roles] != [role.name]:
-                user.roles = [role]
+            if user is not None and {r.name for r in user.roles} != {r.name for r in roles}:
+                user.roles = roles
             session.commit()
 
-    def _role_in(self, session: Any, workspace: str, tier: str = "editor") -> Any:
-        viewer = tier == "viewer"
-        name = f"loamz:{workspace}:viewer" if viewer else f"loamz:{workspace}"
+    def _roles_of(self, session: Any, workspace: str, tier: str) -> list[Any]:
+        names = STANDARD_ROLES[tier]
+        found = {r.name: r for r in session.query(self.role_model).filter(self.role_model.name.in_(names)).all()}
+        if "loamz-datasets" in names and "loamz-datasets" not in found:
+            found["loamz-datasets"] = self._role(session, "loamz-datasets", _DATASETS)
+        missing = [n for n in names if n not in found]
+        if missing:
+            raise RuntimeError(f"Superset's roles {missing} are missing: run `superset init`")
+        data = self._role(session, f"loamz-data:{workspace}", ())
+        self._grant_database(session, data, workspace)
+        return [*(found[n] for n in names), data]
+
+    def _role(self, session: Any, name: str, permissions: tuple[tuple[str, str], ...]) -> Any:
         role = session.query(self.role_model).filter_by(name=name).one_or_none()
         if role is None:
             role = self.role_model(name=name)
-            base = session.query(self.role_model).filter(self.role_model.name.in_(["Gamma"] if viewer else ["Gamma", "sql_lab"])).all()
-            role.permissions = list({pv.id: pv for r in base for pv in r.permissions}.values())
-            if viewer:
-                role.permissions = [
-                    pv for pv in role.permissions if pv.permission.name == "can_read" or (pv.permission.name, pv.view_menu.name) in _VIEWER
-                ]
-            for permission, view in () if viewer else _EXTRA:
+            for permission, view in permissions:
                 pv = (
                     session.query(self.permissionview_model)
                     .join(self.permission_model)
@@ -209,11 +211,10 @@ class LoamzSecurityManager(SupersetSecurityManager):
                     .filter(self.permission_model.name == permission, self.viewmenu_model.name == view)
                     .one_or_none()
                 )
-                if pv is not None and pv not in role.permissions:
+                if pv is not None:
                     role.permissions.append(pv)
             session.add(role)
             session.flush()
-        self._grant_database(session, role, workspace)
         return role
 
     def _grant_database(self, session: Any, role: Any, workspace: str) -> None:
