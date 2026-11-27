@@ -2914,6 +2914,21 @@ async fn lease_serve(app: &App, target: &Target, run: Run) -> Result<Option<Leas
     }
 }
 
+pub(super) async fn serving_run(app: &App, target: &Target, id: &str) -> Result<Run> {
+    store::run_by_id(app.db.pool(), id)
+        .await?
+        .filter(|run| {
+            run.kind == "serve"
+                && run.state == "running"
+                && !run.cancel
+                && run.target_id == target.id
+                && run.org_id == target.org_id
+                && run.workspace_id == target.workspace_id
+                && run.lease_until > now_ms()
+        })
+        .ok_or_else(|| Error::NotFound("no such serving run".into()))
+}
+
 pub(super) async fn heartbeat_agent(
     app: &App,
     target: &Target,

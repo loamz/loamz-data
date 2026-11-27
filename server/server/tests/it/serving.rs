@@ -326,3 +326,272 @@ async fn serve_run_lifecycle(s: Server) {
     assert_eq!(s.get(&endpoint, &ana()).await.json()["state"], "stopped");
 }
 both!(serve_run_lifecycle);
+
+async fn relay_endpoint(s: &Server, ws: &str) -> String {
+    let schema = schema(s, ws).await;
+    create_model(s, ws, schema.clone()).await;
+    let made = s.post(&format!("/api/v1/workspaces/{ws}/securables"), &ana(), json!({
+        "kind": "endpoint", "parent_id": schema, "name": "predictions",
+        "definition": {"model": "ml.models.score", "alias": "champion", "compute": "model worker", "idle_minutes": 1}
+    })).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    made.json()["id"].as_str().unwrap().to_owned()
+}
+
+async fn score(
+    s: &Server,
+    url: &str,
+    who: &crate::common::Who,
+    input: String,
+) -> crate::common::Reply {
+    s.send_with_header(
+        "POST",
+        url,
+        Some(&crate::common::token(who)),
+        axum::body::Body::from(input),
+        Some(("content-type", "application/json")),
+    )
+    .await
+}
+
+async fn post_agent(
+    s: &Server,
+    url: &str,
+    secret: &str,
+    body: Option<Value>,
+) -> crate::common::Reply {
+    s.send(
+        "POST",
+        url,
+        Some(secret),
+        body.map_or_else(axum::body::Body::empty, |json| {
+            axum::body::Body::from(json.to_string())
+        }),
+    )
+    .await
+}
+
+async fn lease_for_relay(s: &Server, secret: &str) -> String {
+    let leased = post_agent(s, "/api/v1/agent/lease?wait_s=1", secret, None).await;
+    assert_eq!(leased.status, 200, "{}", leased.text());
+    let leased = leased.json();
+    assert_eq!(leased["run"]["kind"], "serve");
+    let run = leased["run"]["id"].as_str().unwrap();
+    let ready = post_agent(
+        s,
+        &format!("/api/v1/agent/runs/{run}/heartbeat?ready=true"),
+        secret,
+        None,
+    )
+    .await;
+    assert_eq!(ready.status, 200, "{}", ready.text());
+    assert_eq!(ready.json()["cancel"], false);
+    run.to_owned()
+}
+
+#[allow(clippy::too_many_lines)]
+async fn relay_scoring_uses_the_real_agent_routes(s: Server) {
+    let ws = s.acme().await;
+    let bob = bob();
+    s.assign(&ws, &[&bob]).await;
+    let endpoint = relay_endpoint(&s, &ws).await;
+    let root = format!("/api/v1/workspaces/{ws}");
+    let invoke = format!("{root}/serving/{endpoint}/invocations");
+    let secret = online_agent(&s, &ws, "model worker").await;
+    let other = online_agent(&s, &ws, "another worker").await;
+    let input = json!({"dataframe_records": [{"name": "sample-input"}]});
+    assert_eq!(
+        score(&s, &invoke, &bob, input.to_string()).await.status,
+        404
+    );
+
+    let parent: String = sqlx::query_scalar("SELECT parent_id FROM securables WHERE id = $1")
+        .bind(&endpoint)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    s.grant(&ws, &ana(), &parent, "user:bob", "reader").await;
+    assert_eq!(
+        s.post(&format!("{root}/serving/{endpoint}/start"), &bob, json!({}))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(score(&s, &invoke, &bob, "[]".into()).await.status, 400);
+    assert_eq!(
+        score(&s, &invoke, &bob, " ".repeat(4 * 1024 * 1024 + 1))
+            .await
+            .status,
+        413
+    );
+
+    let (response, request) = tokio::join!(score(&s, &invoke, &bob, input.to_string()), async {
+        let run = lease_for_relay(&s, &secret).await;
+        let next = format!("/api/v1/agent/serve/{run}/next?wait_s=1");
+        assert_eq!(post_agent(&s, &next, &other, None).await.status, 404);
+        let taken = post_agent(&s, &next, &secret, None).await;
+        assert_eq!(taken.status, 200, "{}", taken.text());
+        assert_eq!(taken.cache_control, "no-store");
+        let taken = taken.json();
+        assert_eq!(taken["body"], input);
+        assert_eq!(taken["content_type"], "application/json");
+        let request = taken["id"].as_str().unwrap();
+        let respond = format!("/api/v1/agent/serve/{run}/respond/{request}");
+        let answer = json!({"status": 422, "content_type": "application/json", "body": {"error": "sample-model-output"}});
+        assert_eq!(
+            post_agent(&s, &respond, &other, Some(answer.clone()))
+                .await
+                .status,
+            404
+        );
+        assert_eq!(
+            post_agent(
+                &s,
+                &format!("/api/v1/agent/serve/{run}/next?wait_s=0"),
+                &secret,
+                None
+            )
+            .await
+            .status,
+            204
+        );
+        let large = json!({"status": 200, "content_type": "application/json",
+            "body": "x".repeat(4 * 1024 * 1024)});
+        assert_eq!(
+            post_agent(&s, &respond, &secret, Some(large)).await.status,
+            413
+        );
+        let mut unsafe_answer = answer.clone();
+        unsafe_answer["content_type"] = json!("text/html");
+        assert_eq!(
+            post_agent(&s, &respond, &secret, Some(unsafe_answer))
+                .await
+                .status,
+            400
+        );
+        assert_eq!(
+            post_agent(&s, &respond, &secret, Some(answer.clone()))
+                .await
+                .status,
+            204
+        );
+        assert_eq!(
+            post_agent(&s, &respond, &secret, Some(answer)).await.status,
+            404
+        );
+        request.to_owned()
+    });
+    assert_eq!(response.status, 422, "{}", response.text());
+    assert_eq!(response.content_type, "application/json");
+    assert_eq!(response.cache_control, "no-store");
+    assert_eq!(response.header("x-content-type-options"), "nosniff");
+    assert_eq!(response.json(), json!({"error": "sample-model-output"}));
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM serve_requests WHERE id = $1")
+        .bind(request)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+    let payloads: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit WHERE target LIKE '%sample-input%' OR target LIKE '%sample-model-output%'",
+    ).fetch_one(s.app.db.pool()).await.unwrap();
+    assert_eq!(payloads, 0);
+}
+both!(relay_scoring_uses_the_real_agent_routes);
+
+#[allow(clippy::too_many_lines)]
+async fn relay_caps_concurrency_and_discards_expired_requests(s: Server) {
+    use futures_util::future::join_all;
+
+    let ws = s.acme().await;
+    let endpoint = relay_endpoint(&s, &ws).await;
+    let root = format!("/api/v1/workspaces/{ws}/serving/{endpoint}");
+    let invoke = format!("{root}/invocations");
+    let owner = ana();
+    let secret = online_agent(&s, &ws, "model worker").await;
+    assert_eq!(
+        s.post(&format!("{root}/start"), &owner, json!({}))
+            .await
+            .status,
+        200
+    );
+    let run = lease_for_relay(&s, &secret).await;
+    let next = format!("/api/v1/agent/serve/{run}/next?wait_s=1");
+    let calls =
+        join_all((0..8).map(|n| score(&s, &invoke, &owner, json!({"inputs": [n]}).to_string())));
+    let runner = async {
+        let mut requests = Vec::new();
+        for _ in 0..8 {
+            let taken = post_agent(&s, &next, &secret, None).await;
+            assert_eq!(taken.status, 200, "{}", taken.text());
+            let taken = taken.json();
+            requests.push(taken["id"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(score(&s, &invoke, &owner, "{}".into()).await.status, 429);
+        let now = loamz_data_server::kernel::now_ms();
+        sqlx::query("UPDATE endpoint_defs SET activity_ms = $2 WHERE securable_id = $1")
+            .bind(&endpoint)
+            .bind(now - 60_001)
+            .execute(s.app.db.pool())
+            .await
+            .unwrap();
+        loamz_data_server::compute::serving::service::stop_idle(&s.app, now)
+            .await
+            .unwrap();
+        assert_eq!(s.get(&root, &owner).await.json()["state"], "ready");
+
+        let first = requests.pop().unwrap();
+        let second = requests.pop().unwrap();
+        // Move the stored deadlines back instead of waiting a minute. Test both expiry and the reaper.
+        sqlx::query("UPDATE serve_requests SET deadline_ms = 0 WHERE id = $1 OR id = $2")
+            .bind(&first)
+            .bind(&second)
+            .execute(s.app.db.pool())
+            .await
+            .unwrap();
+        loamz_data_server::compute::serving::service::stop_idle(
+            &s.app,
+            loamz_data_server::kernel::now_ms(),
+        )
+        .await
+        .unwrap();
+        let answer = json!({"status": 200, "content_type": "application/json", "body": {"predictions": [1]}});
+        assert_eq!(
+            post_agent(
+                &s,
+                &format!("/api/v1/agent/serve/{run}/respond/{first}"),
+                &secret,
+                Some(answer.clone())
+            )
+            .await
+            .status,
+            404
+        );
+
+        for request in requests {
+            let replied = post_agent(
+                &s,
+                &format!("/api/v1/agent/serve/{run}/respond/{request}"),
+                &secret,
+                Some(answer.clone()),
+            )
+            .await;
+            assert_eq!(replied.status, 204, "{}", replied.text());
+        }
+    };
+    let (answers, ()) = tokio::join!(calls, runner);
+    assert_eq!(
+        answers.iter().filter(|answer| answer.status == 504).count(),
+        2
+    );
+    assert_eq!(
+        answers.iter().filter(|answer| answer.status == 200).count(),
+        6
+    );
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM serve_requests")
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+both!(relay_caps_concurrency_and_discards_expired_requests);

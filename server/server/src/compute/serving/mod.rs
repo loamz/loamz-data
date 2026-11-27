@@ -2,5 +2,6 @@
 
 pub mod api;
 pub mod model;
+mod relay;
 pub mod service;
 mod store;

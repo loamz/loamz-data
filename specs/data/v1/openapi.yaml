@@ -4081,6 +4081,88 @@ paths:
       responses:
         '200': {description: Endpoint id and current state}
         '404': {description: Endpoint not found}
+  /api/v1/workspaces/{ws}/serving/{id}/invocations:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Score one request through a serving endpoint. Requires EXECUTE.
+      description: Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and waits up to 60 seconds. Each endpoint admits eight calls at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+        '504': {$ref: '#/components/responses/Problem'}
+        default:
+          description: The model server's status and JSON body (up to 4 MiB).
+          content:
+            application/json:
+              schema: {}
+  /api/v1/agent/serve/{run}/next:
+    parameters:
+    - &serveRun
+      name: run
+      in: path
+      required: true
+      schema: {type: string}
+    post:
+      summary: Claim one request for this agent's ready serving run.
+      description: Polls for at most 20 seconds. Claimed work is not given out twice.
+      security: *id010
+      parameters:
+      - name: wait_s
+        in: query
+        schema: {type: integer, minimum: 0, maximum: 20, default: 20}
+      responses:
+        '200':
+          description: A request to score.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, body, content_type]
+                properties:
+                  id: {type: string}
+                  body: {type: object}
+                  content_type: {type: string, enum: [application/json]}
+        '204': {description: No request is waiting}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/agent/serve/{run}/respond/{id}:
+    parameters:
+    - *serveRun
+    - name: id
+      in: path
+      required: true
+      schema: {type: string}
+    post:
+      summary: Answer one claimed, unexpired request for this agent's serving run.
+      security: *id010
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, body, content_type]
+              properties:
+                status: {type: integer, description: A final model HTTP status with a body. Redirects are refused.}
+                body: {description: The model response as a JSON value up to 4 MiB.}
+                content_type: {type: string, enum: [application/json]}
+      responses:
+        '204': {description: Response accepted}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     bearer:

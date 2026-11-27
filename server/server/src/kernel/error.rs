@@ -38,6 +38,8 @@ pub enum Error {
     /// A part of the system this call depends on is not connected (for example, the directory of people).
     #[error("{0}")]
     Unavailable(String),
+    #[error("{0}")]
+    GatewayTimeout(String),
     /// The detail is logged, never sent: it may name tables or paths.
     #[error("something went wrong on our side")]
     Internal(String),
@@ -58,6 +60,7 @@ impl Error {
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooManyRequests(_) | Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::GatewayTimeout(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -138,6 +141,7 @@ impl IntoResponse for Catalog {
             Error::Denied(_) => "ForbiddenException",
             Error::Conflict(_) => "CommitFailedException",
             Error::Unavailable(_) => "ServiceUnavailableException",
+            Error::GatewayTimeout(_) => "GatewayTimeoutException",
             Error::Internal(_) => "ServiceFailureException",
         };
         if let Error::Internal(detail) = &self.0 {

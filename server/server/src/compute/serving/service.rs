@@ -53,7 +53,12 @@ pub async fn create(
     .await
 }
 
-async fn endpoint(app: &App, ctx: &WsCtx, id: &str, privilege: Privilege) -> Result<Securable> {
+pub(super) async fn endpoint(
+    app: &App,
+    ctx: &WsCtx,
+    id: &str,
+    privilege: Privilege,
+) -> Result<Securable> {
     let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
     if entry.kind != Kind::Endpoint {
         return Err(Error::NotFound("not found".into()));
@@ -240,17 +245,21 @@ pub async fn start(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
         }
         return power_state(app, id).await;
     }
-    let definition = store::get(app.db.pool(), id).await?;
+    queue_run(app, ctx, &entry).await?;
+    power_state(app, id).await
+}
+
+pub(super) async fn queue_run(app: &App, ctx: &WsCtx, entry: &Securable) -> Result<()> {
+    let definition = store::get(app.db.pool(), &entry.id).await?;
     let owner = owner_identity(app, &entry.owner, ctx.org()).await?;
     let model = model_for(app, &owner, &ctx.workspace.id, ctx.org(), &definition.model).await?;
     let spec = ServeSpec {
-        endpoint_id: id.to_owned(),
+        endpoint_id: entry.id.clone(),
         owner: entry.owner.clone(),
         model_id: model.id,
         definition,
     };
-    compute::submit_serve(app, &compute_context(ctx), &owner, &spec, &entry.name).await?;
-    power_state(app, id).await
+    compute::submit_serve(app, &compute_context(ctx), &owner, &spec, &entry.name).await
 }
 
 async fn power_state(app: &App, id: &str) -> Result<Value> {
@@ -263,7 +272,7 @@ pub(in crate::compute) async fn attach(conn: &mut sqlx::AnyConnection, run: &Run
     store::attach(conn, &decode(run)?, &run.id).await
 }
 
-fn decode(run: &Run) -> Result<ServeSpec> {
+pub(super) fn decode(run: &Run) -> Result<ServeSpec> {
     serde_json::from_str(&run.spec)
         .map_err(|_| Error::Internal("invalid serving run specification".into()))
 }
@@ -294,6 +303,17 @@ async fn stop_run(app: &App, org: &str, id: &str, who: &Who, reason: Stop<'_>) -
         Stop::Revoked { .. } => "access lost",
     };
     let mut uow = Uow::begin(app).await?;
+    if let Stop::Idle { run, now } = reason {
+        if !store::relay::lock_run(&mut uow.tx, run, now_ms(), false).await?
+            || store::relay::pending(&mut *uow.tx, run, now_ms()).await?
+        {
+            return Ok(());
+        }
+        // Recheck the current activity under the run lock used by relay admission.
+        if !store::relay::due(&mut *uow.tx, id, run, now).await? {
+            return Ok(());
+        }
+    }
     let runtime = store::runtime(&mut *uow.tx, id).await?;
     let should_stop = match reason {
         Stop::Requested => runtime.active() && !runtime.cancel,
@@ -326,6 +346,7 @@ async fn stop_run(app: &App, org: &str, id: &str, who: &Who, reason: Stop<'_>) -
 }
 
 pub async fn stop_idle(app: &App, now: i64) -> Result<()> {
+    store::relay::sweep(app.db.pool(), now).await?;
     for (endpoint, org, run) in store::idle(app.db.pool(), now).await? {
         match stop_run(
             app,
