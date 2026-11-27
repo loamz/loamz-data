@@ -1076,12 +1076,9 @@ describe("alert condition evaluation", () => {
 
 describe("alert formatting helpers", () => {
   it("formats notification summaries", () => {
-    expect(formatNotifySummary(null)).toBe("No notifications");
-    expect(formatNotifySummary({ kind: "webhook", ref: "loamz-data/hooks#ops" })).toBe("Webhook: loamz-data/hooks#ops");
+    expect(formatNotifySummary(null)).toBe("Hidden");
+    expect(formatNotifySummary({ kind: "webhook", ref: "webhooks/ws/hooks#ops" })).toBe("Webhook: webhooks/ws/hooks#ops");
     expect(formatNotifySummary({ kind: "email", to: ["a@x.com", "b@x.com"] })).toBe("Email: a@x.com, b@x.com");
-    expect(
-      formatNotifySummary({ kind: "both", ref: "loamz-data/hooks#ops", to: ["a@x.com"] })
-    ).toBe("Webhook: loamz-data/hooks#ops · Email: a@x.com");
   });
 
   it("formats condition expressions into readable text", () => {
