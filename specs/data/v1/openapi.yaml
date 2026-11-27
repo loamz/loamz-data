@@ -3835,7 +3835,7 @@ paths:
   # Alerts and notify (cx-alerts-notify)
   /api/v1/workspaces/{ws}/alerts:
     get:
-      summary: Alerts visible to the caller (their own, or shared, or all for workspace admins).
+      summary: Alerts visible to the caller (their own, or shared, or all for workspace admins). What an alert asks and answers (`sql`, `condition`, `last_*`) is left out, and `redacted` is true, unless the caller owns it or may read every table it asks now; `notify` is the owner's alone.
       parameters:
       - name: ws
         in: path
@@ -3945,7 +3945,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}/check:
     post:
-      summary: Check an alert now.
+      summary: Check an alert now. Its owner only (it runs with the owner's data rights).
       parameters:
       - name: ws
         in: path
@@ -3987,7 +3987,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}/resume:
     put:
-      summary: Resume an alert.
+      summary: Resume an alert. Its owner only; an admin may pause or delete.
       parameters:
       - name: ws
         in: path

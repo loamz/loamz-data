@@ -349,6 +349,63 @@ async fn pipeline_quality_check_pass_fail_and_warn(s: Server) {
         )
         .await;
     assert_eq!(bob_seen.status, 200, "{}", bob_seen.text());
+    // The check belongs to a pipeline Bob may not see: its statement and values stay hidden until he may.
+    assert_eq!(bob_seen.json()["checks"], json!([]));
+    s.grant(&ws, &ana(), &pipeline_id, "user:bob", "reader")
+        .await;
+    let bob_seen = s
+        .get(
+            &format!("/api/v1/workspaces/{ws}/tables/{table_id}/quality"),
+            &bob(),
+        )
+        .await;
     assert_eq!(bob_seen.json()["checks"].as_array().unwrap().len(), 1);
 }
 both!(pipeline_quality_check_pass_fail_and_warn);
+
+/// A check's statement and values are data: they show only to someone who may see its pipeline and read every table it asks.
+async fn checks_show_only_to_those_who_may_read_all_they_ask(s: Server) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let (schema, orders) = setup_table(&s, &ws).await;
+    s.table(&ws, &ana(), &schema, "salaries", "normal").await;
+    let step = |id: &str, sql: &str| json!({"id": id, "kind": "check", "sql": sql, "expect": {"column": "bad", "op": "==", "value": 0}, "on_fail": "warn"});
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({"kind": "pipeline", "parent_id": schema, "name": "pay_checks", "definition": {"steps": [
+                step("plain", "SELECT count(*) AS bad FROM etl.main.orders"),
+                step("joined", "SELECT count(*) AS bad FROM etl.main.orders o JOIN etl.main.salaries s ON o.id = s.id"),
+            ]}}),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let pipeline = made.json()["id"].as_str().unwrap().to_owned();
+    let url = format!("/api/v1/workspaces/{ws}/tables/{orders}/quality");
+    let ids = |body: Value| {
+        body["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["step_id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(ids(s.get(&url, &ana()).await.json()), ["plain", "joined"]);
+    s.grant(&ws, &ana(), &orders, "user:bob", "reader").await;
+    let r = s.get(&url, &bob()).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        ids(r.json()),
+        Vec::<String>::new(),
+        "the pipeline is not bob's to see"
+    );
+    s.grant(&ws, &ana(), &pipeline, "user:bob", "reader").await;
+    assert_eq!(
+        ids(s.get(&url, &bob()).await.json()),
+        ["plain"],
+        "salaries are not bob's to read"
+    );
+}
+both!(checks_show_only_to_those_who_may_read_all_they_ask);

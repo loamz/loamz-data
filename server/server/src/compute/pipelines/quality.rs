@@ -9,7 +9,7 @@ use sqlx::Row;
 
 use super::{model::StepKind, store};
 use crate::{
-    compute::sql,
+    compute::{service as compute, sql},
     governance::{
         catalogs::{model::Kind, service as catalogs},
         context::WsCtx,
@@ -66,15 +66,38 @@ pub async fn table_quality(State(app): State<Shared>, ctx: WsCtx) -> Result<Json
     .fetch_all(app.db.pool())
     .await?;
 
+    // A check's statement and values are data: shown only to someone who may see its pipeline and read everything it asks.
     let mut matched_checks = Vec::new();
     for row in &pipeline_rows {
         let p_id: String = row.try_get("id")?;
         let p_name: String = row.try_get("name")?;
+        let (_, pipeline) = catalogs::target_in(&app, &ctx.workspace.id, ctx.org(), &p_id).await?;
+        if !iam::may(
+            &app,
+            &ctx.identity,
+            ctx.org(),
+            &ctx.sides,
+            Privilege::Select,
+            &pipeline,
+        )
+        .await?
+        {
+            continue;
+        }
         if let Some((definition, _)) = store::get(app.db.pool(), &p_id).await? {
             for step in &definition.steps {
                 if step.kind == StepKind::Check
                     && let Ok(analysis) = sql::analyze(&step.sql)
                     && analysis.relations.iter().any(|rel| rel == &table_rel)
+                    && compute::may_read_all(
+                        &app,
+                        &ctx.identity,
+                        &ctx.workspace.id,
+                        ctx.org(),
+                        &ctx.sides,
+                        &step.sql,
+                    )
+                    .await?
                 {
                     matched_checks.push((p_id.clone(), p_name.clone(), step.clone()));
                 }

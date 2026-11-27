@@ -1026,6 +1026,40 @@ async fn checked_save(app: &App, ctx: &Ctx<'_>, to: &SaveTo, personal: bool) -> 
     Ok(json!({"volume": entry.id, "volume_folder": entry.folder, "thread": to.thread}))
 }
 
+/// Whether the caller may, now, read everything this statement asks, in full: `SELECT` on every table and no row or column rule that
+/// would show them less than another person sees. For showing what someone else's query asked or answered. A statement that cannot be
+/// understood is not readable.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn may_read_all(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    org: &str,
+    sides: &[Side],
+    statement: &str,
+) -> Result<bool> {
+    let Ok(analysis) = sql::analyze(statement) else {
+        return Ok(false);
+    };
+    for relation in &analysis.relations {
+        let (entry, target) = match catalogs::resolve(app, workspace, org, relation).await {
+            Ok(found) => found,
+            Err(Error::NotFound(_)) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if !iam::may(app, identity, org, sides, Privilege::Select, &target).await?
+            || catalogs::rules_for(app, identity, org, sides, &entry.id)
+                .await?
+                .is_some()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Asks for a SQL statement to be run. Everything it reads is checked now, against the person's rights.
 ///
 /// # Errors

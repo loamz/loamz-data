@@ -1,6 +1,7 @@
 //! What every feature shares: settings, errors, who is calling, the one permission function, and the app state.
 //! The kernel knows no feature.
 
+pub mod addresses;
 pub mod auth;
 pub mod authz;
 pub mod cache;

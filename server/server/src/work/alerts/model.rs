@@ -228,10 +228,18 @@ pub struct UpdateDraft {
     pub shared: Option<bool>,
 }
 
+/// A name goes into mail subjects: nothing in it may end a line.
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= MAX_NAME
+        && !name.chars().any(char::is_control)
+}
+
 #[must_use]
 pub fn problem(d: &Draft) -> Option<&'static str> {
-    if d.name.trim().is_empty() || d.name.chars().count() > MAX_NAME {
-        return Some("an alert needs a name of at most 120 characters");
+    if !valid_name(&d.name) {
+        return Some("an alert needs a name of at most 120 characters, on one line");
     }
     if d.sql.trim().is_empty() {
         return Some("an alert needs a query statement");

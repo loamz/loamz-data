@@ -49,79 +49,6 @@ macro_rules! both {
     };
 }
 
-pub(crate) struct FakeMailServer {
-    pub(crate) port: u16,
-    pub(crate) received: Arc<Mutex<Vec<String>>>,
-    pub(crate) shutdown: tokio::sync::broadcast::Sender<()>,
-}
-
-impl FakeMailServer {
-    pub(crate) async fn start() -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let received = Arc::new(Mutex::new(Vec::new()));
-        let (tx, mut rx) = tokio::sync::broadcast::channel::<()>(1);
-        let rec = received.clone();
-
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = rx.recv() => break,
-                    accept_res = listener.accept() => {
-                        let Ok((mut socket, _)) = accept_res else { break; };
-                        let rec_inner = rec.clone();
-                        tokio::spawn(async move {
-                            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-                            let (reader, mut writer) = socket.split();
-                            let mut reader = BufReader::new(reader);
-                            let mut line = String::new();
-
-                            let _ = writer.write_all(b"220 mail.example.test ESMTP\r\n").await;
-                            loop {
-                                line.clear();
-                                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
-                                    break;
-                                }
-                                if line.starts_with("EHLO") || line.starts_with("HELO") {
-                                    let _ = writer.write_all(b"250-mail.example.test\r\n250 HELP\r\n").await;
-                                } else if line.starts_with("MAIL FROM") {
-                                    let _ = writer.write_all(b"250 2.1.0 Ok\r\n").await;
-                                } else if line.starts_with("RCPT TO") {
-                                    let _ = writer.write_all(b"250 2.1.5 Ok\r\n").await;
-                                } else if line.starts_with("DATA") {
-                                    let _ = writer.write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n").await;
-                                    let mut email_data = String::new();
-                                    loop {
-                                        line.clear();
-                                        if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
-                                            break;
-                                        }
-                                        if line == ".\r\n" || line == ".\n" {
-                                            break;
-                                        }
-                                        email_data.push_str(&line);
-                                    }
-                                    rec_inner.lock().await.push(email_data);
-                                    let _ = writer.write_all(b"250 2.0.0 Ok: queued\r\n").await;
-                                } else if line.starts_with("QUIT") {
-                                    let _ = writer.write_all(b"221 2.0.0 Bye\r\n").await;
-                                    break;
-                                }
-                            }
-                        });
-                    }
-                }
-            }
-        });
-
-        Self {
-            port,
-            received,
-            shutdown: tx,
-        }
-    }
-}
-
 async fn create_online_target(s: &Server, ws: &str) -> (String, String) {
     let target = s
         .post(
@@ -165,6 +92,13 @@ fn spawn_fake_agent(
 /// Tests that webhook creation rejects private / loopback IP addresses from the vault.
 async fn webhook_private_address_refused(s: Server) {
     let ws = s.acme().await;
+    s.vault
+        .write_version(
+            &format!("webhooks/{ws}/private"),
+            &json!({"url": "https://127.0.0.1/hook"}),
+        )
+        .await
+        .unwrap();
 
     let created = s
         .post(
@@ -175,7 +109,7 @@ async fn webhook_private_address_refused(s: Server) {
                 "sql": "SELECT 1",
                 "condition": {"column": "num", "op": ">", "value": 0},
                 "interval_seconds": 300,
-                "notify": {"kind": "webhook", "ref": "loamz-data/alerts#private"}
+                "notify": {"kind": "webhook", "ref": format!("webhooks/{ws}/private#url")}
             }),
         )
         .await;
@@ -188,15 +122,6 @@ both!(webhook_private_address_refused);
 async fn email_sent_to_fake_server_and_state_change_once(s: Server) {
     let ws = s.acme().await;
     let (_target_id, secret) = create_online_target(&s, &ws).await;
-
-    let mail_server = FakeMailServer::start().await;
-    s.vault
-        .write_version(
-            "loamz-data/smtp",
-            &json!({"url": format!("smtp://127.0.0.1:{}", mail_server.port)}),
-        )
-        .await
-        .unwrap();
 
     let rows_holder = Arc::new(Mutex::new(
         json!({
@@ -243,7 +168,7 @@ async fn email_sent_to_fake_server_and_state_change_once(s: Server) {
         check1.json()["last_error"]
     );
     assert_eq!(check1.json()["last_value"], "50");
-    assert_eq!(mail_server.received.lock().await.len(), 0);
+    assert_eq!(s.mail.received.lock().await.len(), 0);
 
     // Check 2: orders = 150 -> condition true, verdict triggered. State change (ok -> triggered). Email sent!
     *rows_holder.lock().await = json!({
@@ -265,7 +190,7 @@ async fn email_sent_to_fake_server_and_state_change_once(s: Server) {
     assert_eq!(check2.json()["last_value"], "150");
 
     // Email received by fake mail server!
-    let received = mail_server.received.lock().await;
+    let received = s.mail.received.lock().await;
     assert_eq!(received.len(), 1, "expected exactly 1 email sent");
     assert!(received[0].contains("alerts-team@example.test"));
     assert!(received[0].contains("High Orders Alert"));
@@ -283,7 +208,7 @@ async fn email_sent_to_fake_server_and_state_change_once(s: Server) {
     assert_eq!(check3.status, 200, "{}", check3.text());
     assert_eq!(check3.json()["last_state"], "triggered");
     assert_eq!(
-        mail_server.received.lock().await.len(),
+        s.mail.received.lock().await.len(),
         1,
         "still exactly 1 email"
     );
@@ -305,8 +230,6 @@ async fn email_sent_to_fake_server_and_state_change_once(s: Server) {
     assert_eq!(items[1]["notified"], true);
     assert_eq!(items[2]["verdict"], "ok");
     assert_eq!(items[2]["notified"], false);
-
-    let _ = mail_server.shutdown.send(());
 }
 both!(email_sent_to_fake_server_and_state_change_once);
 
@@ -591,3 +514,233 @@ async fn sharing_and_ownership_rules(s: Server) {
     assert_eq!(del.status, 204);
 }
 both!(sharing_and_ownership_rules);
+
+/// A member (not an admin) of the workspace who may run SQL.
+async fn add_sql_member(s: &Server, ws: &str) {
+    s.assign(ws, &[&bob()]).await;
+    let r = s
+        .put(
+            &format!("/api/v1/workspaces/{ws}/entitlements"),
+            &ana(),
+            json!({"principal": "user:bob", "entitlement": "sql-access"}),
+        )
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+}
+
+fn draft(name: &str, sql: &str, to: &str, shared: bool) -> Value {
+    json!({
+        "name": name,
+        "sql": sql,
+        "condition": {"column": "n", "op": ">", "value": 7},
+        "interval_seconds": 300,
+        "notify": {"kind": "email", "to": [to]},
+        "shared": shared
+    })
+}
+
+/// An alert runs with its owner's data rights, so an admin must not be able to choose what it asks or when.
+async fn an_admin_cannot_use_the_owners_rights(s: Server) {
+    let ws = s.acme().await;
+    add_sql_member(&s, &ws).await;
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/alerts"),
+            &bob(),
+            draft("bob's", "SELECT 1 AS n", "bob@example.com", false),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let one = format!("/api/v1/workspaces/{ws}/alerts/{id}");
+
+    for change in [
+        json!({"sql": "SELECT 2 AS n"}),
+        json!({"condition": {"column": "n", "op": ">", "value": 0}}),
+        json!({"notify": {"kind": "email", "to": ["ana@example.com"]}}),
+        json!({"shared": true}),
+    ] {
+        let r = s.put(&one, &ana(), change.clone()).await;
+        assert_eq!(r.status, 404, "admin changed {change}: {}", r.text());
+    }
+    let checked = s.post(&format!("{one}/check"), &ana(), json!({})).await;
+    assert_eq!(checked.status, 404, "{}", checked.text());
+    let resumed = s.put(&format!("{one}/resume"), &ana(), json!({})).await;
+    assert_eq!(resumed.status, 404, "{}", resumed.text());
+    let paused = s.put(&format!("{one}/pause"), &ana(), json!({})).await;
+    assert_eq!(paused.status, 204, "an admin may pause: {}", paused.text());
+    let deleted = s.delete(&one, &ana()).await;
+    assert_eq!(
+        deleted.status,
+        204,
+        "an admin may delete: {}",
+        deleted.text()
+    );
+}
+both!(an_admin_cannot_use_the_owners_rights);
+
+/// What an alert asks and answers is data read with its owner's rights: shared or not, only someone who may read it now sees it.
+async fn a_shared_alert_shows_values_only_to_those_who_may_read_them(s: Server) {
+    let ws = s.acme().await;
+    let (_target, secret) = create_online_target(&s, &ws).await;
+    let rows = Arc::new(Mutex::new(
+        json!({"columns": [{"name": "n", "type": "BIGINT"}], "rows": [[42]], "truncated": false})
+            .to_string(),
+    ));
+    let _agent = spawn_fake_agent(s.clone(), secret, rows);
+    add_sql_member(&s, &ws).await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "hr").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let table = s.table(&ws, &ana(), &schema, "salaries", "normal").await;
+
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/alerts"),
+            &ana(),
+            draft(
+                "pay",
+                "SELECT count(*) AS n FROM hr.main.salaries",
+                "ana@example.com",
+                true,
+            ),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let one = format!("/api/v1/workspaces/{ws}/alerts/{id}");
+    let checked = s.post(&format!("{one}/check"), &ana(), json!({})).await;
+    assert_eq!(checked.status, 200, "{}", checked.text());
+    assert_eq!(checked.json()["last_value"], "42", "{}", checked.text());
+
+    let listed = s
+        .get(&format!("/api/v1/workspaces/{ws}/alerts"), &bob())
+        .await
+        .json()["items"][0]
+        .clone();
+    for seen in [s.get(&one, &bob()).await.json(), listed] {
+        assert_eq!(seen["name"], "pay");
+        assert_eq!(seen["redacted"], true, "{seen}");
+        for hidden in [
+            "sql",
+            "condition",
+            "notify",
+            "last_value",
+            "last_state",
+            "last_error",
+        ] {
+            assert!(seen.get(hidden).is_none(), "{hidden} leaked: {seen}");
+        }
+    }
+    let history = s.get(&format!("{one}/history"), &bob()).await;
+    assert_eq!(history.json()["items"], json!([]), "{}", history.text());
+
+    s.grant(&ws, &ana(), &table, "user:bob", "reader").await;
+    let seen = s.get(&one, &bob()).await.json();
+    assert_eq!(seen["redacted"], false, "{seen}");
+    assert_eq!(seen["last_value"], "42");
+    assert_eq!(seen["sql"], "SELECT count(*) AS n FROM hr.main.salaries");
+    assert!(
+        seen.get("notify").is_none(),
+        "recipients are the owner's: {seen}"
+    );
+    let history = s.get(&format!("{one}/history"), &bob()).await;
+    assert_eq!(
+        history.json()["items"][0]["value"],
+        "42",
+        "{}",
+        history.text()
+    );
+}
+both!(a_shared_alert_shows_values_only_to_those_who_may_read_them);
+
+async fn names_and_recipients_cannot_carry_mail_headers(s: Server) {
+    let ws = s.acme().await;
+    let alerts = format!("/api/v1/workspaces/{ws}/alerts");
+    for bad in [
+        draft(
+            "x\r\nBcc: evil@example.com",
+            "SELECT 1 AS n",
+            "a@example.com",
+            false,
+        ),
+        draft(
+            "x",
+            "SELECT 1 AS n",
+            "a@example.com\r\nBcc: evil@example.com",
+            false,
+        ),
+        draft("x", "SELECT 1 AS n", "a@example.com>\r\nDATA", false),
+        draft("x", "SELECT 1 AS n", "not an address", false),
+    ] {
+        let r = s.post(&alerts, &ana(), bad.clone()).await;
+        assert_eq!(r.status, 400, "{bad}: {}", r.text());
+    }
+    let made = s
+        .post(
+            &alerts,
+            &ana(),
+            draft("fine", "SELECT 1 AS n", "a@example.com", false),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let one = format!("{alerts}/{}", made.json()["id"].as_str().unwrap());
+    for change in [
+        json!({"name": "x\r\nBcc: evil@example.com"}),
+        json!({"notify": {"kind": "email", "to": ["a@example.com\nBcc: b@example.com"]}}),
+        json!({"notify": {"kind": "email", "to": []}}),
+    ] {
+        let r = s.put(&one, &ana(), change.clone()).await;
+        assert_eq!(r.status, 400, "{change}: {}", r.text());
+    }
+}
+both!(names_and_recipients_cannot_carry_mail_headers);
+
+/// A webhook reference may only name a secret kept for this workspace's webhooks.
+async fn a_webhook_cannot_name_another_secret(s: Server) {
+    let ws = s.acme().await;
+    s.vault
+        .write_version(
+            "loamz-data/alerts",
+            &json!({"hook": "https://203.0.114.10/x"}),
+        )
+        .await
+        .unwrap();
+    s.vault
+        .write_version(
+            "webhooks/other-workspace/team",
+            &json!({"url": "https://203.0.114.10/x"}),
+        )
+        .await
+        .unwrap();
+    s.vault
+        .write_version(
+            &format!("webhooks/{ws}/team"),
+            &json!({"url": "https://203.0.114.10/x"}),
+        )
+        .await
+        .unwrap();
+    for (i, (reference, status)) in [
+        ("loamz-data/alerts#hook".to_owned(), 400),
+        ("webhooks/other-workspace/team#url".to_owned(), 400),
+        (format!("webhooks/{ws}/team#url"), 201),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut alert = draft("hook", "SELECT 1 AS n", "a@example.com", false);
+        alert["notify"] = json!({"kind": "webhook", "ref": reference});
+        let r = s
+            .post(&format!("/api/v1/workspaces/{ws}/alerts"), &ana(), alert)
+            .await;
+        assert_eq!(r.status, status, "alert {reference}: {}", r.text());
+        let r = s
+            .post(
+                &format!("/api/v1/workspaces/{ws}/schedules"),
+                &ana(),
+                json!({"name": format!("hook {i}"), "interval_seconds": 300, "sql": "SELECT 1", "webhook_ref": reference}),
+            )
+            .await;
+        assert_eq!(r.status, status, "schedule {reference}: {}", r.text());
+    }
+}
+both!(a_webhook_cannot_name_another_secret);

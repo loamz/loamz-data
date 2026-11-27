@@ -82,6 +82,7 @@ pub async fn create(
         return Err(Error::Invalid("expected a pipeline".into()));
     }
     validate(&definition).map_err(Error::Invalid)?;
+    notifications(&ctx.workspace.id, &definition)?;
     let description = definition.description.clone();
     let saved = definition.clone();
     let mut created = catalogs::create_with(
@@ -137,6 +138,27 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<(Securable, Definit
     Ok((entry, definition))
 }
 
+/// Who a pipeline tells of a failure: webhooks of its own workspace, and addresses that are addresses.
+fn notifications(workspace: &str, definition: &Definition) -> Result<()> {
+    use crate::{
+        kernel::addresses::{valid_recipient, webhook_reference},
+        work::NotifyConfig,
+    };
+    if let Some(reference) = &definition.webhook_ref {
+        webhook_reference(workspace, reference)?;
+    }
+    match &definition.notify {
+        Some(NotifyConfig::Webhook { reference }) => {
+            webhook_reference(workspace, reference)?;
+        }
+        Some(NotifyConfig::Email { to }) if !to.iter().all(|a| valid_recipient(a)) => {
+            return Err(Error::Invalid("a recipient is not an email address".into()));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Replaces a pipeline's definition (needs `MODIFY`) and its file.
 ///
 /// # Errors
@@ -165,6 +187,7 @@ pub async fn update(app: &App, ctx: &WsCtx, id: &str, definition: Definition) ->
     )
     .await?;
     validate(&definition).map_err(Error::Invalid)?;
+    notifications(&ctx.workspace.id, &definition)?;
     let mut uow = Uow::begin(app).await?;
     store::replace(&mut uow.tx, id, &definition).await?;
     sqlx::query("UPDATE securables SET description = $2, description_folded = $3 WHERE id = $1")
@@ -587,7 +610,7 @@ pub async fn alert_failed_run(
         "created_ms": now,
     });
 
-    let sent = crate::work::send_alert(app, &notify, &payload).await;
+    let sent = crate::work::send_alert(app, &run.workspace_id, &notify, &payload).await;
     if let Err(e) = sent {
         tracing::warn!(pipeline_id, run_id = %run.id, error = %e, "could not deliver pipeline failure alert");
         return Err(e);

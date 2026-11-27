@@ -96,7 +96,7 @@ curl -s "http://127.0.0.1:8020/api/v1/workspaces/<workspace-id>/schedules/<sched
 ```
 
 ### Vault-Custodied Webhook Notifications
-Schedules can specify an optional `webhook_ref` (e.g. `secret/data/alerts#slack_url`) pointing to an HTTPS destination stored inside OpenBao:
+Schedules can specify an optional `webhook_ref` (`webhooks/<workspace id>/<name>#<key>`; any other secret is refused) pointing to an HTTPS destination stored inside OpenBao:
 - The webhook URL and its secret reference are write-only and are **never returned** by list or get API responses.
 - Alert delivery uses an asynchronous outbox worker with exponential backoff and a 5-second timeout.
 - **SSRF Defenses**: Webhook delivery enforces HTTPS, disables HTTP redirects, resolves DNS and verifies the IP address is public (loopback, private RFC 1918, link-local, and cloud metadata addresses are strictly refused), and pins the resolved IP for the HTTP exchange.

@@ -23,7 +23,6 @@ use crate::{
         authz::{Privilege, Side},
         error::{Error, Result},
         new_id, now_ms,
-        secrets::SecretRef,
         state::App,
     },
     storage::volumes::service as volumes,
@@ -204,13 +203,11 @@ fn can_manage_schedule(
     standing.is_admin() || schedule.owner == schedule_owner(identity)
 }
 
-async fn check_webhook(app: &App, reference: Option<&str>) -> Result<String> {
+async fn check_webhook(app: &App, workspace: &str, reference: Option<&str>) -> Result<String> {
     let Some(reference) = reference.filter(|value| !value.is_empty()) else {
         return Ok(String::new());
     };
-    let reference: SecretRef = reference
-        .parse()
-        .map_err(|_| Error::Invalid("webhook_ref must name a vault secret".into()))?;
+    let reference = crate::kernel::addresses::webhook_reference(workspace, reference)?;
     let vault = app.vault.as_deref().ok_or_else(|| {
         Error::Unavailable("this installation has no vault for webhook secrets".into())
     })?;
@@ -372,7 +369,7 @@ pub async fn create_schedule(
         )
         .await?;
     }
-    let webhook_ref = check_webhook(app, draft.webhook_ref.as_deref()).await?;
+    let webhook_ref = check_webhook(app, &ctx.workspace.id, draft.webhook_ref.as_deref()).await?;
     let now = now_ms();
     let next_run_ms = next_fire_ms(cadence_kind, &cadence, now)
         .map_err(|message| Error::Invalid(message.into()))?;
@@ -887,9 +884,15 @@ async fn record_failed_alerts(app: &App) -> Result<bool> {
     Ok(recorded)
 }
 
-async fn deliver_alert(app: &App, alert: &super::model::Alert, reference: &str) -> bool {
+async fn deliver_alert(
+    app: &App,
+    workspace: &str,
+    alert: &super::model::Alert,
+    reference: &str,
+) -> bool {
     crate::work::alerts::notify::deliver_schedule_alert(
         app,
+        workspace,
         &alert.id,
         &alert.schedule_id,
         &alert.run_id,
@@ -913,7 +916,11 @@ async fn process_alerts(app: &App, now: i64) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let delivered = deliver_alert(app, &alert, &reference).await;
+    // The webhook must be one of the schedule's own workspace: look it up before sending.
+    let delivered = match store::schedule_by_id(app.db.pool(), &schedule_id).await? {
+        Some(schedule) => deliver_alert(app, &schedule.workspace_id, &alert, &reference).await,
+        None => false,
+    };
     let mut uow = Uow::begin(app).await?;
     let action = if delivered {
         store::alert_sent(&mut *uow.tx, &alert.id, now).await?;

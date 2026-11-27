@@ -29,6 +29,8 @@ pub struct App {
     /// Superset behind the door: where it is (loopback), where it reaches this server, and the key identity is signed with. None: no dashboards.
     pub superset_url: Option<String>,
     pub superset_data_url: Option<String>,
+    /// The mail server (its address holds a password) and who notifications are from. None: there is no email.
+    pub mail: Option<(String, String)>,
     pub superset_key: Option<String>,
     pub airflow_key: Option<String>,
     pub airflow_step_key: Option<String>,
@@ -96,6 +98,11 @@ impl App {
             gateway_kek: secrets.gateway_kek.clone(),
             superset_url: settings.superset_url.clone(),
             superset_data_url: settings.superset_data_url.clone(),
+            mail: match (&secrets.smtp_url, &settings.smtp_from) {
+                (Some(url), Some(from)) => Some((url.clone(), from.clone())),
+                (Some(_), None) => return Err("set LOAMZ_DATA_SMTP_FROM: who mail is from".into()),
+                (None, _) => None,
+            },
             superset_key: secrets.superset_key.clone(),
             airflow_key: secrets.airflow_key.clone(),
             airflow_step_key: secrets.airflow_step_key.clone(),

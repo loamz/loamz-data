@@ -9,7 +9,6 @@ use crate::common::{STEP_KEY, Server, ana, bob, fresh_db, server};
 use loamz_data_server::{
     compute::{pipelines::service as pipelines, service as compute},
     governance::context::{WsCtx, identity_of},
-    kernel::secrets::SecretStore,
 };
 use loamz_lake::sql::Db;
 use serde_json::{Value, json};
@@ -413,16 +412,6 @@ async fn failed_pipeline_run_triggers_alert(s: Server) {
     let catalog = s.make(&ws, &ana(), "catalog", "", "etl").await;
     let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
 
-    // Start fake SMTP server
-    let mail_server = crate::alerts::FakeMailServer::start().await;
-    s.vault
-        .write_version(
-            "loamz-data/smtp",
-            &json!({"url": format!("smtp://127.0.0.1:{}", mail_server.port)}),
-        )
-        .await
-        .unwrap();
-
     let def_with_alert = json!({
         "description": "orders with alert",
         "steps": [
@@ -484,7 +473,7 @@ async fn failed_pipeline_run_triggers_alert(s: Server) {
 
     // Verify email was received by mail server
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let emails = mail_server.received.lock().await.clone();
+    let emails = s.mail.received.lock().await.clone();
     assert_eq!(emails.len(), 1, "alert email was sent on failure");
     assert!(emails[0].contains("failed"));
     assert!(emails[0].contains(&pipeline_id));
@@ -498,7 +487,7 @@ async fn failed_pipeline_run_triggers_alert(s: Server) {
         json!({}),
     )
     .await;
-    let emails_after = mail_server.received.lock().await.clone();
+    let emails_after = s.mail.received.lock().await.clone();
     assert_eq!(emails_after.len(), 1, "duplicate alert was suppressed");
 }
 both!(failed_pipeline_run_triggers_alert);
