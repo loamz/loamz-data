@@ -76,7 +76,7 @@ const HIDE: &str = concat!(
     ".ant-tabs-ink-bar,.antd5-tabs-ink-bar{background-color:var(--loamz-accent)!important}",
     ".ant-tabs-card>.ant-tabs-nav .ant-tabs-tab-active,.antd5-tabs-card>.antd5-tabs-nav .antd5-tabs-tab-active,[role='tab'][aria-selected='true']{background-color:color-mix(in srgb,var(--loamz-accent) 12%,var(--loamz-card))!important;border-color:var(--loamz-border)!important}",
     ".ant-tabs-card>.ant-tabs-nav .ant-tabs-tab-active *,.antd5-tabs-card>.antd5-tabs-nav .antd5-tabs-tab-active *,[role='tab'][aria-selected='true'],[role='tab'][aria-selected='true'] *{color:var(--loamz-text)!important}",
-    "a{color:var(--loamz-accent)}",
+    "a{color:var(--loamz-text)}td a:hover{text-decoration:underline}",
     "button:not([class*='primary']):not(:disabled),button:not([class*='primary']):not(:disabled) svg,[role='button']:not([class*='primary']):not(:disabled),[role='button']:not([class*='primary']):not(:disabled) svg{background-color:var(--loamz-card)!important;color:var(--loamz-text)!important;border-color:var(--loamz-border)!important}",
     "button[class*='primary']:not(:disabled),[class*='btn-primary']:not(:disabled){background-color:var(--loamz-accent-2)!important;border-color:var(--loamz-accent-2)!important}",
     "html[data-loamz-dark='1'] button[class*='primary']:not(:disabled),html[data-loamz-dark='1'] button[class*='primary']:not(:disabled) *,html[data-loamz-dark='1'] [class*='btn-primary']:not(:disabled),html[data-loamz-dark='1'] [class*='btn-primary']:not(:disabled) *{color:var(--loamz-background)!important}",

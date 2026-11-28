@@ -74,7 +74,8 @@ fn hide_ungoverned() -> String {
         "body,main,main>div{background-color:var(--loamz-background)!important;color:var(--loamz-text)!important;",
         "font-family:'Geist Variable','Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif!important}",
         "aside,div:has(>aside){background-image:none!important;background-color:var(--loamz-surface)!important;border-color:var(--loamz-border)!important}",
-        "a:not([class*='btn']),a:not([class*='btn']) span,[class*='breadcrumb'] a{color:var(--loamz-accent)!important}",
+        // Link text is the page's text colour, not the accent (a whole menu or card is a link here): violet only marks what is selected.
+        "a:not([class*='btn']),[class*='breadcrumb'] a{color:var(--loamz-text)!important}a:not([class*='btn']) span{color:inherit!important}td a,[class*='breadcrumb'] a{font-weight:500}td a:hover,[class*='breadcrumb'] a:hover{text-decoration:underline!important}",
         "aside a[aria-current='page'],[role='tab'][aria-selected='true']{color:var(--loamz-text)!important;background-color:color-mix(in srgb,var(--loamz-accent) 12%,transparent)!important}",
         "thead th,[role='columnheader']{background-color:var(--loamz-surface)!important;color:var(--loamz-muted)!important;border-color:var(--loamz-border)!important}",
         "tr:hover td,[role='row']:hover [role='gridcell']{background-color:var(--loamz-card)!important}",
