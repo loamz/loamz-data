@@ -954,14 +954,19 @@ export const onlineFeatures = (ws: string, views: string[], entities: object[]) 
 // strategy takes the name of a chat endpoint (`extractor`).
 export type KnowledgeSource = { kind: "volume"; path: string; globs: string[] } | { kind: "table"; path: string; text_column: string; id_column: string };
 export type KnowledgeStrategy = { kind: "hybrid"; chunk: { size: number; overlap: number } } | { kind: "tree" } | { kind: "graph"; extractor: string };
-export interface KnowledgeDefinition { description: string; sources: KnowledgeSource[]; strategies: KnowledgeStrategy[]; refresh: { mode: "manual" }; embedding?: string }
+/** When an index is made again: when a person asks, or when the server finds that a source's files changed (looked at every 15 minutes, as the owner). */
+export type KnowledgeRefresh = "manual" | "on_change";
+export interface KnowledgeDefinition { description: string; sources: KnowledgeSource[]; strategies: KnowledgeStrategy[]; refresh: { mode: KnowledgeRefresh }; embedding?: string }
 export interface KnowledgeResult { text: string; source: string; path: string; section: string; score: number; strategy: string }
 export type KnowledgeState = "not_indexed" | "indexing" | "ready" | "failed";
 /** What `GET /knowledge/{id}` says: the numbers and state for anyone who may read it, the definition (sources and models) only for those who may modify it. */
 export interface Knowledge {
   id: string; name: string; description: string; strategies: ("hybrid" | "tree" | "graph")[];
   state: KnowledgeState; documents: number; chunks: number; indexed_ms: number | null;
-  last_run: { run_id: string; state: string; error: string; at_ms: number } | null;
+  /** `left_out` are the first files the newest index did not take, with the reason (`left_out_count` are all of them): a person is never told "ready" while a folder is half missing. */
+  last_run: { run_id: string; state: string; error: string; at_ms: number; automatic: boolean; left_out_count: number; left_out: { path: string; reason: string }[] } | null;
+  /** How it is refreshed; only those who may change it are told when it was last looked at (`checked_ms`) and, when something held the look back, why (`note`). */
+  refresh: { mode: KnowledgeRefresh; checked_ms?: number | null; note?: string };
   definition?: KnowledgeDefinition;
 }
 export const createKnowledge = (ws: string, parent_id: string, name: string, definition: KnowledgeDefinition) =>

@@ -1,4 +1,4 @@
-import type { Knowledge, KnowledgeState } from "@/api";
+import type { Knowledge, KnowledgeRefresh, KnowledgeState } from "@/api";
 
 export const stateText: Record<KnowledgeState, string> = { not_indexed: "Not indexed", indexing: "Indexing", ready: "Ready", failed: "Failed" };
 
@@ -16,4 +16,20 @@ export const isBusy = (k: Knowledge): boolean => k.state === "indexing";
 
 export function lastIndexed(k: Knowledge): string {
   return k.indexed_ms ? new Date(k.indexed_ms).toLocaleString() : "—";
+}
+
+export const refreshText: Record<KnowledgeRefresh, string> = { manual: "When you ask", on_change: "When its files change" };
+
+/** The files the newest index left out, as a person reads them: how many, the first few with why, and how many more there are. */
+export function leftOut(k: Knowledge): { count: number; files: { path: string; reason: string }[]; more: number } {
+  const files = k.last_run?.left_out ?? [];
+  const count = k.last_run?.left_out_count ?? 0;
+  return { count, files, more: Math.max(0, count - files.length) };
+}
+
+/** What the person is told about how the knowledge base keeps itself up to date; nothing for one that is refreshed by hand. */
+export function refreshLine(k: Knowledge): string {
+  if (k.refresh.mode === "manual") return "";
+  const looked = k.refresh.checked_ms ? `last checked ${new Date(k.refresh.checked_ms).toLocaleString()}` : "not checked yet";
+  return `Refreshes when its files change (${looked}).`;
 }

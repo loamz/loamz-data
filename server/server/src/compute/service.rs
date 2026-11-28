@@ -48,10 +48,15 @@ pub struct Enrolled {
     pub secret: String,
 }
 
+/// A knowledge base's indexing job and what its durable task keeps beside it.
 pub(crate) struct KnowledgeIndex {
     pub kb_id: String,
     pub embedding: String,
     pub rebuild: bool,
+    /// Started by the check for changed files, not by a person asking.
+    pub auto: bool,
+    /// The versions of the table sources as the job reads them (a JSON object, source id to Iceberg metadata file).
+    pub marks: String,
 }
 
 /// Submits the server-authored knowledge extraction job and associates its durable task in the same transaction.
@@ -59,21 +64,9 @@ pub(crate) async fn submit_knowledge_job(
     app: &App,
     ctx: &Ctx<'_>,
     req: JobRequest,
-    kb_id: &str,
-    embedding: &str,
-    rebuild: bool,
+    knowledge: KnowledgeIndex,
 ) -> Result<Run> {
-    submit_job_inner(
-        app,
-        ctx,
-        req,
-        Some(KnowledgeIndex {
-            kb_id: kb_id.to_owned(),
-            embedding: embedding.to_owned(),
-            rebuild,
-        }),
-    )
-    .await
+    submit_job_inner(app, ctx, req, Some(knowledge)).await
 }
 
 /// The workspace's admins manage its compute; a service principal never does. Returns the workspace's organization.
@@ -927,8 +920,8 @@ async fn queue(
             .ok_or_else(|| Error::Internal("an indexing job has no output volume".into()))?;
         sqlx::query(
             "INSERT INTO kb_index_runs \
-             (run_id, kb_id, output_volume_id, requested_by, embedding, rebuild, state, created_ms, updated_ms) \
-             VALUES ($1, $2, $3, $4, $5, $7, 'queued', $6, $6)",
+             (run_id, kb_id, output_volume_id, requested_by, embedding, rebuild, auto, marks, state, created_ms, updated_ms) \
+             VALUES ($1, $2, $3, $4, $5, $7, $8, $9, 'queued', $6, $6)",
         )
         .bind(&run.id)
         .bind(&knowledge.kb_id)
@@ -937,6 +930,8 @@ async fn queue(
         .bind(&knowledge.embedding)
         .bind(now_ms())
         .bind(i64::from(knowledge.rebuild))
+        .bind(i64::from(knowledge.auto))
+        .bind(&knowledge.marks)
         .execute(&mut *uow.tx)
         .await?;
     }
@@ -2037,8 +2032,12 @@ async fn submit_job_inner(
         app,
         ctx,
         &run,
-        if knowledge.is_some() {
-            "knowledge.index"
+        if let Some(knowledge) = &knowledge {
+            if knowledge.auto {
+                "knowledge.refresh"
+            } else {
+                "knowledge.index"
+            }
         } else {
             "job.submit"
         },

@@ -51,6 +51,7 @@ async fn run(command: &str) -> Result<(), String> {
     let secrets = settings.resolve(vault.as_deref()).await?;
     let mut app = App::new(&settings, &secrets, db)?;
     app.vault = vault;
+    loamz_data_server::ai::gateway::call::attach(&mut app);
     loamz_data_server::storage::locations::service::attach(&app);
     let app = shared(app);
     app.verifier
@@ -63,6 +64,7 @@ async fn run(command: &str) -> Result<(), String> {
     ));
     tokio::spawn(compute::service::work_forever(app.clone()));
     tokio::spawn(compute::knowledge::service::work_forever(app.clone()));
+    tokio::spawn(compute::knowledge::service::refresh_forever(app.clone()));
     tokio::spawn(compute::serverless::serve_forever(app.clone()));
     tokio::spawn(loamz_data_server::ai::mlflow::artifacts::sweep_forever(
         app.clone(),

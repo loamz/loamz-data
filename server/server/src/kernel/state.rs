@@ -39,6 +39,8 @@ pub struct App {
     pub airflow_dags_dir: Option<std::path::PathBuf>,
     /// The directory of people and organizations, where the installation's admin creates them. None: it is not connected.
     pub directory: Option<Arc<dyn Directory>>,
+    /// The models the server calls as a person (embeddings and graphs of a knowledge base); the AI gateway's, attached at start.
+    pub models: Option<Arc<dyn super::models::Models>>,
     /// Where people's code editors run (proposal 0010). None: the Workspace says the editor is not set up.
     pub editors: Option<Arc<dyn EditorHost>>,
     /// How people are shown (name and email), asked of the directory at most once in a few minutes. `None` is remembered too.
@@ -109,6 +111,7 @@ impl App {
             airflow_url: settings.airflow_url.clone(),
             airflow_dags_dir: settings.airflow_dags_dir.clone(),
             directory: settings.directory(secrets)?,
+            models: None,
             editors: match (&settings.ide_image, settings.ide_upstream.as_deref()) {
                 (Some((image, api, console)), _) => {
                     Some(Arc::new(DockerCli::new(image, api, console)) as Arc<dyn EditorHost>)

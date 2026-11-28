@@ -103,6 +103,38 @@ Polls for at most 20 seconds. Claimed work is not given out twice.
 
 ---
 
+## `GET` /api/v1/agent/serve/{run}/files
+
+**List the files of the model this agent's serving run loads.**
+
+Only with the agent's own secret, for its own live serve run (leased, not ended), and while the endpoint's owner may read the registered model. The version is fixed at the first call (an alias becomes a version and the run keeps it), so every file comes from one version. Anything else answers 404.
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The version, the logged model it is, and its files. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/agent/serve/{run}/files/{path}
+
+**One file of the model this agent's serving run loads.**
+
+The bytes of a file from the list, as a download. Each read is in the audit log (`serving.model.read`). Anything else answers 404.
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The file |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `POST` /api/v1/agent/serve/{run}/respond/{id}
 
 **Answer one claimed, unexpired request for this agent's serving run.**

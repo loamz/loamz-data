@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use sqlx::{Any, Executor, Row};
 
-use super::model::MAX_CHUNKS;
+use super::model::{LeftOut, MAX_CHUNKS, RefreshMode};
 use crate::kernel::error::{Error, Result};
 
 #[derive(Clone, Debug)]
@@ -50,19 +52,171 @@ pub async fn definition<'e, E: Executor<'e, Database = Any>>(
         .transpose()
 }
 
+/// `first_check_ms`: when the first look for changed files is due (only a knowledge base that refreshes on change is ever looked at).
 pub async fn insert_definition<'e, E: Executor<'e, Database = Any>>(
     e: E,
     id: &str,
     body: &str,
+    refresh: RefreshMode,
+    first_check_ms: i64,
     now: i64,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO kb_defs (securable_id, body, updated_ms) VALUES ($1, $2, $3)")
+    sqlx::query(
+        "INSERT INTO kb_defs (securable_id, body, refresh, next_check_ms, updated_ms) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(body)
+    .bind(refresh.as_str())
+    .bind(first_check_ms)
+    .bind(now)
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// A knowledge base that is looked at for changed files.
+pub struct Due {
+    pub kb_id: String,
+    pub workspace_id: String,
+    pub org_id: String,
+    pub owner: String,
+}
+
+/// The knowledge bases that refresh on change and whose look is due, oldest first.
+pub async fn due_checks<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    now: i64,
+    limit: i64,
+) -> Result<Vec<Due>> {
+    let rows = sqlx::query(
+        "SELECT d.securable_id, s.workspace_id, s.org_id, s.owner FROM kb_defs d \
+         JOIN securables s ON s.id = d.securable_id \
+         WHERE d.refresh = 'on_change' AND d.next_check_ms <= $1 AND s.state = 'active' \
+         ORDER BY d.next_check_ms LIMIT $2",
+    )
+    .bind(now)
+    .bind(limit)
+    .fetch_all(e)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(Due {
+                kb_id: r.try_get("securable_id")?,
+                workspace_id: r.try_get("workspace_id")?,
+                org_id: r.try_get("org_id")?,
+                owner: r.try_get("owner")?,
+            })
+        })
+        .collect()
+}
+
+/// Takes the look that is due, for this server alone (another server that tries at once finds it taken).
+pub async fn claim_check<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+    now: i64,
+    next: i64,
+) -> Result<bool> {
+    let done = sqlx::query(
+        "UPDATE kb_defs SET next_check_ms = $3 WHERE securable_id = $1 AND refresh = 'on_change' AND next_check_ms <= $2",
+    )
+    .bind(id)
+    .bind(now)
+    .bind(next)
+    .execute(e)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn record_check<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+    now: i64,
+    note: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE kb_defs SET checked_ms = $2, check_note = $3 WHERE securable_id = $1")
         .bind(id)
-        .bind(body)
         .bind(now)
+        .bind(note)
         .execute(e)
         .await?;
     Ok(())
+}
+
+/// What the person is told about the last look: when it was, and a note when something kept it from doing its work.
+pub async fn check_state<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+) -> Result<(i64, String)> {
+    let row = sqlx::query("SELECT checked_ms, check_note FROM kb_defs WHERE securable_id = $1")
+        .bind(id)
+        .fetch_optional(e)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    Ok((row.try_get("checked_ms")?, row.try_get("check_note")?))
+}
+
+/// How many indexes of this knowledge base are queued or being kept now.
+pub async fn active_runs<'e, E: Executor<'e, Database = Any>>(e: E, id: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM kb_index_runs WHERE kb_id = $1 AND state IN ('queued', 'processing')",
+    )
+    .bind(id)
+    .fetch_one(e)
+    .await?)
+}
+
+/// How many indexes the check itself has started since `since_ms`.
+pub async fn automatic_since<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+    since_ms: i64,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM kb_index_runs WHERE kb_id = $1 AND auto = 1 AND created_ms >= $2",
+    )
+    .bind(id)
+    .bind(since_ms)
+    .fetch_one(e)
+    .await?)
+}
+
+/// Every file the index has taken or left out, `(source id, path)` to the hash of its bytes: what a source's files are compared with.
+pub async fn known_files(
+    e: &mut sqlx::AnyConnection,
+    id: &str,
+) -> Result<HashMap<(String, String), String>> {
+    let mut known: HashMap<(String, String), String> = state_hashes(&mut *e, id)
+        .await?
+        .into_iter()
+        .map(|(source, path, hash)| ((source, path), hash))
+        .collect();
+    let newest: Option<String> = sqlx::query_scalar(
+        "SELECT left_out FROM kb_index_runs WHERE kb_id = $1 AND state = 'succeeded' ORDER BY created_ms DESC, run_id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *e)
+    .await?;
+    for file in left_out_of(newest.as_deref().unwrap_or("[]"))? {
+        known.insert((file.source_id, file.path), file.content_hash);
+    }
+    Ok(known)
+}
+
+/// The version of each table source (by id) that the newest finished index read, as the run noted it.
+pub async fn last_marks(e: &mut sqlx::AnyConnection, id: &str) -> Result<HashMap<String, String>> {
+    let newest: Option<String> = sqlx::query_scalar(
+        "SELECT marks FROM kb_index_runs WHERE kb_id = $1 AND state = 'succeeded' ORDER BY created_ms DESC, run_id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *e)
+    .await?;
+    serde_json::from_str(newest.as_deref().unwrap_or("{}"))
+        .map_err(|_| Error::Internal("bad stored knowledge marks".into()))
+}
+
+pub fn left_out_of(json: &str) -> Result<Vec<LeftOut>> {
+    serde_json::from_str(json).map_err(|_| Error::Internal("bad stored left-out files".into()))
 }
 
 /// What the vectors of a knowledge base are: how many numbers each has and which model made them (0 and "" before anything was embedded).
@@ -408,9 +562,19 @@ pub fn decode_vector(bytes: &[u8], size: usize) -> Option<Vec<f32>> {
     vector.iter().all(|v| v.is_finite()).then_some(vector)
 }
 
+/// The newest run of an index.
+pub struct LastRun {
+    pub run_id: String,
+    pub state: String,
+    pub error: String,
+    pub at_ms: i64,
+    pub auto: bool,
+    pub left_out: Vec<LeftOut>,
+}
+
 /// What an index has done so far: its newest run, and how much it holds.
 pub struct Status {
-    pub last_run: Option<(String, String, String, i64)>,
+    pub last_run: Option<LastRun>,
     pub documents: i64,
     pub chunks: i64,
     pub indexed_ms: Option<i64>,
@@ -418,19 +582,23 @@ pub struct Status {
 
 pub async fn status<'e, E: Executor<'e, Database = Any> + Copy>(e: E, id: &str) -> Result<Status> {
     let run = sqlx::query(
-        "SELECT run_id, state, error, updated_ms FROM kb_index_runs WHERE kb_id = $1 ORDER BY created_ms DESC, run_id DESC LIMIT 1",
+        "SELECT run_id, state, error, updated_ms, auto, left_out FROM kb_index_runs WHERE kb_id = $1 ORDER BY created_ms DESC, run_id DESC LIMIT 1",
     )
     .bind(id)
     .fetch_optional(e)
     .await?;
     let last_run = run
         .map(|r| {
-            Ok::<_, Error>((
-                r.try_get("run_id")?,
-                r.try_get("state")?,
-                r.try_get("error")?,
-                r.try_get("updated_ms")?,
-            ))
+            let auto: i64 = r.try_get("auto")?;
+            let left_out: String = r.try_get("left_out")?;
+            Ok::<_, Error>(LastRun {
+                run_id: r.try_get("run_id")?,
+                state: r.try_get("state")?,
+                error: r.try_get("error")?,
+                at_ms: r.try_get("updated_ms")?,
+                auto: auto != 0,
+                left_out: left_out_of(&left_out)?,
+            })
         })
         .transpose()?;
     let documents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_state WHERE kb_id = $1")

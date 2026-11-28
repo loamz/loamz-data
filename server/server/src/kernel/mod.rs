@@ -9,6 +9,7 @@ pub mod directory;
 pub mod editors;
 pub mod error;
 pub mod http;
+pub mod models;
 pub mod places;
 pub mod rate_limit;
 pub mod secrets;
