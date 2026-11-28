@@ -1,4 +1,4 @@
-//! Skills and MCP server registries (`ai/mlflow/skills.rs`, `mcp_servers.rs`), tested against an in-memory fake MLflow on both SQLite and Postgres.
+//! Skills and MCP server registries (`ai/mlflow/skills.rs`, `mcp_servers.rs`), tested against an in-memory fake `MLflow` on both `SQLite` and Postgres.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
