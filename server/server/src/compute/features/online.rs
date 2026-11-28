@@ -286,6 +286,7 @@ pub async fn purge(link: &ServerLink, view: &str) -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -332,5 +333,22 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn a_slow_connection_does_not_hold_the_clients_lock() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut slow = link("127.0.0.1", "disable", &["127.0.0.1"]);
+        slow.id = "slow-connection-test".into();
+        slow.port = listener.local_addr().unwrap().port();
+        let attempt = tokio::spawn(async move { client(&slow).await });
+        let (_socket, _) = timeout(Duration::from_secs(1), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        // The peer holds the connection open without completing the PostgreSQL handshake.
+        let lock = timeout(Duration::from_millis(200), clients().lock()).await;
+        assert!(lock.is_ok(), "a slow store must not block other stores");
+        attempt.abort();
     }
 }

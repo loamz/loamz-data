@@ -13,6 +13,7 @@ run once, DuckDB 2.0 in ~/.cache/loamz/modal-venv, gVisor (scripts/fetch-runsc.s
 sandbox filesystem that has Feast:
 
   server/runner/rootfs/build.sh ~/.cache/loamz/rootfs-features
+  scripts/heavy.sh make worker
   scripts/heavy.sh scripts/features-smoke.py      LOAMZ_BIN_DIR=<folder with loamz-data and loamz-runner>  (default target/debug)
                                                   LOAMZ_ROOTFS=<sandbox filesystem>  (default ~/.cache/loamz/rootfs-features)
                                                   LOAMZ_PLATFORM=ptrace (default; rootless machines)  KEEP_RUN=1 keeps the run folder
@@ -37,6 +38,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 CACHE = os.path.expanduser("~/.cache/loamz")
 BIN = os.path.join(ROOT, os.environ.get("LOAMZ_BIN_DIR", "target/debug"))
 ROOTFS = os.path.expanduser(os.environ.get("LOAMZ_ROOTFS", f"{CACHE}/rootfs-features"))
+WORKER = os.environ.get("LOAMZ_WORKER_BIN", os.path.join(ROOT, "target/release/loamz-worker"))
 DUCK = f"{CACHE}/modal-venv/bin/python"
 BAO, S3 = "http://127.0.0.1:8200", "http://127.0.0.1:9000"
 PG_HOST, PG_PORT, PG_USER, PG_PASS = "127.0.0.1", 55434, "data", "data-dev-only"
@@ -133,6 +135,10 @@ def ms(t):
     return int(t.timestamp() * 1000)
 
 
+def us(t):
+    return (t - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+
+
 # ---- the data: events and orders over twenty days, and training rows at random times -----------------------------------------------
 NOW = datetime.now(UTC).replace(microsecond=0)
 random.seed(17)
@@ -156,6 +162,7 @@ LABELS += [(edge[0], "north", edge[1]), (edge[0], "north", edge[1]),  # exactly 
            (edge[0], "south", edge[1]), (edge[0], "north", edge[1] - timedelta(microseconds=1))]
 LABELS = [(i, *row) for i, row in enumerate(LABELS)]
 LABELS.append((len(LABELS), None, "north", NOW))  # a row with no key: kept, with nothing joined
+LABELS.append((len(LABELS), edge[0], None, edge[1]))  # one view can still match when another view's key is missing
 TTL = timedelta(hours=48)
 
 
@@ -175,6 +182,8 @@ def seed(ws_path, tok, table, columns, rows):
 def main():
     if not os.path.isdir(os.path.join(ROOTFS, "opt/feast/feast")):
         sys.exit(f"{ROOTFS} has no Feast: build it with server/runner/rootfs/build.sh {ROOTFS}")
+    if not os.path.isfile(WORKER):
+        sys.exit(f"{WORKER} is missing: build it with scripts/heavy.sh make worker")
     step(f"sandbox filesystem {ROOTFS}: {open(os.path.join(ROOTFS, 'opt/feast-versions.txt')).read().split('feast==')[1].split()[0]} (Feast)")
     pg("data", f"CREATE DATABASE {ONLINE_DB}")
     os.makedirs(f"{work}/bao", exist_ok=True)
@@ -204,9 +213,10 @@ def main():
     call("POST", f"/api/v1/orgs/{org}/workspaces", ana, {"name": "Smoke"}, ok=(201, 409))
     ws = next(x["id"] for x in call("GET", f"/api/v1/orgs/{org}/workspaces", ana)[1]["items"] if x["name"] == "Smoke")
     S = f"/api/v1/workspaces/{ws}"
-    # bob is a member of the workspace who has been granted nothing.
+    # Give bob SQL access so the SQL check reaches table authorization; he has no grants on the objects.
     bob_id = call("GET", "/api/v1/me", bob)[1]["subject"]
     call("PUT", f"{S}/members", ana, {"principal": f"user:{bob_id}", "role": "user"})
+    call("PUT", f"{S}/entitlements", ana, {"principal": f"user:{bob_id}", "entitlement": "sql-access"})
 
     def mk(kind, parent, name, definition=None):
         body = {"kind": kind, "parent_id": parent, "name": name, **({"definition": definition} if definition else {})}
@@ -222,7 +232,7 @@ def main():
     _, target = call("POST", f"{S}/compute/targets", ana, {"name": "this-machine", "max_memory_mb": 4096, "max_cpu_millis": 2000})
     open(f"{work}/agent.secret", "w").write(target["secret"])
     os.chmod(f"{work}/agent.secret", 0o600)
-    aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": f"{work}/agent.secret", "LOAMZ_RUNSC": f"{CACHE}/runsc", "LOAMZ_ROOTFS": ROOTFS,
+    aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": f"{work}/agent.secret", "LOAMZ_RUNSC": f"{CACHE}/runsc", "LOAMZ_ROOTFS": ROOTFS, "LOAMZ_WORKER_BIN": WORKER,
             "LOAMZ_WORK": f"{work}/agent", "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace"), "LOAMZ_ROOTLESS": "1"}
     procs.append(subprocess.Popen([f"{BIN}/loamz-runner", "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(150):
@@ -269,12 +279,12 @@ def main():
     # ---- the point-in-time join ------------------------------------------------------------------------------------------------------
     _, queued = call("POST", f"{S}/features/historical", ana, {"entity_table": "ml.fs.labels", "timestamp": "seen_at", "views": ["ml.fs.user_stats", "ml.fs.shop_spend"], "output": "ml.fs.training"})
     wait(queued["id"], "point-in-time join (Feast in the sandbox) into ml.fs.training")
-    rows = sql("SELECT row_id, user_id, shop, epoch_ms(seen_at) AS at_ms, user_stats__clicks, user_stats__score, shop_spend__spend FROM ml.fs.training ORDER BY row_id")
+    rows = sql("SELECT row_id, user_id, shop, epoch_us(seen_at) AS at_us, user_stats__clicks, user_stats__score, shop_spend__spend FROM ml.fs.training ORDER BY row_id")
     if len(rows) != len(LABELS):
         fail(f"the result has {len(rows)} rows, the training table {len(LABELS)}")
     later_not_used = wrong = 0
     for (i, user, shop, at), row in zip(LABELS, rows):
-        if [row[0], row[1], row[2], row[3]] != [i, user, shop, ms(at)]:
+        if [row[0], row[1], row[2], row[3]] != [i, user, shop, us(at)]:
             fail(f"row {i} changed: {row}")
         event = latest(EVENTS, (user,), at, TTL) if user is not None else None
         order = latest(ORDERS, (user, shop), at, None) if user is not None else None

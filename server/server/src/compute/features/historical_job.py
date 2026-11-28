@@ -79,17 +79,10 @@ for i, v in enumerate(SPEC["views"]):
         )
     )
 
-# The rows to join to. Feast merges rows that share their entity and time, so it is given each distinct (keys, time) once and its answer is
-# joined back to every row of the person's table below: no training row is lost, and its columns keep their own types.
+# Each view has its own set of keys. Ask Feast separately for each distinct (keys, time), then join its answer back to every training row.
+# Combining keys from different views in one request can collapse rows belonging to different entities in a view.
 ent = SPEC["entities"]
-keys = sorted({e["key"] for v in SPEC["views"] for e in v["entities"]})
 at = f"CAST({quote(ent['timestamp'])} AS TIMESTAMPTZ)"
-asked = " AND ".join([f"{quote(ent['timestamp'])} IS NOT NULL"] + [f"{quote(k)} IS NOT NULL" for k in keys])
-entity_df = reader.execute(
-    f"SELECT DISTINCT {', '.join(quote(k) for k in keys)}, {at} AS event_timestamp FROM {scan(ent['input'])} WHERE {asked}"
-).fetchdf()
-if len(entity_df) == 0:
-    sys.exit("the entity table has no row with every key and a time")
 
 store = FeatureStore(
     config=RepoConfig(
@@ -102,9 +95,6 @@ store = FeatureStore(
     )
 )
 store.apply(list(entities.values()) + views)
-refs = [f"{v['name']}:{f['name']}" for v in SPEC["views"] for f in v["features"]]
-result = store.get_historical_features(entity_df=entity_df, features=refs, full_feature_names=True).to_df()
-
 catalog_endpoint, storage_endpoint = loamz_doors.start(SPEC["workspace"])
 writer = connect()
 writer.execute(
@@ -113,10 +103,24 @@ writer.execute(
 writer.execute(
     f"ATTACH '{catalog}' AS lake (TYPE iceberg, ENDPOINT '{catalog_endpoint}', TOKEN 'door', ACCESS_DELEGATION_MODE 'none')"
 )
-writer.register("joined", result)
-features = [f"{v['name']}__{f['name']}" for v in SPEC["views"] for f in v["features"]]
-on = " AND ".join([f"e.{quote(k)} = j.{quote(k)}" for k in keys] + [f"CAST(e.{quote(ent['timestamp'])} AS TIMESTAMPTZ) = j.event_timestamp"])
-rows = f"SELECT e.*, {', '.join('j.' + quote(f) for f in features)} FROM {scan(ent['input'])} e LEFT JOIN joined j ON {on}"
-writer.execute(f'CREATE TABLE lake."{schema}"."{table}" AS {rows}')
-written = writer.execute(f'SELECT count(*) FROM lake."{schema}"."{table}"').fetchone()[0]
+features, joins = [], []
+types = {"int32": "INTEGER", "int64": "BIGINT", "float32": "FLOAT", "float64": "DOUBLE", "string": "VARCHAR", "bool": "BOOLEAN"}
+for i, v in enumerate(SPEC["views"]):
+    keys = [e["key"] for e in v["entities"]]
+    asked = " AND ".join([f"{quote(ent['timestamp'])} IS NOT NULL"] + [f"{quote(k)} IS NOT NULL" for k in keys])
+    entity_df = reader.execute(
+        f"SELECT DISTINCT {', '.join(quote(k) for k in keys)}, {at} AS event_timestamp FROM {scan(ent['input'])} WHERE {asked}"
+    ).fetchdf()
+    alias = f"j{i}"
+    if len(entity_df):
+        refs = [f"{v['name']}:{f['name']}" for f in v["features"]]
+        result = store.get_historical_features(entity_df=entity_df, features=refs, full_feature_names=True).to_df()
+        writer.register(alias, result)
+        on = " AND ".join([f"e.{quote(k)} = {alias}.{quote(k)}" for k in keys] + [f"CAST(e.{quote(ent['timestamp'])} AS TIMESTAMPTZ) = {alias}.event_timestamp"])
+        joins.append(f"LEFT JOIN {alias} ON {on}")
+    for f in v["features"]:
+        name = quote(f"{v['name']}__{f['name']}")
+        features.append(f"{alias}.{name}" if len(entity_df) else f"CAST(NULL AS {types[f['type']]}) AS {name}")
+rows = f"SELECT e.*, {', '.join(features)} FROM {scan(ent['input'])} e {' '.join(joins)}"
+written = writer.execute(f'CREATE TABLE lake."{schema}"."{table}" AS {rows}').fetchone()[0]
 print(json.dumps({"rows": written, "table": SPEC["output"]}))
