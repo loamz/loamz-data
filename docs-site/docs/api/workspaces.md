@@ -3558,3 +3558,64 @@ Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and wai
 | `default` | The model server's status and JSON body (up to 4 MiB). |
 
 ---
+
+## `GET` /api/v1/workspaces/{ws}/mcp
+
+**Standalone SSE streams are unavailable.**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `405` | Use POST to send MCP messages |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/mcp
+
+**Send an MCP Streamable HTTP request with a Loamz bearer token.**
+
+The legacy initialize handshake creates an MCP session. Subsequent requests send the returned Mcp-Session-Id using the same workspace and caller. The body limit is 128 KiB, with a 64 KiB tool argument limit and 256 KiB result limit. Tool failures are JSON-RPC tool results.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `Mcp-Session-Id` | `header` | No | `string` |  |
+| `MCP-Protocol-Version` | `header` | No | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | An MCP JSON-RPC result. |
+| `202` | Notification accepted |
+| `401` | An RFC 9457 problem document. |
+| `403` | The HTTP Origin or Host is refused |
+| `404` | Workspace or session not found |
+| `413` | The MCP request body exceeds the limit |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/mcp
+
+**Close your MCP session.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `Mcp-Session-Id` | `header` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | Session closed |
+| `404` | Workspace or session not found |
+
+---
