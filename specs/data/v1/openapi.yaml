@@ -1280,7 +1280,10 @@ paths:
       description: >-
         Answers to the cookie `loamz_ml` like the page. Each call is one of the gateway's own operations, with its checks and its names, or
         an empty list for what is not governed yet. GraphQL is answered only for the two queries the page sends, word for word, for an
-        experiment or run the person may see. Every operation that writes is 404 here.
+        experiment or run the person may see. Every operation that writes is 404 here. MLflow's gateway is ours: the one POST it serves is
+        MLflow's Playground sending a message to `gateway/mlflow/v1/chat/completions` (`{model, messages}`, `model` the endpoint's name), which takes the same
+        path as `POST /api/v1/workspaces/{ws}/gateway/v1/chat/completions` (use of the endpoint, budgets: 429, as the person, counted in the usage). Any
+        other call about `gateway` is 404, and `GET ajax-api/3.0/mlflow/gateway/endpoints/list` lists only the chat endpoints the person may use.
       parameters:
       - name: path
         in: path
