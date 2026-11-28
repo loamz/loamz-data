@@ -420,8 +420,6 @@ async fn skills_routes_authz_and_narrowing(s: Server, _fake: Shared) {
     );
 
     // job token narrowing (Scope): a job scoped to a volume cannot read the skill
-    let (_, ws_id_for_job, _, sch_id) = (&(), &ws, &(), "");
-    let _ = (ws_id_for_job, sch_id);
     let vol_id = s
         .post(
             &format!("/api/v1/workspaces/{ws}/securables"),
