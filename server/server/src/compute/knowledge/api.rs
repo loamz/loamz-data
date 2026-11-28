@@ -24,6 +24,10 @@ fn id(ctx: &WsCtx) -> Result<String> {
         .ok_or_else(|| Error::Internal("the route has no id".into()))
 }
 
+async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+    Ok(Json(service::get(&app, &ctx, &id(&ctx)?).await?))
+}
+
 async fn index(State(app): State<Shared>, ctx: WsCtx) -> Result<(StatusCode, Json<Value>)> {
     let run = service::index(&app, &ctx, &id(&ctx)?).await?;
     Ok((
@@ -110,6 +114,7 @@ async fn section(
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
+        .get("/api/v1/workspaces/{ws}/knowledge/{id}", get)
         .post("/api/v1/workspaces/{ws}/knowledge/{id}/index", index)
         .post("/api/v1/workspaces/{ws}/knowledge/{id}/search", search)
         .get("/api/v1/workspaces/{ws}/knowledge/{id}/outline", outline)

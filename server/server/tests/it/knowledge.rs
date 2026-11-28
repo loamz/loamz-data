@@ -197,6 +197,12 @@ async fn completed_index_is_searchable_only_through_current_source_grants(s: Ser
         .await;
     assert_eq!(queued.status, 202, "{}", queued.text());
     let run_id = queued.json()["id"].as_str().unwrap().to_owned();
+    let shown = s
+        .get(&format!("/api/v1/workspaces/{ws}/knowledge/{kb}"), &ana())
+        .await
+        .json();
+    assert_eq!(shown["state"], "indexing");
+    assert_eq!(shown["last_run"]["state"], "queued");
     let lease = compute::lease(&s.app, &target).await.unwrap().unwrap();
     assert_eq!(lease.run.id, run_id);
     let output_volume: String =
@@ -277,6 +283,18 @@ async fn completed_index_is_searchable_only_through_current_source_grants(s: Ser
         .await
         .unwrap();
     assert_eq!(indexed, 1);
+    let shown = s
+        .get(&format!("/api/v1/workspaces/{ws}/knowledge/{kb}"), &ana())
+        .await
+        .json();
+    assert_eq!(
+        (
+            shown["state"].as_str(),
+            shown["chunks"].as_i64(),
+            shown["documents"].as_i64()
+        ),
+        (Some("ready"), Some(1), Some(1))
+    );
 
     s.grant(&ws, &ana(), &kb, "user:bob", "reader").await;
     let hash = "c".repeat(64);
@@ -377,3 +395,32 @@ async fn completed_index_is_searchable_only_through_current_source_grants(s: Ser
 }
 
 both!(completed_index_is_searchable_only_through_current_source_grants);
+
+async fn a_knowledge_base_shows_its_state_and_hides_its_sources_from_readers(s: Server) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "docs").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    s.make(&ws, &ana(), "volume", &schema, "handbook").await;
+    let kb = make_knowledge_base(&s, &ws, &schema, "docs.main.handbook").await;
+    let url = format!("/api/v1/workspaces/{ws}/knowledge/{kb}");
+
+    let mine = s.get(&url, &ana()).await;
+    assert_eq!(mine.status, 200, "{}", mine.text());
+    let shown = mine.json();
+    assert_eq!(shown["state"], "not_indexed");
+    assert_eq!(shown["chunks"], 0);
+    assert!(shown["last_run"].is_null());
+    assert_eq!(
+        shown["definition"]["sources"][0]["path"],
+        "docs.main.handbook"
+    );
+
+    // Someone who may not see it is told it is not there; someone who may read it sees no sources.
+    assert_eq!(s.get(&url, &bob()).await.status, 404);
+    s.grant(&ws, &ana(), &kb, "user:bob", "reader").await;
+    let seen = s.get(&url, &bob()).await;
+    assert_eq!(seen.status, 200, "{}", seen.text());
+    assert!(seen.json().get("definition").is_none());
+}
+both!(a_knowledge_base_shows_its_state_and_hides_its_sources_from_readers);

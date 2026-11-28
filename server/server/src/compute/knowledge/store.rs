@@ -368,3 +368,49 @@ pub fn decode_vector(bytes: &[u8]) -> Option<Vec<f32>> {
         .collect();
     vector.iter().all(|v| v.is_finite()).then_some(vector)
 }
+
+/// What an index has done so far: its newest run, and how much it holds.
+pub struct Status {
+    pub last_run: Option<(String, String, String, i64)>,
+    pub documents: i64,
+    pub chunks: i64,
+    pub indexed_ms: Option<i64>,
+}
+
+pub async fn status<'e, E: Executor<'e, Database = Any> + Copy>(e: E, id: &str) -> Result<Status> {
+    let run = sqlx::query(
+        "SELECT run_id, state, error, updated_ms FROM kb_index_runs WHERE kb_id = $1 ORDER BY created_ms DESC, run_id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(e)
+    .await?;
+    let last_run = run
+        .map(|r| {
+            Ok::<_, Error>((
+                r.try_get("run_id")?,
+                r.try_get("state")?,
+                r.try_get("error")?,
+                r.try_get("updated_ms")?,
+            ))
+        })
+        .transpose()?;
+    let documents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_state WHERE kb_id = $1")
+        .bind(id)
+        .fetch_one(e)
+        .await?;
+    let chunks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_chunks WHERE kb_id = $1")
+        .bind(id)
+        .fetch_one(e)
+        .await?;
+    let indexed_ms: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(indexed_ms) FROM kb_state WHERE kb_id = $1")
+            .bind(id)
+            .fetch_one(e)
+            .await?;
+    Ok(Status {
+        last_run,
+        documents,
+        chunks,
+        indexed_ms,
+    })
+}

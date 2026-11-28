@@ -144,6 +144,71 @@ pub async fn create(
     Ok(created)
 }
 
+/// The knowledge base as the caller may see it: its state and numbers, and (to those who may change it) the sources it reads.
+///
+/// # Errors
+/// Not allowed (or not there: the same answer).
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::KnowledgeBase {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Select,
+        &target,
+    )
+    .await?;
+    let body = store::definition(app.db.pool(), id)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let definition: Definition = serde_json::from_str(&body)
+        .map_err(|e| Error::Internal(format!("bad stored knowledge definition: {e}")))?;
+    let may_change = iam::may(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Modify,
+        &target,
+    )
+    .await?;
+    let status = store::status(app.db.pool(), id).await?;
+    let state = match &status.last_run {
+        None => "not_indexed",
+        Some((_, run, _, _)) if run == "queued" || run == "processing" => "indexing",
+        Some((_, run, _, _)) if run == "failed" && status.chunks == 0 => "failed",
+        Some(_) if status.chunks == 0 && status.documents == 0 => "not_indexed",
+        Some(_) => "ready",
+    };
+    let last_run = status.last_run.map(|(run, state, error, at)| {
+        json!({"run_id": run, "state": state, "error": error, "at_ms": at})
+    });
+    let mut shown = json!({
+        "id": entry.id,
+        "name": entry.name,
+        "description": definition.description,
+        "strategies": definition.strategies.iter().map(|s| match s {
+            Strategy::Hybrid { .. } => "hybrid",
+            Strategy::Tree => "tree",
+            Strategy::Graph => "graph",
+        }).collect::<Vec<_>>(),
+        "state": state,
+        "documents": status.documents,
+        "chunks": status.chunks,
+        "indexed_ms": status.indexed_ms,
+        "last_run": last_run,
+    });
+    if may_change {
+        shown["definition"] = serde_json::to_value(&definition)
+            .map_err(|e| Error::Internal(format!("could not show the definition: {e}")))?;
+    }
+    Ok(shown)
+}
+
 /// Queues a server-authored indexing script as the person who asked.
 pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
     let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;

@@ -401,6 +401,22 @@ paths:
       responses:
         '200': {description: Finished function run}
         '202': {description: Function run is pending}
+  /api/v1/workspaces/{ws}/knowledge/{id}:
+    get:
+      summary: Read a knowledge base and its index state
+      description: Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base.
+      parameters:
+        - in: path
+          name: ws
+          required: true
+          schema: {type: string}
+        - in: path
+          name: id
+          required: true
+          schema: {type: string}
+      responses:
+        '200': {description: The knowledge base}
+        '404': {$ref: '#/components/responses/Problem'}
   /api/v1/workspaces/{ws}/knowledge/{id}/index:
     post:
       summary: Queue a knowledge-base index run

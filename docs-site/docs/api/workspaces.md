@@ -119,6 +119,28 @@ Requires EXECUTE and the caller's own rights on every input. Arguments are limit
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/knowledge/{id}
+
+**Read a knowledge base and its index state**
+
+Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The knowledge base |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `POST` /api/v1/workspaces/{ws}/knowledge/{id}/index
 
 **Queue a knowledge-base index run**
