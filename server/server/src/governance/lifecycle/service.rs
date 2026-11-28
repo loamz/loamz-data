@@ -561,7 +561,10 @@ async fn remove_subtree(app: &App, org: &str, id: &str) -> Result<()> {
             crate::compute::features::service::forget(app, &entry.id).await?;
         }
         // An experiment, a model or a prompt also exists in MLflow: it goes there first, so the catalog never forgets what MLflow keeps.
-        if matches!(entry.kind, Kind::Experiment | Kind::Model | Kind::Prompt) {
+        if matches!(
+            entry.kind,
+            Kind::Experiment | Kind::Model | Kind::Prompt | Kind::Skill | Kind::McpServer
+        ) {
             mlflow::forget(app, &entry.id).await?;
         }
         let mut uow = Uow::begin(app).await?;
@@ -1085,7 +1088,10 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
         if entry.kind.holds_files() {
             volumes::erase_files(app, &entry.folder).await?;
         }
-        if matches!(entry.kind, Kind::Experiment | Kind::Model | Kind::Prompt) {
+        if matches!(
+            entry.kind,
+            Kind::Experiment | Kind::Model | Kind::Prompt | Kind::Skill | Kind::McpServer
+        ) {
             mlflow::forget(app, &entry.id).await?;
         }
     }

@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// The operations the frame may do: reads only.
-const READS: [Op; 16] = [
+const READS: [Op; 29] = [
     Op::Version,
     Op::ServerInfo,
     Op::ExperimentGet,
@@ -43,6 +43,19 @@ const READS: [Op; 16] = [
     Op::RegisteredModelSearch,
     Op::ModelVersionGet,
     Op::ModelVersionSearch,
+    Op::SkillGet,
+    Op::SkillSearch,
+    Op::SkillVersionGet,
+    Op::SkillVersionSearch,
+    Op::SkillAliasGet,
+    Op::McpServerGet,
+    Op::McpServerSearch,
+    Op::McpServerEndpointSearchAll,
+    Op::McpServerVersionSearch,
+    Op::McpServerVersionGet,
+    Op::McpServerEndpointSearch,
+    Op::McpServerEndpointGet,
+    Op::McpServerAliasGet,
 ];
 
 /// What the UI is answered with for a feature we do not govern yet: nothing, in the shape it expects.

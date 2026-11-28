@@ -63,6 +63,47 @@ pub enum Op {
     ModelVersionDownloadUri,
     ModelVersionDelete,
     ModelVersionSetTag,
+    SkillCreate,
+    SkillSearch,
+    SkillBulkRegister,
+    SkillGet,
+    SkillUpdate,
+    SkillDelete,
+    SkillVersionCreate,
+    SkillVersionSearch,
+    SkillVersionGet,
+    SkillVersionUpdate,
+    SkillVersionDelete,
+    SkillAliasGet,
+    SkillAliasSet,
+    SkillAliasDelete,
+    SkillSetTag,
+    SkillDeleteTag,
+    SkillVersionSetTag,
+    SkillVersionDeleteTag,
+    McpServerCreate,
+    McpServerSearch,
+    McpServerEndpointSearchAll,
+    McpServerGet,
+    McpServerUpdate,
+    McpServerDelete,
+    McpServerVersionCreate,
+    McpServerVersionSearch,
+    McpServerVersionGet,
+    McpServerVersionUpdate,
+    McpServerVersionDelete,
+    McpServerEndpointCreate,
+    McpServerEndpointSearch,
+    McpServerEndpointGet,
+    McpServerEndpointUpdate,
+    McpServerEndpointDelete,
+    McpServerAliasSet,
+    McpServerAliasGet,
+    McpServerAliasDelete,
+    McpServerSetTag,
+    McpServerDeleteTag,
+    McpServerVersionSetTag,
+    McpServerVersionDeleteTag,
 }
 
 /// The request a method and a path (below the gateway's own address) stand for, if it is one the gateway serves.
@@ -76,7 +117,11 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
     {
         return None;
     }
-    if let Some(op) = trace_route(method, path).or_else(|| logged_model_route(method, path)) {
+    if let Some(op) = trace_route(method, path)
+        .or_else(|| logged_model_route(method, path))
+        .or_else(|| skill_route(method, path))
+        .or_else(|| mcp_server_route(method, path))
+    {
         return Some(op);
     }
     let tracking = path.strip_prefix("api/2.0/mlflow/");
@@ -156,6 +201,210 @@ fn trace_route(method: &str, path: &str) -> Option<Op> {
                 _ => None,
             }
         }
+    }
+}
+
+/// Parses `catalog.schema/slug` or `catalog.schema.slug` into `[catalog, schema, slug]`.
+#[must_use]
+pub fn parse_mcp_name(name: &str) -> Option<[String; 3]> {
+    if let Some((ns, slug)) = name.split_once('/') {
+        let (cat, sch) = ns.split_once('.')?;
+        if cat.contains('.') || slug.contains('.') || slug.contains('/') {
+            return None;
+        }
+        return (valid_name(cat) && valid_name(sch) && valid_name(slug))
+            .then(|| [cat.to_owned(), sch.to_owned(), slug.to_owned()]);
+    }
+    parse_full_name(name)
+}
+
+/// Splits `<mcp-name>[/<tail>]` after `api/3.0/mlflow/mcp-servers/`.
+pub(super) fn split_mcp_path(rest: &str) -> Option<(&str, Option<&str>)> {
+    let mut segs = rest.splitn(3, '/');
+    let first = segs.next().filter(|s| !s.is_empty())?;
+    match segs.next() {
+        Some(second)
+            if first.split('.').count() == 2
+                && !matches!(second, "versions" | "endpoints" | "aliases" | "tags") =>
+        {
+            let name_len = first.len() + 1 + second.len();
+            let tail = segs.next();
+            Some((&rest[..name_len], tail))
+        }
+        Some(_) => {
+            let (name, tail) = rest.split_once('/')?;
+            Some((name, Some(tail)))
+        }
+        None => Some((first, None)),
+    }
+}
+
+/// The MCP server registry requests (`api/3.0/mlflow/mcp-servers...`).
+fn mcp_server_route(method: &str, path: &str) -> Option<Op> {
+    let rest = path.strip_prefix("api/3.0/mlflow/mcp-servers")?;
+    if rest.is_empty() {
+        return match method {
+            "POST" => Some(Op::McpServerCreate),
+            "GET" => Some(Op::McpServerSearch),
+            _ => None,
+        };
+    }
+    let rest = rest.strip_prefix('/')?;
+    if rest == "endpoints" {
+        return (method == "GET").then_some(Op::McpServerEndpointSearchAll);
+    }
+    let (_, tail) = split_mcp_path(rest)?;
+    match (method, tail) {
+        ("GET", None) => Some(Op::McpServerGet),
+        ("PATCH", None) => Some(Op::McpServerUpdate),
+        ("DELETE", None) => Some(Op::McpServerDelete),
+        ("POST", Some("versions")) => Some(Op::McpServerVersionCreate),
+        ("GET", Some("versions")) => Some(Op::McpServerVersionSearch),
+        ("POST", Some("endpoints")) => Some(Op::McpServerEndpointCreate),
+        ("GET", Some("endpoints")) => Some(Op::McpServerEndpointSearch),
+        ("POST", Some("aliases")) => Some(Op::McpServerAliasSet),
+        ("POST", Some("tags")) => Some(Op::McpServerSetTag),
+        (_, Some(more)) => {
+            if let Some(ver) = more.strip_prefix("versions/") {
+                if let Some((v, key)) = ver.split_once("/tags/") {
+                    if !v.is_empty() && tag_key(key).is_some() && method == "DELETE" {
+                        return Some(Op::McpServerVersionDeleteTag);
+                    }
+                    return None;
+                }
+                if let Some(v) = ver.strip_suffix("/tags") {
+                    if !v.is_empty() && !v.contains('/') && method == "POST" {
+                        return Some(Op::McpServerVersionSetTag);
+                    }
+                    return None;
+                }
+                if !ver.is_empty() && !ver.contains('/') {
+                    return match method {
+                        "GET" => Some(Op::McpServerVersionGet),
+                        "DELETE" => Some(Op::McpServerVersionDelete),
+                        _ => None,
+                    };
+                }
+                return None;
+            }
+            if let Some(ep) = more.strip_prefix("endpoints/") {
+                if !ep.is_empty() && !ep.contains('/') {
+                    return match method {
+                        "GET" => Some(Op::McpServerEndpointGet),
+                        "PATCH" => Some(Op::McpServerEndpointUpdate),
+                        "DELETE" => Some(Op::McpServerEndpointDelete),
+                        _ => None,
+                    };
+                }
+                return None;
+            }
+            if let Some(alias) = more.strip_prefix("aliases/") {
+                if !alias.is_empty() && !alias.contains('/') {
+                    return match method {
+                        "GET" => Some(Op::McpServerAliasGet),
+                        "DELETE" => Some(Op::McpServerAliasDelete),
+                        _ => None,
+                    };
+                }
+                return None;
+            }
+            if let Some(key) = more.strip_prefix("tags/")
+                && tag_key(key).is_some()
+                && method == "DELETE"
+            {
+                return Some(Op::McpServerDeleteTag);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The skill registry requests (`api/3.0/mlflow/skills...`).
+fn skill_route(method: &str, path: &str) -> Option<Op> {
+    let rest = path.strip_prefix("api/3.0/mlflow/skills")?;
+    if rest.is_empty() {
+        return match method {
+            "POST" => Some(Op::SkillCreate),
+            "GET" => Some(Op::SkillSearch),
+            _ => None,
+        };
+    }
+    let rest = rest.strip_prefix('/')?;
+    if rest == "bulk-register" {
+        return (method == "POST").then_some(Op::SkillBulkRegister);
+    }
+    let (name, tail) = if let Some(after_at) = rest.strip_prefix('@') {
+        let (org, more) = after_at.split_once('/')?;
+        if org.is_empty() {
+            return None;
+        }
+        match more.split_once('/') {
+            Some((n, t)) => {
+                let full_len = 1 + org.len() + 1 + n.len();
+                (&rest[..full_len], Some(t))
+            }
+            None => (rest, None),
+        }
+    } else {
+        match rest.split_once('/') {
+            Some((n, t)) => (n, Some(t)),
+            None => (rest, None),
+        }
+    };
+    if name.is_empty() {
+        return None;
+    }
+    match (method, tail) {
+        ("GET", None) => Some(Op::SkillGet),
+        ("PATCH", None) => Some(Op::SkillUpdate),
+        ("DELETE", None) => Some(Op::SkillDelete),
+        ("POST", Some("versions")) => Some(Op::SkillVersionCreate),
+        ("GET", Some("versions")) => Some(Op::SkillVersionSearch),
+        ("POST", Some("aliases")) => Some(Op::SkillAliasSet),
+        ("POST", Some("tags")) => Some(Op::SkillSetTag),
+        (_, Some(more)) => {
+            if let Some(ver) = more.strip_prefix("versions/") {
+                if let Some((v, key)) = ver.split_once("/tags/") {
+                    if !v.is_empty() && tag_key(key).is_some() && method == "DELETE" {
+                        return Some(Op::SkillVersionDeleteTag);
+                    }
+                    return None;
+                }
+                if let Some(v) = ver.strip_suffix("/tags") {
+                    if !v.is_empty() && !v.contains('/') && method == "POST" {
+                        return Some(Op::SkillVersionSetTag);
+                    }
+                    return None;
+                }
+                if !ver.is_empty() && !ver.contains('/') {
+                    return match method {
+                        "GET" => Some(Op::SkillVersionGet),
+                        "DELETE" => Some(Op::SkillVersionDelete),
+                        _ => None,
+                    };
+                }
+                return None;
+            }
+            if let Some(alias) = more.strip_prefix("aliases/") {
+                if !alias.is_empty() && !alias.contains('/') {
+                    return match method {
+                        "GET" => Some(Op::SkillAliasGet),
+                        "DELETE" => Some(Op::SkillAliasDelete),
+                        _ => None,
+                    };
+                }
+                return None;
+            }
+            if let Some(key) = more.strip_prefix("tags/")
+                && tag_key(key).is_some()
+                && method == "DELETE"
+            {
+                return Some(Op::SkillDeleteTag);
+            }
+            None
+        }
+        _ => None,
     }
 }
 

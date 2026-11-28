@@ -28,6 +28,8 @@ pub enum Privilege {
     CreateExperiment,
     CreateModel,
     CreatePrompt,
+    CreateSkill,
+    CreateMcpServer,
     CreateFunction,
     CreateEndpoint,
     CreateFeatureView,
@@ -46,12 +48,12 @@ pub enum Privilege {
 
 use Privilege::{
     AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFeatureView,
-    CreateFunction, CreateKnowledgeBase, CreateModel, CreatePipeline, CreatePrompt, CreateSchema,
-    CreateTable, CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog,
-    UseConnection, UseSchema, WriteVolume,
+    CreateFunction, CreateKnowledgeBase, CreateMcpServer, CreateModel, CreatePipeline,
+    CreatePrompt, CreateSchema, CreateSkill, CreateTable, CreateView, CreateVolume, Execute,
+    Manage, Modify, ReadVolume, Select, UseCatalog, UseConnection, UseSchema, WriteVolume,
 };
 
-const ALL: [Privilege; 24] = [
+const ALL: [Privilege; 26] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -63,6 +65,8 @@ const ALL: [Privilege; 24] = [
     CreateExperiment,
     CreateModel,
     CreatePrompt,
+    CreateSkill,
+    CreateMcpServer,
     CreateFunction,
     CreateEndpoint,
     CreateFeatureView,
@@ -94,6 +98,8 @@ impl Privilege {
             CreateExperiment => "CREATE_EXPERIMENT",
             CreateModel => "CREATE_MODEL",
             CreatePrompt => "CREATE_PROMPT",
+            CreateSkill => "CREATE_SKILL",
+            CreateMcpServer => "CREATE_MCP_SERVER",
             CreateFunction => "CREATE_FUNCTION",
             CreateEndpoint => "CREATE_ENDPOINT",
             CreateFeatureView => "CREATE_FEATURE_VIEW",
@@ -151,6 +157,8 @@ impl Role {
                 CreateExperiment,
                 CreateModel,
                 CreatePrompt,
+                CreateSkill,
+                CreateMcpServer,
                 CreateFunction,
                 CreateEndpoint,
                 CreateFeatureView,
@@ -173,6 +181,8 @@ impl Role {
                 CreateExperiment,
                 CreateModel,
                 CreatePrompt,
+                CreateSkill,
+                CreateMcpServer,
                 CreateFunction,
                 CreateEndpoint,
                 CreateFeatureView,

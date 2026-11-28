@@ -111,6 +111,52 @@ pub(super) async fn send(
     })
 }
 
+pub(super) async fn send_raw_json(
+    app: &App,
+    method: Method,
+    path: &str,
+    query: &[(&str, &str)],
+    content_type: Option<&str>,
+    body: Vec<u8>,
+) -> Result<Value> {
+    let base = app
+        .mlflow_url
+        .as_deref()
+        .ok_or_else(|| Error::Unavailable("MLflow is not set up on this server".into()))?;
+    let mut request = as_service(
+        app,
+        http()
+            .request(method, format!("{}/{path}", base.trim_end_matches('/')))
+            .query(query)
+            .body(body),
+    );
+    if let Some(ct) = content_type {
+        request = request.header(reqwest::header::CONTENT_TYPE, ct);
+    }
+    let reply = request.send().await.map_err(|e| {
+        tracing::warn!(error = %e, "MLflow did not answer");
+        Error::Unavailable("MLflow did not answer".into())
+    })?;
+    let status = reply.status();
+    let text = reply.text().await.unwrap_or_default();
+    let json: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.clone()));
+    if status.is_success() {
+        return Ok(json);
+    }
+    let said = json["message"]
+        .as_str()
+        .unwrap_or("MLflow refused the request");
+    Err(match status.as_u16() {
+        404 => Error::NotFound(said.to_owned()),
+        400 | 422 => Error::Invalid(said.to_owned()),
+        409 => Error::Conflict(said.to_owned()),
+        _ => {
+            tracing::warn!(status = status.as_u16(), "MLflow failed a request");
+            Error::Unavailable("MLflow could not do that".into())
+        }
+    })
+}
+
 /// A file from the upstream as it is, for the framed UI's own shell and static files: the status, its content type and the bytes. These hold
 /// no tenant data; what the UI asks for after that goes through the gateway.
 pub(super) async fn fetch_raw(app: &App, path: &str) -> Result<(u16, Option<String>, Vec<u8>)> {
@@ -481,6 +527,49 @@ pub async fn handle(
         | Op::TraceSetTag
         | Op::TraceDeleteTag
         | Op::TraceAssess => super::traces::handle(app, ctx, op, path, query, body).await,
+        Op::SkillCreate
+        | Op::SkillSearch
+        | Op::SkillBulkRegister
+        | Op::SkillGet
+        | Op::SkillUpdate
+        | Op::SkillDelete
+        | Op::SkillVersionCreate
+        | Op::SkillVersionSearch
+        | Op::SkillVersionGet
+        | Op::SkillVersionUpdate
+        | Op::SkillVersionDelete
+        | Op::SkillAliasGet
+        | Op::SkillAliasSet
+        | Op::SkillAliasDelete
+        | Op::SkillSetTag
+        | Op::SkillDeleteTag
+        | Op::SkillVersionSetTag
+        | Op::SkillVersionDeleteTag => super::skills::handle(app, ctx, op, path, query, body).await,
+        Op::McpServerCreate
+        | Op::McpServerSearch
+        | Op::McpServerEndpointSearchAll
+        | Op::McpServerGet
+        | Op::McpServerUpdate
+        | Op::McpServerDelete
+        | Op::McpServerVersionCreate
+        | Op::McpServerVersionSearch
+        | Op::McpServerVersionGet
+        | Op::McpServerVersionUpdate
+        | Op::McpServerVersionDelete
+        | Op::McpServerEndpointCreate
+        | Op::McpServerEndpointSearch
+        | Op::McpServerEndpointGet
+        | Op::McpServerEndpointUpdate
+        | Op::McpServerEndpointDelete
+        | Op::McpServerAliasSet
+        | Op::McpServerAliasGet
+        | Op::McpServerAliasDelete
+        | Op::McpServerSetTag
+        | Op::McpServerDeleteTag
+        | Op::McpServerVersionSetTag
+        | Op::McpServerVersionDeleteTag => {
+            super::mcp_servers::handle(app, ctx, op, path, query, body).await
+        }
         _ => super::registry::handle(app, ctx, op, query, body).await,
     }
 }
@@ -744,6 +833,7 @@ pub async fn forget(app: &App, securable_id: &str) -> Result<()> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn forget_in(app: &App, securable_id: &str) -> Result<()> {
     let held = store::of_securable(app.db.pool(), securable_id).await?;
     // The files first: they are ours, and the retry of a failed task finds the map rows still there.
@@ -823,23 +913,30 @@ async fn forget_in(app: &App, securable_id: &str) -> Result<()> {
         }
     }
     for (kind, upstream) in &held {
-        let (path, body) = match kind.as_str() {
+        let (method, path, body) = match kind.as_str() {
             "experiment" => (
-                "api/2.0/mlflow/experiments/delete",
-                json!({"experiment_id": upstream}),
+                Method::POST,
+                "api/2.0/mlflow/experiments/delete".to_owned(),
+                Some(json!({"experiment_id": upstream})),
             ),
             "model" => (
-                "api/2.0/mlflow/registered-models/delete",
-                json!({"name": upstream}),
+                Method::DELETE,
+                "api/2.0/mlflow/registered-models/delete".to_owned(),
+                Some(json!({"name": upstream})),
+            ),
+            "skill" => (
+                Method::DELETE,
+                format!("api/3.0/mlflow/skills/{upstream}"),
+                None,
+            ),
+            "mcp_server" => (
+                Method::DELETE,
+                format!("api/3.0/mlflow/mcp-servers/{upstream}"),
+                None,
             ),
             _ => continue,
         };
-        let method = if kind == "model" {
-            Method::DELETE
-        } else {
-            Method::POST
-        };
-        match send(app, method, path, &[], Some(&body)).await {
+        match send(app, method, &path, &[], body.as_ref()).await {
             Ok(_) | Err(Error::NotFound(_)) => {}
             Err(e) => return Err(e),
         }
