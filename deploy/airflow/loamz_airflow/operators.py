@@ -7,14 +7,17 @@ pipelines to run and how they went, and nothing else; Airflow's workers never ho
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
 import urllib.error
 import urllib.request
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
 from airflow.sdk import BaseOperator
+from airflow.triggers.base import BaseTrigger, TriggerEvent
 
 if TYPE_CHECKING:
     from airflow.sdk import Context
@@ -44,8 +47,37 @@ def _call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[st
         raise LoamzStepFailed(f"the Data server answered {error.code}: {detail}") from None
 
 
+class LoamzStepTrigger(BaseTrigger):
+    """Waits, in the triggerer, for the run a step made. While it waits the task holds no worker slot, so thousands of steps may wait on one small Airflow."""
+
+    def __init__(self, run_id: str, deadline_epoch: float) -> None:
+        super().__init__()
+        self.run_id = run_id
+        self.deadline_epoch = deadline_epoch
+
+    def serialize(self) -> tuple[str, dict[str, Any]]:
+        return "loamz_airflow.operators.LoamzStepTrigger", {"run_id": self.run_id, "deadline_epoch": self.deadline_epoch}
+
+    async def run(self) -> AsyncIterator[TriggerEvent]:
+        while True:
+            try:
+                status = await asyncio.to_thread(_call, "GET", f"/api/v1/airflow/steps/{self.run_id}")
+            except LoamzStepFailed as error:
+                yield TriggerEvent({"finished": True, "state": "error", "error": str(error), "run_id": self.run_id})
+                return
+            except Exception:  # noqa: BLE001 - the Data server may be restarting: ask again, the deadline bounds it
+                status = {"finished": False}
+            if status.get("finished"):
+                yield TriggerEvent({**status, "run_id": self.run_id})
+                return
+            if time.time() > self.deadline_epoch:
+                yield TriggerEvent({"finished": True, "state": "timed_out", "error": "the step did not finish in time", "run_id": self.run_id})
+                return
+            await asyncio.sleep(_POLL_SECONDS)
+
+
 class LoamzStep(BaseOperator):
-    """Runs one step of one pipeline on the Data server and waits for it."""
+    """Runs one step of one pipeline on the Data server and waits for it (deferred: no worker slot is held while it runs)."""
 
     template_fields: tuple[str, ...] = ()
 
@@ -54,21 +86,17 @@ class LoamzStep(BaseOperator):
         self.pipeline = pipeline
         self.step = step
 
-    def execute(self, context: Context) -> str:
+    def execute(self, context: Context) -> None:
         ti = context["ti"]
         # One key for one try of one step of one run: asked again after a lost answer, the server returns the run it made.
         run_key = f"{context['run_id']}:{self.step}:{ti.try_number}"
         sent = _call("POST", "/api/v1/airflow/steps", {"pipeline": self.pipeline, "step": self.step, "run_key": run_key})
         run_id = sent["run_id"]
         self.log.info("step %s is run %s on the Data server", self.step, run_id)
-        deadline = time.monotonic() + _WAIT_LIMIT_SECONDS
-        while True:
-            status = _call("GET", f"/api/v1/airflow/steps/{run_id}")
-            if status["finished"]:
-                break
-            if time.monotonic() > deadline:
-                raise LoamzStepFailed(f"run {run_id} did not finish in {_WAIT_LIMIT_SECONDS // 3600} hours")
-            time.sleep(_POLL_SECONDS)
-        if status["state"] != "succeeded":
-            raise LoamzStepFailed(f"run {run_id} {status['state']}: {status.get('error') or 'see the run in the console'}")
+        self.defer(trigger=LoamzStepTrigger(run_id, time.time() + _WAIT_LIMIT_SECONDS), method_name="finished")
+
+    def finished(self, context: Context, event: dict[str, Any]) -> str:
+        run_id = str(event.get("run_id") or event.get("id") or "")
+        if event.get("state") != "succeeded":
+            raise LoamzStepFailed(f"run {run_id} {event.get('state')}: {event.get('error') or 'see the run in the console'}")
         return run_id
