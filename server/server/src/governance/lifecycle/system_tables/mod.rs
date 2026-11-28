@@ -181,7 +181,7 @@ fn definitions() -> [Definition; 5] {
     })
 }
 
-fn parquet_error(error: parquet::errors::ParquetError) -> Error {
+fn parquet_error(error: &parquet::errors::ParquetError) -> Error {
     Error::Internal(format!("writing system table: {error}"))
 }
 
@@ -215,9 +215,12 @@ fn parquet(rows: &[AnyRow], columns: &[(&str, model::Type)]) -> Result<Vec<u8>> 
     let schema = Arc::new(Schema::new(fields));
     let batch = RecordBatch::try_new(schema.clone(), arrays)
         .map_err(|error| Error::Internal(format!("building system table batch: {error}")))?;
-    let mut writer = ArrowWriter::try_new(Vec::new(), schema, None).map_err(parquet_error)?;
-    writer.write(&batch).map_err(parquet_error)?;
-    writer.into_inner().map_err(parquet_error)
+    let mut writer =
+        ArrowWriter::try_new(Vec::new(), schema, None).map_err(|error| parquet_error(&error))?;
+    writer
+        .write(&batch)
+        .map_err(|error| parquet_error(&error))?;
+    writer.into_inner().map_err(|error| parquet_error(&error))
 }
 
 async fn publish(app: &App, table: &Securable, definition: &Definition, now: i64) -> Result<()> {

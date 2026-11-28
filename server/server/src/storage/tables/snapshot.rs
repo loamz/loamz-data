@@ -45,7 +45,7 @@ fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
     )
 }
 
-fn avro(error: apache_avro::Error) -> Error {
+fn avro(error: &apache_avro::Error) -> Error {
     Error::Internal(format!("system table Avro: {error}"))
 }
 
@@ -56,7 +56,7 @@ pub fn manifest(
     rows: i64,
     bytes: i64,
 ) -> Result<Vec<u8>> {
-    let shape = Schema::parse_str(MANIFEST).map_err(avro)?;
+    let shape = Schema::parse_str(MANIFEST).map_err(|error| avro(&error))?;
     let mut writer = Writer::new(&shape, Vec::new());
     let schema = schema.to_string();
     for (name, value) in [
@@ -67,7 +67,9 @@ pub fn manifest(
         ("format-version", "2"),
         ("content", "data"),
     ] {
-        writer.add_user_metadata(name.into(), value).map_err(avro)?;
+        writer
+            .add_user_metadata(name.into(), value)
+            .map_err(|error| avro(&error))?;
     }
     writer
         .append(record([
@@ -93,8 +95,8 @@ pub fn manifest(
                 ]),
             ),
         ]))
-        .map_err(avro)?;
-    writer.into_inner().map_err(avro)
+        .map_err(|error| avro(&error))?;
+    writer.into_inner().map_err(|error| avro(&error))
 }
 
 pub fn manifest_list(
@@ -105,7 +107,7 @@ pub fn manifest_list(
     rows: i64,
     bytes: i64,
 ) -> Result<Vec<u8>> {
-    let shape = Schema::parse_str(MANIFEST_LIST).map_err(avro)?;
+    let shape = Schema::parse_str(MANIFEST_LIST).map_err(|error| avro(&error))?;
     let mut writer = Writer::new(&shape, Vec::new());
     let seq_text = seq.to_string();
     let parent_text = if parent > 0 {
@@ -119,11 +121,15 @@ pub fn manifest_list(
         ("parent-snapshot-id", parent_text.as_str()),
         ("sequence-number", seq_text.as_str()),
     ] {
-        writer.add_user_metadata(name.into(), value).map_err(avro)?;
+        writer
+            .add_user_metadata(name.into(), value)
+            .map_err(|error| avro(&error))?;
     }
     if let Some(old) = old {
-        for entry in Reader::new(old).map_err(avro)? {
-            writer.append(entry.map_err(avro)?).map_err(avro)?;
+        for entry in Reader::new(old).map_err(|error| avro(&error))? {
+            writer
+                .append(entry.map_err(|error| avro(&error))?)
+                .map_err(|error| avro(&error))?;
         }
     }
     writer
@@ -142,6 +148,6 @@ pub fn manifest_list(
             ("existing_rows_count", Value::Long(0)),
             ("deleted_rows_count", Value::Long(0)),
         ]))
-        .map_err(avro)?;
-    writer.into_inner().map_err(avro)
+        .map_err(|error| avro(&error))?;
+    writer.into_inner().map_err(|error| avro(&error))
 }

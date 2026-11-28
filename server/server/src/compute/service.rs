@@ -2750,6 +2750,24 @@ async fn fail_unauthorized_lease(app: &App, target: &Target, run: &Run) -> Resul
     .await
 }
 
+/// Change only the dispatched SQL binding. Authorization and result checks use the catalog name and table IDs.
+fn map_system_catalog(spec: &mut Value) -> Result<()> {
+    let mut mapped = false;
+    for table in spec["tables"].as_array_mut().into_iter().flatten() {
+        if let Some(name) = table["name"].as_str().and_then(sql::execution_name) {
+            table["name"] = json!(name);
+            mapped = true;
+        }
+    }
+    if mapped {
+        let statement = spec["sql"]
+            .as_str()
+            .ok_or_else(|| Error::Internal("invalid queued SQL statement".into()))?;
+        spec["sql"] = json!(sql::execution_sql(statement).map_err(Error::Internal)?);
+    }
+    Ok(())
+}
+
 /// Hands the target its next queued run, with the token that run's files are read and written with. None if nothing is waiting.
 ///
 /// # Errors
@@ -2829,6 +2847,13 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
     let mut worker_spec = spec.clone();
     if let Some(fields) = worker_spec.as_object_mut() {
         fields.remove("source_sql");
+    }
+    if run.kind == "sql"
+        && let Err(error) = map_system_catalog(&mut worker_spec)
+    {
+        tracing::warn!(run = %run.id, %error, "queued SQL could not map its system catalog");
+        fail_unauthorized_lease(app, target, &run).await?;
+        return Ok(None);
     }
     run.spec = worker_spec.to_string();
     let limits = Limits {

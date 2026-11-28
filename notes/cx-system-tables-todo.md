@@ -2,6 +2,6 @@
 
 - [x] Protected workspace catalog, durable export and compute.runs.
 - [x] Gateway calls, serving calls, lineage and workspace-scoped audit.
-- [ ] Verified erase from exported files.
-- [ ] Superset dashboard.
+- [x] Verified erase from exported files.
+- [x] Superset dashboard.
 - [ ] Documentation and generated API docs.
