@@ -986,6 +986,14 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /superset-ui/loamz/sql:
+    get:
+      summary: Opens SQL Lab in a new tab with `sql` (and `catalog`, `schema`), on the workspace's database. The console's "Open in SQL".
+      responses:
+        '303':
+          description: To SQL Lab
+        '401':
+          $ref: '#/components/responses/Problem'
   /superset-ui/loamz/compute:
     get:
       summary: SQL Lab's compute picker, on Superset's own address and the person's cookie there.

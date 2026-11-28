@@ -332,19 +332,22 @@ async fn exchange(
         q.to.as_deref()
             .filter(|t| !t.is_empty())
             .unwrap_or("superset/welcome/");
-    let place = if passed(place, &Method::GET)
-        && !place.starts_with('/')
-        && !place.contains("//")
-        && !place.contains('?')
+    let opening_sql = place.starts_with("loamz/sql?") && !place.contains('#');
+    let place = if opening_sql
+        || passed(place, &Method::GET)
+            && !place.starts_with('/')
+            && !place.contains("//")
+            && !place.contains('?')
     {
         place
     } else {
         "superset/welcome/"
     };
+    let joint = if opening_sql { '&' } else { '?' };
     let dark = match q.dark.as_deref() {
-        Some("true") => "?dark=true",
-        Some("false") => "?dark=false",
-        _ => "",
+        Some("true") => format!("{joint}dark=true"),
+        Some("false") => format!("{joint}dark=false"),
+        _ => String::new(),
     };
     let to = format!("/superset-ui/{place}{dark}");
     tool_door::exchange(&app, &TOOL, &headers, &q.ticket, q.quiet.is_some(), &to).await
@@ -598,12 +601,68 @@ async fn choose(State(app): State<Shared>, headers: HeaderMap, body: Bytes) -> R
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(serde::Deserialize)]
+struct OpenSql {
+    sql: Option<String>,
+    catalog: Option<String>,
+    schema: Option<String>,
+    dark: Option<String>,
+}
+
+/// The workspace's database in Superset, by its id (SQL Lab's addresses name it so).
+async fn database_id(app: &App, workspace: &str) -> Result<i64> {
+    let name = format!("loamz-{workspace}");
+    let (_, found) = as_service(
+        app,
+        Method::GET,
+        &format!("api/v1/database/?q=(filters:!((col:database_name,opr:eq,value:'{name}')))"),
+        None,
+    )
+    .await?;
+    found["result"][0]["id"]
+        .as_i64()
+        .ok_or_else(|| Error::NotFound("not found".into()))
+}
+
+/// Opens SQL Lab with a statement in a new tab, on the workspace's own database (the console's "Open in SQL"): Superset's address for that needs
+/// the database's id, which only this server knows.
+async fn open_sql(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<OpenSql>,
+) -> Result<Response> {
+    let identity = tool_door::who(&app, &TOOL, &headers).await?;
+    let workspace = ws_of(&identity)?;
+    ensure_workspace(&app, &workspace).await?;
+    let id = database_id(&app, &workspace).await?;
+    let mut address = reqwest::Url::parse("http://x/sqllab/")
+        .map_err(|_| Error::Internal("SQL Lab has no address".into()))?;
+    let mut to = address.query_pairs_mut();
+    to.append_pair("dbid", &id.to_string());
+    for (key, value) in [
+        ("sql", &q.sql),
+        ("catalog", &q.catalog),
+        ("schema", &q.schema),
+    ] {
+        if let Some(v) = value.as_deref().filter(|v| !v.is_empty()) {
+            to.append_pair(key, &v.chars().take(100_000).collect::<String>());
+        }
+    }
+    if let Some(dark @ ("true" | "false")) = q.dark.as_deref() {
+        to.append_pair("dark", dark);
+    }
+    drop(to);
+    let query = address.query().unwrap_or_default();
+    Ok(Redirect::to(&format!("{}/sqllab/?{query}", TOOL.prefix)).into_response())
+}
+
 /// The routes of the door.
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
         .get("/superset-ui/loamz/compute", compute)
         .put("/superset-ui/loamz/compute", choose)
+        .get("/superset-ui/loamz/sql", open_sql)
         .post("/api/v1/workspaces/{ws}/superset-ui/session", open)
         .delete("/api/v1/workspaces/{ws}/superset-ui/session", close)
         .get("/superset-ui/exchange", exchange)
