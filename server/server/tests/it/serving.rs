@@ -153,6 +153,17 @@ async fn serve_run_lifecycle(s: Server) {
     let mut def = definition();
     def["compute"] = json!("model worker");
     def["idle_minutes"] = json!(1);
+    // A secret the endpoint names reaches its machine's lease, and only there.
+    let value = "CANARY_MODEL_KEY_1";
+    let saved = s
+        .put(
+            &format!("{root}/run-secrets/model_key"),
+            &ana(),
+            json!({"value": value}),
+        )
+        .await;
+    assert_eq!(saved.status, 204, "{}", saved.text());
+    def["env"] = json!({"LOAMZ_SECRET_MODEL_KEY": "model_key"});
     let made = s
         .post(
             &format!("{root}/securables"),
@@ -213,6 +224,8 @@ async fn serve_run_lifecycle(s: Server) {
     assert_eq!(leased["limits"]["timeout_s"], 0);
     assert_eq!(leased["token"], "");
     assert!(leased["storage"].is_null());
+    assert_eq!(leased["secrets"], json!({"LOAMZ_SECRET_MODEL_KEY": value}));
+    assert!(!s.get(&endpoint, &ana()).await.text().contains(value));
     assert_eq!(
         s.send("POST", lease, Some(&secret), Body::empty())
             .await
