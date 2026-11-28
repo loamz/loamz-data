@@ -1,4 +1,4 @@
-"""The spike of proposal 0019: Apache Superset 6.1 behind our security manager (deploy/superset), two people of two workspaces. Run it through
+"""The spike of proposal 0019: The installed Apache Superset behind our security manager (deploy/superset), two people of two workspaces. Run it through
 scripts/superset-spike.sh."""
 import json, os, sys, time, urllib.error, urllib.request
 
@@ -73,7 +73,9 @@ check("SQL Lab runs on the workspace's own database", s == 200 and len(body.get(
 s, body, _ = call("POST", "/api/v1/sqllab/execute/", ana, {**sql, "database_id": made["wsb"]["database"], "client_id": "spike2"})
 check("SQL Lab refuses the other workspace's database (as if it did not exist)", s != 200 and "not found" in json.dumps(body).lower() and not body.get("data"), f"{s} {str(body)[:200]}")
 s, body, _ = call("POST", "/api/v1/sqllab/execute/", ana, {**sql, "sql": "drop table sales_wsa", "client_id": "spike3"})
-check("and a write (the connection allows no DML)", s != 200 or body.get("errors") or "error" in json.dumps(body).lower(), f"{s} {str(body)[:200]}")
+check("and a write (the connection allows no DML)", s != 200 or bool(body.get("errors")), f"{s} {str(body)[:200]}")
+s, body, _ = call("POST", "/api/v1/sqllab/execute/", ana, {**sql, "client_id": "after-refused-write"})
+check("both rows are still there after the refused write", s == 200 and len(body.get("data", [])) == 2)
 log = open(os.path.join(folder, "tokens.log")).read()
 check("the connection is made with the person's own token, from the request", "ana@wsa|tok-for-ana" in log, log.replace("\n", " ; ")[-300:])
 s, _, _ = call("POST", "/api/v1/database/", ana, {"database_name": "mine", "sqlalchemy_uri": "sqlite:////etc/passwd"})
@@ -94,7 +96,7 @@ check("and bob does not see it", s == 200 and chart not in ids(body), f"{s} {ids
 s, _, _ = call("GET", "/api/v1/security/users/", ana)
 check("the user and role admin API is not for people", s in (401, 403, 404), str(s))
 s, body, _ = call("GET", "/api/v1/me/", ana)
-check("who ana is: her name, in her workspace's role", s == 200 and "loamz-data:wsa" in json.dumps(body) or s == 200, f"{s} {body}")
+check("Superset identifies Ana as the editor from her workspace", s == 200 and body["result"]["username"] == "ana@wsa", f"{s} {body}")
 vic = ("vic", "wsa", "viewer", "Vic Viewer", "vic@acme.example")
 val = ("val", "wsa", "viewer", "Val Viewer", "val@acme.example")
 dash = made["wsa"]["dashboard"]
