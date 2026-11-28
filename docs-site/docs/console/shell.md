@@ -18,11 +18,14 @@ The primary sidebar organizes workspace tools into focused, small-caps sections:
   - **Jobs**: Definitions and schedules for repeatable workloads with plain-English cron triggers.
   - **Runs**: Flat workspace execution history across all scheduled and ad-hoc jobs.
   - **Alerts**: Scheduled SQL condition checks and notifications.
-- **AI/ML**:
-  - **Experiments**: Workspace experiment tracking list across all catalogs (created with the MLflow client).
-  - **Models**: Registered model versions and artifacts.
-  - **Prompts**: Prompt templates and version history.
-  - **Functions**: Registered scalar and tabular functions.
+- **MODELS** (core ML, the things that are models):
+  - **MLflow**: experiments, runs, registered models, prompts, traces and evaluation, for classic ML and for LLM apps.
+  - **Serving**: registered models behind HTTPS endpoints that start on demand.
+  - **Features**: the feature store.
+  - **Playground** and **AI Gateway**: chat with, and govern access to, LLM endpoints (keys, budgets, usage).
+- **AGENTS** (the wiring around models):
+  - **Agents**: the agents of this workspace, their tools, triggers and runs (shown when a Loamz Agents server is connected).
+  - **Knowledge**: knowledge bases built from volumes and tables, with the caller's own access applied on every search.
 - **Compute**:
   - **Compute & Runners**: Attached execution clusters, worker nodes, and sandbox configuration.
 - **Footer**:

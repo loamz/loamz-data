@@ -112,7 +112,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     icon: LucideIcon;
     active: boolean;
     show: boolean;
-    group: "top" | "sql" | "data" | "ai" | "compute" | "admin";
+    group: "top" | "sql" | "data" | "ai" | "agents" | "compute" | "admin";
   }[] = [
     // Top
     { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
@@ -129,15 +129,15 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
     { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "pipelines-airflow"].includes(route.screen), show: true, group: "data" },
 
-    // AI/ML
-    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "ai" },
-    { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
-    { to: { screen: "features", ws, id: null }, label: "Features", icon: Table2, active: route.screen === "features", show: true, group: "ai" },
-    { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "ai" },
-    { to: { screen: "playground", ws }, label: "Playground", icon: MessageCircle, active: route.screen === "playground", show: true, group: "ai" },
-    { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },
+    // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
+    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "agents" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
+    { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
+    { to: { screen: "features", ws, id: null }, label: "Features", icon: Table2, active: route.screen === "features", show: true, group: "ai" },
+    { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
+    { to: { screen: "playground", ws }, label: "Playground", icon: MessageCircle, active: route.screen === "playground", show: true, group: "ai" },
+    { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },
 
     // Alerts: scheduled checks on data, beside jobs and pipelines
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "data" },
@@ -180,7 +180,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
             <SidebarGroup label="BI">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
             <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
-            <SidebarGroup label="AI/ML">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
+            <SidebarGroup label="MODELS">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
+            <SidebarGroup label="AGENTS">{shown.filter((p) => p.group === "agents").map(item)}</SidebarGroup>
           </Sidebar>
         }
       >
