@@ -7,5 +7,6 @@
 - [x] 5. Relay loop (serve/relay.rs)
 - [x] 6. Proof: unit tests, gVisor test passes here (tests/serving.rs)
 - [x] 7. Secrets named in the definition's env reach the lease (server lease_serve)
-- [ ] 8. Whole path through a real server when the lead's files branch is on main
-- [ ] 9. Docs, clippy, handoff
+- [ ] 8. (waits for the lead: model-files routes not on main)
+- [x] 8-prep. Whole path through a real server when the lead's files branch is on main
+- [x] 9. Docs, clippy, handoff
