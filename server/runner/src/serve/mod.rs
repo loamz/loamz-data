@@ -135,6 +135,8 @@ async fn go(
         User::Nobody
     };
     private_dir(&machine.work).map_err(io)?;
+    // Nothing of an earlier run of this name is kept: the model's folder is made new.
+    let _ = tokio::fs::remove_dir_all(dir).await;
     private_dir(dir).map_err(io)?;
     let http = reqwest::Client::builder()
         .timeout(Duration::from_mins(5))
