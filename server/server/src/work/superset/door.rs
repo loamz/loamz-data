@@ -88,7 +88,13 @@ const HIDE: &str = concat!(
     "html:not([data-loamz-dark='1']) button[class*='primary']:not(:disabled),html:not([data-loamz-dark='1']) button[class*='primary']:not(:disabled) *,html:not([data-loamz-dark='1']) [class*='btn-primary']:not(:disabled),html:not([data-loamz-dark='1']) [class*='btn-primary']:not(:disabled) *{color:var(--loamz-text)!important}",
     "[data-test='TableSelector'] *,[data-test='DatabaseSelector'] *,[class*='select-disabled'],[class*='select-disabled'] *{opacity:1!important}",
     "[data-test='TableSelector'] [class*='placeholder'],[class*='select-selection-placeholder'],[class*='Select'] [class*='placeholder'],input::placeholder{color:var(--loamz-muted)!important;opacity:1!important}",
-    "</style>"
+    "</style>",
+    // SQL Lab opens with no query tab, and with none its catalog and schema selectors are disabled or not drawn at all: open the first tab for the person
+    // (once, when the page has just loaded and nothing is selectable yet).
+    "<script>(function(){if(location.pathname.indexOf('/sqllab')<0)return;var n=0;var t=setInterval(function(){n++;if(n>60){clearInterval(t);return}",
+    "var l=document.querySelector('[data-test=sql-editor-left-bar]');if(!l)return;",
+    "if(l.querySelector('[data-test=DatabaseSelector] button:not(:disabled)')){clearInterval(t);return}",
+    "var a=document.querySelector('[aria-label=\"Add a new tab\"],.ant-tabs-nav-add,[data-test=add-tab-icon]');if(a){a.click();clearInterval(t)}},500)})();</script>"
 );
 
 /// The person every service call to Superset is made as: it holds Superset's administrator role and only this server can sign for it.
