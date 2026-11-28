@@ -1,4 +1,4 @@
-//! MCP servers registry (`Kind::McpServer`) over MLflow's `/api/3.0/mlflow/mcp-servers` API.
+//! MCP servers registry (`Kind::McpServer`) over `MLflow`'s `/api/3.0/mlflow/mcp-servers` API.
 //! Refuses server-side URL fetching and never stores credentials.
 
 use reqwest::Method;
@@ -252,39 +252,7 @@ pub(super) async fn handle(
         | Op::McpServerVersionGet
         | Op::McpServerEndpointSearch
         | Op::McpServerEndpointGet
-        | Op::McpServerAliasGet => {
-            let (given, tail) = name_and_tail_in_path(path)?;
-            if given == DATA_MCP_NAME {
-                return Ok(match op {
-                    Op::McpServerGet => data_mcp_server(ctx),
-                    Op::McpServerVersionSearch => {
-                        json!({"mcp_server_versions": [data_mcp_version(ctx)]})
-                    }
-                    Op::McpServerVersionGet if tail == "/versions/1.0.0" => data_mcp_version(ctx),
-                    Op::McpServerEndpointSearch => {
-                        json!({"mcp_access_endpoints": [data_mcp_endpoint(ctx)]})
-                    }
-                    Op::McpServerEndpointGet
-                        if tail == format!("/endpoints/{DATA_MCP_ENDPOINT_ID}") =>
-                    {
-                        data_mcp_endpoint(ctx)
-                    }
-                    _ => return Err(missing()),
-                });
-            }
-            server_for(app, ctx, given, Privilege::Select).await?;
-            let up = upstream_path(ctx, given, tail);
-            let pairs: Vec<(&str, &str)> = query
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect();
-            let mut v = send(app, Method::GET, &up, &pairs, None).await?;
-            show_field(ctx, &mut v, "name");
-            show_field(ctx, &mut v, "server_name");
-            show_list(ctx, &mut v, "mcp_server_versions", "name");
-            show_list(ctx, &mut v, "mcp_access_endpoints", "server_name");
-            Ok(v)
-        }
+        | Op::McpServerAliasGet => handle_read(app, ctx, op, path, query).await,
         Op::McpServerUpdate
         | Op::McpServerVersionUpdate
         | Op::McpServerVersionDelete
@@ -296,42 +264,82 @@ pub(super) async fn handle(
         | Op::McpServerSetTag
         | Op::McpServerDeleteTag
         | Op::McpServerVersionSetTag
-        | Op::McpServerVersionDeleteTag => {
-            let (given, tail) = name_and_tail_in_path(path)?;
-            if given == DATA_MCP_NAME {
-                return Err(Error::Invalid(
-                    "the built-in Loamz Data MCP server cannot be modified".into(),
-                ));
-            }
-            server_for(app, ctx, given, Privilege::Modify).await?;
-            let up = upstream_path(ctx, given, tail);
-            let method = match op {
-                Op::McpServerUpdate | Op::McpServerVersionUpdate | Op::McpServerEndpointUpdate => {
-                    Method::PATCH
-                }
-                Op::McpServerVersionDelete
-                | Op::McpServerEndpointDelete
-                | Op::McpServerAliasDelete
-                | Op::McpServerDeleteTag
-                | Op::McpServerVersionDeleteTag => Method::DELETE,
-                _ => Method::POST,
-            };
-            let send_body = if body.is_null() {
-                None
-            } else {
-                let mut b = body.clone();
-                if b.get("name").and_then(Value::as_str).is_some() {
-                    b["name"] = json!(kept(ctx, given));
-                }
-                Some(b)
-            };
-            let mut v = send(app, method, &up, &[], send_body.as_ref()).await?;
-            show_field(ctx, &mut v, "name");
-            show_field(ctx, &mut v, "server_name");
-            Ok(v)
-        }
+        | Op::McpServerVersionDeleteTag => handle_write(app, ctx, op, path, body).await,
         _ => Err(missing()),
     }
+}
+
+async fn handle_read(
+    app: &App,
+    ctx: &WsCtx,
+    op: Op,
+    path: &str,
+    query: &[(String, String)],
+) -> Result<Value> {
+    let (given, tail) = name_and_tail_in_path(path)?;
+    if given == DATA_MCP_NAME {
+        return Ok(match op {
+            Op::McpServerGet => data_mcp_server(ctx),
+            Op::McpServerVersionSearch => {
+                json!({"mcp_server_versions": [data_mcp_version(ctx)]})
+            }
+            Op::McpServerVersionGet if tail == "/versions/1.0.0" => data_mcp_version(ctx),
+            Op::McpServerEndpointSearch => {
+                json!({"mcp_access_endpoints": [data_mcp_endpoint(ctx)]})
+            }
+            Op::McpServerEndpointGet if tail == format!("/endpoints/{DATA_MCP_ENDPOINT_ID}") => {
+                data_mcp_endpoint(ctx)
+            }
+            _ => return Err(missing()),
+        });
+    }
+    server_for(app, ctx, given, Privilege::Select).await?;
+    let up = upstream_path(ctx, given, tail);
+    let pairs: Vec<(&str, &str)> = query
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let mut v = send(app, Method::GET, &up, &pairs, None).await?;
+    show_field(ctx, &mut v, "name");
+    show_field(ctx, &mut v, "server_name");
+    show_list(ctx, &mut v, "mcp_server_versions", "name");
+    show_list(ctx, &mut v, "mcp_access_endpoints", "server_name");
+    Ok(v)
+}
+
+async fn handle_write(app: &App, ctx: &WsCtx, op: Op, path: &str, body: &Value) -> Result<Value> {
+    let (given, tail) = name_and_tail_in_path(path)?;
+    if given == DATA_MCP_NAME {
+        return Err(Error::Invalid(
+            "the built-in Loamz Data MCP server cannot be modified".into(),
+        ));
+    }
+    server_for(app, ctx, given, Privilege::Modify).await?;
+    let up = upstream_path(ctx, given, tail);
+    let method = match op {
+        Op::McpServerUpdate | Op::McpServerVersionUpdate | Op::McpServerEndpointUpdate => {
+            Method::PATCH
+        }
+        Op::McpServerVersionDelete
+        | Op::McpServerEndpointDelete
+        | Op::McpServerAliasDelete
+        | Op::McpServerDeleteTag
+        | Op::McpServerVersionDeleteTag => Method::DELETE,
+        _ => Method::POST,
+    };
+    let send_body = if body.is_null() {
+        None
+    } else {
+        let mut b = body.clone();
+        if b.get("name").and_then(Value::as_str).is_some() {
+            b["name"] = json!(kept(ctx, given));
+        }
+        Some(b)
+    };
+    let mut v = send(app, method, &up, &[], send_body.as_ref()).await?;
+    show_field(ctx, &mut v, "name");
+    show_field(ctx, &mut v, "server_name");
+    Ok(v)
 }
 
 async fn version_create(

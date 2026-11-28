@@ -1,4 +1,4 @@
-//! Skills registry operations (`Kind::Skill`) over MLflow's `/api/3.0/mlflow/skills` API.
+//! Skills registry operations (`Kind::Skill`) over `MLflow`'s `/api/3.0/mlflow/skills` API.
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -388,6 +388,7 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn bulk_register(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let org_param = text(body, "organization");
     let items = body["skills"]

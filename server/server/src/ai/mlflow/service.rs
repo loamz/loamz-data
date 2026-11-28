@@ -833,6 +833,7 @@ pub async fn forget(app: &App, securable_id: &str) -> Result<()> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn forget_in(app: &App, securable_id: &str) -> Result<()> {
     let held = store::of_securable(app.db.pool(), securable_id).await?;
     // The files first: they are ours, and the retry of a failed task finds the map rows still there.

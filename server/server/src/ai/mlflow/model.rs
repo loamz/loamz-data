@@ -309,10 +309,11 @@ fn mcp_server_route(method: &str, path: &str) -> Option<Op> {
                 }
                 return None;
             }
-            if let Some(key) = more.strip_prefix("tags/") {
-                if tag_key(key).is_some() && method == "DELETE" {
-                    return Some(Op::McpServerDeleteTag);
-                }
+            if let Some(key) = more.strip_prefix("tags/")
+                && tag_key(key).is_some()
+                && method == "DELETE"
+            {
+                return Some(Op::McpServerDeleteTag);
             }
             None
         }
@@ -397,10 +398,11 @@ fn skill_route(method: &str, path: &str) -> Option<Op> {
                 }
                 return None;
             }
-            if let Some(key) = more.strip_prefix("tags/") {
-                if tag_key(key).is_some() && method == "DELETE" {
-                    return Some(Op::SkillDeleteTag);
-                }
+            if let Some(key) = more.strip_prefix("tags/")
+                && tag_key(key).is_some()
+                && method == "DELETE"
+            {
+                return Some(Op::SkillDeleteTag);
             }
             None
         }
