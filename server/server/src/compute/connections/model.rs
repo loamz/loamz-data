@@ -1,6 +1,6 @@
 //! Connection and ingestion data models. Pure.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -85,6 +85,79 @@ pub fn is_private_host_literal(host: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// The IPv4 address inside an IPv6 one: mapped (`::ffff:a.b.c.d`) or NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`).
+fn embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(mapped) = v6.to_ipv4_mapped() {
+        return Some(mapped);
+    }
+    let seg = v6.segments();
+    if seg[0] == 0x0064 && seg[1] == 0xff9b && (seg[2..6] == [0, 0, 0, 0] || seg[2] == 0x0001) {
+        let [a, b] = seg[6].to_be_bytes();
+        let [c, d] = seg[7].to_be_bytes();
+        return Some(Ipv4Addr::new(a, b, c, d));
+    }
+    None
+}
+
+/// Addresses nobody may reach, even by name in `allowed_hosts`: link-local (cloud metadata), `0.0.0.0/8`, broadcast and multicast,
+/// also when written inside an IPv6 address. The same rule as the runner's egress door.
+#[must_use]
+pub fn is_never_allowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.octets()[0] == 0 || v4.is_link_local() || v4.is_broadcast() || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => match embedded_v4(v6) {
+            Some(v4) => is_never_allowed_ip(IpAddr::V4(v4)),
+            None => {
+                v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        },
+    }
+}
+
+/// Loopback, private, unique-local or CGNAT: reachable only when an admin listed the host in `allowed_hosts` (the same rule as the
+/// runner's egress door, for the server's own outbound calls).
+#[must_use]
+pub fn is_private_or_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V6(v6) => match embedded_v4(v6) {
+            Some(v4) => is_private_host_literal(&v4.to_string()),
+            None => is_private_host_literal(&ip.to_string()),
+        },
+        IpAddr::V4(_) => is_private_host_literal(&ip.to_string()),
+    }
+}
+
+/// Whether the server may open its own connection to `ip` (found for `host`): never the forbidden ones, and a private one only when named.
+#[must_use]
+pub fn server_may_reach(host: &str, ip: IpAddr, allowed_hosts: &[String]) -> bool {
+    if is_never_allowed_ip(ip) {
+        return false;
+    }
+    !is_private_or_loopback_ip(ip)
+        || allowed_hosts.iter().any(|e| {
+            let e = e.trim();
+            !e.is_empty() && (e.eq_ignore_ascii_case(host) || e == ip.to_string())
+        })
+}
+
+/// Everything the server needs to open its own connection to a connection's database. It has no `Debug`: the password never prints.
+pub struct ServerLink {
+    pub id: String,
+    pub version: i64,
+    pub updated_ms: i64,
+    pub kind: String,
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub username: String,
+    pub password: String,
+    pub tls_mode: String,
+    pub ca_pem: String,
+    pub allowed_hosts: Vec<String>,
 }
 
 /// Validates `ca_pem`: empty or contains a PEM CERTIFICATE block.
@@ -274,4 +347,40 @@ pub struct IngestRequest {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_compute: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_server_reaches_private_addresses_only_by_name_and_metadata_never() {
+        let reach = |ip: &str, allowed: &[&str]| {
+            let allowed: Vec<String> = allowed.iter().map(|s| (*s).to_owned()).collect();
+            ip.parse()
+                .is_ok_and(|ip| server_may_reach("db", ip, &allowed))
+        };
+        assert!(reach("203.0.113.9", &[]));
+        for private in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "100.64.0.1",
+            "::1",
+            "fd00::1",
+            "64:ff9b::a00:1",
+        ] {
+            assert!(!reach(private, &[]), "{private}");
+            assert!(reach(private, &["db"]), "{private}");
+        }
+        for never in [
+            "169.254.169.254",
+            "0.0.0.0",
+            "::ffff:169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+            "fe80::1",
+            "224.0.0.1",
+        ] {
+            assert!(!reach(never, &["db"]), "{never}");
+        }
+    }
 }

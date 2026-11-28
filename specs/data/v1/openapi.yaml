@@ -1905,7 +1905,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables:
     post:
-      summary: Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
+      summary: Create a catalog, schema, table, volume, view, function, serving endpoint, feature view or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
         The creator owns it.
       parameters:
       - *id002
@@ -4110,6 +4110,115 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  # Feature views (proposal 0017)
+  /api/v1/workspaces/{ws}/features:
+    parameters:
+    - *id002
+    get:
+      summary: List the feature views the caller has SELECT on.
+      responses:
+        '200': {description: 'Visible views: id, name, definition (the connection name only with MODIFY), last_materialized_ms'}
+  /api/v1/workspaces/{ws}/features/{id}:
+    parameters:
+    - *id002
+    - *id004
+    get:
+      summary: Read a feature view and how much its online store holds. Requires SELECT.
+      description: store.state is none (not online), ready (entities and written_ms say what it holds) or unreachable.
+      responses:
+        '200': {description: The view, its definition and its online store}
+        '404': {description: Not found, or the caller may not see it}
+    put:
+      summary: Replace a feature view's definition. Requires MODIFY, and SELECT on the source table.
+      description: Values already in the online store are removed when the keys, the connection or online change, so nothing stale is served.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeatureDefinition'
+      responses:
+        '204': {description: Definition replaced}
+        '400': {description: Invalid definition}
+        '404': {description: Not found, or the caller may not see it}
+  /api/v1/workspaces/{ws}/features/{id}/runs:
+    parameters:
+    - *id002
+    - *id004
+    get:
+      summary: The jobs that materialized or read a feature view, newest first. Requires SELECT.
+      responses:
+        '200': {description: 'run_id, op (materialize or historical), state, times and rows'}
+        '404': {description: Not found, or the caller may not see it}
+  /api/v1/workspaces/{ws}/features/{id}/materialize:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Write a view's newest values to its online store. Requires MODIFY on the view, SELECT on its source and USE_CONNECTION.
+      description: Queues a job as the caller that Feast runs in a sandbox; it reads the source table and writes the connection's PostgreSQL database through the egress door. Checked again when the job is leased.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                start_ms: {type: integer, nullable: true}
+                end_ms: {type: integer, nullable: true}
+                target: {type: string, nullable: true}
+      responses:
+        '202': {description: The run}
+        '400': {description: The view is not online, or its source no longer fits the definition}
+        '404': {description: Not found, or the caller may not see it}
+        '503': {description: The online store cannot be reached}
+  /api/v1/workspaces/{ws}/features/historical:
+    parameters:
+    - *id002
+    post:
+      summary: Join each row of a table to feature views as they were at the row's time (a point-in-time join).
+      description: Queues a job as the caller that Feast runs in a sandbox and that creates the output table. Needs SELECT on the entity table, on every view and on every view's source table, and CREATE TABLE on the output's schema. No value that is later than a row's timestamp ever joins to it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [entity_table, views, output]
+              properties:
+                entity_table: {type: string, description: catalog.schema.table}
+                timestamp: {type: string, default: event_timestamp, description: The entity table's timestamp column.}
+                views: {type: array, minItems: 1, maxItems: 8, items: {type: string}}
+                output: {type: string, description: The table to create, as catalog.schema.table.}
+                target: {type: string, nullable: true}
+      responses:
+        '202': {description: The run}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {description: A table or view is not found, or the caller may not see it}
+        '409': {description: The output table exists}
+  /api/v1/workspaces/{ws}/features/online:
+    parameters:
+    - *id002
+    post:
+      summary: Read the newest values of some entities from views' online stores. Requires SELECT on each view.
+      description: 'Each answered row has the entity keys as given and one `<view>.<feature>` value per feature (null when nothing is stored, or the value is older than the view''s ttl). Up to 8 views and 500 entities. 503 when a view has no online store.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [views, entities]
+              properties:
+                views: {type: array, minItems: 1, maxItems: 8, items: {type: string}}
+                entities: {type: array, minItems: 1, maxItems: 500, items: {type: object}}
+      responses:
+        '200': {description: One row per entity}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {description: A view is not found, or the caller may not see it}
+        '503': {description: The view has no online store, or it cannot be reached}
   # Serving endpoint definitions
   /api/v1/workspaces/{ws}/serving:
     parameters:
@@ -4563,6 +4672,45 @@ components:
           maxProperties: 8
           additionalProperties: {type: string}
           description: Workspace secret names keyed by their LOAMZ_SECRET_ environment names.
+        feature_views:
+          type: array
+          maxItems: 8
+          items: {type: string}
+          description: Feature views (catalog.schema.name) the model reads. Only the owner changes it; starting needs the owner's SELECT on each and records view to endpoint in lineage.
+    FeatureDefinition:
+      type: object
+      required: [entities, source, timestamp, features]
+      additionalProperties: false
+      properties:
+        entities:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: object
+            required: [name, key, type]
+            additionalProperties: false
+            properties:
+              name: {type: string}
+              key: {type: string, description: The source column that identifies the entity.}
+              type: {type: string, enum: [int32, int64, string]}
+        source: {type: string, description: The table, as catalog.schema.table.}
+        timestamp: {type: string, description: The source column that says when each row's values were true.}
+        features:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [name, type]
+            additionalProperties: false
+            properties:
+              name: {type: string, description: A column of the source.}
+              type: {type: string, enum: [int32, int64, float32, float64, string, bool]}
+              description: {type: string, maxLength: 500}
+        ttl_hours: {type: integer, minimum: 1, maximum: 87600, nullable: true}
+        online: {type: boolean, default: false}
+        connection: {type: string, nullable: true, description: The workspace connection (PostgreSQL) that holds the online values. Needed when online.}
     CreateSecurable:
       type: object
       required:
@@ -4578,10 +4726,12 @@ components:
           - view
           - function
           - endpoint
+          - feature_view
         definition:
-          description: Required for functions and serving endpoints.
+          description: Required for functions, serving endpoints and feature views.
           anyOf:
             - $ref: '#/components/schemas/ServingDefinition'
+            - $ref: '#/components/schemas/FeatureDefinition'
             - type: object
               description: Function definition. SQL reads are derived from the statement.
               required: [language, description, parameters, body, reads]

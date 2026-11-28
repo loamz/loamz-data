@@ -683,3 +683,81 @@ async fn relay_caps_concurrency_and_discards_expired_requests(s: Server) {
     assert_eq!(stored, 0);
 }
 both!(relay_caps_concurrency_and_discards_expired_requests);
+
+/// An endpoint that names the feature views its model reads records them in lineage when it starts, and only if its owner may read them.
+async fn serving_records_the_feature_views_an_endpoint_names(s: Server) {
+    let ws = s.acme().await;
+    let schema = schema(&s, &ws).await;
+    let root = format!("/api/v1/workspaces/{ws}");
+    let table = s
+        .post(
+            &format!("{root}/tables"),
+            &ana(),
+            json!({"parent_id": schema, "name": "events", "columns": [
+                {"name": "user_id", "type": "long"}, {"name": "event_ts", "type": "timestamptz"}, {"name": "clicks", "type": "long"}]}),
+        )
+        .await;
+    assert_eq!(table.status, 201, "{}", table.text());
+    let view = s
+        .post(
+            &format!("{root}/securables"),
+            &ana(),
+            json!({"kind": "feature_view", "parent_id": schema, "name": "stats", "definition": {
+                "entities": [{"name": "user", "key": "user_id", "type": "int64"}], "source": "ml.models.events", "timestamp": "event_ts",
+                "features": [{"name": "clicks", "type": "int64"}]}}),
+        )
+        .await;
+    assert_eq!(view.status, 201, "{}", view.text());
+    let view = view.json()["id"].as_str().unwrap().to_owned();
+    create_model(&s, &ws, schema.clone()).await;
+    online_agent(&s, &ws, "model worker").await;
+    let endpoint = |name: &str, views: Value| {
+        let mut def = definition();
+        def["feature_views"] = views;
+        json!({"kind": "endpoint", "parent_id": schema, "name": name, "definition": def})
+    };
+    let missing = s
+        .post(
+            &format!("{root}/securables"),
+            &ana(),
+            endpoint("lost", json!(["ml.models.nothing"])),
+        )
+        .await;
+    assert_eq!(missing.status, 201, "{}", missing.text());
+    let lost = missing.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        s.post(&format!("{root}/serving/{lost}/start"), &ana(), json!({}))
+            .await
+            .status,
+        404
+    );
+    let made = s
+        .post(
+            &format!("{root}/securables"),
+            &ana(),
+            endpoint("predictions", json!(["ml.models.stats"])),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let started = s
+        .post(&format!("{root}/serving/{id}/start"), &ana(), json!({}))
+        .await;
+    assert_eq!(started.status, 200, "{}", started.text());
+    let graph = s
+        .get(
+            &format!("{root}/securables/{id}/lineage?direction=up"),
+            &ana(),
+        )
+        .await
+        .json();
+    assert!(
+        graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["src"] == view.as_str() && e["dst"] == id.as_str()),
+        "{graph}"
+    );
+}
+both!(serving_records_the_feature_views_an_endpoint_names);

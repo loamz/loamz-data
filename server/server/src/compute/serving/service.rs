@@ -208,7 +208,8 @@ pub async fn update(app: &App, ctx: &WsCtx, id: &str, definition: Definition) ->
     if (old.model != definition.model
         || old.version != definition.version
         || old.alias != definition.alias
-        || old.env != definition.env)
+        || old.env != definition.env
+        || old.feature_views != definition.feature_views)
         && (ctx.identity.kind != IdentityKind::Person
             || ctx.identity.actor.is_some()
             || entry.owner.strip_prefix("user:") != Some(&ctx.identity.subject))
@@ -279,6 +280,32 @@ async fn model_for(
     Ok(model)
 }
 
+/// The feature views an endpoint names, as its owner may read them now: one that is gone or not theirs to read stops the start.
+async fn views_of(
+    app: &App,
+    owner: &Identity,
+    workspace: &str,
+    org: &str,
+    definition: &Definition,
+) -> Result<Vec<String>> {
+    let hidden = || Error::NotFound("feature view not found".into());
+    let sides = orgs::sides(app, owner, org).await?;
+    let mut ids = Vec::with_capacity(definition.feature_views.len());
+    for name in &definition.feature_views {
+        let path: Vec<_> = name.split('.').map(str::to_owned).collect();
+        let (view, target) = catalogs::resolve(app, workspace, org, &path)
+            .await
+            .map_err(|_| hidden())?;
+        if view.kind != Kind::FeatureView
+            || !iam::may(app, owner, org, &sides, Privilege::Select, &target).await?
+        {
+            return Err(hidden());
+        }
+        ids.push(view.id);
+    }
+    Ok(ids)
+}
+
 fn compute_context(ctx: &WsCtx) -> Ctx<'_> {
     Ctx {
         identity: &ctx.identity,
@@ -307,10 +334,12 @@ pub(super) async fn queue_run(app: &App, ctx: &WsCtx, entry: &Securable) -> Resu
     let definition = store::get(app.db.pool(), &entry.id).await?;
     let owner = owner_identity(app, &entry.owner, ctx.org()).await?;
     let model = model_for(app, &owner, &ctx.workspace.id, ctx.org(), &definition.model).await?;
+    let feature_view_ids = views_of(app, &owner, &ctx.workspace.id, ctx.org(), &definition).await?;
     let spec = ServeSpec {
         endpoint_id: entry.id.clone(),
         owner: entry.owner.clone(),
         model_id: model.id,
+        feature_view_ids,
         definition,
         resolved: None,
     };
@@ -324,7 +353,17 @@ async fn power_state(app: &App, id: &str) -> Result<Value> {
 
 /// Called by the shared run queue inside the same transaction as admission and its audit.
 pub(in crate::compute) async fn attach(conn: &mut sqlx::AnyConnection, run: &Run) -> Result<()> {
-    store::attach(conn, &decode(run)?, &run.id).await
+    let spec = decode(run)?;
+    store::attach(conn, &spec, &run.id).await?;
+    crate::governance::lineage::service::serving(
+        conn,
+        &run.workspace_id,
+        &spec.feature_view_ids,
+        &spec.endpoint_id,
+        &run.title,
+        &run.id,
+    )
+    .await
 }
 
 pub(super) fn decode(run: &Run) -> Result<ServeSpec> {

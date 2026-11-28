@@ -23,6 +23,9 @@ pub struct Definition {
     pub min_instances: u8,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// The feature views (`catalog.schema.name`) the model reads: nothing is joined for it; they are recorded in lineage when it is served.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feature_views: Vec<String>,
 }
 
 const fn memory() -> i64 {
@@ -67,6 +70,14 @@ pub fn validate(def: &Definition) -> Result<(), &'static str> {
     if !(1..=1440).contains(&def.idle_minutes) || def.min_instances > 1 {
         return Err("invalid endpoint idle time or minimum instances");
     }
+    if def.feature_views.len() > 8
+        || def.feature_views.iter().any(|name| {
+            let parts: Vec<_> = name.split('.').collect();
+            parts.len() != 3 || !parts.into_iter().all(valid_name)
+        })
+    {
+        return Err("name at most 8 feature views, each catalog.schema.name");
+    }
     if def.env.len() > 8
         || def.env.iter().any(|(key, name)| {
             !crate::compute::secrets::valid_name(name)
@@ -92,6 +103,9 @@ pub(in crate::compute) struct ServeSpec {
     pub endpoint_id: String,
     pub owner: String,
     pub model_id: String,
+    /// The catalog ids of the definition's feature views, checked as the owner when the run was queued.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feature_view_ids: Vec<String>,
     pub definition: Definition,
     /// Set once, by the first call for the run's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
