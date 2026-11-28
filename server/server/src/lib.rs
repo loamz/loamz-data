@@ -47,6 +47,7 @@ pub fn routes() -> Routes {
         .merge(ai::gateway::door::routes())
         .merge(ai::gateway::endpoints::routes())
         .merge(ai::gateway::api::routes())
+        .merge(ai::mcp::api::routes())
 }
 
 /// The router, and the `(method, path)` pairs it serves.

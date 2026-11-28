@@ -508,11 +508,16 @@ async fn trigger_pipeline(
         .get("id")
         .ok_or_else(|| Error::NotFound("not found".into()))?;
 
+    Ok((StatusCode::ACCEPTED, Json(run(&app, &ctx, id).await?)))
+}
+
+/// Shared pipeline trigger for workspace API clients. Requires SELECT and EXECUTE.
+pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<Value> {
     // Requires SELECT (404 if not visible) then EXECUTE
-    let (_entry, _def) = service::get(&app, &ctx, id).await?;
-    let (_, target) = catalogs::target_in(&app, &ctx.workspace.id, ctx.org(), id).await?;
+    let (_entry, _def) = service::get(app, ctx, id).await?;
+    let (_, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
     iam::require(
-        &app,
+        app,
         &ctx.identity,
         ctx.org(),
         &ctx.sides,
@@ -526,7 +531,7 @@ async fn trigger_pipeline(
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(&app, &ctx).await?;
+    let token = door::token_for(app, ctx).await?;
     let dag = dag_id(id);
 
     // Check if paused
@@ -583,7 +588,7 @@ async fn trigger_pipeline(
         .ok_or_else(|| Error::Internal("Airflow did not return a dag_run_id".into()))?;
 
     // Audit change
-    let mut uow = Uow::begin(&app).await?;
+    let mut uow = Uow::begin(app).await?;
     uow.audit(
         ctx.org(),
         &Who::of(&ctx.identity),
@@ -594,7 +599,7 @@ async fn trigger_pipeline(
     .await?;
     uow.commit().await?;
 
-    Ok((StatusCode::ACCEPTED, Json(json!({ "id": run_id }))))
+    Ok(json!({ "id": run_id }))
 }
 
 /// Cancels a running pipeline run. Needs EXECUTE.
