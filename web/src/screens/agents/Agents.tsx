@@ -42,7 +42,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
     }));
     return groups.flat();
   }, `${base}-${ws}-runs`);
-  if (!connected) return <Page title="Agents"><PageEmpty icon={Bot} title="Loamz Agents is not connected">Set VITE_AGENTS_URL to your Loamz Agents server address and rebuild the console to connect it.</PageEmpty></Page>;
+  if (!connected) return <Page title="Agents"><PageEmpty icon={Bot} title="Loamz Agents is not available yet">Set VITE_AGENTS_URL to your Loamz Agents server address and rebuild the console to connect it.</PageEmpty></Page>;
   const selected = people.data?.find((a) => a.id === id);
   const chatUrl = import.meta.env.VITE_CHAT_URL as string | undefined;
   const mcp = `${location.origin}/api/v1/workspaces/${encodeURIComponent(ws)}/mcp`;
