@@ -6,4 +6,4 @@
 - [x] 4. Rust tests (SQLite and Postgres): tests/it/gateway.rs the_framed_playground_goes_through_our_door; unit tests in playground.rs
 - [x] 5. scripts/mlflow-playground-smoke.py with Playwright (web/e2e/mlflow-playground.mjs), output in notes/lead-mlflow-playground-smoke-output.txt
 - [x] 6. Docs and spec (0015, platform map, docs-site shell, openapi)
-- [ ] 7. clippy, tsc, pnpm test, handoff notes/lead-mlflow-playground-handoff.md
+- [x] 7. clippy, tsc, pnpm test, handoff notes/lead-mlflow-playground-handoff.md

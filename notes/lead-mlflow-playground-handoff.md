@@ -1,0 +1,28 @@
+# HANDOFF: lead-mlflow-playground
+
+- **Changed:**
+  - `server/server/src/ai/gateway/playground.rs` (new): the adapter. `about` (any call with a `gateway` path part) and `allowed` (the only two served: `GET ajax-api/3.0/mlflow/gateway/endpoints/list`, `POST gateway/mlflow/v1/chat/completions`), `shown` (an endpoint in MLflow's shape without provider key id or name, makers, trace experiment), `serve`.
+  - `ai/mlflow/ui.rs`: every call about the gateway is handed to `playground` before the native pass-through; everything else about the gateway is 404. `ai/gateway/door.rs`: `forward` is `pub(super)` and is the one call path (usable check, sync, budgets, MLflow as the person).
+  - `ai/mlflow/door.rs`: `/playground` is no longer hidden (`NOT_YET` 10 to 9); `#/gateway` stays hidden.
+  - Console: `screens/gateway/Playground.tsx`, its route, sidebar entry and client code deleted. The sidebar "Playground" item opens MLflow's frame at `PLAYGROUND` (`route.ts`), which `MlflowView` resolves to `experiments/<id>/playground` of the first experiment the person can see; with none it says to create one in a schema of the Catalog. `MlflowView` now also reopens at the address when the sidebar (MLflow or Playground) asks for a place the frame did not report itself.
+  - `tests/it/gateway.rs`: `the_framed_playground_goes_through_our_door` (SQLite and Postgres); unit tests in `playground.rs`; `units.test.ts` (route).
+  - `scripts/mlflow-playground-smoke.py` + `web/e2e/mlflow-playground.mjs` (Playwright); output in `notes/lead-mlflow-playground-smoke-output.txt`.
+  - Docs: proposal 0015 (new "Playground" section with the recorded requests), platform map, docs-site shell page, `openapi.yaml` (description of the framed POST).
+- **What the page asks (MLflow 3.18, recorded from the real page):** `GET ajax-api/3.0/mlflow/gateway/endpoints/list` (opening, and refreshes), `POST gateway/mlflow/v1/chat/completions` `{model, messages}` (Submit; the answer is the OpenAI shape, errors are read from `detail`, `message` or `error.message`, so our `{error_code, message}` shows), also `gateway/secrets/list` and `secrets/config` (now 404; the Playground works without them), `runs/search`, `registered-models/search` (prompts), `graphql`, `server-info`, `workspaces`, `users/current`.
+- **Decisions and why:**
+  - Found that in native mode the door already passed every call to MLflow as the person: a Playground message skipped our budgets, the endpoint list and masked key list came from MLflow, and a workspace admin (MLflow role `admin`) could reach MLflow's gateway administration (create keys and endpoints, budgets) through the frame with no audit entry. All of it now goes through, or is refused by, `ui::answer`.
+  - `features_enabled.gateway` is left as MLflow answers (true) in native mode: the Playground tab needs it. The AI Gateway sidebar link stays hidden by `NOT_YET`.
+  - The endpoint list offers chat endpoints only (an embedding endpoint would fail in a chat box).
+- **Known limitations:**
+  - The "Query endpoint" box is not served. It is on an endpoint's page (`#/gateway/endpoints/<id>`, MLflow's gateway administration, which stays refused), and it posts to the site root (`/gateway/mlflow/v1/chat/completions`, not under `/mlflow-ui/`), where the page's cookie (path `/mlflow-ui/`) is not sent: it gets 404 (seen in the browser). The Playground covers querying.
+  - MLflow's Playground needs an experiment; people get one by creating it in a schema of the Catalog. The sidebar opens the first one `experiments/search` returns, not "the last used".
+  - Streaming is not sent by the Playground; a `stream: true` body would stream through `forward` as for the gateway door (not exercised from the page).
+  - A budget under one cent shows as "$0.00" in the refusal text (existing wording in `budgets.rs`).
+- **Not tested:** the console sidebar with a real sign-in (Keycloak only knows port 5180, which I may not use): I ran a scratch Playwright against Vite with mocked `/api/v1` and the frame address (Playground to first experiment, MLflow item, Playground again, no experiment note), not committed. Dark mode of the unhidden Playground. Streaming and tool calls from the page. Another provider than the tiny OpenAI-compatible one.
+- **Risks introduced:** every gateway path under the frame is now deny-by-default, so a future MLflow page that needs another gateway read (for example prompts using endpoints/get) gets 404 until added to `allowed`. The listing calls `MLflow` for all endpoints on each refresh of the page (a few requests per poll).
+- **Checks run and why:**
+  - `scripts/heavy.sh cargo test -p loamz-data-server --test it -- gateway:: mlflow_native:: mlflow:: api:: knowledge:: --include-ignored` (SQLite and Postgres at 127.0.0.1:55434): 138 passed, 0 failed. `--lib -- playground`: 2 passed. `--test layering`: 6 passed.
+  - `cargo fmt --all --check` ok; `cargo clippy -p loamz-data-server --all-targets`: no warnings.
+  - `web`: `node_modules/.bin/tsc --noEmit` ok; `node_modules/.bin/vitest run`: 140 passed. (This worktree has no `node_modules`; I linked the main checkout's. `pnpm exec` tried to reinstall and aborted without changing anything, so I ran the binaries directly.)
+  - `scripts/mlflow-playground-smoke.py` (own server, real MLflow 3.18, real page): PASS, see `notes/lead-mlflow-playground-smoke-output.txt`.
+  - Not run: `scripts/full-check.sh`, `scripts/e2e-run.sh` (the brief did not ask; e2e needs port 5180), so no `~/.cache/loamz/reports` file.
