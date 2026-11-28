@@ -1337,6 +1337,14 @@ fn add_write_scope(spec: &Value, reads: &mut Vec<String>, writes: &mut Vec<Strin
             _ => {}
         }
     }
+    for id in spec["connection_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        reads.push(format!("conn:{id}"));
+    }
 }
 
 /// The tables a job asks to write, checked now against the person's rights: each as `{name, schema_id, catalog_id, id?}`, where `id` is
@@ -2019,8 +2027,17 @@ async fn submit_job_inner(
         .map_err(Error::Invalid)?;
     let title = job_title(&req.title, &req.script);
     super::secrets::check_names(app, &ctx.workspace.id, &req.secrets).await?;
-    super::connections::service::ensure_exist(app, &ctx.workspace.id, &req.connections).await?;
-    let mut spec = json!({"as": As::of(ctx.identity), "secrets": req.secrets, "connections": req.connections, "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    let conn_pairs = super::connections::service::require_connections(
+        app,
+        ctx.identity,
+        &ctx.workspace.id,
+        org,
+        ctx.sides,
+        &req.connections,
+    )
+    .await?;
+    let conn_ids: Vec<String> = conn_pairs.into_iter().map(|(id, _)| id).collect();
+    let mut spec = json!({"as": As::of(ctx.identity), "secrets": req.secrets, "connections": req.connections, "connection_ids": conn_ids, "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
     if let Some(call) = &ctx.function_call {
         spec["function_args"] = call.arguments.clone();
         spec["function_id"] = json!(call.id);
@@ -2722,6 +2739,23 @@ async fn authorize_lease(app: &App, target: &Target, run: &Run, spec: &Value) ->
                 .await?;
             }
         }
+        let conn_names: Vec<String> = spec["connections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        if !conn_names.is_empty() {
+            super::connections::service::require_connections(
+                app,
+                &identity,
+                &run.workspace_id,
+                &run.org_id,
+                &sides,
+                &conn_names,
+            )
+            .await?;
+        }
     }
     if run.kind == "job" && spec["output"].as_str().is_some_and(|o| !o.is_empty()) {
         let id = spec["output"].as_str().ok_or_else(invalid)?;
@@ -3005,33 +3039,54 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
         .flatten()
         .filter_map(|n| n.as_str().map(str::to_owned))
         .collect();
-    let egress = match super::connections::service::egress_grants(
-        app,
-        &run.workspace_id,
-        &conn_names,
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::warn!(run = %run.id, error = ?e, "could not prepare a run's egress grants");
-            let why = match e {
-                Error::Internal(_) | Error::Unavailable(_) => {
-                    "the connection secrets service did not answer, so this run could not start: try again"
-                        .to_owned()
-                }
-                other => other.to_string(),
-            };
-            let report = Report {
-                state: "failed".into(),
-                exit_code: -1,
-                stdout: String::new(),
-                stderr: String::new(),
-                result: String::new(),
-                error: why,
-            };
-            complete(app, target, &run.id, report).await?;
-            return Ok(None);
+    let egress = if conn_names.is_empty() {
+        Vec::new()
+    } else {
+        let mut lease_reads = Vec::new();
+        let mut lease_writes = Vec::new();
+        add_write_scope(&spec, &mut lease_reads, &mut lease_writes);
+        let who: As = serde_json::from_value(spec["as"].clone())
+            .map_err(|_| Error::Internal("invalid queued job identity".into()))?;
+        let lease_identity = who.identity(
+            &run.org_id,
+            Scope {
+                run: run.id.clone(),
+                reads: lease_reads,
+                writes: lease_writes,
+            },
+        );
+        let lease_sides = orgs::sides(app, &lease_identity, &run.org_id).await?;
+        match super::connections::service::egress_grants(
+            app,
+            &lease_identity,
+            &run.workspace_id,
+            &run.org_id,
+            &lease_sides,
+            &conn_names,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(run = %run.id, error = ?e, "could not prepare a run's egress grants");
+                let why = match e {
+                    Error::Internal(_) | Error::Unavailable(_) => {
+                        "the connection secrets service did not answer, so this run could not start: try again"
+                            .to_owned()
+                    }
+                    other => other.to_string(),
+                };
+                let report = Report {
+                    state: "failed".into(),
+                    exit_code: -1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    result: String::new(),
+                    error: why,
+                };
+                complete(app, target, &run.id, report).await?;
+                return Ok(None);
+            }
         }
     };
     Ok(Some(Lease {

@@ -516,12 +516,15 @@ export const saveRunSecret = (ws: string, name: string, value: string) => send("
 export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W(ws)}/run-secrets/${enc(name)}`).then(() => undefined);
 
 export interface Connection {
+  id?: string;
   name: string;
-  kind: "postgres" | "mysql" | string;
+  kind: "postgres" | string;
   host?: string;
   port?: number | null;
   database?: string;
   username?: string;
+  tls_mode?: "require" | "disable" | string;
+  has_ca?: boolean;
   secret?: string;
   allowed_hosts?: string[];
   last_tested_ms?: number | null;
@@ -531,12 +534,14 @@ export interface Connection {
 }
 export interface SaveConnectionRequest {
   name?: string;
-  kind: "postgres" | "mysql";
+  kind: "postgres";
   host: string;
   port?: number | null;
   database?: string;
   username?: string;
   password?: string;
+  tls_mode?: "require" | "disable";
+  ca_pem?: string;
   allowed_hosts?: string[];
 }
 export interface ConnectionTestResult {

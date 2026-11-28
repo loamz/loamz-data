@@ -1,4 +1,4 @@
-//! Business logic for external connections and connection testing.
+//! Business logic for governed external connections and ingestion.
 
 use std::time::Duration;
 
@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::{
     model::{
         Connection, ConnectionKind, ConnectionRow, ConnectionTestResult, EgressGrant,
-        IngestRequest, SaveConnectionRequest, valid_host, valid_name, valid_port,
+        IngestRequest, SaveConnectionRequest, is_private_host_literal, valid_ca_pem, valid_host,
+        valid_name, valid_port,
     },
     store,
 };
@@ -19,12 +20,14 @@ use crate::{
     governance::{
         audit::{model::Who, service::Uow},
         catalogs::service as catalogs,
+        iam::service as iam,
         workspaces::service::{deny, open},
     },
     kernel::{
         auth::Identity,
+        authz::{Level, Link, Privilege, Side, Target, metastore_id},
         error::{Error, Result},
-        now_ms,
+        new_id, now_ms,
         state::App,
     },
 };
@@ -46,6 +49,25 @@ fn secret_path(workspace: &str, name: &str) -> String {
     format!("connections/{workspace}/{name}")
 }
 
+#[must_use]
+pub fn target_of(row: &ConnectionRow) -> Target {
+    Target {
+        chain: vec![
+            Link {
+                id: row.id.clone(),
+                level: Level::Leaf,
+                owner: row.created_by.clone(),
+            },
+            Link {
+                id: metastore_id(&row.org_id),
+                level: Level::Metastore,
+                owner: String::new(),
+            },
+        ],
+        label: format!("connection {}", row.name),
+    }
+}
+
 async fn admin(
     app: &App,
     identity: &Identity,
@@ -54,7 +76,8 @@ async fn admin(
 ) -> Result<String> {
     let (w, standing) = open(app, identity, workspace).await?;
     if !standing.is_admin() || identity.confined_to.is_some() || identity.scope.is_some() {
-        return Err(deny(app, identity, &w, action).await);
+        let _ = deny(app, identity, &w, action).await;
+        return Err(Error::NotFound("no such connection".into()));
     }
     Ok(w.org_id)
 }
@@ -76,23 +99,62 @@ fn validate_allowed_hosts(hosts: &[String]) -> Result<Vec<String>> {
     Ok(clean)
 }
 
-/// Lists connections in a workspace.
-/// Admins see full connection records (without passwords); members see only `name` and `kind`.
-pub async fn list(app: &App, identity: &Identity, workspace: &str) -> Result<Vec<Value>> {
-    let (_, standing) = open(app, identity, workspace).await?;
+fn validate_tls(
+    host: &str,
+    tls_mode: Option<&str>,
+    ca_pem: Option<&str>,
+) -> Result<(String, String)> {
+    let mode = tls_mode.unwrap_or("require").trim().to_ascii_lowercase();
+    if !matches!(mode.as_str(), "require" | "disable") {
+        return Err(Error::Invalid("tls_mode must be require or disable".into()));
+    }
+    if mode == "disable" && !is_private_host_literal(host) {
+        return Err(Error::Invalid(
+            "tls_mode 'disable' is only allowed on a private or loopback address".into(),
+        ));
+    }
+    let pem = ca_pem.unwrap_or("").trim().to_owned();
+    if !valid_ca_pem(&pem) {
+        return Err(Error::Invalid(
+            "ca_pem must be a valid PEM certificate".into(),
+        ));
+    }
+    Ok((mode, pem))
+}
+
+/// Lists connections visible to the caller in a workspace.
+/// Admins see full records (without passwords); other members see `{name, kind}` only for connections
+/// they hold `USE_CONNECTION` on.
+pub async fn list(
+    app: &App,
+    identity: &Identity,
+    sides: &[Side],
+    workspace: &str,
+) -> Result<Vec<Value>> {
+    let (w, standing) = open(app, identity, workspace).await?;
     let rows = store::list_connections(app.db.pool(), workspace).await?;
     let is_admin =
         standing.is_admin() && identity.confined_to.is_none() && identity.scope.is_none();
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            if is_admin {
-                json!(r.to_view())
-            } else {
-                json!(r.to_summary())
-            }
-        })
-        .collect())
+    if is_admin {
+        return Ok(rows.into_iter().map(|r| json!(r.to_view())).collect());
+    }
+    let mut out = Vec::new();
+    for r in rows {
+        let target = target_of(&r);
+        if iam::may(
+            app,
+            identity,
+            &w.org_id,
+            sides,
+            Privilege::UseConnection,
+            &target,
+        )
+        .await?
+        {
+            out.push(json!(r.to_summary()));
+        }
+    }
+    Ok(out)
 }
 
 /// Gets a single connection (admin only; 404 otherwise).
@@ -109,7 +171,7 @@ pub async fn get(
     Ok(row.to_view())
 }
 
-/// Creates a connection (admin only). Password is stored in OpenBao at `connections/<ws>/<name>#password`.
+/// Creates a connection (admin only). Inserts the DB row first to claim the name before writing `OpenBao`.
 pub async fn create(
     app: &App,
     identity: &Identity,
@@ -124,7 +186,7 @@ pub async fn create(
         ));
     }
     let kind = ConnectionKind::parse(req.kind.trim())
-        .ok_or_else(|| Error::Invalid("connection kind must be postgres or mysql".into()))?;
+        .ok_or_else(|| Error::Invalid("connection kind must be postgres".into()))?;
     let host = req.host.trim();
     if !valid_host(host) {
         return Err(Error::Invalid("host is required and must be valid".into()));
@@ -138,29 +200,17 @@ pub async fn create(
             "password is required (1 to 8192 chars)".into(),
         ));
     }
+    let (tls_mode, ca_pem) = validate_tls(host, req.tls_mode.as_deref(), req.ca_pem.as_deref())?;
     let allowed = validate_allowed_hosts(&req.allowed_hosts)?;
-
-    if store::get_connection(app.db.pool(), workspace, name)
-        .await?
-        .is_some()
-    {
-        return Err(Error::Conflict(format!(
-            "connection `{name}` already exists"
-        )));
-    }
 
     let vault = app
         .vault
         .as_deref()
         .ok_or_else(|| Error::Unavailable("vault unavailable".into()))?;
     let path = secret_path(workspace, name);
-    let version = vault
-        .write_version(&path, &json!({ "password": password }))
-        .await
-        .map_err(|_| Error::Unavailable("vault unavailable".into()))?;
-
     let now = now_ms();
-    let row = ConnectionRow {
+    let mut row = ConnectionRow {
+        id: new_id(),
         workspace_id: workspace.to_owned(),
         org_id: org.clone(),
         name: name.to_owned(),
@@ -169,8 +219,10 @@ pub async fn create(
         port: req.port,
         database: req.database.unwrap_or_default().trim().to_owned(),
         username: req.username.unwrap_or_default().trim().to_owned(),
-        secret_path: path,
-        secret_version: version,
+        tls_mode,
+        ca_pem,
+        secret_path: path.clone(),
+        secret_version: 0,
         allowed_hosts: serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into()),
         last_tested_ms: None,
         status: "untested".into(),
@@ -179,8 +231,30 @@ pub async fn create(
         updated_ms: now,
     };
 
+    // Claim the (workspace_id, name) row first so two concurrent admins cannot overwrite each other's vault secret.
+    if let Err(err) = store::insert_connection(app.db.pool(), &row).await {
+        if store::get_connection(app.db.pool(), workspace, name)
+            .await?
+            .is_some()
+        {
+            return Err(Error::Conflict(format!(
+                "connection `{name}` already exists"
+            )));
+        }
+        return Err(err);
+    }
+
+    let Ok(version) = vault
+        .write_version(&path, &json!({ "password": password }))
+        .await
+    else {
+        let _ = store::delete_connection(app.db.pool(), workspace, name).await;
+        return Err(Error::Unavailable("vault unavailable".into()));
+    };
+    row.secret_version = version;
+
     let mut uow = Uow::begin(app).await?;
-    store::insert_connection(&mut *uow.tx, &row).await?;
+    store::set_secret_version(&mut *uow.tx, workspace, name, version).await?;
     uow.audit(
         &org,
         &Who::of(identity),
@@ -194,7 +268,7 @@ pub async fn create(
     Ok(row.to_view())
 }
 
-/// Updates a connection (admin only). Rotates password in OpenBao if a non-empty `password` is supplied.
+/// Updates a connection (admin only; 404 otherwise). Rotates password in `OpenBao` if non-empty `password` is supplied.
 pub async fn update(
     app: &App,
     identity: &Identity,
@@ -208,7 +282,7 @@ pub async fn update(
         .ok_or_else(|| Error::NotFound("no such connection".into()))?;
 
     let kind = ConnectionKind::parse(req.kind.trim())
-        .ok_or_else(|| Error::Invalid("connection kind must be postgres or mysql".into()))?;
+        .ok_or_else(|| Error::Invalid("connection kind must be postgres".into()))?;
     let host = req.host.trim();
     if !valid_host(host) {
         return Err(Error::Invalid("host is required and must be valid".into()));
@@ -216,6 +290,11 @@ pub async fn update(
     if !valid_port(req.port) {
         return Err(Error::Invalid("port must be between 1 and 65535".into()));
     }
+    let (tls_mode, ca_pem) = validate_tls(
+        host,
+        req.tls_mode.as_deref().or(Some(row.tls_mode.as_str())),
+        req.ca_pem.as_deref().or(Some(row.ca_pem.as_str())),
+    )?;
     let allowed = validate_allowed_hosts(&req.allowed_hosts)?;
 
     let mut rotated_from: Option<i64> = None;
@@ -240,8 +319,14 @@ pub async fn update(
     row.kind = kind.as_str().to_owned();
     row.host = host.to_owned();
     row.port = req.port;
-    row.database = req.database.unwrap_or(row.database).trim().to_owned();
-    row.username = req.username.unwrap_or(row.username).trim().to_owned();
+    if let Some(d) = req.database {
+        d.trim().clone_into(&mut row.database);
+    }
+    if let Some(u) = req.username {
+        u.trim().clone_into(&mut row.username);
+    }
+    row.tls_mode = tls_mode;
+    row.ca_pem = ca_pem;
     row.allowed_hosts = serde_json::to_string(&allowed).unwrap_or_else(|_| "[]".into());
     row.updated_ms = now_ms();
 
@@ -268,7 +353,7 @@ pub async fn update(
     Ok(row.to_view())
 }
 
-/// Deletes a connection (admin only) and destroys its OpenBao secret path.
+/// Deletes a connection (admin only; 404 otherwise), forgets its grants, and destroys its `OpenBao` secret path.
 pub async fn delete(app: &App, identity: &Identity, workspace: &str, name: &str) -> Result<()> {
     let org = admin(app, identity, workspace, "delete a connection").await?;
     let row = store::get_connection(app.db.pool(), workspace, name)
@@ -280,6 +365,7 @@ pub async fn delete(app: &App, identity: &Identity, workspace: &str, name: &str)
     if !gone {
         return Err(Error::NotFound("no such connection".into()));
     }
+    iam::forget_securable(&mut uow, &org, &row.id).await?;
     uow.audit(
         &org,
         &Who::of(identity),
@@ -296,7 +382,118 @@ pub async fn delete(app: &App, identity: &Identity, workspace: &str, name: &str)
     Ok(())
 }
 
-/// Tests a connection by running a real `SELECT 1` job through the runner's egress door.
+/// Lists grants on a connection (admin only; 404 otherwise).
+pub async fn list_grants(
+    app: &App,
+    identity: &Identity,
+    sides: &[Side],
+    workspace: &str,
+    name: &str,
+) -> Result<Value> {
+    let org = admin(app, identity, workspace, "list connection grants").await?;
+    let row = store::get_connection(app.db.pool(), workspace, name)
+        .await?
+        .ok_or_else(|| Error::NotFound("no such connection".into()))?;
+    let target = target_of(&row);
+    let grants = iam::list(app, identity, &org, sides, &target)
+        .await
+        .map_err(|_| Error::NotFound("no such connection".into()))?;
+    let items: Vec<Value> = grants
+        .into_iter()
+        .map(|(principal, privileges)| json!({ "principal": principal, "privileges": privileges }))
+        .collect();
+    Ok(json!({ "items": items }))
+}
+
+/// Assigns or revokes `USE_CONNECTION` (or `MANAGE`) on a connection (admin only; 404 otherwise).
+pub async fn change_grants(
+    app: &App,
+    identity: &Identity,
+    sides: &[Side],
+    workspace: &str,
+    name: &str,
+    principal: &str,
+    grant: bool,
+) -> Result<()> {
+    let org = admin(app, identity, workspace, "change connection grants").await?;
+    let row = store::get_connection(app.db.pool(), workspace, name)
+        .await?
+        .ok_or_else(|| Error::NotFound("no such connection".into()))?;
+    let target = target_of(&row);
+    if grant {
+        if principal.trim().is_empty() || !principal.contains(':') {
+            return Err(Error::Invalid(
+                "principal must be like user:<id> or group:<id>".into(),
+            ));
+        }
+        iam::require(app, identity, &org, sides, Privilege::Manage, &target)
+            .await
+            .map_err(|_| Error::NotFound("no such connection".into()))?;
+        let mut uow = Uow::begin(app).await?;
+        iam::grant_privileges(
+            &mut uow,
+            &org,
+            principal,
+            target.id(),
+            &[Privilege::UseConnection],
+            &format!("user:{}", identity.subject),
+        )
+        .await?;
+        uow.audit(
+            &org,
+            &Who::of(identity),
+            "grant",
+            &format!("{} -> {principal} (USE_CONNECTION)", target.label),
+            "ok",
+        )
+        .await?;
+        uow.commit().await
+    } else {
+        iam::revoke(app, identity, &org, sides, &target, principal)
+            .await
+            .map_err(|e| match e {
+                Error::Invalid(_) => e,
+                _ => Error::NotFound("no such connection".into()),
+            })
+    }
+}
+
+fn parse_test_result(run: &Run) -> ConnectionTestResult {
+    let parsed: Option<ConnectionTestResult> = run
+        .stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<ConnectionTestResult>(line.trim()).ok());
+    match parsed {
+        Some(mut res) => {
+            res.run_id = Some(run.id.clone());
+            if !res.ok && res.message.is_none() && !run.error.is_empty() {
+                res.message = Some(run.error.clone());
+            }
+            res
+        }
+        None => ConnectionTestResult {
+            ok: run.state == "succeeded",
+            version: None,
+            message: Some(if !run.error.is_empty() {
+                run.error.clone()
+            } else if !run.stderr.is_empty() {
+                run.stderr
+                    .lines()
+                    .last()
+                    .unwrap_or("test failed")
+                    .to_owned()
+            } else {
+                format!("test run ended with state {}", run.state)
+            }),
+            latency_ms: None,
+            tables: Vec::new(),
+            run_id: Some(run.id.clone()),
+        },
+    }
+}
+
+/// Tests a connection by running a real `SELECT 1` job through the runner's egress door, and audits the result.
 pub async fn test_connection(
     app: &App,
     ctx: &Ctx<'_>,
@@ -304,7 +501,7 @@ pub async fn test_connection(
     target_compute: Option<String>,
     wait_s: Option<u64>,
 ) -> Result<ConnectionTestResult> {
-    let _org = admin(app, ctx.identity, &ctx.workspace.id, "test a connection").await?;
+    let org = admin(app, ctx.identity, &ctx.workspace.id, "test a connection").await?;
     let row = store::get_connection(app.db.pool(), &ctx.workspace.id, name)
         .await?
         .ok_or_else(|| Error::NotFound("no such connection".into()))?;
@@ -356,73 +553,68 @@ pub async fn test_connection(
         });
     }
 
-    let parsed: Option<ConnectionTestResult> = run
-        .stdout
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<ConnectionTestResult>(line.trim()).ok());
-
-    let result = match parsed {
-        Some(mut res) => {
-            res.run_id = Some(run.id.clone());
-            if !res.ok && res.message.is_none() && !run.error.is_empty() {
-                res.message = Some(run.error.clone());
-            }
-            res
-        }
-        None => ConnectionTestResult {
-            ok: run.state == "succeeded",
-            version: None,
-            message: Some(if !run.error.is_empty() {
-                run.error.clone()
-            } else if !run.stderr.is_empty() {
-                run.stderr
-                    .lines()
-                    .last()
-                    .unwrap_or("test failed")
-                    .to_owned()
-            } else {
-                format!("test run ended with state {}", run.state)
-            }),
-            latency_ms: None,
-            tables: Vec::new(),
-            run_id: Some(run.id.clone()),
-        },
-    };
+    let result = parse_test_result(&run);
 
     let status = if result.ok { "ok" } else { "failed" };
-    let _ = store::update_test_status(
-        app.db.pool(),
+    let mut uow = Uow::begin(app).await?;
+    store::update_test_status(
+        &mut *uow.tx,
         &ctx.workspace.id,
         &row.name,
         status,
         tested_ms,
     )
-    .await;
+    .await?;
+    uow.audit(
+        &org,
+        &Who::of(ctx.identity),
+        "workspace.connection.test",
+        &row.name,
+        status,
+    )
+    .await?;
+    uow.commit().await?;
 
     Ok(result)
 }
 
-/// Checks that every named connection exists in `workspace`.
-pub async fn ensure_exist(app: &App, workspace: &str, names: &[String]) -> Result<()> {
+/// Checks that every named connection exists in `workspace` and that `identity` (+ `sides`) holds
+/// `USE_CONNECTION` via `iam::service`. Returns `404` on any missing or unauthorized connection.
+pub async fn require_connections(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    org: &str,
+    sides: &[Side],
+    names: &[String],
+) -> Result<Vec<(String, String)>> {
     if names.len() > 8 {
         return Err(Error::Invalid("a job uses at most 8 connections".into()));
     }
+    let mut out = Vec::with_capacity(names.len());
     for name in names {
-        if store::get_connection(app.db.pool(), workspace, name)
+        let row = store::get_connection(app.db.pool(), workspace, name)
             .await?
-            .is_none()
+            .ok_or_else(|| Error::NotFound(format!("no such connection `{name}`")))?;
+        let target = target_of(&row);
+        if iam::require(app, identity, org, sides, Privilege::UseConnection, &target)
+            .await
+            .is_err()
         {
             return Err(Error::NotFound(format!("no such connection `{name}`")));
         }
+        out.push((row.id, row.name));
     }
-    Ok(())
+    Ok(out)
 }
 
-/// Resolves egress grants for the runner when leasing a run.
+/// Resolves egress grants for the runner when leasing a run (re-checking `USE_CONNECTION` as `identity`+`sides`).
 pub async fn egress_grants(
     app: &App,
+    identity: &Identity,
     workspace: &str,
+    org: &str,
+    sides: &[Side],
     names: &[String],
 ) -> Result<Vec<EgressGrant>> {
     if names.is_empty() {
@@ -437,6 +629,13 @@ pub async fn egress_grants(
         let row = store::get_connection(app.db.pool(), workspace, name)
             .await?
             .ok_or_else(|| Error::NotFound(format!("no such connection `{name}`")))?;
+        let target = target_of(&row);
+        if iam::require(app, identity, org, sides, Privilege::UseConnection, &target)
+            .await
+            .is_err()
+        {
+            return Err(Error::NotFound(format!("no such connection `{name}`")));
+        }
         let kind = ConnectionKind::parse(&row.kind)
             .ok_or_else(|| Error::Invalid(format!("unsupported connection kind {}", row.kind)))?;
         let port = row
@@ -463,23 +662,19 @@ pub async fn egress_grants(
             database: row.database,
             username: row.username,
             password,
+            tls_mode: row.tls_mode,
+            ca_pem: row.ca_pem,
             allowed_hosts,
         });
     }
     Ok(grants)
 }
 
-/// Submits an ingestion job that reads from a declared connection through the runner's egress door
-/// using `dlt` and writes an Iceberg table through the catalog door.
-pub async fn submit_ingest(app: &App, ctx: &Ctx<'_>, req: IngestRequest) -> Result<Run> {
-    let conn_name = req.connection.trim();
-    if conn_name.is_empty() {
-        return Err(Error::Invalid("connection name is required".into()));
-    }
-    let row = store::get_connection(app.db.pool(), &ctx.workspace.id, conn_name)
-        .await?
-        .ok_or_else(|| Error::NotFound(format!("no such connection `{conn_name}`")))?;
-
+async fn validate_ingest_request(
+    app: &App,
+    ctx: &Ctx<'_>,
+    req: &IngestRequest,
+) -> Result<(String, bool)> {
     let has_tables = !req.source.tables.is_empty();
     let has_query = req
         .source
@@ -537,6 +732,35 @@ pub async fn submit_ingest(app: &App, ctx: &Ctx<'_>, req: IngestRequest) -> Resu
             req.target
         )));
     }
+    Ok((mode.to_owned(), exists))
+}
+
+/// Submits an ingestion job that reads from a declared connection through the runner's egress door
+/// using `dlt` and writes an Iceberg table through the catalog door.
+pub async fn submit_ingest(app: &App, ctx: &Ctx<'_>, req: IngestRequest) -> Result<Run> {
+    let conn_name = req.connection.trim();
+    if conn_name.is_empty() {
+        return Err(Error::Invalid("connection name is required".into()));
+    }
+    let row = store::get_connection(app.db.pool(), &ctx.workspace.id, conn_name)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("no such connection `{conn_name}`")))?;
+    let target = target_of(&row);
+    if iam::require(
+        app,
+        ctx.identity,
+        &ctx.workspace.org_id,
+        ctx.sides,
+        Privilege::UseConnection,
+        &target,
+    )
+    .await
+    .is_err()
+    {
+        return Err(Error::NotFound(format!("no such connection `{conn_name}`")));
+    }
+
+    let (mode, exists) = validate_ingest_request(app, ctx, &req).await?;
 
     let spec = json!({
         "workspace": ctx.workspace.id,

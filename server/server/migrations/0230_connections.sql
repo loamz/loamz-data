@@ -1,5 +1,6 @@
 -- External database connections (connections/<ws>/<name>#password in OpenBao).
 CREATE TABLE connections (
+    id              TEXT PRIMARY KEY,
     workspace_id    TEXT NOT NULL,
     org_id          TEXT NOT NULL,
     name            TEXT NOT NULL,
@@ -8,6 +9,8 @@ CREATE TABLE connections (
     port            BIGINT,
     database        TEXT NOT NULL DEFAULT '',
     username        TEXT NOT NULL DEFAULT '',
+    tls_mode        TEXT NOT NULL DEFAULT 'require',
+    ca_pem          TEXT NOT NULL DEFAULT '',
     secret_path     TEXT NOT NULL,
     secret_version  BIGINT NOT NULL DEFAULT 1,
     allowed_hosts   TEXT NOT NULL DEFAULT '[]',
@@ -16,5 +19,5 @@ CREATE TABLE connections (
     created_by      TEXT NOT NULL,
     created_ms      BIGINT NOT NULL,
     updated_ms      BIGINT NOT NULL,
-    PRIMARY KEY (workspace_id, name)
+    UNIQUE (workspace_id, name)
 );

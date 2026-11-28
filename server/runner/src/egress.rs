@@ -1,32 +1,39 @@
-//! Runner egress door: one Unix socket per declared connection, no password in the sandbox.
+//! Runner egress door: one Unix socket per declared `PostgreSQL` connection, no password in the sandbox.
 //!
-//! Each connection in a run's lease (`egress: [{name, host, port, kind, ...}]`) gets a Unix domain
-//! socket at `<dir>/<name>.sock`. The proxy resolves the host once at connect time, rejects
-//! loopback, link-local, and private IP ranges unless an admin explicitly named the host/IP in
-//! `allowed_hosts`, enforces connect timeout, per-run open-socket cap, and per-run byte cap, and
-//! performs Postgres authentication (`cleartext`, `md5`, `SCRAM-SHA-256`) using the lease's
-//! credential so the password never enters the sandbox.
+//! Each connection in a run's lease gets a Unix domain socket at `<dir>/<name>.sock`. The proxy
+//! resolves the host once at connect time, unconditionally refuses link-local (`169.254.0.0/16`,
+//! `fe80::/10`), `0.0.0.0/8`, unspecified, multicast, and their `::ffff:` / NAT64 forms, refuses
+//! loopback/private/CGNAT ranges unless explicitly listed by an admin in `allowed_hosts`, enforces
+//! connect timeout, per-run open-socket cap, and per-run byte cap, speaks TLS upstream (`rustls`,
+//! with optional custom CA) unless `tls_mode == "disable"` on a private address, and performs
+//! Postgres authentication (`AuthenticationOk`, `Cleartext` over TLS only, `SCRAM-SHA-256` with
+//! random nonce and server `v=` verification) so the password never enters the sandbox.
 
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 
 use hmac::{Hmac, Mac};
+use rand::{RngCore, rngs::OsRng};
+use rustls_pki_types::{CertificateDer, ServerName, pem::PemObject};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::{TcpStream, UnixListener, UnixStream, lookup_host},
     sync::{Notify, Semaphore},
     task::JoinHandle,
     time::timeout,
 };
+use tokio_rustls::{TlsConnector, client::TlsStream};
 use tracing::warn;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,8 +53,16 @@ pub struct EgressGrant {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default = "default_tls_mode")]
+    pub tls_mode: String,
+    #[serde(default)]
+    pub ca_pem: String,
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
+}
+
+fn default_tls_mode() -> String {
+    "require".into()
 }
 
 /// Validates a connection name for use as a Unix socket filename.
@@ -60,39 +75,69 @@ pub fn valid_socket_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Returns true when `ip` is loopback, unspecified, link-local, private, CGNAT, or multicast.
+fn extract_embedded_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(m) = v6.to_ipv4_mapped() {
+        return Some(m);
+    }
+    let seg = v6.segments();
+    // NAT64 well-known prefix 64:ff9b::/96 or local-use 64:ff9b:1::/48
+    if seg[0] == 0x0064 && seg[1] == 0xff9b && (seg[2..6] == [0, 0, 0, 0] || seg[2] == 0x0001) {
+        let hi = seg[6].to_be_bytes();
+        let lo = seg[7].to_be_bytes();
+        return Some(Ipv4Addr::new(hi[0], hi[1], lo[0], lo[1]));
+    }
+    None
+}
+
+fn is_never_allowed_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    o[0] == 0 // 0.0.0.0/8
+        || v4.is_link_local() // 169.254.0.0/16 (cloud metadata)
+        || v4.is_broadcast()
+        || v4.is_multicast()
+}
+
+/// Returns true when `ip` is NEVER allowed, even if listed in `allowed_hosts`
+/// (link-local / cloud metadata, `0.0.0.0/8`, unspecified, multicast, including `::ffff:` and NAT64).
 #[must_use]
-pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+pub fn is_never_allowed_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => is_forbidden_v4(v4),
+        IpAddr::V4(v4) => is_never_allowed_v4(v4),
         IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_forbidden_v4(mapped);
+            if let Some(v4) = extract_embedded_v4(v6) {
+                return is_never_allowed_v4(v4);
             }
             let seg = v6.segments();
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (seg[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
-                || (seg[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
+            v6.is_unspecified() || v6.is_multicast() || (seg[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
         }
     }
 }
 
-fn is_forbidden_v4(v4: Ipv4Addr) -> bool {
+fn is_private_v4(v4: Ipv4Addr) -> bool {
     let o = v4.octets();
-    v4.is_loopback()
-        || v4.is_unspecified()
-        || v4.is_private()
-        || v4.is_link_local()
-        || v4.is_broadcast()
-        || v4.is_multicast()
-        || (o[0] == 100 && (o[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
+    v4.is_loopback() || v4.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
+}
+
+/// Returns true when `ip` is loopback, private, unique-local, or CGNAT (allowed only if in `allowed_hosts`).
+#[must_use]
+pub fn is_private_or_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_private_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = extract_embedded_v4(v6) {
+                return is_private_v4(v4);
+            }
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
+    }
 }
 
 /// Returns true if an admin explicitly listed `host` or `ip` in `allowed_hosts`.
 #[must_use]
 pub fn is_allowed_host(host: &str, ip: IpAddr, allowed_hosts: &[String]) -> bool {
+    if is_never_allowed_ip(ip) {
+        return false;
+    }
     let ip_str = ip.to_string();
     allowed_hosts.iter().any(|entry| {
         let e = entry.trim();
@@ -106,9 +151,13 @@ pub async fn resolve_and_check(
     port: u16,
     allowed_hosts: &[String],
 ) -> Result<SocketAddr, String> {
+    let check = |ip: IpAddr| -> bool {
+        !is_never_allowed_ip(ip)
+            && (!is_private_or_loopback_ip(ip) || is_allowed_host(host, ip, allowed_hosts))
+    };
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_forbidden_ip(ip) && !is_allowed_host(host, ip, allowed_hosts) {
-            return Err(format!("refused non-public egress address {ip}"));
+        if !check(ip) {
+            return Err(format!("refused egress address {ip}"));
         }
         return Ok(SocketAddr::new(ip, port));
     }
@@ -120,11 +169,13 @@ pub async fn resolve_and_check(
         return Err(format!("dns lookup returned no addresses for {host}"));
     }
     for addr in addrs {
-        if !is_forbidden_ip(addr.ip()) || is_allowed_host(host, addr.ip(), allowed_hosts) {
+        if check(addr.ip()) {
             return Ok(addr);
         }
     }
-    Err(format!("refused non-public address resolved for {host}"))
+    Err(format!(
+        "refused non-public or blocked address resolved for {host}"
+    ))
 }
 
 pub struct EgressDoors {
@@ -209,31 +260,138 @@ impl EgressDoors {
     }
 }
 
+enum Upstream {
+    Plain(TcpStream),
+    Tls(Box<TlsStream<TcpStream>>),
+}
+
+impl AsyncRead for Upstream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            Self::Plain(s) => Pin::new(s).poll_read(cx, buf),
+            Self::Tls(s) => Pin::new(&mut **s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for Upstream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match &mut *self {
+            Self::Plain(s) => Pin::new(s).poll_write(cx, buf),
+            Self::Tls(s) => Pin::new(&mut **s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            Self::Plain(s) => Pin::new(s).poll_flush(cx),
+            Self::Tls(s) => Pin::new(&mut **s).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            Self::Plain(s) => Pin::new(s).poll_shutdown(cx),
+            Self::Tls(s) => Pin::new(&mut **s).poll_shutdown(cx),
+        }
+    }
+}
+
+async fn connect_upstream_tls(
+    mut tcp: TcpStream,
+    host: &str,
+    ca_pem: &str,
+) -> Result<Upstream, String> {
+    // Postgres SSLRequest: len=8, code=80877103
+    tcp.write_all(&[0, 0, 0, 8, 4, 210, 22, 47])
+        .await
+        .map_err(|e| format!("pg ssl request write: {e}"))?;
+    let mut reply = [0u8; 1];
+    tcp.read_exact(&mut reply)
+        .await
+        .map_err(|e| format!("pg ssl request reply: {e}"))?;
+    if reply[0] != b'S' {
+        return Err("upstream postgres refused TLS".into());
+    }
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if !ca_pem.trim().is_empty() {
+        for item in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
+            let cert = item.map_err(|e| format!("invalid ca_pem certificate: {e}"))?;
+            roots
+                .add(cert)
+                .map_err(|e| format!("could not add ca_pem certificate: {e}"))?;
+        }
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| format!("rustls config error: {e}"))?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+
+    let server_name = ServerName::try_from(host.to_owned())
+        .map_err(|e| format!("invalid TLS server name `{host}`: {e}"))?;
+    let tls = TlsConnector::from(Arc::new(config))
+        .connect(server_name, tcp)
+        .await
+        .map_err(|e| format!("TLS handshake failed for `{host}`: {e}"))?;
+    Ok(Upstream::Tls(Box::new(tls)))
+}
+
 async fn handle_client(
     mut client: UnixStream,
     grant: &EgressGrant,
     bytes_used: &AtomicU64,
 ) -> Result<(), String> {
+    if grant.kind != "postgres" {
+        return Err(format!("unsupported egress kind {}", grant.kind));
+    }
     let addr = resolve_and_check(&grant.host, grant.port, &grant.allowed_hosts).await?;
-    let mut upstream = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
+    let tcp = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
         .map_err(|_| format!("connect timeout to {addr}"))?
         .map_err(|e| format!("connect failed to {addr}: {e}"))?;
 
-    if grant.kind == "postgres" && !grant.password.is_empty() {
-        pg_authenticate(&mut client, &mut upstream, grant).await?;
+    let use_tls = if grant.tls_mode == "disable" {
+        if !is_private_or_loopback_ip(addr.ip()) {
+            return Err("refused plaintext egress to non-private address".into());
+        }
+        false
+    } else {
+        true
+    };
+
+    let mut upstream = if use_tls {
+        connect_upstream_tls(tcp, &grant.host, &grant.ca_pem).await?
+    } else {
+        Upstream::Plain(tcp)
+    };
+
+    if !grant.password.is_empty() {
+        pg_authenticate(&mut client, &mut upstream, grant, use_tls).await?;
     }
 
-    copy_with_limit(client, upstream, bytes_used).await
+    Box::pin(copy_with_limit(client, upstream, bytes_used)).await
 }
 
 async fn copy_with_limit(
     mut client: UnixStream,
-    mut upstream: TcpStream,
+    mut upstream: Upstream,
     bytes_used: &AtomicU64,
 ) -> Result<(), String> {
     let (mut cr, mut cw) = client.split();
-    let (mut ur, mut uw) = upstream.split();
+    let (mut ur, mut uw) = tokio::io::split(&mut upstream);
     let a = async {
         let mut buf = [0u8; 16384];
         loop {
@@ -266,12 +424,13 @@ async fn copy_with_limit(
     Ok(())
 }
 
-/// Speaks Postgres Startup + Authentication (`Ok`, `Cleartext`, `SCRAM-SHA-256`) with upstream
-/// using `grant.username` and `grant.password`, returning `AuthenticationOk` to the sandbox.
+/// Speaks Postgres Startup + Authentication (`Ok`, `Cleartext` over TLS only, `SCRAM-SHA-256`) with
+/// upstream using `grant.username` and `grant.password`, returning `AuthenticationOk` to the sandbox.
 async fn pg_authenticate(
     client: &mut UnixStream,
-    upstream: &mut TcpStream,
+    upstream: &mut Upstream,
     grant: &EgressGrant,
+    is_tls: bool,
 ) -> Result<(), String> {
     let mut len_buf = [0u8; 4];
     client
@@ -288,7 +447,6 @@ async fn pg_authenticate(
         .await
         .map_err(|e| format!("pg startup body: {e}"))?;
 
-    // Handle optional SSLRequest (80877103).
     if msg_len == 8 && u32::from_be_bytes([body[0], body[1], body[2], body[3]]) == 80_877_103 {
         client
             .write_all(b"N")
@@ -315,6 +473,7 @@ async fn pg_authenticate(
         .await
         .map_err(|e| format!("pg upstream startup write: {e}"))?;
 
+    let mut expected_server_sig: Option<Vec<u8>> = None;
     loop {
         let (tag, payload) = read_pg_msg(upstream).await?;
         if tag != b'R' || payload.len() < 4 {
@@ -327,25 +486,54 @@ async fn pg_authenticate(
         let code = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
         match code {
             0 => {
+                if expected_server_sig.is_some() {
+                    return Err("scram server skipped AuthenticationSASLFinal".into());
+                }
                 send_pg_msg(client, b'R', &0u32.to_be_bytes()).await?;
                 return Ok(());
             }
             3 => {
+                if !is_tls {
+                    return Err("refused cleartext password without TLS".into());
+                }
                 let mut pw = grant.password.as_bytes().to_vec();
                 pw.push(0);
                 send_pg_msg(upstream, b'p', &pw).await?;
             }
             10 => {
-                scram_sha256(upstream, &grant.username, &grant.password).await?;
+                let sig = scram_sha256(upstream, &grant.username, &grant.password).await?;
+                expected_server_sig = Some(sig);
             }
             12 => {
-                // AuthenticationSASLFinal: wait for AuthenticationOk next.
+                let expected = expected_server_sig
+                    .take()
+                    .ok_or_else(|| "unexpected AuthenticationSASLFinal".to_owned())?;
+                let server_final = String::from_utf8_lossy(&payload[4..]);
+                let got_b64 = server_final
+                    .split(',')
+                    .find_map(|p| p.strip_prefix("v="))
+                    .ok_or_else(|| "scram server final missing v=".to_owned())?;
+                let got = b64_decode(got_b64)?;
+                if !constant_time_eq(&got, &expected) {
+                    return Err("scram server signature mismatch".into());
+                }
             }
             other => {
                 return Err(format!("unsupported postgres auth method {other}"));
             }
         }
     }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn rewrite_pg_startup(body: &[u8], grant: &EgressGrant) -> Vec<u8> {
@@ -413,12 +601,15 @@ async fn send_pg_msg<S: AsyncWriteExt + Unpin>(
         .map_err(|e| format!("pg write: {e}"))
 }
 
+/// Performs SCRAM-SHA-256 with a CSPRNG client nonce and returns the expected `ServerSignature` for `v=` verification.
 async fn scram_sha256(
-    upstream: &mut TcpStream,
+    upstream: &mut Upstream,
     username: &str,
     password: &str,
-) -> Result<(), String> {
-    let c_nonce = format!("loamz{:016x}", std::process::id());
+) -> Result<Vec<u8>, String> {
+    let mut nonce_bytes = [0u8; 18];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let c_nonce = b64_encode(&nonce_bytes);
     let bare = format!(
         "n={},r={c_nonce}",
         username.replace('=', "=3D").replace(',', "=2C")
@@ -450,27 +641,32 @@ async fn scram_sha256(
             iter = v.parse().map_err(|_| "invalid scram iterations")?;
         }
     }
-    if !s_nonce.starts_with(&c_nonce) {
+    if !s_nonce.starts_with(&c_nonce) || s_nonce.len() <= c_nonce.len() {
         return Err("scram server nonce mismatch".into());
     }
     let salt = b64_decode(salt_b64)?;
     let salted = pbkdf2_hmac_sha256(password.as_bytes(), &salt, iter);
     let client_key = hmac_sha256(&salted, b"Client Key");
+    let server_key = hmac_sha256(&salted, b"Server Key");
     let stored_key = Sha256::digest(client_key);
     let final_no_proof = format!("c=biws,r={s_nonce}");
     let auth_message = format!("{bare},{server_first},{final_no_proof}");
     let client_sig = hmac_sha256(&stored_key, auth_message.as_bytes());
+    let server_sig = hmac_sha256(&server_key, auth_message.as_bytes());
     let proof: Vec<u8> = client_key
         .iter()
         .zip(client_sig.iter())
         .map(|(a, b)| a ^ b)
         .collect();
     let client_final = format!("{final_no_proof},p={}", b64_encode(&proof));
-    send_pg_msg(upstream, b'p', client_final.as_bytes()).await
+    send_pg_msg(upstream, b'p', client_final.as_bytes()).await?;
+    Ok(server_sig.to_vec())
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("hmac accepts any key length");
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(key) else {
+        unreachable!("hmac accepts any key length");
+    };
     mac.update(data);
     mac.finalize().into_bytes().into()
 }
@@ -515,18 +711,18 @@ fn b64_encode(input: &[u8]) -> String {
 }
 
 fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
-    let val = |b: u8| -> Result<u32, String> {
+    let val = |b: u8| -> Result<u8, String> {
         match b {
-            b'A'..=b'Z' => Ok(u32::from(b - b'A')),
-            b'a'..=b'z' => Ok(u32::from(b - b'a' + 26)),
-            b'0'..=b'9' => Ok(u32::from(b - b'0' + 52)),
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
             b'+' => Ok(62),
             b'/' => Ok(63),
             _ => Err("invalid base64".into()),
         }
     };
     let bytes = s.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return Err("invalid base64 length".into());
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
@@ -535,11 +731,11 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
         let b = val(c[1])?;
         let d2 = if c[2] == b'=' { None } else { Some(val(c[2])?) };
         let d3 = if c[3] == b'=' { None } else { Some(val(c[3])?) };
-        out.push(((a << 2) | (b >> 4)) as u8);
+        out.push((a << 2) | (b >> 4));
         if let Some(x) = d2 {
-            out.push((((b & 15) << 4) | (x >> 2)) as u8);
+            out.push(((b & 15) << 4) | (x >> 2));
             if let Some(y) = d3 {
-                out.push((((x & 3) << 6) | y) as u8);
+                out.push(((x & 3) << 6) | y);
             }
         }
     }
@@ -550,32 +746,51 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn refuses_loopback_private_link_local_unless_allowed() {
-        assert!(is_forbidden_ip("127.0.0.1".parse().unwrap()));
-        assert!(is_forbidden_ip("10.0.0.1".parse().unwrap()));
-        assert!(is_forbidden_ip("172.16.5.4".parse().unwrap()));
-        assert!(is_forbidden_ip("192.168.1.10".parse().unwrap()));
-        assert!(is_forbidden_ip("169.254.169.254".parse().unwrap()));
-        assert!(is_forbidden_ip("100.64.0.1".parse().unwrap()));
-        assert!(is_forbidden_ip("::1".parse().unwrap()));
-        assert!(is_forbidden_ip("fe80::1".parse().unwrap()));
-        assert!(is_forbidden_ip("::ffff:127.0.0.1".parse().unwrap()));
-        assert!(!is_forbidden_ip("8.8.8.8".parse().unwrap()));
-        assert!(!is_forbidden_ip("2606:4700:4700::1111".parse().unwrap()));
-    }
-
     #[tokio::test]
-    async fn resolve_once_blocks_loopback_unless_explicitly_allowed() {
-        let err = resolve_and_check("127.0.0.1", 5432, &[]).await.unwrap_err();
-        assert!(err.contains("refused"), "{err}");
+    async fn address_rules_table() {
+        let cases: &[(&str, &[&str], bool)] = &[
+            // Never allowed even if listed in allowed_hosts:
+            ("169.254.169.254", &["169.254.169.254"], false),
+            ("fe80::1", &["fe80::1"], false),
+            ("0.0.0.0", &["0.0.0.0"], false),
+            ("0.1.2.3", &["0.1.2.3"], false),
+            ("::ffff:169.254.169.254", &["::ffff:169.254.169.254"], false),
+            (
+                "64:ff9b::169.254.169.254",
+                &["64:ff9b::169.254.169.254"],
+                false,
+            ),
+            ("64:ff9b::0.0.0.1", &["64:ff9b::0.0.0.1"], false),
+            (
+                "64:ff9b:1::169.254.169.254",
+                &["64:ff9b:1::169.254.169.254"],
+                false,
+            ),
+            // Private/loopback/NAT64-private: blocked by default, allowed when named in allowed_hosts:
+            ("127.0.0.1", &[], false),
+            ("127.0.0.1", &["127.0.0.1"], true),
+            ("10.0.0.1", &[], false),
+            ("10.0.0.1", &["10.0.0.1"], true),
+            ("172.16.5.4", &[], false),
+            ("192.168.1.10", &[], false),
+            ("100.64.0.1", &[], false),
+            ("::1", &[], false),
+            ("::ffff:127.0.0.1", &[], false),
+            ("64:ff9b::127.0.0.1", &[], false),
+            ("64:ff9b:1::10.0.0.1", &[], false),
+            // Public IPs: allowed:
+            ("8.8.8.8", &[], true),
+            ("2606:4700:4700::1111", &[], true),
+        ];
 
-        let ok = resolve_and_check("127.0.0.1", 5432, &["127.0.0.1".into()])
-            .await
-            .unwrap();
-        assert_eq!(ok.port(), 5432);
-
-        let err2 = resolve_and_check("localhost", 5432, &[]).await.unwrap_err();
-        assert!(err2.contains("refused"), "{err2}");
+        for &(host, allow, want_ok) in cases {
+            let allowed: Vec<String> = allow.iter().map(|s| (*s).to_owned()).collect();
+            let got = resolve_and_check(host, 5432, &allowed).await;
+            assert_eq!(
+                got.is_ok(),
+                want_ok,
+                "host={host} allow={allow:?} got={got:?}"
+            );
+        }
     }
 }

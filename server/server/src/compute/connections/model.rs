@@ -1,5 +1,7 @@
 //! Connection and ingestion data models. Pure.
 
+use std::net::IpAddr;
+
 use serde::{Deserialize, Serialize};
 
 /// Connection kinds supported for external databases.
@@ -7,7 +9,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionKind {
     Postgres,
-    Mysql,
 }
 
 impl ConnectionKind {
@@ -15,7 +16,6 @@ impl ConnectionKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Postgres => "postgres",
-            Self::Mysql => "mysql",
         }
     }
 
@@ -23,7 +23,6 @@ impl ConnectionKind {
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "postgres" => Some(Self::Postgres),
-            "mysql" => Some(Self::Mysql),
             _ => None,
         }
     }
@@ -32,7 +31,6 @@ impl ConnectionKind {
     pub fn default_port(&self) -> u16 {
         match self {
             Self::Postgres => 5432,
-            Self::Mysql => 3306,
         }
     }
 }
@@ -66,9 +64,41 @@ pub fn valid_port(port: Option<i64>) -> bool {
     }
 }
 
+/// Whether `host` is a literal private/loopback address (where `tls_mode = "disable"` may be permitted by an admin).
+#[must_use]
+pub fn is_private_host_literal(host: &str) -> bool {
+    let h = host.trim();
+    if h.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match h.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => {
+            let o = v4.octets();
+            v4.is_loopback() || v4.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        Ok(IpAddr::V6(v6)) => {
+            if let Some(m) = v6.to_ipv4_mapped() {
+                let o = m.octets();
+                return m.is_loopback() || m.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64);
+            }
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
+        Err(_) => false,
+    }
+}
+
+/// Validates `ca_pem`: empty or contains a PEM CERTIFICATE block.
+#[must_use]
+pub fn valid_ca_pem(pem: &str) -> bool {
+    let t = pem.trim();
+    t.is_empty()
+        || (t.contains("-----BEGIN CERTIFICATE-----") && t.contains("-----END CERTIFICATE-----"))
+}
+
 /// Full connection record returned to workspace admins (never contains the password).
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Connection {
+    pub id: String,
     pub name: String,
     pub kind: String,
     pub host: String,
@@ -78,6 +108,9 @@ pub struct Connection {
     pub database: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub username: String,
+    pub tls_mode: String,
+    #[serde(default)]
+    pub has_ca: bool,
     /// Vault reference (`connections/<ws>/<name>#password`), NEVER the password value.
     pub secret: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -89,7 +122,7 @@ pub struct Connection {
     pub updated_ms: i64,
 }
 
-/// Minimal connection summary returned to non-admin workspace members.
+/// Minimal connection summary returned to non-admin workspace members with `USE_CONNECTION`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ConnectionSummary {
     pub name: String,
@@ -99,6 +132,7 @@ pub struct ConnectionSummary {
 /// Internal database row for a connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionRow {
+    pub id: String,
     pub workspace_id: String,
     pub org_id: String,
     pub name: String,
@@ -107,6 +141,8 @@ pub struct ConnectionRow {
     pub port: Option<i64>,
     pub database: String,
     pub username: String,
+    pub tls_mode: String,
+    pub ca_pem: String,
     pub secret_path: String,
     pub secret_version: i64,
     pub allowed_hosts: String,
@@ -123,12 +159,15 @@ impl ConnectionRow {
         let allowed_hosts: Vec<String> =
             serde_json::from_str(&self.allowed_hosts).unwrap_or_default();
         Connection {
+            id: self.id.clone(),
             name: self.name.clone(),
             kind: self.kind.clone(),
             host: self.host.clone(),
             port: self.port,
             database: self.database.clone(),
             username: self.username.clone(),
+            tls_mode: self.tls_mode.clone(),
+            has_ca: !self.ca_pem.trim().is_empty(),
             secret: format!("{}#password", self.secret_path),
             allowed_hosts,
             last_tested_ms: self.last_tested_ms,
@@ -160,9 +199,15 @@ pub struct SaveConnectionRequest {
     pub database: Option<String>,
     #[serde(default)]
     pub username: Option<String>,
-    /// Password written to OpenBao (`connections/<ws>/<name>#password`); required on create, optional on update.
+    /// Password written to `OpenBao` (`connections/<ws>/<name>#password`); required on create, optional on update.
     #[serde(default)]
     pub password: Option<String>,
+    /// `"require"` (default, verify TLS upstream) or `"disable"` (only allowed for private/loopback addresses).
+    #[serde(default)]
+    pub tls_mode: Option<String>,
+    /// Optional PEM-encoded CA certificate to verify upstream TLS.
+    #[serde(default)]
+    pub ca_pem: Option<String>,
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
 }
@@ -196,6 +241,10 @@ pub struct EgressGrant {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub tls_mode: String,
+    #[serde(default)]
+    pub ca_pem: String,
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
 }

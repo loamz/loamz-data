@@ -524,12 +524,12 @@ function Danger({ ws, workspace }: { ws: string; workspace: api.Workspace }) {
 function Connections({ ws }: { ws: string }) {
   const list = useLoad(() => api.connections(ws), ws);
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<"postgres" | "mysql">("postgres");
   const [host, setHost] = useState("");
-  const [port, setPort] = useState("");
+  const [port, setPort] = useState("5432");
   const [database, setDatabase] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [tlsMode, setTlsMode] = useState<"require" | "disable">("require");
   const [allowedHosts, setAllowedHosts] = useState("");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
@@ -624,20 +624,22 @@ function Connections({ ws }: { ws: string }) {
             const allowed = allowedHosts.split(",").map((s) => s.trim()).filter(Boolean);
             const created = await api.createConnection(ws, {
               name: name.trim(),
-              kind,
+              kind: "postgres",
               host: host.trim(),
               port: parsedPort,
               database: database.trim() || undefined,
               username: username.trim() || undefined,
               password,
+              tls_mode: tlsMode,
               allowed_hosts: allowed,
             });
             setName("");
             setHost("");
-            setPort("");
+            setPort("5432");
             setDatabase("");
             setUsername("");
             setPassword("");
+            setTlsMode("require");
             setAllowedHosts("");
             list.reload();
             toast.success("Connection saved", `${created.name} (${created.kind})`);
@@ -650,16 +652,16 @@ function Connections({ ws }: { ws: string }) {
       >
         <Input aria-label="Connection name" placeholder="pg_prod" value={name} onChange={(e) => setName(e.target.value)} />
         <Select
-          aria-label="Connection kind"
-          value={kind}
-          onValueChange={(v) => setKind(v as "postgres" | "mysql")}
+          aria-label="TLS mode"
+          value={tlsMode}
+          onValueChange={(v) => setTlsMode(v as "require" | "disable")}
           options={[
-            { value: "postgres", label: "PostgreSQL" },
-            { value: "mysql", label: "MySQL" },
+            { value: "require", label: "TLS required (verify)" },
+            { value: "disable", label: "Plaintext (private only)" },
           ]}
         />
         <Input aria-label="Host" placeholder="db.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
-        <Input aria-label="Port" placeholder={kind === "postgres" ? "5432" : "3306"} value={port} onChange={(e) => setPort(e.target.value)} />
+        <Input aria-label="Port" placeholder="5432" value={port} onChange={(e) => setPort(e.target.value)} />
         <Input aria-label="Database" placeholder="database" value={database} onChange={(e) => setDatabase(e.target.value)} />
         <Input aria-label="Username" placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} />
         <Input aria-label="Password" type="password" placeholder="password" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -703,12 +705,13 @@ function Connections({ ws }: { ws: string }) {
               if (!rotating || !newPassword) return;
               try {
                 await api.updateConnection(ws, rotating.name, {
-                  kind: (rotating.kind === "mysql" ? "mysql" : "postgres"),
+                  kind: "postgres",
                   host: rotating.host ?? "",
                   port: rotating.port ?? undefined,
                   database: rotating.database,
                   username: rotating.username,
                   password: newPassword,
+                  tls_mode: rotating.tls_mode === "disable" ? "disable" : "require",
                   allowed_hosts: rotating.allowed_hosts,
                 });
                 toast.success("Password rotated");

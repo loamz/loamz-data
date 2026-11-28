@@ -40,6 +40,7 @@ pub fn within_scope(identity: &Identity, need: Privilege, target: &Target) -> bo
             return scope.may_see(target.id());
         }
         Privilege::CreateTable => return scope.may_create_in(target.id()),
+        Privilege::UseConnection => return scope.may_use_connection(target.id()),
         _ => return false,
     };
     list.iter().any(|id| id == target.id())

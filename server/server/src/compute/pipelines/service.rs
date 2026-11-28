@@ -83,6 +83,23 @@ pub async fn create(
     }
     validate(&definition).map_err(Error::Invalid)?;
     notifications(&ctx.workspace.id, &definition)?;
+    let ingest_conns: Vec<String> = definition
+        .steps
+        .iter()
+        .filter(|s| s.kind == StepKind::Ingest)
+        .map(|s| s.connection.clone())
+        .collect();
+    if !ingest_conns.is_empty() {
+        crate::compute::connections::service::require_connections(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            ctx.org(),
+            &ctx.sides,
+            &ingest_conns,
+        )
+        .await?;
+    }
     let description = definition.description.clone();
     let saved = definition.clone();
     let mut created = catalogs::create_with(
@@ -188,6 +205,23 @@ pub async fn update(app: &App, ctx: &WsCtx, id: &str, definition: Definition) ->
     .await?;
     validate(&definition).map_err(Error::Invalid)?;
     notifications(&ctx.workspace.id, &definition)?;
+    let ingest_conns: Vec<String> = definition
+        .steps
+        .iter()
+        .filter(|s| s.kind == StepKind::Ingest)
+        .map(|s| s.connection.clone())
+        .collect();
+    if !ingest_conns.is_empty() {
+        crate::compute::connections::service::require_connections(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            ctx.org(),
+            &ctx.sides,
+            &ingest_conns,
+        )
+        .await?;
+    }
     let mut uow = Uow::begin(app).await?;
     store::replace(&mut uow.tx, id, &definition).await?;
     sqlx::query("UPDATE securables SET description = $2, description_folded = $3 WHERE id = $1")

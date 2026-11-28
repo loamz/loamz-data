@@ -1756,17 +1756,21 @@ dependencies = [
  "futures",
  "hmac",
  "object_store",
+ "rand 0.8.8",
  "reqwest 0.12.28",
  "reqwest 0.13.5",
  "rustix",
  "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -68,6 +68,14 @@ impl Scope {
             .iter()
             .any(|r| r.strip_prefix("see:") == Some(id))
     }
+
+    /// Declared external connections a run may use: listed in `reads` as `conn:<id>`.
+    #[must_use]
+    pub fn may_use_connection(&self, id: &str) -> bool {
+        self.reads
+            .iter()
+            .any(|r| r.strip_prefix("conn:") == Some(id))
+    }
 }
 
 /// The verified identity behind a request.

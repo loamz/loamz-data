@@ -203,6 +203,7 @@ def main() -> None:
                 "database": THROW_DB,
                 "username": PG_USER,
                 "password": PG_PASS,
+                "tls_mode": "disable",
                 "allowed_hosts": [PG_HOST],
             },
         )

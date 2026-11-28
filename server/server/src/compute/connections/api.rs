@@ -1,4 +1,4 @@
-//! HTTP endpoints for external connections.
+//! HTTP endpoints for external connections and ingestion.
 
 use axum::{
     Json,
@@ -32,7 +32,7 @@ fn param(c: &WsCtx, name: &str) -> Result<String> {
 }
 
 async fn list_connections(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
-    let items = service::list(&app, &c.identity, &c.workspace.id).await?;
+    let items = service::list(&app, &c.identity, &c.sides, &c.workspace.id).await?;
     Ok(Json(json!({ "items": items })).into_response())
 }
 
@@ -62,6 +62,39 @@ async fn update_connection(State(app): State<Shared>, c: WsCtx, body: Bytes) -> 
 async fn delete_connection(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     let name = param(&c, "name")?;
     service::delete(&app, &c.identity, &c.workspace.id, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_grants(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
+    let name = param(&c, "name")?;
+    let res = service::list_grants(&app, &c.identity, &c.sides, &c.workspace.id, &name).await?;
+    Ok(Json(res).into_response())
+}
+
+#[derive(Deserialize)]
+struct ChangeGrantBody {
+    principal: String,
+    #[serde(default = "default_grant")]
+    grant: bool,
+}
+
+fn default_grant() -> bool {
+    true
+}
+
+async fn change_grants(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<StatusCode> {
+    let name = param(&c, "name")?;
+    let req: ChangeGrantBody = body_json(&body)?;
+    service::change_grants(
+        &app,
+        &c.identity,
+        &c.sides,
+        &c.workspace.id,
+        &name,
+        &req.principal,
+        req.grant,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -120,6 +153,14 @@ pub fn routes() -> Routes {
         .delete(
             "/api/v1/workspaces/{ws}/connections/{name}",
             delete_connection,
+        )
+        .get(
+            "/api/v1/workspaces/{ws}/connections/{name}/grants",
+            list_grants,
+        )
+        .put(
+            "/api/v1/workspaces/{ws}/connections/{name}/grants",
+            change_grants,
         )
         .post(
             "/api/v1/workspaces/{ws}/connections/{name}/test",

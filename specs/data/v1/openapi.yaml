@@ -403,8 +403,7 @@ paths:
         '202': {description: Function run is pending}
   /api/v1/workspaces/{ws}/knowledge/{id}:
     get:
-      summary: Read a knowledge base and its index state
-      description: Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base. A definition has description, sources, strategies, refresh and embedding. The `embedding` field names a gateway endpoint of kind embedding and is required with (only with) a hybrid strategy; a graph strategy has kind graph and an `extractor` naming a chat endpoint. The endpoints must exist and be usable by the creator.
+      summary: Get knowledge base details
       parameters:
         - in: path
           name: ws
@@ -415,12 +414,12 @@ paths:
           required: true
           schema: {type: string}
       responses:
-        '200': {description: The knowledge base}
+        '200': {description: Knowledge base metadata}
         '404': {$ref: '#/components/responses/Problem'}
   /api/v1/workspaces/{ws}/knowledge/{id}/index:
     post:
       summary: Queue a knowledge-base index run
-      description: Requires MODIFY on the knowledge base, current READ_VOLUME or SELECT on each source, and use of the gateway endpoints its definition names (`embedding` for a hybrid strategy, `extractor` for a graph). The extraction job runs as the caller with only its declared inputs and writes JSONL output; after it succeeds the server embeds the chunks and reads the graph out of them through the gateway as the caller (budgets, usage and traces apply), then keeps the result. A gateway refusal or failure is the run's error (`last_run.error` on the knowledge base). The vector size and model are kept per knowledge base; an endpoint whose model changed is refused with a request to index again with `rebuild`.
+      description: Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
       parameters:
         - in: path
           name: ws
@@ -430,14 +429,6 @@ paths:
           name: id
           required: true
           schema: {type: string}
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                rebuild: {type: boolean, default: false, description: Index every document again from scratch, replacing all vectors}
       responses:
         '202': {description: The queued indexing run}
         '400': {$ref: '#/components/responses/Problem'}
@@ -445,7 +436,7 @@ paths:
   /api/v1/workspaces/{ws}/knowledge/{id}/search:
     post:
       summary: Search a knowledge base
-      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting. A hybrid search embeds the query through the gateway as the caller, who therefore needs use of the knowledge base's embedding endpoint (404 without it); nothing is asked of the gateway when the caller may read no source. `409` when the endpoint's model changed since the index was made.
+      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
       parameters:
         - in: path
           name: ws
@@ -1912,7 +1903,6 @@ paths:
     post:
       summary: Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
         The creator owns it.
-      description: The workspace system catalog is reserved and read-only.
       parameters:
       - *id002
       responses:
@@ -1936,7 +1926,6 @@ paths:
               $ref: '#/components/schemas/CreateSecurable'
     get:
       summary: List what is directly inside a parent (the metastore when `parent_id` is empty) that the caller may see from this workspace.
-      description: The workspace system catalog appears only for callers who can see it. Workspace admins have SELECT by default.
       parameters:
       - *id002
       - name: parent_id
@@ -1973,7 +1962,6 @@ paths:
           $ref: '#/components/responses/Problem'
     delete:
       summary: Drop an entry and everything inside it. Needs MANAGE. The entry disappears at once; the bytes are removed by a durable task.
-      description: Entries in the workspace system catalog cannot be dropped.
       parameters:
       - *id002
       - *id004
@@ -1985,8 +1973,6 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
-        '409':
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables/{id}/owner:
     put:
@@ -2962,8 +2948,7 @@ paths:
       summary: Run a SQL statement and wait a while for its rows.
       description: 'Needs the `sql-access` entitlement and `SELECT` on every table it reads. The statement is parsed first: only one plain query
         is accepted, and every table must be named `catalog.schema.table`. It comes back finished (200) or still running (202), with the run''s
-        id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output. The same
-        authorization applies to read-only system tables such as system.compute.runs.'
+        id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output.'
       parameters:
       - *id007
       requestBody:
@@ -3053,6 +3038,37 @@ paths:
       responses:
         '204':
           description: Connection deleted.
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/connections/{name}/grants:
+    get:
+      summary: List USE_CONNECTION grants on a connection (admin only).
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: List of grants.
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: Grant or revoke USE_CONNECTION on a connection for a principal (admin only).
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Grant updated.
+        '400':
+          $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/connections/{name}/test:

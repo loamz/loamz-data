@@ -1,8 +1,7 @@
-# Tests an external connection through the runner's egress door.
+# Tests a PostgreSQL connection through the runner's egress door.
 # The sandbox has no network and never receives the password: the runner's egress proxy handles
-# authentication and forwards only to the declared host and port.
+# TLS and authentication and forwards only to the declared host and port.
 import json
-import os
 import socket
 import struct
 import sys
@@ -68,8 +67,7 @@ def _pg_query(sock, sql):
 
 
 def _pg_error(payload):
-    parts = payload.split(b"\0")
-    for p in parts:
+    for p in payload.split(b"\0"):
         if p.startswith(b"M"):
             return p[1:].decode("utf-8", errors="replace")
     return "Postgres error"
@@ -104,33 +102,11 @@ def _test_postgres():
         sock.close()
 
 
-def _test_mysql():
-    import pymysql
-    con = pymysql.connect(host=host, port=port, user=username, password="door", database=database, connect_timeout=10)
-    try:
-        with con.cursor() as cur:
-            cur.execute("SELECT 1, VERSION()")
-            row = cur.fetchone()
-            version = str(row[1]) if row and len(row) > 1 else ""
-            cur.execute(
-                "SELECT CONCAT(table_schema, '.', table_name) FROM information_schema.tables "
-                "WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') "
-                "ORDER BY 1 LIMIT 200"
-            )
-            tables = [str(r[0]) for r in cur.fetchall()]
-            return version, tables
-    finally:
-        con.close()
-
-
 t0 = time.monotonic()
 try:
-    if kind == "postgres":
-        version, tables = _test_postgres()
-    elif kind == "mysql":
-        version, tables = _test_mysql()
-    else:
+    if kind != "postgres":
         raise RuntimeError(f"unsupported connection kind: {kind}")
+    version, tables = _test_postgres()
     latency_ms = int((time.monotonic() - t0) * 1000)
     print(json.dumps({
         "ok": True,

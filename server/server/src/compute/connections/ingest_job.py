@@ -1,6 +1,6 @@
-# Ingests data from an external database connection into an Iceberg table using dlt.
+# Ingests data from an external PostgreSQL connection into an Iceberg table using dlt.
 # Written by the server, run by compute in the sandbox of a write lease:
-# - Reaches the external database ONLY through loamz_doors.egress(connection) (no password in sandbox)
+# - Reaches PostgreSQL ONLY through loamz_doors.egress(connection) (no password in sandbox; runner handles TLS + auth)
 # - Reaches table catalog and storage ONLY through loamz_doors.start(workspace)
 import glob
 import json
@@ -23,22 +23,18 @@ SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
 catalog, schema, table = SPEC["target"].split(".")
 conn_name = SPEC["connection"]
 kind = SPEC["kind"]
-database = SPEC.get("database") or ("postgres" if kind == "postgres" else "")
+database = SPEC.get("database") or "postgres"
 username = SPEC.get("username") or "loamz"
 source_spec = SPEC["source"]
 mode = SPEC.get("mode", "replace")
 key = SPEC.get("key")
 target_exists = bool(SPEC.get("exists", False))
 
-egress_host, egress_port = loamz_doors.egress(conn_name)
-if kind == "postgres":
-    driver = "postgresql+psycopg2"
-elif kind == "mysql":
-    driver = "mysql+pymysql"
-else:
+if kind != "postgres":
     sys.exit(f"unsupported connection kind: {kind}")
 
-conn_url = f"{driver}://{username}:door@{egress_host}:{egress_port}/{database}"
+egress_host, egress_port = loamz_doors.egress(conn_name)
+conn_url = f"postgresql+psycopg2://{username}:door@{egress_host}:{egress_port}/{database}"
 
 staging_dir = "/tmp/ingest_staging"
 os.makedirs(staging_dir, exist_ok=True)
@@ -47,7 +43,6 @@ tables = source_spec.get("tables") or []
 query = (source_spec.get("query") or "").strip()
 
 if tables:
-    # Support schema.table or plain table names.
     src_resources = []
     for t in tables:
         if "." in t:
