@@ -11,7 +11,9 @@ mlflow_native() {
     [ -s "$dir/$f" ] || head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 48 >"$dir/$f"
   done
   sed "s#sqlite:///basic_auth.db#sqlite:///$dir/auth.db#" deploy/mlflow/auth.ini >"$dir/auth.ini"
-  MLFLOW_DISABLE_AGENT_HINT=1 PYTHONPATH="$PWD/deploy/mlflow" MLFLOW_AUTH_CONFIG_PATH="$dir/auth.ini" MLFLOW_AUTH_ADMIN_PASSWORD="$(cat "$dir/admin.pass")" \
+  # No job runner: MLflow's own jobs (online scoring, run-a-scorer, prompt optimisation) would run on this server, outside our identity, budgets and
+  # sandbox.
+  MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false MLFLOW_DISABLE_AGENT_HINT=1 PYTHONPATH="$PWD/deploy/mlflow" MLFLOW_AUTH_CONFIG_PATH="$dir/auth.ini" MLFLOW_AUTH_ADMIN_PASSWORD="$(cat "$dir/admin.pass")" \
     MLFLOW_FLASK_SERVER_SECRET_KEY="$(cat "$dir/flask.key")" LOAMZ_DOOR_KEY_FILE="$dir/door.key" MLFLOW_CRYPTO_KEK_PASSPHRASE="$(cat "$dir/kek")" \
     setsid "$py" -m mlflow server --host 127.0.0.1 --port "$port" --app-name basic-auth --enable-workspaces \
       --backend-store-uri "sqlite:///$dir/mlflow.db" --artifacts-destination "$dir/artifacts" --serve-artifacts --static-prefix /mlflow-ui --workers 1 >"$dir/mlflow.log" 2>&1 &

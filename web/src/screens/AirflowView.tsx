@@ -4,6 +4,7 @@ import * as api from "@/api";
 import { Page, PageEmpty } from "@/design";
 import { hrefOf } from "@/route";
 import { airflowOrigin } from "@/site";
+import { postFrameTokens, readFrameTokens } from "@/theme";
 
 /** Airflow's own screens (pipelines) inside the console, the way MLflow's are (see MlflowView). The page is Airflow's, served by the Data server's
  * door at `/airflow-ui/` on its own address to this person's cookie; where you are in it is kept in this page's address, so the back button, a
@@ -20,12 +21,18 @@ export function AirflowView({ ws, to }: { ws: string; to: string }) {
     const watch = new MutationObserver(() => {
       if (isDark() === dark) return;
       dark = isDark();
+      say({ loamz: "airflow-tokens", tokens: readFrameTokens() });
       say({ loamz: "airflow-theme", dark });
     });
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     const heard = (e: MessageEvent) => {
       const d = e.data as { loamz?: string; path?: string } | null;
-      if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "airflow-place" || typeof d.path !== "string") return;
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      if (d?.loamz === "airflow-ready") {
+        postFrameTokens(frame.current, "airflow", origin);
+        return;
+      }
+      if (d?.loamz !== "airflow-place" || typeof d.path !== "string") return;
       document.title = "Pipelines · Loamz Data";
       history.replaceState(history.state, "", hrefOf({ screen: "pipelines-airflow", ws, to: d.path.replace(/^\/airflow-ui\/?/, "") }));
     };
@@ -75,7 +82,7 @@ export function AirflowView({ ws, to }: { ws: string; to: string }) {
             <Loader2 className="animate-spin" aria-hidden /> Opening pipelines…
           </div>
         ) : (
-          <iframe ref={frame} title="Pipelines" src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
+          <iframe ref={frame} title="Pipelines" onLoad={() => postFrameTokens(frame.current, "airflow", origin)} src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
         )}
       </div>
     </div>

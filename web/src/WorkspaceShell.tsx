@@ -31,7 +31,7 @@ import { useLoad, usePath } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { mayOpen, startOf } from "./roles";
-import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
+import { go, hrefOf, navigate, parseRoute, PLAYGROUND, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
 import { JobDetail } from "./screens/JobDetail";
@@ -45,7 +45,6 @@ const Agents = lazy(() => import("./screens/agents/Agents").then((m) => ({ defau
 const Serving = lazy(() => import("./screens/serving/Serving").then((m) => ({ default: m.Serving })));
 const Features = lazy(() => import("./screens/features/Features").then((m) => ({ default: m.Features })));
 const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) => ({ default: m.Knowledge })));
-const Playground = lazy(() => import("./screens/gateway/Playground").then((m) => ({ default: m.Playground })));
 const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ default: m.Gateway })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
 const DashboardsView = lazy(() => import("./screens/DashboardsView").then((m) => ({ default: m.DashboardsView })));
@@ -104,6 +103,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   const me = who.data;
   const mine = me?.workspaces.find((w) => w.id === ws);
   const role = mine?.role;
+  const inPlayground = route.screen === "mlflow-view" && (route.to === PLAYGROUND || route.to.endsWith("/playground") || route.to.includes("/playground?"));
   const inSqlLab = route.screen === "dashboards" && (route.to.startsWith("sqllab") || route.to.startsWith("loamz/sql"));
 
   const places: {
@@ -132,11 +132,12 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "agents" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
-    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
+    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt"].includes(route.screen) || (route.screen === "mlflow-view" && !inPlayground), show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
     { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
-    { to: { screen: "playground", ws }, label: "Playground", icon: MessageCircle, active: route.screen === "playground", show: true, group: "ai" },
+    // MLflow's own Playground (chat with an endpoint you may use, load and save prompts) lives in an experiment: this opens the one you used last.
+    { to: { screen: "mlflow-view", ws, to: PLAYGROUND }, label: "Playground", icon: MessageCircle, active: inPlayground, show: true, group: "ai" },
     { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },
 
     // Alerts: scheduled checks on data, beside jobs and pipelines
@@ -214,7 +215,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
-                {route.screen === "playground" && <Playground ws={ws} />}
                 {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}

@@ -24,3 +24,29 @@ export function setTheme(t: Theme): void {
   }
   applyTheme(t);
 }
+
+const FRAME_TOKEN_MAP: readonly [string, string][] = [
+  ["--background", "--loamz-background"],
+  ["--surface", "--loamz-surface"],
+  ["--card", "--loamz-card"],
+  ["--border", "--loamz-border"],
+  ["--foreground", "--loamz-text"],
+  ["--muted", "--loamz-muted"],
+  ["--accent", "--loamz-accent"],
+  ["--accent-2", "--loamz-accent-2"],
+];
+
+/** Reads the active console design tokens from `:root` so framed tools follow the exact theme without duplicating hex values. */
+export function readFrameTokens(): Record<string, string> {
+  const cs = getComputedStyle(document.documentElement);
+  const out: Record<string, string> = {};
+  for (const [src, dst] of FRAME_TOKEN_MAP) {
+    const val = cs.getPropertyValue(src).trim();
+    if (val) out[dst] = val;
+  }
+  return out;
+}
+
+export function postFrameTokens(frame: HTMLIFrameElement | null, toolName: string, origin: string): void {
+  frame?.contentWindow?.postMessage({ loamz: `${toolName}-tokens`, tokens: readFrameTokens() }, origin);
+}

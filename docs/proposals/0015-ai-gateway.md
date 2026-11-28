@@ -23,9 +23,10 @@ So we do not write a gateway. We govern the one that is there.
 3. **One door for programs.** The SDK, Loamz Agents and the editor call `/api/v1/workspaces/{ws}/gateway/v1/chat/completions` (OpenAI shape) with a Loamz token;
    the door signs the person's identity and forwards, so every call is traced and budgeted under the right person. Agents calling for a person keep the pair of rights.
 4. **Budgets people can read:** per person, per endpoint and per workspace, shown in the console; an exceeded budget answers 429 with a plain reason and writes an alert row.
-5. **Playground** (console page of ours, not the framed one): pick an endpoint you may use, chat, see tokens and cost and the trace link; tools from the functions
-   you may EXECUTE (one place for "call it as me"); compare two endpoints side by side.
-6. **The framed gateway pages** (`#/gateway`, endpoints, usage) are shown to workspace admins only; the Playground and the usage view are for everyone with a grant.
+5. **Playground** is MLflow's own (open source first), framed in the console: pick an endpoint you may use, chat, load and save prompt versions. Its calls go
+   through our door (see "Playground" under Built), never straight to MLflow's gateway.
+6. **MLflow's gateway administration** (`#/gateway`: keys, endpoints, budgets, guardrails) is never reachable from the frame, for anyone; the console's AI Gateway page (ours)
+   is where admins manage it, with audit entries, and where everyone with a grant sees usage.
 
 ## Spike (one day, go or no-go) `scripts/gateway-spike.sh`
 
@@ -91,9 +92,7 @@ Routes the lead builds (door and MLflow proxy, `ai/gateway/`) and Codex/Antigrav
 | `GET /budgets`, `PUT /budgets`, `DELETE /budgets/{id}` | admin | `{items:[{id, scope:"workspace|person|endpoint", target|null, amount_usd, period:"day|week|month", action:"alert|reject", spent_usd, resets_ms}]}` (Codex enforces person and endpoint scopes; workspace scope also written to MLflow by the lead) |
 | `GET /traces?endpoint=&person=&limit=` | admin / own | `{items:[{id, endpoint, person, at_ms, input_tokens, output_tokens, cost_usd, latency_ms, status, mlflow_trace_id}]}` |
 
-Console (Antigravity): sidebar AI/ML gets **Playground** and **AI Gateway**; Playground (endpoint picker from `/v1/models`, chat with streaming, system prompt, temperature, tokens and cost under each
-answer, compare two endpoints side by side, "view trace"); AI Gateway has tabs Endpoints (table, create dialog, access dialog), Keys (write-only), Usage (by person, endpoint, day, with a small bar chart), Budgets, Traces.
-Tools in the Playground come from `GET /api/v1/workspaces/{ws}/functions` (the ones the caller may EXECUTE) and are called with `POST .../functions/{id}/call`.
+Console (Antigravity): sidebar AI/ML gets **Playground** (MLflow's own, framed; see Built) and **AI Gateway**; AI Gateway has tabs Endpoints (table, create dialog, access dialog), Keys (write-only), Usage (by person, endpoint, day, with a small bar chart), Budgets, Traces.
 
 ## Built (15 Nov 2026)
 
@@ -101,4 +100,22 @@ Tools in the Playground come from `GET /api/v1/workspaces/{ws}/functions` (the o
 - **Keys:** MLflow encrypts them with `MLFLOW_CRYPTO_KEK_PASSPHRASE`; the Data server refuses to store a key until `LOAMZ_DATA_GATEWAY_KEK_REF` (the same value, from OpenBao) is set. Dev, e2e and the deploy roles set it.
 - **Usage, calls and budgets** (`ai/gateway/{usage,budgets,api}.rs`): a rollup every 30 s (`LOAMZ_DATA_GATEWAY_SYNC_SECONDS`) copies MLflow's traces (person from `mlflow.auth.username`, tokens from `mlflow.trace.tokenUsage`) into `gateway_calls`, once per trace; usage by person, endpoint or day; the call list; budgets of the workspace, a person or an endpoint over a day, week or month (UTC), enforced in the door (429 when a `reject` budget is used up; `alert` budgets log once per window until the shared notifier exists). Cost is estimated from token counts with a price table (unknown models cost nothing); spend lags the rollup by up to 30 s.
 - **Tests:** `tests/it/gateway.rs` (a fake MLflow with roles, grants, endpoints, keys and traces), step 16 of the browser test (real MLflow and a fake https provider through the door; usage counted from the real trace), `scripts/gateway-spike.sh`.
-- **Not yet:** MLflow's own budgets are not written (ours cover every scope), the alert notification waits for the shared notifier (T-DATA), streaming responses are not counted until their trace lands (the rollup catches them), the framed MLflow gateway pages are still hidden for non-admins.
+- **Not yet:** MLflow's own budgets are not written (ours cover every scope), the alert notification waits for the shared notifier (T-DATA), streaming responses are not counted until their trace lands (the rollup catches them), MLflow's Playground has no tools from our functions (its own tool box is a text form), and its "Query endpoint" box (on an endpoint's page, which is gateway administration) is not served.
+
+### Playground (28 Nov 2026)
+
+The owner chose MLflow's own Playground over ours (the console page `Playground.tsx` is deleted). MLflow 3.18 has a Playground tab per experiment
+(`#/experiments/<id>/playground`). Recorded from the real page (`web/e2e/mlflow-playground.mjs`, driven by `scripts/mlflow-playground-smoke.py`), what it asks of
+the door under `/mlflow-ui/`:
+
+| Request | When | Served by |
+|---|---|---|
+| `GET ajax-api/3.0/mlflow/gateway/endpoints/list` | on opening, and again whenever the page refreshes it | `ai/gateway/playground.rs`: `door::usable` (admins: all; others: only what `gateway_access` grants), chat endpoints only, in MLflow's shape without provider key ids or names, makers or the trace experiment |
+| `POST gateway/mlflow/v1/chat/completions` `{model, messages}` | Submit | `door::forward`, the same path as `/gateway/v1/chat/completions`: usable check (404 otherwise), roles synced, budgets (429), MLflow as the person, usage by the rollup |
+| `GET ajax-api/3.0/mlflow/gateway/secrets/list`, `.../secrets/config`, `.../provider-config`, endpoint `get`, bindings, budgets, guardrails, and every write | endpoint and key pages, and once from the Playground | 404, deny by default (`playground::about`/`allowed`) |
+| `POST ajax-api/2.0/mlflow/runs/search`, `registered-models/search` (prompts), `graphql` | experiment context, "Load prompt" | the existing door |
+
+Before this, in native mode the door passed any gateway call to MLflow as the person, so a message from the page skipped our budgets and a workspace admin (MLflow role `admin`) could
+reach MLflow's gateway administration, and the masked key list, through the frame. Now none of it is. `features_enabled.gateway` stays MLflow's own answer (true) in native mode,
+because the Playground tab needs it; the `#/gateway` sidebar link stays hidden. The sidebar's Playground item opens the frame at the first experiment the person can see (MLflow's Playground
+belongs to an experiment); with none, the console says to create one in a schema of the Catalog. Tests: `tests/it/gateway.rs` (SQLite and Postgres), `scripts/mlflow-playground-smoke.py`.

@@ -28,19 +28,45 @@ export async function* ask(base: string, workspace: string, text: string, catalo
 }
 
 // These types follow the Agents public API, not its implementation.
-export type Agent = { id: string; name: string; role: string; workspace_id: string; allowed_tools?: string[] | null; last_active?: string | null; thread_id?: string | null };
+export type Agent = { id: string; name: string; role: string; data_workspace?: string | null; allowed_tools?: string[] | null; last_active?: string | null; thread_id?: string | null };
 export type AgentTrigger = { name: string; target_name: string; kind?: string; schedule?: string; event_type?: string };
 export type AgentRun = { run_id: string; status: string; duration_ms?: number | null; started_at?: string | null };
 
 export class AgentsError extends Error {
-  constructor(public status: number) { super(status === 404 ? "This item is not available to you." : "Could not load from Loamz Agents."); }
+  constructor(public status: number) {
+    super(status === 404 ? "This item is not available to you." : status === 0 ? "Loamz Agents did not answer: is its server running?" : "Could not load from Loamz Agents.");
+  }
 }
 async function agentsGet<T>(base: string, path: string): Promise<T> {
   const t = await token();
   if (!t) throw new Error("Sign in to continue.");
-  const res = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${t}` } });
+  // A server that is not there must not leave a page waiting: stop after a few seconds and say so.
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(8000) });
+  } catch {
+    throw new AgentsError(0);
+  }
   if (!res.ok) throw new AgentsError(res.status);
   return res.json() as Promise<T>;
 }
-export const listAgents = async (base: string) => (await agentsGet<{ items: Agent[] }>(base, "/api/v1/agents")).items;
+/** The person's agents of one Data workspace (an agent belongs to one, or to none). */
+export const listAgents = async (base: string, workspace: string) =>
+  (await agentsGet<{ items: Agent[] }>(base, `/api/v1/agents?data_workspace=${encodeURIComponent(workspace)}`)).items;
+
+/** A new conversation of the person's: the agents server takes a message only into a thread that exists. */
+export async function newThread(base: string): Promise<string> {
+  const t = await token();
+  if (!t) throw new Error("Sign in to continue.");
+  const res = await fetch(`${base}/api/v1/threads`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => {
+    throw new AgentsError(0);
+  });
+  if (!res.ok) throw new AgentsError(res.status);
+  return ((await res.json()) as { id: string }).id;
+}
 export const listAgentRuns = async (base: string, thread: string) => (await agentsGet<{ items: AgentRun[] }>(base, `/api/v1/threads/${encodeURIComponent(thread)}/runs`)).items;

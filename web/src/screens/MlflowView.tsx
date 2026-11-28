@@ -1,11 +1,12 @@
-import { Activity, Loader2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, Loader2, MessageCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "@/api";
 import { Body, Page, PageEmpty } from "@/design";
 import { useLoad } from "@/hooks";
-import { go, hrefOf } from "@/route";
+import { go, hrefOf, PLAYGROUND } from "@/route";
 import { mlflowOrigin } from "@/site";
-import { getExperiment, resolveCatalogObject } from "./ai/api";
+import { postFrameTokens, readFrameTokens } from "@/theme";
+import { firstExperiment, getExperiment, resolveCatalogObject } from "./ai/api";
 
 /** MLflow tells an experiment for building agents (GenAI) from one for training models by a tag; it opens on Traces or on Runs. */
 export type Kind = "genai" | "training";
@@ -45,14 +46,58 @@ function inWorkspace(place: string, ws: string): string {
   return `${place}${place.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(ws)}`;
 }
 
-/** MLflow's own screens (traces, runs, comparison, versions) inside the console. The page is MLflow's, served by the Data server's door at
- * `/mlflow-ui/` to this person's cookie, so everything it shows has been through the same checks as our own pages. Where you are in it is kept in
- * this page's address, so the back button, a reload and a shared link come back to the same place. */
+/** MLflow's own screens (traces, runs, comparison, versions, and its Playground) inside the console. The page is MLflow's, served by the Data
+ * server's door at `/mlflow-ui/` to this person's cookie, so everything it shows has been through the same checks as our own pages. Where you are
+ * in it is kept in this page's address, so the back button, a reload and a shared link come back to the same place. The place `PLAYGROUND` is
+ * MLflow's Playground in an experiment (it has no page of its own): the one you can see, or a note on how to get one. */
 export function MlflowView({ ws, to }: { ws: string; to: string }) {
+  // The frame moves itself and says where it is (`said`), which this page's address then follows; an address that is not where the frame said it
+  // is (the sidebar's MLflow or Playground, a link) asks for a frame at that place.
+  const [ask, setAsk] = useState({ to, n: 0 });
+  const said = useRef(to);
+  useEffect(() => {
+    if (to === said.current) return;
+    said.current = to;
+    setAsk((a) => ({ to, n: a.n + 1 }));
+  }, [to]);
+  const asked = ask.to;
+  const place = useLoad(async () => {
+    if (asked !== PLAYGROUND) return asked;
+    const id = await firstExperiment(ws);
+    return id ? `experiments/${id}/playground` : null;
+  }, `${ws}:${ask.n}`);
+  if (place.error && !place.data) {
+    return (
+      <Page title="MLflow">
+        <PageEmpty icon={Activity} title="MLflow could not be opened">
+          {place.error.message}
+        </PageEmpty>
+      </Page>
+    );
+  }
+  if (place.data === undefined) {
+    return (
+      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
+        <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
+      </div>
+    );
+  }
+  if (place.data === null) {
+    return (
+      <Page title="Playground">
+        <PageEmpty icon={MessageCircle} title="The Playground works inside an experiment">
+          MLflow keeps what you try there (and the prompts you save) with an experiment. Create one in a schema of the Catalog, then open Playground again.
+        </PageEmpty>
+      </Page>
+    );
+  }
+  return <MlflowFrame key={`${ws}:${ask.n}`} ws={ws} first={place.data} said={said} />;
+}
+
+function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { current: string } }) {
   const [state, setState] = useState<"opening" | { src: string } | { error: string }>("opening");
   const frame = useRef<HTMLIFrameElement>(null);
   // The frame is loaded once, where it was asked to be; after that MLflow moves itself and the address follows.
-  const first = useMemo(() => to, [ws]); // eslint-disable-line react-hooks/exhaustive-deps
   const origin = mlflowOrigin(ws);
   useEffect(() => {
     const say = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, origin);
@@ -63,15 +108,22 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
     const watch = new MutationObserver(() => {
       if (isDark() === dark) return;
       dark = isDark();
+      say({ loamz: "mlflow-tokens", tokens: readFrameTokens() });
       say({ loamz: "mlflow-theme", dark });
     });
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     // It says where in MLflow the person is, so this page's address (back, reload, a shared link) follows.
     const heard = (e: MessageEvent) => {
       const d = e.data as { loamz?: string; hash?: string } | null;
-      if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      if (d?.loamz === "mlflow-ready") {
+        postFrameTokens(frame.current, "mlflow", origin);
+        return;
+      }
+      if (d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
       document.title = "MLflow · Loamz Data";
-      history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: d.hash.replace(/^#\/?/, "") }));
+      said.current = d.hash.replace(/^#\/?/, "");
+      history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: said.current }));
     };
     window.addEventListener("message", heard);
     let live = true;
@@ -108,7 +160,7 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
       window.removeEventListener("message", heard);
       watch.disconnect();
     };
-  }, [ws, origin, first]);
+  }, [ws, origin, first, said]);
 
   if (state !== "opening" && "error" in state) {
     return (
@@ -128,7 +180,7 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
               <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
             </div>
           ) : (
-            <iframe ref={frame} title="MLflow" src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
+            <iframe ref={frame} title="MLflow" onLoad={() => postFrameTokens(frame.current, "mlflow", origin)} src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
           )}
         </div>
       </div>

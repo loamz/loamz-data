@@ -19,7 +19,7 @@ function useData<T>(load: () => Promise<T>, key: string): Load<T> {
 }
 function State<T>({ value, empty, children }: { value: Load<T[]>; empty: string; children: (items: T[]) => ReactNode }) {
   if (value.loading) return <p className="text-sm text-muted">Loading…</p>;
-  if (value.error) return <p role="alert" className="text-sm text-muted">{(value.error instanceof AgentsError || value.error instanceof api.ApiError) && value.error.status === 404 ? "You can't see this." : "Could not load this information. Try again later."}</p>;
+  if (value.error) return <p role="alert" className="text-sm text-muted">{(value.error instanceof AgentsError || value.error instanceof api.ApiError) && value.error.status === 404 ? "You can't see this." : value.error instanceof AgentsError && value.error.status === 0 ? value.error.message : "Could not load this information. Try again later."}</p>;
   if (!value.data?.length) return <p className="text-sm text-muted">{empty}</p>;
   return <>{children(value.data)}</>;
 }
@@ -29,13 +29,13 @@ function Row({ children }: { children: ReactNode }) { return <div className="fle
 export function Agents({ ws, id }: { ws: string; id: string | null }) {
   const base = agentsUrl;
   const connected = !!base;
-  const people = useData<Agent[]>(async () => base ? (await listAgents(base)).filter((agent) => agent.workspace_id === ws) : [], `${base}-${ws}`);
+  const people = useData<Agent[]>(async () => base ? await listAgents(base, ws) : [], `${base}-${ws}`);
   const tools = useData<api.FunctionTool[]>(async () => base ? api.functionTools(ws) : [], `${ws}-tools`);
   // Trigger lists are tenant-wide and the webhook list currently returns secrets.
   // Do not fetch them into the browser until the API is workspace-scoped and redacted.
   const runs = useData<Run[]>(async () => {
     if (!base) return [];
-    const agents = (await listAgents(base)).filter((agent) => agent.workspace_id === ws);
+    const agents = await listAgents(base, ws);
     const groups = await Promise.all(agents.filter((a) => a.thread_id).map(async (a) => {
       const items = await listAgentRuns(base, a.thread_id!);
       return items.map((run) => ({ ...run, agent: a.name }));
