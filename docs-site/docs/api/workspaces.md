@@ -123,7 +123,7 @@ Requires EXECUTE and the caller's own rights on every input. Arguments are limit
 
 **Read a knowledge base and its index state**
 
-Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base. A definition has description, sources, strategies, refresh and embedding. The `embedding` field names a gateway endpoint of kind embedding and is required with (only with) a hybrid strategy; a graph strategy has kind graph and an `extractor` naming a chat endpoint. The endpoints must exist and be usable by the creator.
+Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base. A definition has description, sources, strategies, refresh and embedding. `refresh` has a `mode` of `manual` (indexed when a person asks) or `on_change` (the server looks at the sources every 15 minutes, as the knowledge base's owner with the owner's current rights, and queues an index when a volume's files changed by content hash or a table got a new version; at most two such indexes an hour, and none while one is running). The answer also has `refresh.mode`, and for those who may MODIFY, `refresh.checked_ms` and `refresh.note` (why the last look did not index, empty when all is well). `last_run` has `automatic`, and `left_out_count` and `left_out` (the first 50 files the index did not take, each with its path and a plain reason such as not a kind of file that is read, protected by a password, no text to read, too large, or could not be read). A knowledge base is `ready` with those files named, never silently without them. Markdown, HTML, text, PDF and Word (.docx) files are read. The `embedding` field names a gateway endpoint of kind embedding and is required with (only with) a hybrid strategy; a graph strategy has kind graph and an `extractor` naming a chat endpoint. The endpoints must exist and be usable by the creator.
 
 ### Parameters
 
@@ -2911,7 +2911,7 @@ Needs WRITE on the volume. In this order: the thread is closed to new saved resu
 
 **The MLflow tracking address of a workspace (read calls).**
 
-Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (`MLFLOW_TRACKING_URI`) with a Loamz access token (`MLFLOW_TRACKING_TOKEN`). Below it only the requests listed in docs/design/mlflow-contract.md exist, and only those marked as built: experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`, and a run's files (`api/2.0/mlflow-artifacts/artifacts`: list with `?path=`, and `GET` of one file, which is sent as a download; needs SELECT). An experiment is named `catalog.schema.name` and is a catalog object: reading needs SELECT, writing MODIFY, creating CREATE_EXPERIMENT on the schema. Anything else answers 404. Errors are in MLflow's shape (`error_code`, `message`).
+Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (`MLFLOW_TRACKING_URI`) with a Loamz access token (`MLFLOW_TRACKING_TOKEN`). Below it only the requests listed in docs/design/mlflow-contract.md exist, and only those marked as built: experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`, and a run's, trace's or logged model's files (`api/2.0/mlflow-artifacts/artifacts`: list with `?path=`, and `GET` of one file, which is sent as a download; needs SELECT). A logged model (`api/2.0/mlflow/logged-models/m-…`, MLflow 3's `log_model`) is read with SELECT on its experiment, its files at `<experiment>/models/<m-id>/artifacts/<path>`; `logged-models/<id>/artifacts/directories` lists them, `model-versions/get-download-uri` answers `models:/<m-id>` for a model's version. An experiment is named `catalog.schema.name` and is a catalog object: reading needs SELECT, writing MODIFY, creating CREATE_EXPERIMENT on the schema. Anything else answers 404. Errors are in MLflow's shape (`error_code`, `message`).
 
 ### Parameters
 
@@ -2936,7 +2936,7 @@ Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (
 
 **The MLflow tracking address of a workspace (write and search calls).**
 
-As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`. Searches return only what the caller may see, with no total and no next-page token for experiments. `v1/traces` takes OpenTelemetry spans (`OTEL_EXPORTER_OTLP_ENDPOINT`): `application/x-protobuf`, uncompressed, header `x-mlflow-experiment-id`, needs MODIFY on the experiment, 4 MiB and 10,000 spans at most. A credential anywhere refuses the request; span content is replaced by a note unless the experiment keeps it; each trace belongs to the person who first sent spans for it. The answer is an empty protobuf export response. Traces and evaluation (`mlflow.genai.evaluate` with code scorers): `api/3.0/mlflow/traces` (a trace's record; needs MODIFY on the experiment), `traces/search`, `traces/<id>/assessments` (the scores of an evaluation), `traces/<id>/tags`, `link-to-run` and `delete-traces` name traces only. A trace belongs to the first person who sends spans or a record for its id, and is private to them and to anyone with MANAGE on its experiment; naming another person's trace id answers 404. Evaluation datasets (`api/3.0/mlflow/datasets/…`), registered scorers and outside judges are not served.
+As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`, `outputs`; logged models: `logged-models` (create: needs MODIFY on the experiment, and a `source_run_id` must be a run of it), `logged-models/search` (only the experiments named, every one readable), `logged-models/<id>/params`; `model-versions/create` for a registered model takes only a logged model that was finalized READY and that the caller may read (its `model_id`, or a `source` of `models:/<m-id>`): the source that is kept is written by the server, never the client's. Searches return only what the caller may see, with no total and no next-page token for experiments. `v1/traces` takes OpenTelemetry spans (`OTEL_EXPORTER_OTLP_ENDPOINT`): `application/x-protobuf`, uncompressed, header `x-mlflow-experiment-id`, needs MODIFY on the experiment, 4 MiB and 10,000 spans at most. A credential anywhere refuses the request; span content is replaced by a note unless the experiment keeps it; each trace belongs to the person who first sent spans for it. The answer is an empty protobuf export response. Traces and evaluation (`mlflow.genai.evaluate` with code scorers): `api/3.0/mlflow/traces` (a trace's record; needs MODIFY on the experiment), `traces/search`, `traces/<id>/assessments` (the scores of an evaluation), `traces/<id>/tags`, `link-to-run` and `delete-traces` name traces only. A trace belongs to the first person who sends spans or a record for its id, and is private to them and to anyone with MANAGE on its experiment; naming another person's trace id answers 404. Evaluation datasets (`api/3.0/mlflow/datasets/…`), registered scorers and outside judges are not served.
 
 ### Parameters
 
@@ -2991,7 +2991,7 @@ As the read calls: `experiments/create`, `search`, `update` (refused), `delete`,
 
 **The MLflow tracking address of a workspace (registry updates).**
 
-`registered-models/update`, for registered models and prompts.
+`registered-models/update`, for registered models and prompts; `logged-models/<id>` (finalize: `status` READY or failed; READY needs the `MLmodel` file and no file arriving, and from then the model's files do not change) and `logged-models/<id>/tags`.
 
 ### Parameters
 
@@ -3021,7 +3021,7 @@ As the read calls: `experiments/create`, `search`, `update` (refused), `delete`,
 
 **Delete a file of a run, or the registry's deletes.**
 
-`api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY), `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.
+`api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY; not a logged model's single file), `logged-models/<id>` (needs MODIFY; only a model that is not READY: a finished one goes with its experiment) and `logged-models/<id>/tags/<key>`, `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.
 
 ### Parameters
 
@@ -3476,7 +3476,7 @@ Returns where a securable comes from and goes to. Nodes the caller may not BROWS
 
 **Read a serving endpoint definition and current state. Requires SELECT.**
 
-last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable.
+last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable. served_version is the model version the current run loaded (an alias is fixed to one version at the run's first request for files), null until then.
 
 ### Responses
 

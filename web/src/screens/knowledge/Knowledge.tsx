@@ -6,8 +6,9 @@ import { Button, Checkbox, Dialog, DialogContent, DialogFooter, Input, Page, Pag
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
 import { foldersFromFiles } from "./paths";
-import { indexLabel, isBusy, lastIndexed, mayChange, needsRebuild, POLL_MS, stateText } from "./state";
+import { indexLabel, isBusy, lastIndexed, leftOut, mayChange, needsRebuild, POLL_MS, refreshLine, refreshText, stateText } from "./state";
 
+const refreshModes = ["manual", "on_change"] as const satisfies readonly api.KnowledgeRefresh[];
 const strategies = ["hybrid", "tree", "graph"] as const;
 type Strategy = typeof strategies[number];
 const explain: Record<Strategy, string> = {
@@ -61,7 +62,7 @@ function CreateKnowledge({ ws, open, onClose, onCreated }: { ws: string; open: b
   const [schemas, setSchemas] = useState<Choice[]>([]), [sources, setSources] = useState<Choice[]>([]), [models, setModels] = useState<{ id: string; kind: string }[]>([]);
   const [schema, setSchema] = useState(""), [name, setName] = useState(""), [description, setDescription] = useState("");
   const [sourceKind, setSourceKind] = useState<"volume" | "table">("volume"), [source, setSource] = useState(""), [folder, setFolder] = useState(""), [globs, setGlobs] = useState("**/*.md"), [textColumn, setTextColumn] = useState(""), [idColumn, setIdColumn] = useState("");
-  const [added, setAdded] = useState<api.KnowledgeSource[]>([]), [selected, setSelected] = useState<Strategy[]>(["tree"]), [embedding, setEmbedding] = useState(""), [extractor, setExtractor] = useState("");
+  const [added, setAdded] = useState<api.KnowledgeSource[]>([]), [selected, setSelected] = useState<Strategy[]>(["tree"]), [embedding, setEmbedding] = useState(""), [extractor, setExtractor] = useState(""), [refresh, setRefresh] = useState<api.KnowledgeRefresh>("manual");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [loading, setLoading] = useState(false);
   const [folders, setFolders] = useState<Choice[]>([]), [columns, setColumns] = useState<Choice[]>([]), [sourceLoading, setSourceLoading] = useState(false);
   useEffect(() => { if (!open) return; let live = true; setLoading(true); setError("");
@@ -85,7 +86,7 @@ function CreateKnowledge({ ws, open, onClose, onCreated }: { ws: string; open: b
   }
   async function create() {
     if (!schema || !name.trim() || !added.length || !selected.length || (selected.includes("hybrid") && !embedding) || (selected.includes("graph") && !extractor)) { setError("Choose a schema, name, source, strategies and their required endpoints."); return; }
-    const definition: api.KnowledgeDefinition = { description: description.trim(), sources: added, strategies: selected.map((s) => s === "hybrid" ? { kind: s, chunk: { size: 800, overlap: 100 } } : s === "graph" ? { kind: s, extractor } : { kind: s }), refresh: { mode: "manual" }, ...(selected.includes("hybrid") ? { embedding } : {}) };
+    const definition: api.KnowledgeDefinition = { description: description.trim(), sources: added, strategies: selected.map((s) => s === "hybrid" ? { kind: s, chunk: { size: 800, overlap: 100 } } : s === "graph" ? { kind: s, extractor } : { kind: s }), refresh: { mode: refresh }, ...(selected.includes("hybrid") ? { embedding } : {}) };
     setBusy(true); setError(""); try { await api.createKnowledge(ws, schema, name.trim(), definition); onCreated(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}><DialogContent title="Create knowledge base" description="Choose the sources and search strategies for this knowledge base.">
@@ -100,6 +101,7 @@ function CreateKnowledge({ ws, open, onClose, onCreated }: { ws: string; open: b
       <h3 className="font-medium">Strategies</h3>{strategies.map((s) => <div key={s} className="flex flex-col gap-1"><Checkbox label={s} checked={selected.includes(s)} onChange={(e) => setSelected(e.target.checked ? [...selected, s] : selected.filter((v) => v !== s))} /><p className="text-muted">{explain[s]}</p></div>)}
       {selected.includes("hybrid") && <ModelChoice label="Embedding model" kind="embedding" models={models} value={embedding} onChange={setEmbedding} />}
       {selected.includes("graph") && <ModelChoice label="Graph model" kind="chat" models={models} value={extractor} onChange={setExtractor} />}
+      <label>Refresh<Select aria-label="Refresh" value={refresh} onValueChange={(v) => setRefresh(v as api.KnowledgeRefresh)} options={refreshModes.map((m) => ({ value: m, label: refreshText[m] }))} /></label>
     </div><DialogFooter><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => void create()} disabled={busy || loading}>{busy ? "Creating…" : "Create"}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
@@ -109,6 +111,14 @@ function ModelChoice({ label, kind, models, value, onChange }: { label: string; 
   const options = models.filter((m) => m.kind === kind).map((m) => ({ value: m.id, label: m.id }));
   if (!options.length) return <p className="text-muted">{label}: you can use no {kind} endpoint yet. A workspace admin adds one in the AI gateway and gives you access.</p>;
   return <label>{label}<Select aria-label={label} value={value} onValueChange={onChange} options={options} /></label>;
+}
+
+/** The files the newest index did not take, and why: a knowledge base is never shown as complete when part of its folder is missing. */
+function LeftOut({ k }: { k: api.Knowledge }) {
+  const { count, files, more } = leftOut(k);
+  if (!count) return null;
+  return <div role="status" className="flex flex-col gap-1"><p>{count.toLocaleString()} {count === 1 ? "file was" : "files were"} left out of this index:</p>
+    <ul className="flex flex-col gap-0.5 text-muted">{files.map((f) => <li key={f.path}>{f.path}: {f.reason}</li>)}{more > 0 && <li>and {more.toLocaleString()} more</li>}</ul></div>;
 }
 
 function KnowledgeDetail({ ws, id }: { ws: string; id: string }) {
@@ -135,6 +145,8 @@ function KnowledgeDetail({ ws, id }: { ws: string; id: string }) {
           <p className="inline-flex items-center gap-2"><StateMark state={k.state} />{stateText[k.state]}</p>
           <p>{k.documents.toLocaleString()} documents · {k.chunks.toLocaleString()} chunks · last indexed {lastIndexed(k)}</p>
           {k.last_run?.error && <p role="alert" className="text-danger">{k.last_run.error}</p>}
+          <LeftOut k={k} />
+          {refreshLine(k) && <p className="text-muted">{refreshLine(k)}{k.refresh.note ? ` ${k.refresh.note[0].toUpperCase()}${k.refresh.note.slice(1)}.` : ""}</p>}
           {mayChange(k) && <div className="flex flex-wrap gap-2"><Button variant="primary" disabled={busy || indexing} onClick={() => index(false)}>{indexing ? "Indexing…" : indexLabel(k)}</Button>{needsRebuild(k) && <Button variant="secondary" disabled={busy || indexing} onClick={() => index(true)}>Rebuild</Button>}{k.last_run && <Button variant="secondary" onClick={() => go({ screen: "run", ws, id: k.last_run!.run_id })}>View run</Button>}</div>}
         </div></TabsContent>
         {k.definition && <TabsContent value="sources"><div className="flex flex-col gap-2 p-2 text-sm">{k.definition.sources.map((s) => <div key={s.path} className="flex flex-col"><span>{s.path}</span><span className="text-muted">{s.kind === "volume" ? `Files matching ${s.globs.join(", ")}` : `Table text in ${s.text_column}, rows named by ${s.id_column}`}</span></div>)}</div></TabsContent>}
