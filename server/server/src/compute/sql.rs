@@ -282,12 +282,13 @@ impl<S: std::hash::BuildHasher> VisitorMut for Wrap<'_, S> {
 // an underscore, which is forbidden for Loamz catalog names.
 const SYSTEM_ALIAS: &str = "_loamz_system";
 
-pub fn execution_name(name: &str) -> Option<String> {
+#[must_use]
+pub(super) fn execution_name(name: &str) -> Option<String> {
     name.strip_prefix("system.")
         .map(|suffix| format!("{SYSTEM_ALIAS}.{suffix}"))
 }
 
-pub fn execution_sql(sql: &str) -> Result<String, String> {
+pub(super) fn execution_sql(sql: &str) -> Result<String, String> {
     let mut statements = Parser::parse_sql(&DuckDbDialect {}, sql)
         .map_err(|e| format!("the execution statement could not be parsed: {e}"))?;
     let [statement] = statements.as_mut_slice() else {
