@@ -2,6 +2,7 @@
 # job succeeds (the sandbox has no network).
 import fnmatch
 import hashlib
+import html.parser
 import json
 import os
 import re
@@ -10,7 +11,6 @@ import sys
 import duckdb
 import loamz
 from pyarrow.fs import FileSelector, FileType
-from loamz.server.agents.features.knowledge.documents.reader import read_document
 
 SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
 MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -18,6 +18,89 @@ MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_RECORDS = 100_000
 records = 0
 total_bytes = 0
+
+
+class Section:
+    """A run of text under a path of headings (`heading_path`, outermost first); `title` is the innermost."""
+
+    def __init__(self, heading_path, text):
+        self.heading_path = heading_path
+        self.title = heading_path[-1] if heading_path else ""
+        self.text = text
+
+
+class Document:
+    def __init__(self, sections):
+        self.sections = sections
+
+
+class _Html(html.parser.HTMLParser):
+    """Text of a page as Markdown-like lines: headings become `#` lines, scripts and styles are dropped."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lines, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.lines.append("\n" + "#" * int(tag[1]) + " ")
+        elif tag in ("p", "div", "li", "br", "tr", "section"):
+            self.lines.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self.skip:
+            self.skip -= 1
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.lines.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.lines.append(data)
+
+
+TEXT_SUFFIXES = {".txt", ".text", ".log", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".rst", ".sql", ".py"}
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
+HTML_SUFFIXES = {".html", ".htm"}
+
+
+def read_document(data, filename):
+    """Sections of a document, by its headings. Markdown and HTML have headings; other text is one section titled by its file name.
+    Anything else (a PDF, an office file, an image) is not read here: say so by returning None, so the file is left out and named."""
+    suffix = os.path.splitext(filename)[1].lower()
+    if suffix not in TEXT_SUFFIXES | MARKDOWN_SUFFIXES | HTML_SUFFIXES or b"\0" in data[:4096]:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    if suffix in HTML_SUFFIXES:
+        parser = _Html()
+        parser.feed(text)
+        text = "".join(parser.lines)
+        suffix = ".md"
+    if suffix not in MARKDOWN_SUFFIXES:
+        return Document([Section([filename], text.strip())] if text.strip() else [])
+    sections, stack, body, fenced = [], [], [], False
+
+    def close():
+        value = "\n".join(body).strip()
+        if value:
+            sections.append(Section([title for _, title in stack] or [filename], value))
+        body.clear()
+
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        heading = None if fenced else re.fullmatch(r"\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*", line)
+        if heading:
+            close()
+            level = len(heading.group(1))
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            stack.append((level, heading.group(2) or "(untitled)"))
+        else:
+            body.append(line)
+    close()
+    return Document(sections)
 
 
 def write(handle, record):
@@ -59,6 +142,10 @@ def add_document(source, path, data, chunk_size, chunk_overlap, outputs):
     content_hash = hashlib.sha256(data).hexdigest()
     filename = os.path.basename(path) or "document.txt"
     document = read_document(data, filename)
+    if document is None:
+        # Said in the run's own output, which the person who asked can read; the rest of the files are still indexed.
+        print("left out (not a kind of file that is read): " + path, file=sys.stderr)
+        return
     write(outputs["chunks"], {
         "type": "document", "source_id": source["id"], "source_kind": source["kind"],
         "path": path, "content_hash": content_hash

@@ -167,6 +167,34 @@ fn data_depends_on_no_agents_code() {
         }
     }
 
+    // Nor does a Python file that runs in a sandbox (an indexing or import job): it may not import what the Agents product ships.
+    fn python_files(dir: &Path, out: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                python_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "py") {
+                out.push((
+                    path.display().to_string(),
+                    fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    let mut scripts = Vec::new();
+    for crate_dir in ["server/runner/src", "server/server/src"] {
+        python_files(&root.join(crate_dir), &mut scripts);
+    }
+    assert!(scripts.len() >= 3, "found the sandbox scripts");
+    for (path, src) in scripts {
+        assert!(
+            !src.contains("loamz.server")
+                && !src.contains("loamz_agents")
+                && !src.contains(".agents."),
+            "{path} imports Agents code: Data must not depend on Agents"
+        );
+    }
+
     // The web app does not depend on an Agents package either (talking to an Agents address, when one is configured, is a call, not a dependency).
     let package: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("web/package.json")).unwrap()).unwrap();
