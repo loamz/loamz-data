@@ -1,5 +1,5 @@
-"""How Superset sees a Loamz connection (its engine-spec plug-in point): schemas named `catalog.schema`, as in the Data catalog, so SQL Lab shows
-every catalog's schemas and writes full table names. Loaded only inside Superset (entry point `superset.db_engine_specs`)."""
+"""How Superset sees a Loamz connection (its engine-spec plug-in point): catalogs and schemas of their own, as in the Data catalog, so SQL Lab
+shows Database, Catalog and Schema. Loaded only inside Superset (entry point `superset.db_engine_specs`)."""
 
 from __future__ import annotations
 
@@ -19,10 +19,7 @@ class LoamzEngineSpec(BaseEngineSpec):
     engine_name = "Loamz"
     drivers = {"https": "Loamz Data"}
     default_driver = "https"
-    # The catalog is part of the schema's name (`system.compute`): SQL Lab lists every catalog's schemas together, and the statement it writes for a table is
-    # `system.compute.runs`, the full name Data requires. A separate catalog switch would give plain schema names and a statement Data refuses.
-    supports_catalog = supports_dynamic_catalog = False
-    supports_dynamic_schema = True
+    supports_catalog = supports_dynamic_catalog = supports_dynamic_schema = True
     # A statement names tables `catalog.schema.table`, so one statement may read several catalogs.
     supports_cross_catalog_queries = True
     # Time grains as DuckDB writes them: statements run on DuckDB.
@@ -35,6 +32,21 @@ class LoamzEngineSpec(BaseEngineSpec):
     def get_catalog_names(cls, database: Database, inspector: Inspector) -> set[str]:
         with inspector.engine.connect() as conn:
             return set(conn.dialect.get_catalog_names(conn))
+
+    @classmethod
+    def get_schema_names(cls, inspector: Inspector) -> set[str]:
+        """The schemas of one catalog, by their own names, as Superset asks for them (it then names the catalog on every later call).
+
+        The driver itself answers `catalog.schema` for a connection with no catalog (what a plain SQLAlchemy client wants); Superset would then look for the
+        default catalog's `compute` and not find `system.compute`, so its tree could not open a schema. With no catalog named, give the default catalog's.
+        """
+        with inspector.engine.connect() as conn:
+            names = conn.dialect.get_schema_names(conn)
+            if getattr(conn.connection, "catalog", None):
+                return set(names)
+            default = next(iter(sorted(conn.dialect.get_catalog_names(conn))), None)
+            prefix = f"{default}."
+            return {n[len(prefix) :] for n in names if default and n.startswith(prefix)}
 
     @classmethod
     def get_default_catalog(cls, database: Database) -> str | None:

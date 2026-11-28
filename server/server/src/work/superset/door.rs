@@ -279,8 +279,8 @@ pub async fn ensure_workspace(app: &App, workspace: &str) -> Result<()> {
                 "allow_cvas": false,
                 "allow_run_async": false,
                 "allow_file_upload": false,
-                // The catalog is part of each schema's name (`system.compute`), so SQL Lab writes full table names; there is no separate catalog switch.
-                "extra": "{\"allow_multi_catalog\": false}",
+                // SQL Lab shows the workspace's catalogs and lets people switch between them.
+                "extra": "{\"allow_multi_catalog\": true}",
             })),
         )
         .await?;
