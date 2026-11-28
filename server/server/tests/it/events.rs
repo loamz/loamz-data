@@ -46,7 +46,7 @@ async fn a_file_arriving_is_told_only_to_those_who_may_read_it(s: Server) {
         .to_owned();
     assert_eq!(
         s.upload(&ws, &volume, "a.csv", &ana(), b"1,2").await.status,
-        200
+        201
     );
 
     let told = feed(&s, &ws, &bob(), &format!("?after={start}")).await;
@@ -73,7 +73,7 @@ async fn a_file_arriving_is_told_only_to_those_who_may_read_it(s: Server) {
     let next = told["next"].as_str().unwrap().to_owned();
     assert_eq!(
         s.upload(&ws, &volume, "b.csv", &ana(), b"3,4").await.status,
-        200
+        201
     );
     let more = feed(
         &s,

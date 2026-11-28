@@ -63,6 +63,9 @@ Lane C: model versions, serving in gVisor and its page, feature store (Feast), k
 Agents page against a real Agents server, Agents on Data's gateway and MCP, governed skills and MCP-server registries, agents held to endpoint access.
 Gates: full-check holds the build lock and builds like it tests; browser test 27/27 on merged main; upgrade drill from the last release (SQLite) passes.
 
+### Done 2026-11-28 in the Agents plan
+P0 (fake pipelines and no-op triggers deleted, placeholders gone, sealing keys can be required) and the first cut of P1 and P2: automations in the Agents repo (schedule, webhook, Data event; each acts as its own Data service principal, a run is started once per event, daily and hourly limits, paused after three failures) and Data's event feed. Merged, focused tests green; the full check and the browser test are still to run. Still to build: the `agent` step in pipelines, the Automations tab (console), more event kinds (alerts, pipeline runs), an audit API in Agents (P3).
+
 ### Now (the Agents plan is `docs/product/agents-enterprise-plan.md`: governed foundation first, then the builder)
 | Owner | Doing | Where |
 |---|---|---|
