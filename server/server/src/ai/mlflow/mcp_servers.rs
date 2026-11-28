@@ -28,6 +28,55 @@ use crate::{
 };
 
 const PREFIX: &str = "api/3.0/mlflow/mcp-servers";
+const DATA_MCP_NAME: &str = "loamz.data/mcp";
+const DATA_MCP_ENDPOINT_ID: &str = "loamz-data-mcp";
+
+fn data_mcp_endpoint(ctx: &WsCtx) -> Value {
+    json!({
+        "id": DATA_MCP_ENDPOINT_ID,
+        "server_name": DATA_MCP_NAME,
+        "url": format!("/api/v1/workspaces/{}/mcp", ctx.workspace.id),
+        "transport_type": "streamable-http",
+        "workspace": ctx.workspace.id,
+        "server_version": "1.0.0",
+        "resolved_version": "1.0.0",
+    })
+}
+
+fn data_mcp_version(ctx: &WsCtx) -> Value {
+    let url = format!("/api/v1/workspaces/{}/mcp", ctx.workspace.id);
+    json!({
+        "name": DATA_MCP_NAME,
+        "version": "1.0.0",
+        "workspace": ctx.workspace.id,
+        "status": "active",
+        "server_json": {
+            "name": DATA_MCP_NAME,
+            "version": "1.0.0",
+            "title": "Loamz Data MCP",
+            "description": "Built-in Loamz Data MCP server for this workspace",
+            "remotes": [{"type": "streamable-http", "url": url}],
+        },
+        "aliases": [],
+        "tags": {"builtin": "true"},
+    })
+}
+
+fn data_mcp_server(ctx: &WsCtx) -> Value {
+    json!({
+        "name": DATA_MCP_NAME,
+        "display_name": "Loamz Data MCP",
+        "description": "Built-in Loamz Data MCP server for this workspace",
+        "icons": [],
+        "workspace": ctx.workspace.id,
+        "status": "active",
+        "access_endpoints": [data_mcp_endpoint(ctx)],
+        "latest_version": "1.0.0",
+        "aliases": [],
+        "tags": {"builtin": "true"},
+        "allowed_actions": ["READ", "USE"],
+    })
+}
 
 fn kept(ctx: &WsCtx, public: &str) -> String {
     super::native::up_name(&ctx.workspace.id, public)
@@ -183,6 +232,11 @@ pub(super) async fn handle(
         Op::McpServerEndpointSearchAll => search_all_endpoints(app, ctx, query).await,
         Op::McpServerDelete => {
             let (given, _) = name_and_tail_in_path(path)?;
+            if given == DATA_MCP_NAME {
+                return Err(Error::Invalid(
+                    "the built-in Loamz Data MCP server cannot be deleted".into(),
+                ));
+            }
             delete(app, ctx, given).await
         }
         Op::McpServerGet
@@ -192,6 +246,24 @@ pub(super) async fn handle(
         | Op::McpServerEndpointGet
         | Op::McpServerAliasGet => {
             let (given, tail) = name_and_tail_in_path(path)?;
+            if given == DATA_MCP_NAME {
+                return Ok(match op {
+                    Op::McpServerGet => data_mcp_server(ctx),
+                    Op::McpServerVersionSearch => {
+                        json!({"mcp_server_versions": [data_mcp_version(ctx)]})
+                    }
+                    Op::McpServerVersionGet if tail == "/versions/1.0.0" => data_mcp_version(ctx),
+                    Op::McpServerEndpointSearch => {
+                        json!({"mcp_access_endpoints": [data_mcp_endpoint(ctx)]})
+                    }
+                    Op::McpServerEndpointGet
+                        if tail == format!("/endpoints/{DATA_MCP_ENDPOINT_ID}") =>
+                    {
+                        data_mcp_endpoint(ctx)
+                    }
+                    _ => return Err(missing()),
+                });
+            }
             server_for(app, ctx, given, Privilege::Select).await?;
             let up = upstream_path(ctx, given, tail);
             let pairs: Vec<(&str, &str)> = query
@@ -219,6 +291,11 @@ pub(super) async fn handle(
         | Op::McpServerVersionSetTag
         | Op::McpServerVersionDeleteTag => {
             let (given, tail) = name_and_tail_in_path(path)?;
+            if given == DATA_MCP_NAME {
+                return Err(Error::Invalid(
+                    "the built-in Loamz Data MCP server cannot be modified".into(),
+                ));
+            }
             server_for(app, ctx, given, Privilege::Modify).await?;
             let up = upstream_path(ctx, given, tail);
             let method = match op {
@@ -337,7 +414,10 @@ async fn search(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Va
         .unwrap_or(100)
         .clamp(1, MAX_SEARCH);
     let filter = query_of(query, "filter_string");
-    let mut out: Vec<Value> = Vec::new();
+    let mut out: Vec<Value> = vec![data_mcp_server(ctx)];
+    if out.len() == want {
+        return Ok(json!({"mcp_servers": out}));
+    }
     let mut token: Option<String> = None;
     let page = PAGE.to_string();
     for _ in 0..MAX_PAGES {
@@ -400,7 +480,7 @@ async fn search_all_endpoints(app: &App, ctx: &WsCtx, query: &[(String, String)]
         None,
     )
     .await?;
-    let mut out: Vec<Value> = Vec::new();
+    let mut out: Vec<Value> = vec![data_mcp_endpoint(ctx)];
     for mut item in got["mcp_access_endpoints"]
         .as_array()
         .cloned()
