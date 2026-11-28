@@ -45,8 +45,10 @@ const GIVE_UP: Duration = Duration::from_secs(7);
 
 /// One connection per workspace connection (and its pinned secret version), which carries many reads at once, so a read does not pay for
 /// TLS and a login each time. The lock is held only to look and to put, never while talking to a database.
-fn clients() -> &'static Mutex<HashMap<String, (String, Arc<Client>)>> {
-    static CLIENTS: OnceLock<Mutex<HashMap<String, (String, Arc<Client>)>>> = OnceLock::new();
+type Clients = Mutex<HashMap<String, (String, Arc<Client>)>>;
+
+fn clients() -> &'static Clients {
+    static CLIENTS: OnceLock<Clients> = OnceLock::new();
     CLIENTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
