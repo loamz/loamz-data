@@ -101,6 +101,7 @@ fn services_form_one_line_with_no_loop() {
         "queries",
         "alerts",
         "mlflow",
+        "mcp",
         "lifecycle",
     ];
     let mut checked = 0;

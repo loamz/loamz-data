@@ -15,6 +15,7 @@ mod ide;
 mod knowledge;
 mod limits;
 mod lineage;
+mod mcp;
 mod mlflow;
 mod mlflow_native;
 mod pipelines;

@@ -4215,6 +4215,50 @@ paths:
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '413': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/mcp:
+    parameters:
+    - *id002
+    post:
+      summary: Send an MCP Streamable HTTP request with a Loamz bearer token.
+      description: The legacy initialize handshake creates an MCP session. Subsequent requests send the returned Mcp-Session-Id using the same workspace and caller.
+      parameters:
+      - name: Mcp-Session-Id
+        in: header
+        schema: {type: string}
+      - name: MCP-Protocol-Version
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, description: One MCP JSON-RPC message.}
+      responses:
+        '200':
+          description: An MCP JSON-RPC result.
+          content:
+            application/json:
+              schema: {type: object}
+            text/event-stream:
+              schema: {type: string}
+        '202': {description: Notification accepted}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {description: The HTTP Origin or Host is refused}
+        '404': {description: Workspace or session not found}
+    get:
+      summary: Standalone SSE streams are unavailable.
+      responses:
+        '405': {description: Use POST to send MCP messages}
+    delete:
+      summary: Close your MCP session.
+      parameters:
+      - name: Mcp-Session-Id
+        in: header
+        required: true
+        schema: {type: string}
+      responses:
+        '204': {description: Session closed}
+        '404': {description: Workspace or session not found}
 components:
   securitySchemes:
     bearer:
