@@ -231,3 +231,31 @@ pub async fn stdout(
     .fetch_optional(pool)
     .await?)
 }
+
+/// The specification of a run, as saved.
+pub async fn spec_of(pool: &sqlx::AnyPool, run: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT spec FROM runs WHERE id = $1 AND kind = 'serve'")
+            .bind(run)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// Replaces a run's specification only if it is still what was read: two calls resolving at once cannot both win.
+pub async fn replace_spec(
+    conn: &mut sqlx::AnyConnection,
+    run: &str,
+    old: &str,
+    new: &str,
+) -> Result<bool> {
+    let changed = sqlx::query(
+        "UPDATE runs SET spec = $3 WHERE id = $1 AND kind = 'serve' AND state = 'running' AND cancel = 0 AND spec = $2",
+    )
+    .bind(run)
+    .bind(old)
+    .bind(new)
+    .execute(conn)
+    .await?;
+    Ok(changed.rows_affected() == 1)
+}

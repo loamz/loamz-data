@@ -161,7 +161,7 @@ pub async fn lock_run(
     run_id: &str,
 ) -> Result<bool> {
     let done = sqlx::query(
-        "UPDATE mlflow_objects SET created_by = created_by WHERE workspace_id = $1 AND kind IN ('run', 'trace') AND upstream_id = $2",
+        "UPDATE mlflow_objects SET created_by = created_by WHERE workspace_id = $1 AND kind IN ('run', 'trace', 'logged_model') AND upstream_id = $2",
     )
     .bind(workspace)
     .bind(run_id)
@@ -404,6 +404,56 @@ pub async fn uploading(
     .fetch_optional(conn)
     .await?;
     Ok(row.is_some())
+}
+
+/// The marker a logged model gets when it is finalized READY: from then its files no longer change (it is a row of its own, so the check
+/// and the upload's reservation take turns on the model's row, which both lock first).
+pub const MODEL_READY: &str = "logged_model_ready";
+
+/// The marker of a model that is being deleted: it takes no files and cannot be finished, and deleting it again finishes the job.
+pub const MODEL_DELETING: &str = "logged_model_deleting";
+
+/// Whether a logged model is being deleted.
+pub async fn model_is_deleting<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    model_id: &str,
+) -> Result<bool> {
+    Ok(securable_of(e, workspace, MODEL_DELETING, model_id)
+        .await?
+        .is_some())
+}
+
+/// Whether a logged model is finalized READY.
+pub async fn model_is_ready<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    model_id: &str,
+) -> Result<bool> {
+    Ok(securable_of(e, workspace, MODEL_READY, model_id)
+        .await?
+        .is_some())
+}
+
+/// Takes away a logged model: its files' rows, and what the map holds for it.
+pub async fn forget_model(
+    conn: &mut sqlx::AnyConnection,
+    workspace: &str,
+    model_id: &str,
+) -> Result<()> {
+    sqlx::query("DELETE FROM mlflow_artifacts WHERE workspace_id = $1 AND run_id = $2")
+        .bind(workspace)
+        .bind(model_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "DELETE FROM mlflow_objects WHERE workspace_id = $1 AND kind IN ('logged_model', 'logged_model_ready', 'logged_model_deleting') AND upstream_id = $2",
+    )
+    .bind(workspace)
+    .bind(model_id)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Who made an `MLflow` object of this workspace.

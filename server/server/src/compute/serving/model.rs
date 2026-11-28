@@ -78,6 +78,14 @@ pub fn validate(def: &Definition) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The version of the model a serve run loads, fixed at its first request for files: an alias becomes a version once, so every file of the
+/// run comes from one version and the endpoint's status can say which.
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Resolved {
+    pub version: String,
+    pub logged_model: String,
+}
+
 /// The immutable definition and the resolved ownership and model of a serve run.
 #[derive(Deserialize, Serialize)]
 pub(in crate::compute) struct ServeSpec {
@@ -85,6 +93,9 @@ pub(in crate::compute) struct ServeSpec {
     pub owner: String,
     pub model_id: String,
     pub definition: Definition,
+    /// Set once, by the first call for the run's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<Resolved>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]

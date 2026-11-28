@@ -97,7 +97,7 @@ pub(super) fn pairs(query: Option<String>) -> Vec<(String, String)> {
 }
 
 /// A file is sent as a download that a browser may not guess the type of: it is data, never a page.
-fn download(body: Body, size: u64) -> Response {
+pub(super) fn download(body: Body, size: u64) -> Response {
     let mut res = Response::new(body);
     let h = res.headers_mut();
     h.insert(
@@ -191,7 +191,15 @@ async fn handle_in(
     } else {
         serde_json::from_slice(&body).map_err(|_| Error::Invalid("the body is not JSON".into()))?
     };
-    let answer = service::handle(&app, &c, op, path.trim_matches('/'), &query, &json).await?;
+    let answer = Box::pin(service::handle(
+        &app,
+        &c,
+        op,
+        path.trim_matches('/'),
+        &query,
+        &json,
+    ))
+    .await?;
     // What a person has just made is theirs in `MLflow`'s own roles too, before they look at it there.
     let made = matches!(
         op,
@@ -217,6 +225,7 @@ async fn handle_in(
 pub fn routes() -> Routes {
     let base = "/api/v1/workspaces/{ws}/mlflow/{*path}";
     Routes::new()
+        .merge(super::serve_files::routes())
         .get(
             base,
             |State(app): State<Shared>,

@@ -30,16 +30,16 @@ Recorded by `bench/mlflow_contract.py` from the standard client running the oper
 | POST | `/api/2.0/mlflow/experiments/search` | experiments | max_results, view_type | built | yes |
 | POST | `/api/2.0/mlflow/experiments/set-experiment-tag` | experiments | experiment_id, key, value | built | yes |
 | POST | `/api/2.0/mlflow/experiments/update` | experiments | experiment_id, new_name | built | yes |
-| POST | `/api/2.0/mlflow/logged-models` | registry | experiment_id, name, source_run_id, tags | planned | yes |
-| GET | `/api/2.0/mlflow/logged-models/m-{id}` | registry | - | planned | yes |
-| PATCH | `/api/2.0/mlflow/logged-models/m-{id}` | registry | model_id, status | planned | yes |
-| PATCH | `/api/2.0/mlflow/logged-models/m-{id}/tags` | registry | tags | planned | yes |
+| POST | `/api/2.0/mlflow/logged-models` | registry | experiment_id, name, source_run_id, tags | built | yes |
+| GET | `/api/2.0/mlflow/logged-models/m-{id}` | registry | - | built | yes |
+| PATCH | `/api/2.0/mlflow/logged-models/m-{id}` | registry | model_id, status | built | yes |
+| PATCH | `/api/2.0/mlflow/logged-models/m-{id}/tags` | registry | tags | built | yes |
 | POST | `/api/2.0/mlflow/logged-models/search` | registry, runs | experiment_ids, filter | built | yes |
 | GET | `/api/2.0/mlflow/metrics/get-history` | runs | - | built | yes |
-| POST | `/api/2.0/mlflow/model-versions/create` | prompts, registry | description, model_id, name, run_id, source, tags | refuse | yes |
+| POST | `/api/2.0/mlflow/model-versions/create` | prompts, registry | description, model_id, name, run_id, source, tags | built (a model's: only a READY logged model; the source is written by the server) | yes |
 | DELETE | `/api/2.0/mlflow/model-versions/delete` | registry | name, version | built | yes |
 | GET | `/api/2.0/mlflow/model-versions/get` | prompts, registry | - | built | yes |
-| GET | `/api/2.0/mlflow/model-versions/get-download-uri` | registry | - | planned | yes |
+| GET | `/api/2.0/mlflow/model-versions/get-download-uri` | registry | - | built | yes |
 | GET | `/api/2.0/mlflow/model-versions/search` | registry | - | built | yes |
 | POST | `/api/2.0/mlflow/model-versions/set-tag` | registry | key, name, value, version | built | yes |
 | DELETE | `/api/2.0/mlflow/registered-models/alias` | registry | alias, name | built | yes |
@@ -61,7 +61,7 @@ Recorded by `bench/mlflow_contract.py` from the standard client running the oper
 | POST | `/api/2.0/mlflow/runs/log-inputs` | evaluation, runs | datasets, run_id | built | yes |
 | POST | `/api/2.0/mlflow/runs/log-metric` | runs | key, run_id, run_uuid, step, timestamp, value | built | yes |
 | POST | `/api/2.0/mlflow/runs/log-parameter` | runs | key, run_id, run_uuid, value | built | yes |
-| POST | `/api/2.0/mlflow/runs/outputs` | registry | models, run_id | planned | yes |
+| POST | `/api/2.0/mlflow/runs/outputs` | registry | models, run_id | built | yes |
 | POST | `/api/2.0/mlflow/runs/restore` | runs | run_id | built | yes |
 | POST | `/api/2.0/mlflow/runs/search` | runs | experiment_ids, filter, max_results, run_view_type | built | yes |
 | POST | `/api/2.0/mlflow/runs/set-tag` | evaluation, runs | key, run_id, run_uuid, value | built | yes |
@@ -83,7 +83,8 @@ Recorded by `bench/mlflow_contract.py` from the standard client running the oper
 ## What this shows for the gateway
 
 - **A prompt is a registered model.** Registering, loading, aliasing and searching a prompt uses the `registered-models` and `model-versions` endpoints, the same ones a model uses. The gateway must tell the two apart (by the tag and the securable kind) and authorize a prompt call as a prompt.
-- **Saving a model also uses `logged-models` and `runs/outputs`,** not only the registry: four more endpoints that link a model to a run and an experiment, so each link is something to authorize.
+- **Saving a model also uses `logged-models` and `runs/outputs`,** not only the registry: four more endpoints that link a model to a run and an experiment, so each link is something to authorize. A logged model is the experiment's: SELECT reads it, MODIFY changes it, its `source_run_id`, a run's `runs/outputs` and a metric's `model_id` must name the same experiment. Its files are kept by the gateway at `<experiment>/models/<m-id>/artifacts/`, and a model finalized READY takes no more. With MLflow's own workspaces every address it gives a client starts `workspaces/<id>/`; the gateway accepts only this workspace's own.
+- **Logged-model routes carry the id in the path** (`logged-models/m-<hex>`, `/tags`, `/tags/<key>`, `/params`, `/artifacts/directories`), so the allow-list has path patterns (`model::logged_model_route`) as well as fixed names; the id and a tag's key are checked before anything else.
 - **GenAI evaluation uses five examples and one code scorer.** Its request trace and dataset calls are recorded under `evaluation`.
 - **Artifact paths are made of experiment, run and model ids** (`/artifacts/<experiment>/<run>/artifacts/...`, `/artifacts/<experiment>/models/m-<id>/artifacts/...`, `/artifacts/<experiment>/traces/tr-<id>/artifacts/...`): the gateway resolves every segment to a mapped object before it touches a volume, and never lets a client choose the root.
 - **Traces use three doors:** the 2.0 endpoints (delete, tags, link to a run), the 3.0 endpoints (create, get, search, assessments) and OTLP at `/v1/traces`. All three need the same checks, and the OTLP one needs its own size and rate limits.
