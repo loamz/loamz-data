@@ -51,6 +51,7 @@ pub struct Enrolled {
 pub(crate) struct KnowledgeIndex {
     pub kb_id: String,
     pub embedding: String,
+    pub rebuild: bool,
 }
 
 /// Submits the server-authored knowledge extraction job and associates its durable task in the same transaction.
@@ -60,6 +61,7 @@ pub(crate) async fn submit_knowledge_job(
     req: JobRequest,
     kb_id: &str,
     embedding: &str,
+    rebuild: bool,
 ) -> Result<Run> {
     submit_job_inner(
         app,
@@ -68,6 +70,7 @@ pub(crate) async fn submit_knowledge_job(
         Some(KnowledgeIndex {
             kb_id: kb_id.to_owned(),
             embedding: embedding.to_owned(),
+            rebuild,
         }),
     )
     .await
@@ -924,8 +927,8 @@ async fn queue(
             .ok_or_else(|| Error::Internal("an indexing job has no output volume".into()))?;
         sqlx::query(
             "INSERT INTO kb_index_runs \
-             (run_id, kb_id, output_volume_id, requested_by, embedding, state, created_ms, updated_ms) \
-             VALUES ($1, $2, $3, $4, $5, 'queued', $6, $6)",
+             (run_id, kb_id, output_volume_id, requested_by, embedding, rebuild, state, created_ms, updated_ms) \
+             VALUES ($1, $2, $3, $4, $5, $7, 'queued', $6, $6)",
         )
         .bind(&run.id)
         .bind(&knowledge.kb_id)
@@ -933,6 +936,7 @@ async fn queue(
         .bind(&ctx.identity.subject)
         .bind(&knowledge.embedding)
         .bind(now_ms())
+        .bind(i64::from(knowledge.rebuild))
         .execute(&mut *uow.tx)
         .await?;
     }

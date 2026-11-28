@@ -404,7 +404,7 @@ paths:
   /api/v1/workspaces/{ws}/knowledge/{id}:
     get:
       summary: Read a knowledge base and its index state
-      description: Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base.
+      description: Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base. A definition has description, sources, strategies, refresh and embedding. The `embedding` field names a gateway endpoint of kind embedding and is required with (only with) a hybrid strategy; a graph strategy has kind graph and an `extractor` naming a chat endpoint. The endpoints must exist and be usable by the creator.
       parameters:
         - in: path
           name: ws
@@ -420,7 +420,7 @@ paths:
   /api/v1/workspaces/{ws}/knowledge/{id}/index:
     post:
       summary: Queue a knowledge-base index run
-      description: Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
+      description: Requires MODIFY on the knowledge base, current READ_VOLUME or SELECT on each source, and use of the gateway endpoints its definition names (`embedding` for a hybrid strategy, `extractor` for a graph). The extraction job runs as the caller with only its declared inputs and writes JSONL output; after it succeeds the server embeds the chunks and reads the graph out of them through the gateway as the caller (budgets, usage and traces apply), then keeps the result. A gateway refusal or failure is the run's error (`last_run.error` on the knowledge base). The vector size and model are kept per knowledge base; an endpoint whose model changed is refused with a request to index again with `rebuild`.
       parameters:
         - in: path
           name: ws
@@ -430,6 +430,14 @@ paths:
           name: id
           required: true
           schema: {type: string}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rebuild: {type: boolean, default: false, description: Index every document again from scratch, replacing all vectors}
       responses:
         '202': {description: The queued indexing run}
         '400': {$ref: '#/components/responses/Problem'}
@@ -437,7 +445,7 @@ paths:
   /api/v1/workspaces/{ws}/knowledge/{id}/search:
     post:
       summary: Search a knowledge base
-      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
+      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting. A hybrid search embeds the query through the gateway as the caller, who therefore needs use of the knowledge base's embedding endpoint (404 without it); nothing is asked of the gateway when the caller may read no source. `409` when the endpoint's model changed since the index was made.
       parameters:
         - in: path
           name: ws

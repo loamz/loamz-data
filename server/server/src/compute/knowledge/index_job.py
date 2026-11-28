@@ -1,4 +1,5 @@
-# Extracts documents in the sandbox. The server embeds and persists the JSONL output after this job succeeds.
+# Extracts documents in the sandbox. The server embeds, reads the graph out with the gateway's models, and persists the JSONL output after this
+# job succeeds (the sandbox has no network).
 import fnmatch
 import hashlib
 import json
@@ -48,7 +49,7 @@ def chunks(text, size, overlap):
         start += step
 
 
-def add_document(source, path, data, chunk_size, chunk_overlap, outputs, graph_enabled):
+def add_document(source, path, data, chunk_size, chunk_overlap, outputs):
     global total_bytes
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("a source file exceeds the indexing limit")
@@ -88,23 +89,6 @@ def add_document(source, path, data, chunk_size, chunk_overlap, outputs, graph_e
                 "title": section.title, "text": text, "tokens": terms,
                 "content_hash": content_hash
             })
-            if graph_enabled:
-                entities = sorted(set(re.findall(r"\b[A-Z][A-Za-z0-9_-]{2,}\b", text)))[:8]
-                node_ids = []
-                for name in entities:
-                    node_id = digest(name.lower())
-                    node_ids.append(node_id)
-                    write(outputs["graph"], {
-                        "type": "node",
-                        "source_id": source["id"], "path": path, "chunk_id": chunk_id,
-                        "node_id": node_id, "kind": "entity", "name": name
-                    })
-                for left, right in zip(node_ids, node_ids[1:]):
-                    write(outputs["graph"], {
-                        "type": "edge",
-                        "source_id": source["id"], "path": path, "chunk_id": chunk_id,
-                        "src": left, "rel": "co-occurs", "dst": right
-                    })
     for node in outline.values():
         write(outputs["outline"], node)
 
@@ -162,21 +146,15 @@ def main():
         (strategy.get("chunk", {}) for strategy in SPEC["strategies"] if strategy["kind"] == "hybrid"),
         {"size": 800, "overlap": 100},
     )
-    graph_enabled = any(strategy["kind"] == "graph" for strategy in SPEC["strategies"])
     os.makedirs("/workspace", exist_ok=True)
     with open("/workspace/chunks.jsonl", "w", encoding="utf-8") as chunks_file, \
-         open("/workspace/outline.jsonl", "w", encoding="utf-8") as outline_file, \
-         open("/workspace/graph.jsonl", "w", encoding="utf-8") as graph_file:
-        outputs = {
-            "chunks": chunks_file, "outline": outline_file,
-            "graph": graph_file
-        }
+         open("/workspace/outline.jsonl", "w", encoding="utf-8") as outline_file:
+        outputs = {"chunks": chunks_file, "outline": outline_file}
         for source in SPEC["sources"]:
             documents = volume_documents(source) if source["kind"] == "volume" else table_documents(source)
             for path, data in documents:
                 add_document(
-                    source, path, data, chunking["size"], chunking["overlap"],
-                    outputs, graph_enabled
+                    source, path, data, chunking["size"], chunking["overlap"], outputs
                 )
 
 
