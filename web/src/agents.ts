@@ -33,12 +33,20 @@ export type AgentTrigger = { name: string; target_name: string; kind?: string; s
 export type AgentRun = { run_id: string; status: string; duration_ms?: number | null; started_at?: string | null };
 
 export class AgentsError extends Error {
-  constructor(public status: number) { super(status === 404 ? "This item is not available to you." : "Could not load from Loamz Agents."); }
+  constructor(public status: number) {
+    super(status === 404 ? "This item is not available to you." : status === 0 ? "Loamz Agents did not answer: is its server running?" : "Could not load from Loamz Agents.");
+  }
 }
 async function agentsGet<T>(base: string, path: string): Promise<T> {
   const t = await token();
   if (!t) throw new Error("Sign in to continue.");
-  const res = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${t}` } });
+  // A server that is not there must not leave a page waiting: stop after a few seconds and say so.
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(8000) });
+  } catch {
+    throw new AgentsError(0);
+  }
   if (!res.ok) throw new AgentsError(res.status);
   return res.json() as Promise<T>;
 }

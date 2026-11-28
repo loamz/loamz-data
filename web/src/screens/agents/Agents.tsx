@@ -19,7 +19,7 @@ function useData<T>(load: () => Promise<T>, key: string): Load<T> {
 }
 function State<T>({ value, empty, children }: { value: Load<T[]>; empty: string; children: (items: T[]) => ReactNode }) {
   if (value.loading) return <p className="text-sm text-muted">Loading…</p>;
-  if (value.error) return <p role="alert" className="text-sm text-muted">{(value.error instanceof AgentsError || value.error instanceof api.ApiError) && value.error.status === 404 ? "You can't see this." : "Could not load this information. Try again later."}</p>;
+  if (value.error) return <p role="alert" className="text-sm text-muted">{(value.error instanceof AgentsError || value.error instanceof api.ApiError) && value.error.status === 404 ? "You can't see this." : value.error instanceof AgentsError && value.error.status === 0 ? value.error.message : "Could not load this information. Try again later."}</p>;
   if (!value.data?.length) return <p className="text-sm text-muted">{empty}</p>;
   return <>{children(value.data)}</>;
 }
