@@ -22,12 +22,19 @@ Next.js and React Flow, old, but it gets the idea right: **an agent is a visible
 - **Run chat inside the builder** with sessions, streaming events, and **tool results that open mini-apps** in a side panel (`BuilderChat.tsx`, `PipelineAppPanel.tsx`).
 - Draft badge, rename, copy as JSON, delete; light and dark.
 
-**What this means for us.** Adopt the idea, not the code: our console is Vite with the shared design system and chat components. Be honest about the engine: today
-Loamz Agents runs **one agent with abilities and tool access**; it has no graph runtime (its `/pipelines` are plain step lists), so Classify, If/else and While
-nodes cannot run yet. So build now the **composition view**: the agent in the middle as a card with its parts attached (Model, Instructions, Tools, Skills, MCP
-servers, Knowledge, Memory, Guardrails, Approvals), each opening its inspector with the knobs the Agents server really accepts. A true multi-node canvas
-(routes, loops) is a later step and needs a runtime decision (extend Agents, or an `agent` step in our Airflow pipelines); put that decision, with what you saw in
-raavan, in the handoff. Never draw a node the server cannot run.
+**What this means for us.** Adopt the idea, not the code: our console is Vite with the shared design system and chat components. **We do not build a flow
+engine** (If/else, While, Classify nodes). An agent already chooses its path itself, and Data's pipelines (Airflow) are the fixed-flow engine. What we need
+instead is **events**: an agent *subscribes* to things that happen and does its work. So the builder has a composition view (the agent in the middle, its parts
+attached: Model, Instructions, Tools, Skills, MCP servers, Knowledge, Memory, Guardrails, Approvals, each opening an inspector with the knobs the Agents
+server really accepts) **and a "When" part**: what wakes the agent. Any "flow" picture is a read-only view derived from subscriptions (this event, then
+this agent, then what it published), never a thing the server executes. Never draw what the server cannot do.
+
+**"When" (subscriptions), what exists and what does not.** Agents has schedule, interval and webhook triggers (webhook secret verified, shown once); a
+"condition" trigger exists with no executor. Data has events worth subscribing to but no agent-facing feed yet: a file arrived in a volume, a table changed, a
+job or pipeline finished or failed, an alert fired. Design in the layout note what the person picks ("When: a schedule / a webhook / a file arrives / a table
+changes / a pipeline fails / another agent says"), build the picking and showing in the console, and **list in the handoff what each needs** from Agents and
+Data. Known costs to state, not ignore: background runs have no person's token, so they need a service principal (Agents plan phase 5); chains of agents need
+loop protection and a spend cap; every event-started run is audited and named as started by that subscription.
 
 ## Step 0 (before any code): compare, then a one-page layout
 Open raavan-builder first, then screenshot-compare (in `notes/ag-agent-builder-design.md`, no screenshots in git, describe in words): Databricks Agent Bricks and AI Playground, OpenAI
@@ -54,6 +61,7 @@ GPT/Agent builder, Claude Projects, Microsoft Copilot Studio, Dify. List what ea
 - [ ] Model parameters (temperature, max tokens, top p), max iterations, output format, include chat history.
 - [ ] Tool filter per connected MCP server (which of its tools the agent may use), Allow / Ask / Block per tool (HITL).
 - [ ] Guardrails on input and output (what is checked, what happens when it trips); Memory (backend, how long, how many messages); Approval gates.
+- [ ] **When:** the subscription part (schedule, webhook today; Data events as the backend allows): shows what wakes the agent, last fired, a paused switch.
 - [ ] Templates that fill the composition (Research agent, Data analyst on this workspace's tables, Customer service, Knowledge assistant).
 - [ ] Sessions in the test chat (several test conversations kept while you edit), and a tool result that offers an app opens it beside the chat.
 ### Limits and safety
