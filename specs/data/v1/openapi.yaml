@@ -4258,7 +4258,7 @@ paths:
         required: true
         schema: {type: string}
       responses:
-        '204': {description: Session closed}
+        '202': {description: Session closed}
         '404': {description: Workspace or session not found}
 components:
   securitySchemes:

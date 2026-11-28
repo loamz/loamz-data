@@ -336,3 +336,232 @@ async fn audit_sqlite() {
 async fn audit_postgres() {
     tool_calls_audit_metadata_and_bound_arguments(server(fresh_db(true).await).await).await;
 }
+
+#[allow(clippy::too_many_lines)]
+async fn builtins_and_agent_pairs_use_live_rights(s: Server) {
+    let ws = s.acme().await;
+    let root = format!("/api/v1/workspaces/{ws}");
+    let url = format!("{root}/mcp");
+    let owner = ana();
+    let person = bob();
+    let pair = person.clone().via_client("loamz-agents");
+    s.assign(&ws, &[&person]).await;
+    let member = |principal, role| json!({"principal":principal,"role":role});
+    let members = format!("{root}/members");
+    assert_eq!(
+        s.put(&members, &owner, member("sp:loamz-agents", "user"))
+            .await
+            .status,
+        204
+    );
+
+    let cat = s.make(&ws, &owner, "catalog", "", "tools").await;
+    let schema = s.make(&ws, &owner, "schema", &cat, "main").await;
+    s.make(&ws, &owner, "catalog", "", "hidden").await;
+    s.make(&ws, &owner, "volume", &schema, "handbook").await;
+    function(&s, &ws, &schema, "sample", "SELECT :x").await;
+    let make = format!("{root}/securables");
+    let kb = s.post(&make, &owner, json!({
+        "kind":"knowledge_base","name":"policies","parent_id":schema,
+        "definition":{"description":"", "sources":[{"kind":"volume","path":"tools.main.handbook","globs":["**/*.md"]}],
+            "strategies":[{"kind":"tree"}],"refresh":{"mode":"manual"},"embedding":"fake"}
+    })).await;
+    assert_eq!(kb.status, 201, "{}", kb.text());
+    let kb = kb.json();
+    let id = kb["id"].as_str().unwrap();
+    let pipeline = s
+        .post(
+            &make,
+            &owner,
+            json!({
+                "kind":"pipeline","name":"daily","parent_id":schema,
+                "definition":{"steps":[{"id":"a","kind":"sql","sql":"SELECT 1"}]}
+            }),
+        )
+        .await;
+    assert_eq!(pipeline.status, 201, "{}", pipeline.text());
+    let pipeline = pipeline.json();
+    let pipeline = pipeline["id"].as_str().unwrap();
+    s.grant(&ws, &owner, &cat, "user:bob", "reader").await;
+
+    let session = open(&s, &url, &pair).await;
+    let tools = rpc(&s, &url, &pair, &session, "tools/list", json!({})).await;
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 1);
+    let headers = vec![("host", "localhost"), ("mcp-session-id", &session)];
+    assert_eq!(
+        s.send_with_headers(
+            "DELETE",
+            &url,
+            Some(&token(&person)),
+            Body::empty(),
+            &headers
+        )
+        .await
+        .status,
+        404
+    );
+
+    s.grant(&ws, &owner, &cat, "sp:loamz-agents", "reader")
+        .await;
+    let tools = rpc(&s, &url, &pair, &session, "tools/list", json!({})).await;
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    let names: Vec<_> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "list_catalog",
+            "knowledge_search",
+            "run_pipeline",
+            "tools.main.sample"
+        ]
+    );
+    let catalog = rpc(
+        &s,
+        &url,
+        &pair,
+        &session,
+        "tools/call",
+        json!({"name":"list_catalog"}),
+    )
+    .await;
+    assert_eq!(
+        catalog["result"]["structuredContent"]["items"],
+        json!([{"id":cat,"kind":"catalog","name":"tools"}])
+    );
+    let search = rpc(
+        &s,
+        &url,
+        &pair,
+        &session,
+        "tools/call",
+        json!({"name":"knowledge_search","arguments":{"id":id,"query":"policies"}}),
+    )
+    .await;
+    assert_eq!(search["result"]["isError"], false, "{search}");
+    assert_eq!(search["result"]["structuredContent"]["items"], json!([]));
+    let trigger = rpc(
+        &s,
+        &url,
+        &pair,
+        &session,
+        "tools/call",
+        json!({"name":"run_pipeline","arguments":{"id":pipeline}}),
+    )
+    .await;
+    assert_eq!(
+        trigger["result"]["structuredContent"]["status"], 503,
+        "{trigger}"
+    );
+
+    for role in ["analyst", "viewer"] {
+        assert_eq!(
+            s.put(&members, &owner, member("user:bob", role))
+                .await
+                .status,
+            204
+        );
+        assert_eq!(
+            post(
+                &s,
+                &url,
+                Some(&pair),
+                Some(&session),
+                json!({"jsonrpc":"2.0","id":2,"method":"ping"})
+            )
+            .await
+            .status,
+            404
+        );
+    }
+}
+
+async fn sql_tool_caps_rows(s: Server) {
+    let ws = s.acme().await;
+    let owner = ana();
+    let secret = online(&s, &ws).await;
+    let url = format!("/api/v1/workspaces/{ws}/mcp");
+    let session = open(&s, &url, &owner).await;
+    let headers = [
+        ("host", "localhost"),
+        ("origin", "https://untrusted.example"),
+        ("mcp-session-id", &session),
+        ("accept", "application/json, text/event-stream"),
+        ("content-type", "application/json"),
+    ];
+    let origin = s
+        .send_with_headers(
+            "POST",
+            &url,
+            Some(&token(&owner)),
+            Body::from(initialize().to_string()),
+            &headers,
+        )
+        .await;
+    assert_eq!(origin.status, 403);
+    let (call, ()) = tokio::join!(
+        rpc(
+            &s,
+            &url,
+            &owner,
+            &session,
+            "tools/call",
+            json!({"name":"sql_query","arguments":{"sql":"SELECT 1 AS n","limit":500}})
+        ),
+        async {
+            let run = lease(&s, &secret).await;
+            assert_eq!(run["spec"]["limit"], 200);
+            complete(
+                &s,
+                &secret,
+                &run,
+                json!({"columns":["n"],"rows":vec![json!([1]); 201]}),
+            )
+            .await;
+        }
+    );
+    let rows = call["result"]["structuredContent"]["result"]["rows"]
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 200);
+    let closed = s
+        .send_with_headers(
+            "DELETE",
+            &url,
+            Some(&token(&owner)),
+            Body::empty(),
+            &[("host", "localhost"), ("mcp-session-id", &session)],
+        )
+        .await;
+    assert_eq!(closed.status, 202, "{}", closed.text());
+    let ping = json!({"jsonrpc":"2.0","id":2,"method":"ping"});
+    assert_eq!(
+        post(&s, &url, Some(&owner), Some(&session), ping)
+            .await
+            .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn client_sqlite() {
+    let (a, b) = tokio::join!(fresh_db(false), fresh_db(false));
+    let (a, b) = tokio::join!(server(a), server(b));
+    tokio::join!(
+        builtins_and_agent_pairs_use_live_rights(a),
+        sql_tool_caps_rows(b)
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs LOAMZ_TEST_POSTGRES_URL"]
+async fn client_postgres() {
+    let (a, b) = tokio::join!(fresh_db(true), fresh_db(true));
+    let (a, b) = tokio::join!(server(a), server(b));
+    tokio::join!(
+        builtins_and_agent_pairs_use_live_rights(a),
+        sql_tool_caps_rows(b)
+    );
+}

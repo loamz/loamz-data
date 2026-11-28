@@ -44,6 +44,7 @@ Status: **Built** is in the code today; **Planned** names its proposal and task 
 | D8 | Erase and drop are durable tasks: leased, retried, verified, audited. | Built |
 | D9 | Bring data in: upload files in the console, load from S3 or a URL, connect to a database. | Under consideration |
 | D10 | Search workspace catalogs by name, description, tag and owner, returning only securables the caller may see; descriptions and tags are editable with MODIFY. | Built |
+| D11 | MCP clients can use a workspace's functions, governed SQL, catalog browsing, knowledge search and pipeline triggers with the caller's current rights. | Built (0016) |
 
 ### Compute
 | id | requirement | status |
