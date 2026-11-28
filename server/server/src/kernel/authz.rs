@@ -29,6 +29,7 @@ pub enum Privilege {
     CreateModel,
     CreatePrompt,
     CreateFunction,
+    CreateEndpoint,
     CreatePipeline,
     CreateKnowledgeBase,
     Select,
@@ -42,12 +43,13 @@ pub enum Privilege {
 }
 
 use Privilege::{
-    AllPrivileges, Browse, CreateCatalog, CreateExperiment, CreateFunction, CreateKnowledgeBase,
-    CreateModel, CreatePipeline, CreatePrompt, CreateSchema, CreateTable, CreateView, CreateVolume,
-    Execute, Manage, Modify, ReadVolume, Select, UseCatalog, UseSchema, WriteVolume,
+    AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFunction,
+    CreateKnowledgeBase, CreateModel, CreatePipeline, CreatePrompt, CreateSchema, CreateTable,
+    CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog, UseSchema,
+    WriteVolume,
 };
 
-const ALL: [Privilege; 21] = [
+const ALL: [Privilege; 22] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -60,6 +62,7 @@ const ALL: [Privilege; 21] = [
     CreateModel,
     CreatePrompt,
     CreateFunction,
+    CreateEndpoint,
     CreatePipeline,
     CreateKnowledgeBase,
     Select,
@@ -88,6 +91,7 @@ impl Privilege {
             CreateModel => "CREATE_MODEL",
             CreatePrompt => "CREATE_PROMPT",
             CreateFunction => "CREATE_FUNCTION",
+            CreateEndpoint => "CREATE_ENDPOINT",
             CreatePipeline => "CREATE_PIPELINE",
             CreateKnowledgeBase => "CREATE_KNOWLEDGE_BASE",
             Select => "SELECT",
@@ -142,6 +146,7 @@ impl Role {
                 CreateModel,
                 CreatePrompt,
                 CreateFunction,
+                CreateEndpoint,
                 CreatePipeline,
                 CreateKnowledgeBase,
             ],
@@ -162,6 +167,7 @@ impl Role {
                 CreateModel,
                 CreatePrompt,
                 CreateFunction,
+                CreateEndpoint,
                 CreatePipeline,
                 CreateKnowledgeBase,
                 Manage,

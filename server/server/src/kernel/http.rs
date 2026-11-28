@@ -30,7 +30,27 @@ pub async fn limit_body(State(app): State<Shared>, req: Request<Body>, next: Nex
     let agent_result = req.method() == Method::POST
         && path.starts_with("/api/v1/agent/runs/")
         && path.ends_with("/complete");
-    let limit = if agent_result {
+    let relay_limit = if req.method() == Method::POST {
+        match path.split('/').collect::<Vec<_>>().as_slice() {
+            [
+                "",
+                "api",
+                "v1",
+                "workspaces",
+                _,
+                "serving",
+                _,
+                "invocations",
+            ] => Some(4 * 1024 * 1024),
+            ["", "api", "v1", "agent", "serve", _, "respond", _] => Some(4 * 1024 * 1024 + 4096),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let limit = if let Some(limit) = relay_limit {
+        limit
+    } else if agent_result {
         32 * 1024 * 1024
     } else if volume_upload {
         app.max_upload

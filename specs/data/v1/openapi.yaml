@@ -1858,7 +1858,7 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables:
     post:
-      summary: Create a catalog, schema, table, volume, view, function or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
+      summary: Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore).
         The creator owns it.
       parameters:
       - *id002
@@ -3645,6 +3645,10 @@ paths:
       security: *id010
       parameters:
       - *id008
+      - name: ready
+        in: query
+        schema: {type: boolean, default: false}
+        description: For a serve run, set true once the local model server is accepting requests.
       responses:
         '200':
           description: '`cancel` says whether to stop'
@@ -4027,6 +4031,162 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  # Serving endpoint definitions
+  /api/v1/workspaces/{ws}/serving:
+    parameters:
+    - *id002
+    get:
+      summary: List endpoints the caller has SELECT on.
+      responses:
+        '200': {description: Visible endpoints and their current state}
+  /api/v1/workspaces/{ws}/serving/{id}:
+    parameters:
+    - *id002
+    - *id004
+    get:
+      summary: Read a serving endpoint definition and current state. Requires SELECT.
+      description: last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable.
+      responses:
+        '200': {description: 'Endpoint id, name, definition and current state (stopped, starting, ready or failed)'}
+        '404': {description: Endpoint not found}
+    put:
+      summary: Replace a stopped serving endpoint definition. Requires MODIFY.
+      description: Only the owner can change the model reference or environment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServingDefinition'
+      responses:
+        '204': {description: Definition replaced}
+        '400': {description: Invalid definition}
+        '404': {description: Endpoint not found}
+  /api/v1/workspaces/{ws}/serving/{id}/start:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Start a serving run on workspace compute. Requires MODIFY.
+      responses:
+        '200': {description: Endpoint id and current state}
+        '404': {description: Endpoint or model unavailable to the caller or owner}
+        '409': {description: Endpoint is stopping or no eligible compute is available}
+        '429': {description: Active run limit reached}
+  /api/v1/workspaces/{ws}/serving/{id}/stop:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Cancel the current serving run. Requires MODIFY.
+      responses:
+        '200': {description: Endpoint id and current state}
+        '404': {description: Endpoint not found}
+  /api/v1/workspaces/{ws}/serving/{id}/logs:
+    parameters:
+    - *id002
+    - *id004
+    get:
+      summary: Read the tail of the current serve run's recorded stdout.
+      description: Requires the endpoint owner to retain access to the run's model.
+      parameters:
+      - name: tail
+        in: query
+        schema: {type: integer, minimum: 0, default: 200}
+        description: Number of lines, capped at 200. Lines are returned oldest first.
+      responses:
+        '200':
+          description: The requested log lines, or an empty list when no stdout is available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines]
+                properties:
+                  lines: {type: array, maxItems: 200, items: {type: string}}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/workspaces/{ws}/serving/{id}/invocations:
+    parameters:
+    - *id002
+    - *id004
+    post:
+      summary: Score one request through a serving endpoint. Requires EXECUTE.
+      description: Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and waits up to 60 seconds. Each endpoint admits eight calls at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+        '504': {$ref: '#/components/responses/Problem'}
+        default:
+          description: The model server's status and JSON body (up to 4 MiB).
+          content:
+            application/json:
+              schema: {}
+  /api/v1/agent/serve/{run}/next:
+    parameters:
+    - &serveRun
+      name: run
+      in: path
+      required: true
+      schema: {type: string}
+    post:
+      summary: Claim one request for this agent's ready serving run.
+      description: Polls for at most 20 seconds. Claimed work is not given out twice.
+      security: *id010
+      parameters:
+      - name: wait_s
+        in: query
+        schema: {type: integer, minimum: 0, maximum: 20, default: 20}
+      responses:
+        '200':
+          description: A request to score.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, body, content_type]
+                properties:
+                  id: {type: string}
+                  body: {type: object}
+                  content_type: {type: string, enum: [application/json]}
+        '204': {description: No request is waiting}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/agent/serve/{run}/respond/{id}:
+    parameters:
+    - *serveRun
+    - name: id
+      in: path
+      required: true
+      schema: {type: string}
+    post:
+      summary: Answer one claimed, unexpired request for this agent's serving run.
+      security: *id010
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, body, content_type]
+              properties:
+                status: {type: integer, description: A final model HTTP status with a body. Redirects are refused.}
+                body: {description: The model response as a JSON value up to 4 MiB.}
+                content_type: {type: string, enum: [application/json]}
+      responses:
+        '204': {description: Response accepted}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     bearer:
@@ -4208,6 +4368,27 @@ components:
           - sql-access
           - compute-create
           - sandbox-access
+    ServingDefinition:
+      type: object
+      required: [model]
+      additionalProperties: false
+      oneOf:
+        - required: [version]
+        - required: [alias]
+      properties:
+        model: {type: string, description: "Catalog, schema and registered model separated by dots."}
+        version: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+        alias: {type: string}
+        compute: {type: string, nullable: true}
+        memory_mb: {type: integer, minimum: 128, maximum: 65536, default: 1024}
+        cpu_millis: {type: integer, minimum: 100, maximum: 64000, default: 1000}
+        idle_minutes: {type: integer, minimum: 1, maximum: 1440, default: 15}
+        min_instances: {type: integer, enum: [0, 1], default: 0}
+        env:
+          type: object
+          maxProperties: 8
+          additionalProperties: {type: string}
+          description: Workspace secret names keyed by their LOAMZ_SECRET_ environment names.
     CreateSecurable:
       type: object
       required:
@@ -4222,31 +4403,35 @@ components:
           - volume
           - view
           - function
+          - endpoint
         definition:
-          type: object
-          description: Required for functions; SQL reads are derived from the statement.
-          required: [language, description, parameters, body, reads]
-          additionalProperties: false
-          properties:
-            language: {type: string, enum: [sql, python]}
-            description: {type: string, maxLength: 500}
-            body: {type: string, maxLength: 16384}
-            reads:
-              type: array
-              maxItems: 8
-              items: {type: string}
-            parameters:
-              type: array
-              maxItems: 16
-              items:
-                type: object
-                additionalProperties: false
-                required: [name, type, required, description]
-                properties:
-                  name: {type: string}
-                  type: {type: string, enum: [string, integer, number, boolean]}
-                  required: {type: boolean}
-                  description: {type: string, maxLength: 500}
+          description: Required for functions and serving endpoints.
+          anyOf:
+            - $ref: '#/components/schemas/ServingDefinition'
+            - type: object
+              description: Function definition. SQL reads are derived from the statement.
+              required: [language, description, parameters, body, reads]
+              additionalProperties: false
+              properties:
+                language: {type: string, enum: [sql, python]}
+                description: {type: string, maxLength: 500}
+                body: {type: string, maxLength: 16384}
+                reads:
+                  type: array
+                  maxItems: 8
+                  items: {type: string}
+                parameters:
+                  type: array
+                  maxItems: 16
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [name, type, required, description]
+                    properties:
+                      name: {type: string}
+                      type: {type: string, enum: [string, integer, number, boolean]}
+                      required: {type: boolean}
+                      description: {type: string, maxLength: 500}
         parent_id:
           type: string
         name:

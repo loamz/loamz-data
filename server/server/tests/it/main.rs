@@ -21,6 +21,7 @@ mod pipelines_overview;
 mod quality;
 mod roles;
 mod schedules;
+mod serving;
 mod token;
 mod webdav;
 mod work;

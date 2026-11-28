@@ -10,5 +10,6 @@ pub mod pipelines;
 pub mod secrets;
 pub mod serverless;
 pub mod service;
+pub mod serving;
 pub mod sql;
 mod store;
