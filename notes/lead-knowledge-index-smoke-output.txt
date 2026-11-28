@@ -1,0 +1,32 @@
+  MLflow (its own roles, workspaces and AI gateway) is up on 45667; the model provider answers on https://localhost:46413
+  a volume docs.main.handbook holds 7 files: media/logo.png, pages/security.html, pdf/travel.pdf, policies/expenses.md, policies/leave.md, scans/receipt.pdf, word/onboarding.docx
+  the agent connected out and the compute is online (sandbox: rootfs-knowledge)
+  the AI gateway has an embedding endpoint (embed) and a chat endpoint (extract)
+  index queued (run af564fa3-4860-4bcf-b5e5-20693c040f85)
+  state ready after 13 s: 5 documents, 10 chunks (the job ended succeeded)
+   left out: 2
+     media/logo.png: not a kind of file that is read
+     scans/receipt.pdf: has no text to read (a scan?)
+   the provider was asked for 10 embeddings in 1 calls and 10 graph passages
+   ana, hybrid: 'how many vacation days does an employee get':
+     policies/leave.md [hybrid 0.52] 'Every employee gets 25 days of paid vacation each year. Unused days ca'
+     policies/leave.md [hybrid 0.38] 'Sick leave is paid in full for up to ten days. Tell your manager Maria'
+     pages/security.html [hybrid 0.36] 'Rotate every password each 90 days and never share one by chat.'
+   ana, hybrid: 'economy class for flights':
+     pdf/travel.pdf [hybrid 0.88] 'Economy class is the rule for flights under six hours. Hotels are book'
+     policies/leave.md [hybrid 0.45] 'Sick leave is paid in full for up to ten days. Tell your manager Maria'
+     policies/expenses.md [hybrid 0.31] 'Meals are refunded up to 40 dollars a day while travelling.'
+   ana, tree: 'passwords rotate':
+     pages/security.html [tree 1.00] 'Rotate every password each 90 days and never share one by chat.'
+   ana, tree: 'first week laptop':
+     word/onboarding.docx [tree 1.00] 'On the first day Ana meets the new colleague and sets up the laptop to'
+     pages/security.html [tree 0.33] 'Lock your laptop when you step away. Report a lost device to Support a'
+   ana, graph: 'Ana':
+     word/onboarding.docx [graph 1.00] 'On the first day Ana meets the new colleague and sets up the laptop to'
+     word/onboarding.docx [graph 1.00] 'Every new colleague gets a mailbox and a Loamz account from Ana.'
+   ana, graph: 'Acme':
+     pdf/travel.pdf [graph 1.00] 'Travel policy. Book every flight through Acme Travel.'
+  search found the right file with each strategy (Markdown, HTML, PDF and Word)
+  bob, with no grant on the source, gets nothing from hybrid, tree and graph search or the outline, and a 404 for a section
+  given a grant on the source (and use of the embedding endpoint), bob gets the same answer
+PASS

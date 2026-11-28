@@ -1,6 +1,6 @@
 # Extracts documents in the sandbox. The server embeds, reads the graph out with the gateway's models, and persists the JSONL output after this
 # job succeeds (the sandbox has no network).
-import fnmatch
+import base64
 import hashlib
 import html.parser
 import io
@@ -9,13 +9,13 @@ import os
 import re
 import signal
 import sys
+import traceback
 import zipfile
 
 import duckdb
 import loamz
-from pyarrow.fs import FileSelector, FileType
 
-SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
+SPEC = json.loads(base64.b64decode("__SPEC__"))
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_RECORDS = 100_000
@@ -306,23 +306,23 @@ def add_document(source, path, data, chunk_size, chunk_overlap, outputs):
 
 
 def volume_documents(source):
+    """The files the server chose for this source (it listed the folder and matched the patterns: the sandbox may read files but not list them),
+    each with its size. A file that is gone by now is not an error: the next index sees what changed."""
     fs = loamz.fs()
     address = loamz.path(source["mount"], source["folder"])[len("s3://"):]
     root = address.rstrip("/")
     if not root:
         raise ValueError("the source volume path is not available")
-    for info in sorted(fs.get_file_info(FileSelector(root, recursive=True)), key=lambda entry: entry.path):
-        if info.type != FileType.File or not info.path.startswith(root + "/"):
-            continue
-        relative = info.path[len(root) + 1:]
-        if not any(fnmatch.fnmatchcase(relative, glob) for glob in source["globs"]):
-            continue
+    for relative, size in source["files"]:
         path = "/".join(part for part in (source["folder"], relative) if part)
-        if info.size > MAX_FILE_BYTES:
-            yield path, info.size
+        if size > MAX_FILE_BYTES:
+            yield path, size
             continue
-        with fs.open_input_file(info.path) as file:
-            data = file.read(MAX_FILE_BYTES + 1)
+        try:
+            with fs.open_input_file(root + "/" + relative) as file:
+                data = file.read(MAX_FILE_BYTES + 1)
+        except FileNotFoundError:
+            continue
         yield path, data
 
 
@@ -374,4 +374,6 @@ def main():
 try:
     main()
 except Exception:
+    # The run's own log, which only the person who asked can read (as they may read the sources): the traceback is how a failure is found.
+    traceback.print_exc()
     sys.exit("knowledge extraction failed")

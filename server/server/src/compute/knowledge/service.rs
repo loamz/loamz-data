@@ -61,6 +61,8 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 const MAX_LEFT_OUT: usize = 5000;
 const SHOWN_LEFT_OUT: usize = 50;
 /// What the job reads of one file and of all files (`index_job.py`); a source bigger than that cannot be indexed, so it cannot be checked either.
+/// The most files one index run reads of all its sources (the list goes to the job in its script).
+const MAX_FILES: usize = 5000;
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -417,6 +419,15 @@ async fn queue_index(
         });
         if let Source::Volume { ref globs, .. } = source {
             item["globs"] = json!(globs);
+            // The sandbox may read files but not list a folder: the server lists it and chooses the files, as the refresh check does.
+            let files = volume_listing(app, &object.folder, &folder, globs).await?;
+            if files.len() > MAX_FILES {
+                return Err(Error::Invalid(format!(
+                    "{} has more than {MAX_FILES} files that its patterns choose: index a narrower folder or choose fewer files",
+                    source.path()
+                )));
+            }
+            item["files"] = json!(files);
         }
         if let Source::Table {
             ref text_column,
@@ -491,14 +502,10 @@ async fn queue_index(
 }
 
 fn index_script(spec: &Value) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     let bytes = serde_json::to_vec(spec)
         .map_err(|e| Error::Internal(format!("could not encode indexing inputs: {e}")))?;
-    let hex = bytes.iter().fold(String::new(), |mut out, b| {
-        use std::fmt::Write;
-        let _ = write!(out, "{b:02x}");
-        out
-    });
-    Ok(include_str!("index_job.py").replace("__SPEC__", &hex))
+    Ok(include_str!("index_job.py").replace("__SPEC__", &STANDARD.encode(bytes)))
 }
 
 /// Searches the indexed data and drops every result the caller cannot currently read.
@@ -1031,8 +1038,39 @@ async fn sources_changed(app: &App, planned: &Plan) -> Result<bool> {
     Ok(false)
 }
 
-/// The files of a volume's folder that the globs choose, as the job chooses them, with the hash of each one's bytes (a file too large to be read
-/// has the hash the job gives it: of its size).
+/// The files of a volume's folder that the globs choose, `(path relative to the folder, size)`, in order: what an index run reads. A `*` matches
+/// `/` too (`model::fnmatch`).
+async fn volume_listing(
+    app: &App,
+    volume_folder: &str,
+    folder: &str,
+    globs: &[String],
+) -> Result<Vec<(String, u64)>> {
+    let mut entries = app
+        .places
+        .list(volume_folder)
+        .await
+        .map_err(|_| Error::Unavailable("the source's files could not be listed".into()))?;
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let prefix = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}/")
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            let relative = entry.path.strip_prefix(&prefix)?;
+            globs
+                .iter()
+                .any(|glob| fnmatch(relative, glob))
+                .then(|| (relative.to_owned(), entry.size))
+        })
+        .collect())
+}
+
+/// The chosen files of a volume's folder with the hash of each one's bytes, by path in the volume (a file too large to be read has the hash the
+/// job gives it: of its size).
 async fn volume_files(
     app: &App,
     volume_folder: &str,
@@ -1042,34 +1080,22 @@ async fn volume_files(
 ) -> Result<HashMap<String, String>> {
     use sha2::{Digest, Sha256};
     let unavailable = || Error::Unavailable("the source's files could not be read".into());
-    let mut entries = app
-        .places
-        .list(volume_folder)
-        .await
-        .map_err(|_| unavailable())?;
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
-    let prefix = if folder.is_empty() {
-        String::new()
-    } else {
-        format!("{folder}/")
-    };
     let mut found = HashMap::new();
-    for entry in entries {
-        let Some(relative) = entry.path.strip_prefix(&prefix) else {
-            continue;
-        };
-        if !globs.iter().any(|glob| fnmatch(relative, glob)) {
-            continue;
-        }
-        let hash = if entry.size > MAX_FILE_BYTES {
-            hash_secret(&format!("size:{}", entry.size))
+    for (relative, size) in volume_listing(app, volume_folder, folder, globs).await? {
+        let path = if folder.is_empty() {
+            relative
         } else {
-            *budget = budget.checked_sub(entry.size).ok_or_else(|| {
+            format!("{folder}/{relative}")
+        };
+        let hash = if size > MAX_FILE_BYTES {
+            hash_secret(&format!("size:{size}"))
+        } else {
+            *budget = budget.checked_sub(size).ok_or_else(|| {
                 Error::Invalid("the sources are larger than an index job reads".into())
             })?;
             let (mut file, _) = app
                 .places
-                .open(volume_folder, &entry.path)
+                .open(volume_folder, &path)
                 .await
                 .map_err(|_| unavailable())?;
             let mut sha = Sha256::new();
@@ -1082,7 +1108,7 @@ async fn volume_files(
                 out
             })
         };
-        found.insert(entry.path.clone(), hash);
+        found.insert(path, hash);
     }
     Ok(found)
 }
