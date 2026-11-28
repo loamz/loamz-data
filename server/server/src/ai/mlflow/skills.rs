@@ -325,6 +325,7 @@ pub(super) async fn version_create_multipart(
     Ok(made)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn handle(
     app: &App,
     ctx: &WsCtx,
