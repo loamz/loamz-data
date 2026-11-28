@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use arrow_array::StringArray;
+use arrow_array::{Int64Array, RecordBatch, StringArray};
 use axum::body::{Body, Bytes};
 use futures_util::TryStreamExt as _;
 use loamz_data_server::{
@@ -119,19 +119,26 @@ async fn bytes(s: &Server, folder: &str, key: &str) -> Bytes {
     Bytes::from(chunks.concat())
 }
 
-async fn contents(s: &Server, ws: &str) -> (Value, Vec<String>) {
+async fn exported_rows(
+    s: &Server,
+    ws: &str,
+    schema: &str,
+    name: &str,
+) -> (Value, Vec<RecordBatch>) {
     let (table, _) = catalogs::resolve(
         &s.app,
         ws,
         ACME,
-        &["system".into(), "compute".into(), "runs".into()],
+        &["system".into(), schema.into(), name.into()],
     )
     .await
     .unwrap();
     let metadata: Value =
         serde_json::from_slice(&bytes(s, &table.folder, &table.metadata).await).unwrap();
     let location = metadata["location"].as_str().unwrap();
-    let snapshot = metadata["snapshots"].as_array().unwrap().last().unwrap();
+    let Some(snapshot) = metadata["snapshots"].as_array().unwrap().last() else {
+        return (metadata, vec![]);
+    };
     let key = |uri: &str| {
         uri.strip_prefix(location)
             .unwrap()
@@ -146,7 +153,7 @@ async fn contents(s: &Server, ws: &str) -> (Value, Vec<String>) {
     )
     .await;
     let paths = manifests::manifest_paths(&list).unwrap();
-    let mut ids = Vec::new();
+    let mut batches = Vec::new();
     for path in paths {
         let data = bytes(s, &table.folder, &key(&path)).await;
         let values = apache_avro::Reader::new(data.as_ref())
@@ -169,16 +176,32 @@ async fn contents(s: &Server, ws: &str) -> (Value, Vec<String>) {
             .build()
             .unwrap()
         {
-            let batch = batch.unwrap();
-            assert!(batch.schema().field_with_name("sql").is_err());
-            let column = batch
-                .column(0)
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .unwrap();
-            ids.extend(column.iter().map(|id| id.unwrap().to_owned()));
+            batches.push(batch.unwrap());
         }
     }
+    (metadata, batches)
+}
+
+fn text_column(batch: &RecordBatch, name: &str) -> Vec<String> {
+    batch
+        .column(batch.schema().index_of(name).unwrap())
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap()
+        .iter()
+        .map(|value| value.unwrap().to_owned())
+        .collect()
+}
+
+async fn contents(s: &Server, ws: &str) -> (Value, Vec<String>) {
+    let (metadata, batches) = exported_rows(s, ws, "compute", "runs").await;
+    let ids = batches
+        .iter()
+        .flat_map(|batch| {
+            assert!(batch.schema().field_with_name("sql").is_err());
+            text_column(batch, "id")
+        })
+        .collect();
     (metadata, ids)
 }
 
@@ -238,3 +261,112 @@ async fn runs_are_exported_once_and_governed(s: Server) {
     assert_eq!(sql.status, 202, "{}", sql.text());
 }
 both!(runs_are_exported_once_and_governed);
+
+async fn serving(s: &Server, ws: &str, schema: &str) -> String {
+    let response = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({
+                "kind":"endpoint", "parent_id":schema, "name":"predictions",
+                "definition":{"model":"private.main.model","alias":"champion"}
+            }),
+        )
+        .await;
+    assert_eq!(response.status, 201, "{}", response.text());
+    response.json()["id"].as_str().unwrap().to_owned()
+}
+
+#[allow(clippy::too_many_lines)]
+async fn usage_lineage_and_audit_stay_in_their_workspace(s: Server) {
+    use loamz_data_server::governance::audit::{model::Who, service as audit};
+
+    let ws = s.acme().await;
+    let other = s.workspace(&ana(), ACME, "Other").await;
+    let cat = s.make(&ws, &ana(), "catalog", "", "shop").await;
+    let schema = s.make(&ws, &ana(), "schema", &cat, "main").await;
+    let src = s.make(&ws, &ana(), "volume", &schema, "source").await;
+    let dst = s.make(&ws, &ana(), "table", &schema, "result").await;
+    let endpoint = serving(&s, &ws, &schema).await;
+    let clock = now_ms() + 1;
+
+    for (workspace, name) in [(&ws, "ours"), (&other, "theirs")] {
+        sqlx::query("INSERT INTO gateway_calls (workspace_id, trace_id, person, endpoint_id, endpoint, at_ms, input_tokens, output_tokens, cost_microusd, latency_ms, status)
+            VALUES ($1, 'same-trace-id', 'person-a', 'model-id', $2, $3, 10, 20, 30, 40, 'ok')")
+            .bind(workspace).bind(name).bind(clock).execute(s.app.db.pool()).await.unwrap();
+    }
+    sqlx::query("INSERT INTO serving_calls (id, endpoint_id, person, at_ms, deadline_ms, latency_ms, status, request_bytes, response_bytes)
+        VALUES ('call-a', $1, 'person-b', $2, $2, 123, 200, 7, 13)")
+        .bind(&endpoint).bind(clock).execute(s.app.db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO lineage_edges (id, workspace_id, src_kind, src_id, dst_kind, dst_id, via_kind, via_id, run_id, at_ms)
+        VALUES ('local-edge', $1, 'volume', $2, 'table', $3, 'import', '', '', $4),
+               ('wrong-workspace-edge', $5, 'volume', $2, 'table', $3, 'import', '', '', $4)")
+        .bind(&ws).bind(&src).bind(&dst).bind(clock).bind(&other).execute(s.app.db.pool()).await.unwrap();
+    audit::record(
+        &s.app,
+        ACME,
+        &Who::system(""),
+        "org.manage",
+        &format!("workspace {ws}"),
+        "ok",
+    )
+    .await
+    .unwrap();
+    audit::record(
+        &s.app,
+        ACME,
+        &Who::system(""),
+        "table.commit",
+        &format!("table {dst} extra detail"),
+        "ok",
+    )
+    .await
+    .unwrap();
+
+    export(&s, clock).await;
+    export(&s, clock).await;
+    let (_, gateway) = exported_rows(&s, &ws, "ai", "gateway_calls").await;
+    assert_eq!(text_column(&gateway[0], "endpoint"), ["ours"]);
+    let (_, gateway) = exported_rows(&s, &other, "ai", "gateway_calls").await;
+    assert_eq!(text_column(&gateway[0], "endpoint"), ["theirs"]);
+    let (_, serving) = exported_rows(&s, &ws, "ai", "serving_calls").await;
+    assert_eq!(text_column(&serving[0], "person"), ["person-b"]);
+    let bytes = serving[0]
+        .column_by_name("bytes")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .unwrap();
+    assert_eq!(bytes.value(0), 20);
+    assert!(
+        exported_rows(&s, &other, "ai", "serving_calls")
+            .await
+            .1
+            .is_empty()
+    );
+    let (_, lineage) = exported_rows(&s, &ws, "access", "lineage").await;
+    assert_eq!(text_column(&lineage[0], "source"), ["shop.main.source"]);
+    assert_eq!(text_column(&lineage[0], "target"), ["shop.main.result"]);
+    assert!(
+        exported_rows(&s, &other, "access", "lineage")
+            .await
+            .1
+            .is_empty()
+    );
+    let (_, events) = exported_rows(&s, &ws, "access", "audit").await;
+    assert_eq!(
+        text_column(&events[0], "action"),
+        ["workspace.create", "create.table"]
+    );
+    assert_eq!(
+        text_column(&events[0], "target"),
+        [format!("workspace {ws}"), format!("table {dst}")]
+    );
+    assert!(events[0].schema().field_with_name("hash").is_err());
+    let (_, events) = exported_rows(&s, &other, "access", "audit").await;
+    assert_eq!(
+        text_column(&events[0], "target"),
+        [format!("workspace {other}")]
+    );
+}
+both!(usage_lineage_and_audit_stay_in_their_workspace);

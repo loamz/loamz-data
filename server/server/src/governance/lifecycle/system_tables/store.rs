@@ -1,6 +1,6 @@
 //! Leased periodical tasks and the committed source keys of each system table.
 
-use sqlx::{AnyConnection, AnyPool, any::AnyRow};
+use sqlx::{AnyConnection, AnyPool};
 
 use crate::kernel::error::Result;
 
@@ -25,9 +25,7 @@ pub async fn schedule(c: &mut AnyConnection, ws: &str, now: i64, next: i64) -> R
     Ok(updated.rows_affected() == 1)
 }
 
-pub async fn runs(pool: &AnyPool, ws: &str, table: &str) -> Result<Vec<AnyRow>> {
-    Ok(sqlx::query(
-        "SELECT r.id AS source_id, r.id, r.kind, r.state,
+pub const RUNS_ROWS: &str = "SELECT r.id AS source_id, r.id, r.kind, r.state,
            CASE WHEN r.on_behalf_of = '' THEN r.requested_by ELSE r.on_behalf_of END AS submitted_by,
            r.target_id AS target, NULLIF(r.started_ms, 0) AS started, r.finished_ms AS finished,
            CASE WHEN r.started_ms > 0 THEN r.started_ms - r.created_ms ELSE r.finished_ms - r.created_ms END AS queued_ms,
@@ -37,9 +35,7 @@ pub async fn runs(pool: &AnyPool, ws: &str, table: &str) -> Result<Vec<AnyRow>> 
          FROM runs r WHERE r.workspace_id = $1 AND r.finished_ms > 0
          AND r.state IN ('succeeded','failed','cancelled','timed_out')
          AND NOT EXISTS (SELECT 1 FROM system_exported_rows e WHERE e.table_id = $2 AND e.source_id = r.id)
-         ORDER BY r.finished_ms, r.id LIMIT 500",
-    ).bind(ws).bind(table).fetch_all(pool).await?)
-}
+         ORDER BY r.finished_ms, r.id LIMIT 500";
 
 /// The checkpoint uses source keys so transactions that finish out of timestamp order cannot lose rows.
 pub async fn mark(c: &mut AnyConnection, table: &str, keys: &[String]) -> Result<()> {

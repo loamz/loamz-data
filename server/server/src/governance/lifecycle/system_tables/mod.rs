@@ -28,6 +28,7 @@ use super::{
     store as tasks,
 };
 
+mod activity;
 mod model;
 mod store;
 
@@ -215,7 +216,31 @@ pub async fn export(app: &App, task: &Task, now: i64) -> Result<()> {
     else {
         return Ok(());
     };
-    let runs = ensure_table(app, &root, "compute", "runs", model::RUNS).await?;
-    let rows = store::runs(app.db.pool(), ws, &runs.id).await?;
-    publish(app, &runs, rows, model::RUNS, now).await
+    for (schema, name, columns, query) in [
+        ("compute", "runs", model::RUNS, store::RUNS_ROWS),
+        (
+            "ai",
+            "gateway_calls",
+            activity::GATEWAY,
+            activity::GATEWAY_ROWS,
+        ),
+        (
+            "ai",
+            "serving_calls",
+            activity::SERVING,
+            activity::SERVING_ROWS,
+        ),
+        (
+            "access",
+            "lineage",
+            activity::LINEAGE,
+            activity::LINEAGE_ROWS,
+        ),
+        ("access", "audit", activity::AUDIT, activity::AUDIT_ROWS),
+    ] {
+        let entry = ensure_table(app, &root, schema, name, columns).await?;
+        let rows = activity::rows(app.db.pool(), query, ws, &entry.id).await?;
+        publish(app, &entry, rows, columns, now).await?;
+    }
+    Ok(())
 }
