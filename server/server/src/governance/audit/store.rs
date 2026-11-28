@@ -147,3 +147,52 @@ pub async fn forget_name<'e, E: Executor<'e, Database = Any>>(
         .await?;
     Ok(())
 }
+
+/// One thing that happened in a workspace (see `Uow::event`).
+pub struct NewEvent<'a> {
+    pub workspace_id: &'a str,
+    pub org_id: &'a str,
+    pub kind: &'a str,
+    pub subject_type: &'a str,
+    pub subject_id: &'a str,
+    pub subject_name: &'a str,
+    pub actor: &'a str,
+    pub detail: &'a str,
+}
+
+/// How long a workspace keeps its events: a reader that has been away longer starts from now.
+pub const EVENT_KEEP_MS: i64 = 30 * 24 * 3_600_000;
+
+pub async fn insert_event<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    x: &NewEvent<'_>,
+    at_ms: i64,
+) -> Result<()> {
+    sqlx::query("INSERT INTO workspace_events (id, workspace_id, org_id, created_ms, kind, subject_type, subject_id, subject_name, actor, detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        .bind(new_id())
+        .bind(x.workspace_id)
+        .bind(x.org_id)
+        .bind(at_ms)
+        .bind(x.kind)
+        .bind(x.subject_type)
+        .bind(x.subject_id)
+        .bind(x.subject_name)
+        .bind(x.actor)
+        .bind(x.detail)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+pub async fn prune_events<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace_id: &str,
+    before_ms: i64,
+) -> Result<()> {
+    sqlx::query("DELETE FROM workspace_events WHERE workspace_id = $1 AND created_ms < $2")
+        .bind(workspace_id)
+        .bind(before_ms)
+        .execute(e)
+        .await?;
+    Ok(())
+}

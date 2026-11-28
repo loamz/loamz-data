@@ -108,6 +108,7 @@ pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
         "entitlements",
         "service_principals",
         "workspace_quotas",
+        "workspace_events",
         "editor_tokens",
         "editor_sessions",
         "git_credentials",
