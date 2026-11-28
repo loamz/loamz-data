@@ -2,7 +2,8 @@
 //!
 //! Where things are is told by the environment (the agent's own deployment, not anyone's permissions):
 //! `LOAMZ_DATA_URL` the Data server, `LOAMZ_AGENT_SECRET_FILE` the file holding the secret the account console showed once,
-//! `LOAMZ_RUNSC` and `LOAMZ_ROOTFS` the sandbox runtime and its root filesystem, `LOAMZ_WORK` a folder to work in, and
+//! `LOAMZ_RUNSC` and `LOAMZ_ROOTFS` the sandbox runtime and its root filesystem, `LOAMZ_SERVING_ROOTFS` (optional) the one that serves
+//! models, `LOAMZ_WORK` a folder to work in, and
 //! `LOAMZ_PLATFORM` (default `systrap`; `ptrace` where that cannot start, as on WSL2).
 #![allow(clippy::print_stderr)]
 
@@ -64,6 +65,18 @@ fn setup() -> Result<Agent, String> {
             rootfs.display()
         ));
     }
+    let serving_rootfs = std::env::var("LOAMZ_SERVING_ROOTFS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from);
+    if let Some(serving) = &serving_rootfs
+        && !serving.join("usr/local/bin/mlflow").exists()
+    {
+        return Err(format!(
+            "{} is not a serving root filesystem (it has no MLflow)",
+            serving.display()
+        ));
+    }
     let work = std::env::var("LOAMZ_WORK")
         .map_or_else(|_| PathBuf::from("/var/tmp/loamz-compute"), PathBuf::from);
     let rootless = !is_root();
@@ -83,6 +96,7 @@ fn setup() -> Result<Agent, String> {
                 platform: std::env::var("LOAMZ_PLATFORM").unwrap_or_else(|_| "systrap".into()),
             },
             rootfs,
+            serving_rootfs,
             work,
         },
     })

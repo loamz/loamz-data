@@ -12,6 +12,7 @@ use crate::{
     work::{Lease, Machine, Report, execute, upload_result},
 };
 
+#[derive(Clone)]
 pub struct Agent {
     pub data_url: String,
     pub secret: String,
@@ -52,6 +53,11 @@ impl Agent {
         };
         loop {
             match self.lease(&http).await {
+                // A model server lives until it is cancelled: it must not hold up the other work this machine is given.
+                Ok(Some(lease)) if lease.run.kind == "serve" => {
+                    let (agent, http) = (self.clone(), http.clone());
+                    tokio::spawn(async move { agent.run_serve(&http, lease).await });
+                }
                 Ok(Some(lease)) => self.run_one(&http, lease, &warm).await,
                 Ok(None) => {}
                 Err(e) => {
@@ -81,33 +87,11 @@ impl Agent {
         let id = lease.run.id.clone();
         tracing::info!(run = id, kind = lease.run.kind, "starting");
         // While it works, keep telling the server so; the answer says whether the person has cancelled it.
-        let (stop_tx, mut stop_rx) = watch::channel(false);
-        let beat = {
-            let (http, url, secret) = (
-                http.clone(),
-                self.url(&format!("/runs/{id}/heartbeat")),
-                self.secret.clone(),
-            );
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(15)).await;
-                    let stopped = match http.post(&url).bearer_auth(&secret).send().await {
-                        Ok(r) if r.status().is_success() => {
-                            r.json::<Value>().await.is_ok_and(|v| v["cancel"] == true)
-                        }
-                        // Not ours any more (the server gave up on us): stop.
-                        Ok(r) => r.status().as_u16() == 404,
-                        Err(_) => false,
-                    };
-                    if stopped {
-                        let _ = stop_tx.send(true);
-                    }
-                }
-            })
-        };
-        let stop = async move {
-            let _ = stop_rx.wait_for(|stopped| *stopped).await;
-        };
+        let (stop_tx, stop_rx) = watch::channel(false);
+        // Only a model server is ever ready: the sender stays here so the heartbeat has nothing to wait for.
+        let (_never_ready, ready_rx) = watch::channel(false);
+        let beat = self.heartbeats(http, &id, stop_tx, ready_rx);
+        let stop = wait_for_stop(stop_rx);
         let mut report =
             if lease.run.spec["function_id"].is_string() && self.machine.gvisor.rootless {
                 crate::work::Report::failed(
@@ -135,6 +119,69 @@ impl Agent {
         self.report(http, &id, &report).await;
     }
 
+    /// A model server's run: it says when the model answers, and ends when it is cancelled or the sandbox ends on its own.
+    async fn run_serve(&self, http: &reqwest::Client, lease: Lease) {
+        let id = lease.run.id.clone();
+        tracing::info!(run = id, kind = lease.run.kind, "starting");
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (ready_tx, ready_rx) = watch::channel(false);
+        let beat = self.heartbeats(http, &id, stop_tx, ready_rx);
+        let report = crate::serve::execute(
+            &lease,
+            &self.machine,
+            &self.data_url,
+            &self.secret,
+            ready_tx,
+            wait_for_stop(stop_rx),
+        )
+        .await;
+        beat.abort();
+        tracing::info!(run = id, state = report.state, "finished");
+        self.report(http, &id, &report).await;
+    }
+
+    /// Tells the server every fifteen seconds that the run is alive, and at once when a model server becomes ready. The answer says
+    /// whether the run was cancelled, which is sent on `stop`.
+    fn heartbeats(
+        &self,
+        http: &reqwest::Client,
+        id: &str,
+        stop: watch::Sender<bool>,
+        mut ready: watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
+        let (http, url, secret) = (
+            http.clone(),
+            self.url(&format!("/runs/{id}/heartbeat")),
+            self.secret.clone(),
+        );
+        tokio::spawn(async move {
+            let mut watching = true;
+            loop {
+                // A ready signal beats at once; a closed one is not waited on again.
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_secs(15)) => {}
+                    changed = ready.changed(), if watching => watching = changed.is_ok(),
+                }
+                let url = if *ready.borrow() {
+                    format!("{url}?ready=true")
+                } else {
+                    url.clone()
+                };
+                let stopped = match http.post(&url).bearer_auth(&secret).send().await {
+                    Ok(r) if r.status().is_success() => {
+                        r.json::<Value>().await.is_ok_and(|v| v["cancel"] == true)
+                    }
+                    // Not ours any more (the server gave up on us): stop.
+                    Ok(r) => r.status().as_u16() == 404,
+                    Err(_) => false,
+                };
+                if stopped {
+                    let _ = stop.send(true);
+                }
+            }
+        })
+    }
+
     /// Says how a run ended. Tries a few times: the server is waiting for it.
     async fn report(&self, http: &reqwest::Client, id: &str, report: &Report) {
         for attempt in 1..=5 {
@@ -159,4 +206,8 @@ impl Agent {
             tokio::time::sleep(Duration::from_secs(2 * attempt)).await;
         }
     }
+}
+
+async fn wait_for_stop(mut stop: watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
 }

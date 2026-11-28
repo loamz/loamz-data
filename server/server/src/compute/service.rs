@@ -2972,13 +2972,41 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
 
 async fn lease_serve(app: &App, target: &Target, run: Run) -> Result<Option<Lease>> {
     match serving::authorize_run(app, target, &run).await {
-        Ok(limits) => Ok(Some(Lease {
-            run,
-            limits,
-            token: String::new(),
-            storage: None,
-            secrets: std::collections::BTreeMap::new(),
-        })),
+        Ok(limits) => {
+            // The secrets the endpoint's definition names reach the model server's environment, read from the vault now.
+            let spec: ServeSpec = serde_json::from_str(&run.spec)
+                .map_err(|_| Error::Internal("invalid serving run specification".into()))?;
+            let wanted: Vec<String> = spec.definition.env.values().cloned().collect();
+            match super::secrets::values(app, &run.workspace_id, &wanted).await {
+                Ok(secrets) => Ok(Some(Lease {
+                    run,
+                    limits,
+                    token: String::new(),
+                    storage: None,
+                    secrets,
+                })),
+                Err(error) => {
+                    tracing::warn!(run = %run.id, error = ?error, "could not give a serving run its secrets");
+                    let error = match error {
+                        Error::Internal(_) | Error::Unavailable(_) => {
+                            "the secrets service did not answer, so this endpoint could not start: try again"
+                                .to_owned()
+                        }
+                        other => other.to_string(),
+                    };
+                    let report = Report {
+                        state: "failed".into(),
+                        exit_code: -1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        result: String::new(),
+                        error,
+                    };
+                    complete(app, target, &run.id, report).await?;
+                    Ok(None)
+                }
+            }
+        }
         Err(error) => {
             tracing::warn!(run = %run.id, error = ?error, "serving run could not be authorized");
             fail_unauthorized_lease(app, target, &run).await?;
