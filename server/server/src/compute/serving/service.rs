@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::{
-    model::{Definition, ServeSpec, State, validate},
+    model::{Definition, Resolved, ServeSpec, State, validate},
     store,
 };
 use crate::{
@@ -90,6 +90,15 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
     let state = runtime.state();
     let usage = store::calls::stats(app.db.pool(), &entry.id, now_ms()).await?;
     let name = catalogs::display_path(app, &entry.org_id, entry).await?;
+    // The version the current run loaded: an alias is a version once its run has asked for the files.
+    let served = if runtime.active() {
+        store::spec_of(app.db.pool(), &runtime.run_id)
+            .await?
+            .and_then(|spec| serde_json::from_str::<ServeSpec>(&spec).ok())
+            .and_then(|spec| spec.resolved)
+    } else {
+        None
+    };
     Ok(json!({
         "id": entry.id,
         "name": name,
@@ -97,6 +106,7 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
         "definition": def,
         "model": def.model,
         "version": def.version.as_ref().or(def.alias.as_ref()),
+        "served_version": served.as_ref().map(|r| &r.version),
         "compute": def.compute,
         "state": state,
         "replicas": i32::from(state == State::Ready),
@@ -302,6 +312,7 @@ pub(super) async fn queue_run(app: &App, ctx: &WsCtx, entry: &Securable) -> Resu
         owner: entry.owner.clone(),
         model_id: model.id,
         definition,
+        resolved: None,
     };
     compute::submit_serve(app, &compute_context(ctx), &owner, &spec, &entry.name).await
 }
@@ -491,4 +502,80 @@ pub(in crate::compute) async fn heartbeat(
         }
     }
     Ok(false)
+}
+
+/// A live serve run of this agent, as the model's files are asked for: what the run is for, and the version it fixed, if it has.
+pub struct Lease {
+    pub run_id: String,
+    pub org_id: String,
+    pub workspace_id: String,
+    pub endpoint_id: String,
+    /// The registered model, `catalog.schema.name`, and the version or alias the endpoint names.
+    pub model: String,
+    pub version: Option<String>,
+    pub alias: Option<String>,
+    pub resolved: Option<Resolved>,
+    /// What the saved specification was when it was read (so [`fix`] can tell it has not changed).
+    spec: String,
+}
+
+/// The run an agent asks for the model's files of: its own, leased, not ended, and the owner may still read the model (as at heartbeat).
+/// Anything else is not there.
+///
+/// # Errors
+/// Not found, or the database could not be read.
+pub async fn lease(app: &App, target: &Target, run_id: &str) -> Result<Lease> {
+    let run = compute::serving_run(app, target, run_id).await?;
+    authorize_run(app, target, &run)
+        .await
+        .map_err(|error| match error {
+            Error::Denied(_) => Error::NotFound("no such serving run".into()),
+            other => other,
+        })?;
+    let spec = decode(&run)?;
+    Ok(Lease {
+        run_id: run.id,
+        org_id: run.org_id,
+        workspace_id: run.workspace_id,
+        endpoint_id: spec.endpoint_id,
+        model: spec.definition.model,
+        version: spec.definition.version,
+        alias: spec.definition.alias,
+        resolved: spec.resolved,
+        spec: run.spec,
+    })
+}
+
+/// Fixes the version a run loads, once. If another call fixed it first, that one stands and is returned.
+///
+/// # Errors
+/// The run is gone, or the database could not be written.
+pub async fn fix(app: &App, lease: &Lease, resolved: Resolved) -> Result<Resolved> {
+    let mut spec: ServeSpec = serde_json::from_str(&lease.spec)
+        .map_err(|_| Error::Internal("invalid serving run specification".into()))?;
+    spec.resolved = Some(resolved.clone());
+    let new = serde_json::to_string(&spec)
+        .map_err(|_| Error::Internal("could not encode serving run".into()))?;
+    let mut uow = Uow::begin(app).await?;
+    uow.audit(
+        &lease.org_id,
+        &Who::system(""),
+        "serving.version",
+        &format!(
+            "endpoint {} run {} version {}",
+            lease.endpoint_id, lease.run_id, resolved.version
+        ),
+        "ok",
+    )
+    .await?;
+    if store::replace_spec(&mut uow.tx, &lease.run_id, &lease.spec, &new).await? {
+        uow.commit().await?;
+        return Ok(resolved);
+    }
+    drop(uow);
+    let current = store::spec_of(app.db.pool(), &lease.run_id)
+        .await?
+        .and_then(|saved| serde_json::from_str::<ServeSpec>(&saved).ok())
+        .and_then(|saved| saved.resolved);
+    current.ok_or_else(|| Error::NotFound("no such serving run".into()))
 }

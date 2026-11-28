@@ -17,6 +17,7 @@ mod limits;
 mod lineage;
 mod mcp;
 mod mlflow;
+mod mlflow_models;
 mod mlflow_native;
 mod pipelines;
 mod pipelines_overview;

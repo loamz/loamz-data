@@ -1,4 +1,4 @@
-//! The files of a run: what the standard `mlflow` client uploads with `log_artifact` and reads with `download_artifacts`. The gateway
+//! The files of a run, a trace or a logged model: what the standard `mlflow` client uploads with `log_artifact` and reads with `download_artifacts`. The gateway
 //! authorizes each call as the caller and keeps the bytes in the catalog's own storage, under `mlflow/<experiment>/<run>/`, a folder no
 //! table or volume credential covers. `MLflow` itself never sees these requests.
 //!
@@ -18,7 +18,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 
 use super::{
-    model::{self, ArtifactPath},
+    model::{self, ArtifactPath, Holder},
     service::{missing, query_of},
     store::{self, Artifact, Upload},
 };
@@ -51,7 +51,9 @@ struct Home {
     folder: String,
     label: String,
     experiment: String,
+    /// The run's id, the trace's (`tr-…`) or the logged model's (`m-…`).
     run: String,
+    holder: Holder,
 }
 
 impl Home {
@@ -59,16 +61,18 @@ impl Home {
         file_key(&self.experiment, &self.run, path)
     }
 
-    /// The files of a trace, not of a run: its id (`tr-…`) cannot be a run's (32 hex digits).
     fn is_trace(&self) -> bool {
-        self.run.starts_with("tr-")
+        self.holder == Holder::Trace
     }
 }
 
-/// Where a file is kept: under the experiment, in its run's folder, or in `traces/<trace>/` for a trace.
+/// Where a file is kept: under the experiment, in its run's folder, in `traces/<trace>/` for a trace or in `models/<m-id>/` for a logged
+/// model. The ids cannot be mistaken for each other: a run's is 32 hex digits, the others start with `tr-` and `m-`.
 fn file_key(experiment: &str, holder: &str, path: &str) -> String {
     if holder.starts_with("tr-") {
         format!("mlflow/{experiment}/traces/{holder}/{path}")
+    } else if holder.starts_with("m-") {
+        format!("mlflow/{experiment}/models/{holder}/{path}")
     } else {
         format!("mlflow/{experiment}/{holder}/{path}")
     }
@@ -85,7 +89,11 @@ async fn home(app: &App, ctx: &WsCtx, address: &ArtifactPath<'_>, need: Privileg
         super::store::securable_of(app.db.pool(), ws, "experiment", address.experiment)
             .await?
             .ok_or_else(missing)?;
-    let kind = if address.trace { "trace" } else { "run" };
+    let kind = match address.holder {
+        Holder::Run => "run",
+        Holder::Trace => "trace",
+        Holder::Model => "logged_model",
+    };
     let run = super::store::securable_of(app.db.pool(), ws, kind, address.run)
         .await?
         .ok_or_else(missing)?;
@@ -97,7 +105,7 @@ async fn home(app: &App, ctx: &WsCtx, address: &ArtifactPath<'_>, need: Privileg
     if entry.kind != Kind::Experiment {
         return Err(missing());
     }
-    if address.trace {
+    if address.holder == Holder::Trace {
         // Whether a trace exists is for those who may see it: ask that before asking for the right to change it.
         iam::require(
             app,
@@ -118,14 +126,17 @@ async fn home(app: &App, ctx: &WsCtx, address: &ArtifactPath<'_>, need: Privileg
         label: target.label,
         experiment: address.experiment.to_owned(),
         run: address.run.to_owned(),
+        holder: address.holder,
     })
 }
 
-fn address(path: &str, listing: bool) -> Result<ArtifactPath<'_>> {
-    model::artifact_path(path, listing).ok_or_else(missing)
+fn address<'a>(ctx: &WsCtx, path: &'a str, listing: bool) -> Result<ArtifactPath<'a>> {
+    model::unscoped(&ctx.workspace.id, path)
+        .and_then(|plain| model::artifact_path(plain, listing))
+        .ok_or_else(missing)
 }
 
-fn file_error(error: loamz_lake::files::FileError) -> Error {
+pub(super) fn file_error(error: loamz_lake::files::FileError) -> Error {
     match error {
         loamz_lake::files::FileError::BadPath(_) => missing(),
         other => other.into(),
@@ -138,7 +149,7 @@ fn file_error(error: loamz_lake::files::FileError) -> Error {
 /// Not allowed (or not there: the same answer).
 pub async fn list(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Value> {
     let given = query_of(query, "path").ok_or_else(missing)?;
-    let at = address(given, true)?;
+    let at = address(ctx, given, true)?;
     let home = home(app, ctx, &at, Privilege::Select).await?;
     let under = at.path;
     let all = store::artifacts_under(app.db.pool(), &ctx.workspace.id, &home.run, under).await?;
@@ -178,7 +189,7 @@ pub async fn list(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<
 /// # Errors
 /// Not allowed, not there.
 pub async fn get(app: &App, ctx: &WsCtx, path: &str) -> Result<(Body, u64)> {
-    let at = address(path, false)?;
+    let at = address(ctx, path, false)?;
     let home = home(app, ctx, &at, Privilege::Select).await?;
     let known = store::artifacts_under(app.db.pool(), &ctx.workspace.id, &home.run, at.path)
         .await?
@@ -209,6 +220,17 @@ async fn reserve(app: &App, up: &Upload) -> Result<()> {
     let mut uow = Uow::begin(app).await?;
     if !store::lock_run(&mut uow.tx, &up.workspace_id, &up.run_id).await? {
         return Err(missing());
+    }
+    // A model that was finalized READY is what a version may name: its files do not change any more.
+    if up.run_id.starts_with("m-") {
+        if store::model_is_ready(&mut *uow.tx, &up.workspace_id, &up.run_id).await? {
+            return Err(Error::Invalid(
+                "this model is finished: its files cannot change any more".into(),
+            ));
+        }
+        if store::model_is_deleting(&mut *uow.tx, &up.workspace_id, &up.run_id).await? {
+            return Err(missing());
+        }
     }
     let (files, bytes, uploading) = store::usage(&mut uow.tx, &up.workspace_id, &up.run_id).await?;
     if files + 1 > MAX_RUN_FILES || bytes + up.bytes > MAX_RUN_BYTES {
@@ -264,7 +286,7 @@ pub async fn put(
     declared: Option<u64>,
     body: Body,
 ) -> Result<Value> {
-    let at = address(path, false)?;
+    let at = address(ctx, path, false)?;
     let home = home(app, ctx, &at, Privilege::Modify).await?;
     let size = declared.ok_or_else(|| Error::Invalid("send the file's Content-Length".into()))?;
     if size > MAX_FILE {
@@ -378,8 +400,13 @@ async fn stream_and_publish(
 /// # Errors
 /// Not allowed, not there.
 pub async fn delete(app: &App, ctx: &WsCtx, path: &str) -> Result<Value> {
-    let at = address(path, false)?;
+    let at = address(ctx, path, false)?;
     let home = home(app, ctx, &at, Privilege::Modify).await?;
+    if home.holder == Holder::Model {
+        return Err(Error::Invalid(
+            "a logged model's files are not deleted one by one: delete the model".into(),
+        ));
+    }
     let found =
         store::artifacts_under(app.db.pool(), &ctx.workspace.id, &home.run, at.path).await?;
     if found.is_empty() {
@@ -469,13 +496,22 @@ pub async fn forget_runs(app: &App, runs: &[String]) -> Result<()> {
                 bytes: 0,
             });
         }
-        for a in &held {
-            match app.places.delete(&a.folder, &a.key).await {
-                Ok(()) | Err(loamz_lake::files::FileError::NotFound) => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
+        delete_objects(app, &held).await?;
         store::delete_artifacts_of_run(app.db.pool(), run).await?;
+    }
+    Ok(())
+}
+
+/// Takes away the stored bytes of files (a file already gone is not an error).
+///
+/// # Errors
+/// The storage could not be reached.
+pub(super) async fn delete_objects(app: &App, held: &[Artifact]) -> Result<()> {
+    for a in held {
+        match app.places.delete(&a.folder, &a.key).await {
+            Ok(()) | Err(loamz_lake::files::FileError::NotFound) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(())
 }

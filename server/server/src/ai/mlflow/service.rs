@@ -443,7 +443,9 @@ pub async fn handle(
         | Op::RunLogInputs
         | Op::RunSetTag
         | Op::RunDeleteTag => {
-            run_for(app, ctx, run_id_of(body)?, Privilege::Modify).await?;
+            let sec = run_for(app, ctx, run_id_of(body)?, Privilege::Modify).await?;
+            // A metric or an input that names a logged model names one of this experiment.
+            super::models::check_links(app, ctx, &sec, body).await?;
             let name = match op {
                 Op::RunUpdate => "runs/update",
                 Op::RunDelete => "runs/delete",
@@ -458,7 +460,18 @@ pub async fn handle(
             send(app, Method::POST, &tracking(name), &[], Some(body)).await
         }
         Op::RunSearch => run_search(app, ctx, body).await,
-        Op::LoggedModelSearch => logged_model_search(app, ctx, body).await,
+        Op::LoggedModelCreate
+        | Op::LoggedModelGet
+        | Op::LoggedModelFinalize
+        | Op::LoggedModelDelete
+        | Op::LoggedModelSetTags
+        | Op::LoggedModelDeleteTag
+        | Op::LoggedModelParams
+        | Op::LoggedModelFiles
+        | Op::LoggedModelSearch
+        | Op::RunLogOutputs => {
+            Box::pin(super::models::handle(app, ctx, op, path, query, body)).await
+        }
         Op::TraceCreate
         | Op::TraceGet
         | Op::TraceBatchGet
@@ -683,22 +696,6 @@ async fn run_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     Ok(made)
 }
 
-/// The client lists a run's files with a search for logged models too. None can be made through the gateway yet, so the answer is an
-/// empty list, after the same check as for runs: every experiment named must be one the caller may read.
-async fn logged_model_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
-    let ids: Vec<&str> = body["experiment_ids"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    if ids.is_empty() || ids.len() > 100 {
-        return Err(Error::Invalid("name between 1 and 100 experiments".into()));
-    }
-    for id in &ids {
-        experiment_for(app, ctx, id, Privilege::Select).await?;
-    }
-    Ok(json!({"models": []}))
-}
-
 /// Runs of experiments the caller may read: every experiment named must be one, or the whole request is not there.
 async fn run_search(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let ids: Vec<&str> = body["experiment_ids"]
@@ -752,7 +749,7 @@ async fn forget_in(app: &App, securable_id: &str) -> Result<()> {
     // The files first: they are ours, and the retry of a failed task finds the map rows still there.
     let runs: Vec<String> = held
         .iter()
-        .filter(|(kind, _)| kind == "run" || kind == "trace")
+        .filter(|(kind, _)| kind == "run" || kind == "trace" || kind == "logged_model")
         .map(|(_, id)| id.clone())
         .collect();
     super::artifacts::forget_runs(app, &runs).await?;
@@ -780,6 +777,21 @@ async fn forget_in(app: &App, securable_id: &str) -> Result<()> {
             }
         }
         for (kind, run) in &held {
+            if kind == "logged_model" {
+                match send(
+                    app,
+                    Method::DELETE,
+                    &format!("api/2.0/mlflow/logged-models/{run}"),
+                    &[],
+                    None,
+                )
+                .await
+                {
+                    Ok(_) | Err(Error::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+                continue;
+            }
             if kind != "run" {
                 continue;
             }

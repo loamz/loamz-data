@@ -1,7 +1,7 @@
 //! Registered models and prompts. `MLflow` keeps a prompt as a registered model with a tag; here each is a catalog object (`model` or
 //! `prompt`) named `catalog.schema.name`, so grants, hiding and drop work as for a table. `MLflow`'s own name is made unique per
-//! workspace with a prefix, and every name that comes back is shown without it. Only prompts have versions for now: a model version
-//! points at files, and those come with the artifact API.
+//! workspace with a prefix, and every name that comes back is shown without it. A prompt's version is its text. A model's version is a
+//! READY logged model (`models.rs`): the server writes where it points (`models:/<m-id>`), never the client.
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     governance::{
+        audit::{model::Who, service as audit},
         catalogs::{
             model::{Draft, Kind, Securable},
             service as catalogs,
@@ -122,6 +123,7 @@ pub(super) async fn handle(
         }
         Op::ModelVersionCreate => version_create(app, ctx, body).await,
         Op::ModelVersionSearch => version_search(app, ctx, query).await,
+        Op::ModelVersionDownloadUri => download_uri(app, ctx, query).await,
         Op::RegisteredModelGet | Op::ModelVersionGet | Op::AliasGet => {
             let given = name_in(query, body)?;
             registered_for(app, ctx, given, Privilege::Select).await?;
@@ -253,15 +255,39 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     }
 }
 
-/// A new version. Only a prompt's: a model's points at files, which the artifact API brings. The source is the one `MLflow`'s own client
-/// writes for a prompt, and nothing else (a path chosen by the client could point anywhere).
+/// Where a model's version is loaded from: its logged model, `models:/<m-id>`, which the client then reads through this gateway under the
+/// experiment's rights. `MLflow`'s own answer would be the folder it believes the files are in. A prompt has no files.
+async fn download_uri(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Value> {
+    let given = name_in(query, &Value::Null)?;
+    let entry = registered_for(app, ctx, given, Privilege::Select).await?;
+    if entry.kind != Kind::Model {
+        return Err(missing());
+    }
+    let version =
+        query_of(query, "version").ok_or_else(|| Error::Invalid("name the version".into()))?;
+    let upstream = kept(ctx, given)?;
+    let found = send(
+        app,
+        Method::GET,
+        &tracking("model-versions/get"),
+        &[("name", upstream.as_str()), ("version", version)],
+        None,
+    )
+    .await?;
+    let source = text(&found["model_version"], "source")
+        .filter(|s| model::model_of_source(s).is_some())
+        .ok_or_else(missing)?;
+    Ok(json!({"artifact_uri": source}))
+}
+
+/// A new version. A prompt's has the source the client writes for a prompt, and nothing else. A model's comes from a logged model: the
+/// client's `model_id` (or a `source` of `models:/<m-id>`), which must be READY and of an experiment the caller may read. The source that
+/// is kept is written here: a path chosen by the client could point anywhere.
 async fn version_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let given = text(body, "name").ok_or_else(|| Error::Invalid("name it".into()))?;
     let entry = registered_for(app, ctx, given, Privilege::Modify).await?;
     if entry.kind != Kind::Prompt {
-        return Err(Error::Invalid(
-            "versions of a model need the artifact store: not yet".into(),
-        ));
+        return model_version_create(app, ctx, given, body).await;
     }
     if body["source"] != "dummy-source" || !body["run_id"].is_null() || !body["model_id"].is_null()
     {
@@ -282,6 +308,80 @@ async fn version_create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
         &tracking("model-versions/create"),
         &[],
         Some(&upstream),
+    )
+    .await?;
+    show(ctx, &mut v)?;
+    Ok(v)
+}
+
+async fn model_version_create(app: &App, ctx: &WsCtx, given: &str, body: &Value) -> Result<Value> {
+    if model::is_prompt(&body["tags"]) {
+        return Err(Error::Invalid("a prompt is not a model".into()));
+    }
+    let from_source = text(body, "source").and_then(model::model_of_source);
+    let id = match (text(body, "model_id"), from_source) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(Error::Invalid("model_id and source differ".into()));
+        }
+        (Some(a), _) => a,
+        (None, Some(b)) => b,
+        (None, None) => {
+            return Err(Error::Invalid(
+                "a model version comes from a logged model: log it with mlflow.<flavor>.log_model"
+                    .into(),
+            ));
+        }
+    };
+    let sec = super::models::logged_model_for(app, ctx, id, Privilege::Select).await?;
+    // Ready is ours to say: a model that may still change has no version.
+    if !store::model_is_ready(app.db.pool(), &ctx.workspace.id, id).await? {
+        return Err(Error::Invalid(
+            "that model is not finished: wait until log_model returns".into(),
+        ));
+    }
+    let found = send(
+        app,
+        Method::GET,
+        &format!("api/2.0/mlflow/logged-models/{id}"),
+        &[],
+        None,
+    )
+    .await?;
+    let mut upstream = json!({
+        "name": kept(ctx, given)?,
+        "source": format!("models:/{id}"),
+        "model_id": id,
+    });
+    // Its run is the model's own, not whatever the client names.
+    if let Some(run) = text(&found["model"]["info"], "source_run_id") {
+        upstream["run_id"] = json!(run);
+    }
+    for key in ["tags", "description"] {
+        if !body[key].is_null() {
+            upstream[key] = body[key].clone();
+        }
+    }
+    let mut v = send(
+        app,
+        Method::POST,
+        &tracking("model-versions/create"),
+        &[],
+        Some(&upstream),
+    )
+    .await?;
+    let version = text(&v["model_version"], "version")
+        .unwrap_or_default()
+        .to_owned();
+    audit::record(
+        app,
+        &ctx.workspace.org_id,
+        &Who::of(&ctx.identity),
+        "mlflow.version.create",
+        &format!(
+            "experiment {} model {id} version {version} of {given}",
+            sec.id
+        ),
+        "ok",
     )
     .await?;
     show(ctx, &mut v)?;

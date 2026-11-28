@@ -3320,7 +3320,7 @@ paths:
       description: >-
         Point the standard `mlflow` client at `<server>/api/v1/workspaces/{ws}/mlflow` (`MLFLOW_TRACKING_URI`) with a Loamz access token
         (`MLFLOW_TRACKING_TOKEN`). Below it only the requests listed in docs/design/mlflow-contract.md exist, and only those marked as built:
-        experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`, and a run's files (`api/2.0/mlflow-artifacts/artifacts`: list with `?path=`, and `GET` of one file, which is sent as a download; needs SELECT). An
+        experiments (`api/2.0/mlflow/experiments/get`, `get-by-name`), runs (`runs/get`) and `metrics/get-history`, plus `version`, and a run's, trace's or logged model's files (`api/2.0/mlflow-artifacts/artifacts`: list with `?path=`, and `GET` of one file, which is sent as a download; needs SELECT). A logged model (`api/2.0/mlflow/logged-models/m-…`, MLflow 3's `log_model`) is read with SELECT on its experiment, its files at `<experiment>/models/<m-id>/artifacts/<path>`; `logged-models/<id>/artifacts/directories` lists them, `model-versions/get-download-uri` answers `models:/<m-id>` for a model's version. An
         experiment is named `catalog.schema.name` and is a catalog object: reading needs SELECT, writing MODIFY, creating CREATE_EXPERIMENT on
         the schema. Anything else answers 404. Errors are in MLflow's shape (`error_code`, `message`).
       parameters:
@@ -3346,7 +3346,7 @@ paths:
       description: >-
         As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`,
         `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`,
-        `log-inputs`, `set-tag`, `delete-tag`. Searches return only what the caller may see, with no total and no next-page token for experiments.
+        `log-inputs`, `set-tag`, `delete-tag`, `outputs`; logged models: `logged-models` (create: needs MODIFY on the experiment, and a `source_run_id` must be a run of it), `logged-models/search` (only the experiments named, every one readable), `logged-models/<id>/params`; `model-versions/create` for a registered model takes only a logged model that was finalized READY and that the caller may read (its `model_id`, or a `source` of `models:/<m-id>`): the source that is kept is written by the server, never the client's. Searches return only what the caller may see, with no total and no next-page token for experiments.
         `v1/traces` takes OpenTelemetry spans (`OTEL_EXPORTER_OTLP_ENDPOINT`): `application/x-protobuf`, uncompressed, header `x-mlflow-experiment-id`, needs MODIFY on the experiment, 4 MiB and 10,000 spans at most. A credential anywhere refuses the request; span content is replaced by a note unless the experiment keeps it; each trace belongs to the person who first sent spans for it. The answer is an empty protobuf export response.
         Traces and evaluation (`mlflow.genai.evaluate` with code scorers): `api/3.0/mlflow/traces` (a trace's record; needs MODIFY on the experiment), `traces/search`, `traces/<id>/assessments` (the scores of an evaluation), `traces/<id>/tags`, `link-to-run` and `delete-traces` name traces only. A trace belongs to the first person who sends spans or a record for its id, and is private to them and to anyone with MANAGE on its experiment; naming another person's trace id answers 404. Evaluation datasets (`api/3.0/mlflow/datasets/…`), registered scorers and outside judges are not served.
       parameters:
@@ -3400,7 +3400,7 @@ paths:
     patch:
       summary: The MLflow tracking address of a workspace (registry updates).
       description: >-
-        `registered-models/update`, for registered models and prompts.
+        `registered-models/update`, for registered models and prompts; `logged-models/<id>` (finalize: `status` READY or failed; READY needs the `MLmodel` file and no file arriving, and from then the model's files do not change) and `logged-models/<id>/tags`.
       parameters:
       - *id002
       - name: path
@@ -3430,7 +3430,7 @@ paths:
     delete:
       summary: Delete a file of a run, or the registry's deletes.
       description: >-
-        `api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY), `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.
+        `api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY; not a logged model's single file), `logged-models/<id>` (needs MODIFY; only a model that is not READY: a finished one goes with its experiment) and `logged-models/<id>/tags/<key>`, `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.
       parameters:
       - *id002
       - name: path
@@ -3979,7 +3979,7 @@ paths:
     - *id004
     get:
       summary: Read a serving endpoint definition and current state. Requires SELECT.
-      description: last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable.
+      description: last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable. served_version is the model version the current run loaded (an alias is fixed to one version at the run's first request for files), null until then.
       responses:
         '200': {description: 'Endpoint id, name, definition and current state (stopped, starting, ready or failed)'}
         '404': {description: Endpoint not found}
@@ -4091,6 +4091,56 @@ paths:
                   body: {type: object}
                   content_type: {type: string, enum: [application/json]}
         '204': {description: No request is waiting}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/agent/serve/{run}/files:
+    parameters:
+    - *serveRun
+    get:
+      summary: List the files of the model this agent's serving run loads.
+      description: >-
+        Only with the agent's own secret, for its own live serve run (leased, not ended), and while the endpoint's owner may read the registered model.
+        The version is fixed at the first call (an alias becomes a version and the run keeps it), so every file comes from one version.
+        Anything else answers 404.
+      security: *id010
+      responses:
+        '200':
+          description: The version, the logged model it is, and its files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, logged_model, files]
+                properties:
+                  version: {type: string}
+                  logged_model: {type: string}
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, size]
+                      properties:
+                        path: {type: string}
+                        size: {type: integer}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/agent/serve/{run}/files/{path}:
+    parameters:
+    - *serveRun
+    - name: path
+      in: path
+      required: true
+      schema: {type: string}
+    get:
+      summary: One file of the model this agent's serving run loads.
+      description: The bytes of a file from the list, as a download. Each read is in the audit log (`serving.model.read`). Anything else answers 404.
+      security: *id010
+      responses:
+        '200':
+          description: The file
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
   /api/v1/agent/serve/{run}/respond/{id}:

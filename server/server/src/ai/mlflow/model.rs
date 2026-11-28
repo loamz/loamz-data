@@ -29,6 +29,15 @@ pub enum Op {
     RunDeleteTag,
     RunSearch,
     MetricHistory,
+    RunLogOutputs,
+    LoggedModelCreate,
+    LoggedModelGet,
+    LoggedModelFinalize,
+    LoggedModelDelete,
+    LoggedModelSetTags,
+    LoggedModelDeleteTag,
+    LoggedModelParams,
+    LoggedModelFiles,
     LoggedModelSearch,
     TraceCreate,
     TraceGet,
@@ -51,6 +60,7 @@ pub enum Op {
     ModelVersionCreate,
     ModelVersionGet,
     ModelVersionSearch,
+    ModelVersionDownloadUri,
     ModelVersionDelete,
     ModelVersionSetTag,
 }
@@ -66,7 +76,7 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
     {
         return None;
     }
-    if let Some(op) = trace_route(method, path) {
+    if let Some(op) = trace_route(method, path).or_else(|| logged_model_route(method, path)) {
         return Some(op);
     }
     let tracking = path.strip_prefix("api/2.0/mlflow/");
@@ -95,7 +105,7 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
         ("POST", _, Some("runs/delete-tag")) => Op::RunDeleteTag,
         ("POST", _, Some("runs/search")) => Op::RunSearch,
         ("GET", _, Some("metrics/get-history")) => Op::MetricHistory,
-        ("POST", _, Some("logged-models/search")) => Op::LoggedModelSearch,
+        ("POST", _, Some("runs/outputs")) => Op::RunLogOutputs,
         ("POST", _, Some("registered-models/create")) => Op::RegisteredModelCreate,
         ("GET", _, Some("registered-models/get")) => Op::RegisteredModelGet,
         ("PATCH", _, Some("registered-models/update")) => Op::RegisteredModelUpdate,
@@ -108,6 +118,7 @@ pub fn route(method: &str, path: &str) -> Option<Op> {
         ("POST", _, Some("model-versions/create")) => Op::ModelVersionCreate,
         ("GET", _, Some("model-versions/get")) => Op::ModelVersionGet,
         ("GET", _, Some("model-versions/search")) => Op::ModelVersionSearch,
+        ("GET", _, Some("model-versions/get-download-uri")) => Op::ModelVersionDownloadUri,
         ("DELETE", _, Some("model-versions/delete")) => Op::ModelVersionDelete,
         ("POST", _, Some("model-versions/set-tag")) => Op::ModelVersionSetTag,
         _ => return None,
@@ -146,6 +157,96 @@ fn trace_route(method: &str, path: &str) -> Option<Op> {
             }
         }
     }
+}
+
+/// The logged-model requests, which carry the model's id in the path (`api/2.0/mlflow/logged-models/m-…`).
+fn logged_model_route(method: &str, path: &str) -> Option<Op> {
+    let rest = path.strip_prefix("api/2.0/mlflow/logged-models")?;
+    if rest.is_empty() {
+        return (method == "POST").then_some(Op::LoggedModelCreate);
+    }
+    let rest = rest.strip_prefix('/')?;
+    if rest == "search" {
+        return (method == "POST").then_some(Op::LoggedModelSearch);
+    }
+    let (id, tail) = match rest.split_once('/') {
+        Some((id, tail)) => (id, Some(tail)),
+        None => (rest, None),
+    };
+    logged_model_id(id)?;
+    match (method, tail) {
+        ("GET", None) => Some(Op::LoggedModelGet),
+        ("PATCH", None) => Some(Op::LoggedModelFinalize),
+        ("DELETE", None) => Some(Op::LoggedModelDelete),
+        ("PATCH", Some("tags")) => Some(Op::LoggedModelSetTags),
+        ("POST", Some("params")) => Some(Op::LoggedModelParams),
+        ("GET", Some("artifacts/directories")) => Some(Op::LoggedModelFiles),
+        ("DELETE", Some(more)) => {
+            tag_key(more.strip_prefix("tags/")?).map(|_| Op::LoggedModelDeleteTag)
+        }
+        _ => None,
+    }
+}
+
+/// A logged model's id in an address: `m-` and hex, as the standard client makes them.
+#[must_use]
+pub fn logged_model_id(s: &str) -> Option<&str> {
+    let hex = s.strip_prefix("m-")?;
+    (!hex.is_empty() && hex.len() <= 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
+}
+
+/// The logged model a model version's `source` names: `models:/m-…`, which is what the gateway writes and what `MLflow` keeps (its registry
+/// stores no model id beside it).
+#[must_use]
+pub fn model_of_source(source: &str) -> Option<&str> {
+    source.strip_prefix("models:/").and_then(logged_model_id)
+}
+
+/// `MLflow`'s numbers for the two final statuses of a logged model.
+pub const READY: i64 = 2;
+pub const FAILED: i64 = 3;
+
+/// The final status a client finalizes a model with: a number, the text of one, or the name `MLflow`'s client sends (`LOGGED_MODEL_READY`,
+/// `LOGGED_MODEL_UPLOAD_FAILED`). Anything else (still pending, or unknown) is not a way to finish a model.
+#[must_use]
+pub fn finalize_status(v: &serde_json::Value) -> Option<i64> {
+    let n = match v {
+        serde_json::Value::Number(n) => n.as_i64()?,
+        serde_json::Value::String(s) => match s.as_str() {
+            "LOGGED_MODEL_READY" => READY,
+            "LOGGED_MODEL_UPLOAD_FAILED" => FAILED,
+            other => other.parse().ok()?,
+        },
+        _ => return None,
+    };
+    matches!(n, READY | FAILED).then_some(n)
+}
+
+/// The logged model an address names, for the requests that carry it in the path.
+#[must_use]
+pub fn logged_model_in_path(path: &str) -> Option<&str> {
+    path.strip_prefix("api/2.0/mlflow/logged-models/")?
+        .split('/')
+        .next()
+        .and_then(logged_model_id)
+}
+
+/// The tag a delete names at the end of a logged model's address: plain characters only, so it can be passed on as one path segment.
+#[must_use]
+pub fn tag_key(s: &str) -> Option<&str> {
+    (!s.is_empty()
+        && s.len() <= 250
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b' ' | b':')))
+    .then_some(s)
+}
+
+/// The tag a logged model's delete-tag address names.
+#[must_use]
+pub fn tag_in_path(path: &str) -> Option<&str> {
+    tag_key(path.rsplit_once("/tags/")?.1)
 }
 
 /// A trace's id in an address: `tr-` and hex, as the standard client makes them.
@@ -259,8 +360,36 @@ mod tests {
             ("DELETE", "api/2.0/mlflow/runs/get"),
             ("GET", "api/2.0/mlflow/registered-models/create"),
             ("POST", "api/2.0/mlflow/registered-models/rename"),
+            ("PUT", "api/2.0/mlflow/logged-models"),
+            ("GET", "api/2.0/mlflow/logged-models"),
+            ("GET", "api/2.0/mlflow/logged-models/search"),
+            ("GET", "api/2.0/mlflow/logged-models/m-0f/artifacts"),
+            ("POST", "api/2.0/mlflow/logged-models/m-0f"),
+            ("PATCH", "api/2.0/mlflow/logged-models/m-0f/params"),
+            ("GET", "api/2.0/mlflow/logged-models/other"),
+            ("GET", "api/2.0/mlflow/logged-models/m-0g"),
+            ("GET", "api/2.0/mlflow/logged-models/m-"),
+            ("GET", "api/2.0/mlflow/logged-models/m-0f/params"),
+            ("GET", "api/2.0/mlflow/logged-models/m-0f/tags"),
+            ("DELETE", "api/2.0/mlflow/logged-models/m-0f/tags"),
+            ("DELETE", "api/2.0/mlflow/logged-models/m-0f/tags/"),
+            ("DELETE", "api/2.0/mlflow/logged-models/m-0f/tags/a/b"),
+            ("DELETE", "api/2.0/mlflow/logged-models/m-0f/tags/.."),
+            ("DELETE", "api/2.0/mlflow/logged-models/m-0f/tags/a%2Fb"),
+            (
+                "DELETE",
+                "api/2.0/mlflow/logged-models/m-0f/artifacts/directories",
+            ),
+            ("GET", "ajax-api/2.0/mlflow/logged-models/m-0f"),
+            ("GET", "api/3.0/mlflow/logged-models/m-0f"),
             ("POST", "api/2.0/mlflow/model-versions/get-download-uri"),
-            ("POST", "api/2.0/mlflow/logged-models"),
+            ("GET", "api/2.0/mlflow/runs/outputs"),
+            ("POST", "api/2.0/mlflow/runs/log-model"),
+            ("POST", "api/2.0/mlflow/model-versions/transition-stage"),
+            (
+                "POST",
+                "api/2.0/mlflow/registered-models/get-latest-versions",
+            ),
             ("GET", "ajax-api/2.0/mlflow/experiments/get"),
             ("POST", "api/2.0/mlflow/experiments/create/../delete"),
             ("POST", "api/2.0/mlflow/experiments//create"),
@@ -370,24 +499,45 @@ mod artifact_path_tests {
     }
 }
 
-/// An artifact address identifies both its experiment and run before naming any file.
+/// The address of a file below the workspace prefix, if it has one. `MLflow` with its own workspaces (proposal 0013) puts `workspaces/<id>/` in
+/// front of every address it hands a client; only this workspace's own is accepted, and an address with none is the same file.
+#[must_use]
+pub fn unscoped<'a>(workspace: &str, path: &'a str) -> Option<&'a str> {
+    match path.strip_prefix("workspaces/") {
+        None => Some(path),
+        Some(rest) => rest.strip_prefix(workspace)?.strip_prefix('/'),
+    }
+}
+
+/// What holds a set of files: a run, a trace, or a logged model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Run,
+    Trace,
+    Model,
+}
+
+/// An artifact address identifies both its experiment and the holder of the files before naming any file.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ArtifactPath<'a> {
     pub experiment: &'a str,
-    /// The run's id, or the trace's (`tr-…`) when `trace` is set.
+    /// The run's id, the trace's (`tr-…`) or the logged model's (`m-…`), by `holder`.
     pub run: &'a str,
     pub path: &'a str,
-    /// The files of a trace (`<experiment>/traces/<trace>/artifacts/…`), not of a run.
-    pub trace: bool,
+    /// The files of a run, of a trace (`<experiment>/traces/<trace>/artifacts/…`) or of a logged model (`<experiment>/models/<m-id>/artifacts/…`).
+    pub holder: Holder,
 }
 
-/// Parse only the run artifact root. An empty relative path is allowed for a directory listing.
+/// Parse only the artifact roots. An empty relative path is allowed for a directory listing.
 #[must_use]
 pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
     let (experiment, rest) = path.split_once('/')?;
-    let (trace, rest) = match rest.strip_prefix("traces/") {
-        Some(after) => (true, after),
-        None => (false, rest),
+    let (holder, rest) = if let Some(after) = rest.strip_prefix("traces/") {
+        (Holder::Trace, after)
+    } else if let Some(after) = rest.strip_prefix("models/") {
+        (Holder::Model, after)
+    } else {
+        (Holder::Run, rest)
     };
     let (run, rest) = rest.split_once('/')?;
     let relative = if rest == "artifacts" {
@@ -403,7 +553,8 @@ pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
     };
     if !safe_id(experiment)
         || !safe_id(run)
-        || (trace && trace_id(run).is_none())
+        || (holder == Holder::Trace && trace_id(run).is_none())
+        || (holder == Holder::Model && logged_model_id(run).is_none())
         || (relative.is_empty() && !listing)
         || (!relative.is_empty() && !valid_artifact_path(relative))
     {
@@ -413,13 +564,31 @@ pub fn artifact_path(path: &str, listing: bool) -> Option<ArtifactPath<'_>> {
         experiment,
         run,
         path: relative,
-        trace,
+        holder,
     })
 }
 
 #[cfg(test)]
 mod artifact_address_tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_prefix_is_only_this_workspaces_own() {
+        assert_eq!(unscoped("w1", "1/r/artifacts/a"), Some("1/r/artifacts/a"));
+        assert_eq!(
+            unscoped("w1", "workspaces/w1/1/r/artifacts/a"),
+            Some("1/r/artifacts/a")
+        );
+        for other in [
+            "workspaces/w2/1/r/artifacts/a",
+            "workspaces/w1",
+            "workspaces/w1x/1/a",
+            "workspaces//1/a",
+            "workspaces/",
+        ] {
+            assert_eq!(unscoped("w1", other), None, "{other}");
+        }
+    }
 
     #[test]
     fn run_artifact_roots_are_explicit_and_bounded() {
@@ -429,7 +598,7 @@ mod artifact_address_tests {
                 experiment: "123",
                 run: "run_1",
                 path: "a.txt",
-                trace: false
+                holder: Holder::Run
             })
         );
         assert_eq!(
@@ -438,9 +607,19 @@ mod artifact_address_tests {
                 experiment: "123",
                 run: "tr-0f",
                 path: "traces.json",
-                trace: true
+                holder: Holder::Trace
             })
         );
+        assert_eq!(
+            artifact_path("123/models/m-0f/artifacts/model/MLmodel", false),
+            Some(ArtifactPath {
+                experiment: "123",
+                run: "m-0f",
+                path: "model/MLmodel",
+                holder: Holder::Model
+            })
+        );
+        assert!(artifact_path("123/models/m-0f/artifacts", true).is_some());
         assert!(artifact_path("123/run_1/artifacts", true).is_some());
         for bad in [
             "123/run_1/artifacts",
@@ -450,8 +629,101 @@ mod artifact_address_tests {
             "123/run/artifacts/%2e%2e/a",
             "123/traces/notatrace/artifacts/a",
             "123/traces/tr-0f/other/a",
+            "123/models/notamodel/artifacts/a",
+            "123/models/m-0g/artifacts/a",
+            "123/models/m-0f/other/a",
+            "123/models/m-0f/artifacts/../a",
+            "123/models/artifacts/a",
         ] {
             assert!(artifact_path(bad, false).is_none(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod logged_model_route_tests {
+    use super::*;
+
+    #[test]
+    fn a_logged_models_requests_carry_its_id_in_the_path() {
+        let base = "api/2.0/mlflow/logged-models";
+        let id = "m-0fa1";
+        for (method, path, op) in [
+            ("POST", base.to_owned(), Op::LoggedModelCreate),
+            ("POST", format!("{base}/search"), Op::LoggedModelSearch),
+            ("GET", format!("{base}/{id}"), Op::LoggedModelGet),
+            ("PATCH", format!("{base}/{id}"), Op::LoggedModelFinalize),
+            ("DELETE", format!("{base}/{id}"), Op::LoggedModelDelete),
+            ("PATCH", format!("{base}/{id}/tags"), Op::LoggedModelSetTags),
+            (
+                "DELETE",
+                format!("{base}/{id}/tags/mlflow.note"),
+                Op::LoggedModelDeleteTag,
+            ),
+            ("POST", format!("{base}/{id}/params"), Op::LoggedModelParams),
+            (
+                "GET",
+                format!("{base}/{id}/artifacts/directories"),
+                Op::LoggedModelFiles,
+            ),
+            (
+                "POST",
+                "api/2.0/mlflow/runs/outputs".to_owned(),
+                Op::RunLogOutputs,
+            ),
+            (
+                "GET",
+                "api/2.0/mlflow/model-versions/get-download-uri".to_owned(),
+                Op::ModelVersionDownloadUri,
+            ),
+        ] {
+            assert_eq!(route(method, &path), Some(op), "{method} {path}");
+        }
+        assert_eq!(
+            logged_model_in_path(&format!("{base}/{id}/params")),
+            Some(id)
+        );
+        assert_eq!(logged_model_in_path(&format!("{base}/search")), None);
+        assert_eq!(
+            tag_in_path(&format!("{base}/{id}/tags/mlflow.note")),
+            Some("mlflow.note")
+        );
+        assert_eq!(logged_model_in_path("api/2.0/mlflow/runs/get"), None);
+    }
+
+    #[test]
+    fn only_a_logged_models_address_is_a_versions_source() {
+        assert_eq!(model_of_source("models:/m-0f"), Some("m-0f"));
+        for bad in [
+            "models:/nyc.main.m/1",
+            "models:/m-0f/x",
+            "models://m-0f",
+            "runs:/m-0f",
+            "m-0f",
+            "",
+        ] {
+            assert_eq!(model_of_source(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_model_is_finished_as_ready_or_failed_only() {
+        use serde_json::json;
+        for (given, want) in [
+            (json!(2), Some(READY)),
+            (json!("2"), Some(READY)),
+            (json!("LOGGED_MODEL_READY"), Some(READY)),
+            (json!(3), Some(FAILED)),
+            (json!("LOGGED_MODEL_UPLOAD_FAILED"), Some(FAILED)),
+            (json!(1), None),
+            (json!(0), None),
+            (json!("LOGGED_MODEL_PENDING"), None),
+            (json!("READY"), None),
+            (json!(null), None),
+            (json!(2.5), None),
+            (json!([2]), None),
+        ] {
+            assert_eq!(finalize_status(&given), want, "{given}");
         }
     }
 }
