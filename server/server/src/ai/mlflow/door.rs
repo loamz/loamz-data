@@ -37,8 +37,7 @@ const TOOL: Tool = Tool {
     theme_value: "String(d)",
     place: "hash:location.hash",
     place_listeners: "addEventListener('hashchange',say);",
-    // Its page paints a sidebar and a big box in colours the console sets from the theme.
-    on_start: "try{document.documentElement.style.setProperty('--loamz-side',localStorage.getItem(key)==='true'?'#1a1a1a':'#ebedf2');document.documentElement.style.setProperty('--loamz-main',localStorage.getItem(key)==='true'?'#171717':'#f4f5f8')}catch(e){}",
+    on_start: "",
 };
 
 /// The links of `MLflow`'s sidebar that lead to what we do not govern yet (its gateway administration, settings and docs, and the evaluation and
@@ -70,8 +69,20 @@ fn hide_ungoverned() -> String {
     let parts = NOT_THEIRS
         .iter()
         .map(|selector| format!("{selector}{{display:none!important}}"));
-    // Its sidebar is painted with a coloured gradient; the console's own sidebar is one plain colour, and so is the page's big box (both set by the bridge from light or dark).
-    let side = "div:has(>aside){background-image:none!important;background-color:var(--loamz-side,#ebedf2)!important}main,main>div{background-color:var(--loamz-main,#f4f5f8)!important}";
+    // Role-based styling using the console's computed --loamz-* tokens: neutral greys, one border, violet for links/selected/focus, orange for primary actions.
+    let side = concat!(
+        "body,main,main>div{background-color:var(--loamz-background)!important;color:var(--loamz-text)!important;",
+        "font-family:'Geist Variable','Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif!important}",
+        "aside,div:has(>aside){background-image:none!important;background-color:var(--loamz-surface)!important;border-color:var(--loamz-border)!important}",
+        "a:not([class*='btn']),a:not([class*='btn']) span,[class*='breadcrumb'] a{color:var(--loamz-accent)!important}",
+        "aside a[aria-current='page'],[role='tab'][aria-selected='true']{color:var(--loamz-text)!important;background-color:color-mix(in srgb,var(--loamz-accent) 12%,transparent)!important}",
+        "thead th,[role='columnheader']{background-color:var(--loamz-surface)!important;color:var(--loamz-muted)!important;border-color:var(--loamz-border)!important}",
+        "tr:hover td,[role='row']:hover [role='gridcell']{background-color:var(--loamz-card)!important}",
+        "button[class*='primary']:not([disabled]),button[class*='primary']:not([disabled]) *{background-color:var(--loamz-accent-2)!important;border-color:var(--loamz-accent-2)!important}",
+        "html[data-loamz-dark='1'] button[class*='primary']:not([disabled]),html[data-loamz-dark='1'] button[class*='primary']:not([disabled]) *{color:var(--loamz-background)!important}",
+        "html:not([data-loamz-dark='1']) button[class*='primary']:not([disabled]),html:not([data-loamz-dark='1']) button[class*='primary']:not([disabled]) *{color:var(--loamz-text)!important}",
+        "button:not([class*='primary']):not([disabled]),button:not([class*='primary']):not([disabled]) svg{border-color:var(--loamz-border)!important;color:var(--loamz-text)!important}"
+    );
     format!(
         "<style>{}{side}</style>",
         links.chain(parts).collect::<String>()
@@ -82,11 +93,9 @@ fn hide_ungoverned() -> String {
 /// generated), so the one in the sidebar whose whole text is a version number is hidden, now and when the page draws it later.
 const NO_VERSION: &str = r"<script>(function(){function go(){document.querySelectorAll('aside span').forEach(function(e){if(!e.children.length&&/^v?\d+\.\d+\.\d+/.test(e.textContent.trim()))e.style.display='none'})}new MutationObserver(go).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',go)})();</script>";
 
-/// `MLflow` paints itself with a blue of its own (a Databricks design system, written into generated style rules), and in dark mode with blue-greys;
-/// the console's accent is violet on neutral greys. Every colour in its style rules (hover ones too, which is why rules and not elements) is
-/// rewritten as the sheet is added: a saturated blue keeps its saturation and lightness and takes the violet hue; in dark mode a dark colour that is
-/// nearly grey becomes the grey of the same lightness. Other brand colours are left alone.
-const DARK_FIX: &str = r"<script>(function(){var dark=false;try{dark=localStorage.getItem('_mlflow_dark_mode_toggle_enabled')==='true'}catch(e){}function toHsl(r,g,b){r/=255;g/=255;b/=255;var mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,h=0,s=0,d=mx-mn;if(d){s=l>.5?d/(2-mx-mn):d/(mx+mn);h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4;h*=60}return[h,s,l]}function hue(p,q,t){if(t<0)t+=1;if(t>1)t-=1;if(t<1/6)return p+(q-p)*6*t;if(t<1/2)return q;if(t<2/3)return p+(q-p)*(2/3-t)*6;return p}function toRgb(h,s,l){h/=360;var q=l<.5?l*(1+s):l+s-l*s,p=2*l-q;return[Math.round(hue(p,q,h+1/3)*255),Math.round(hue(p,q,h)*255),Math.round(hue(p,q,h-1/3)*255)]}function fx(v){return v.replace(/#[0-9a-f]{6}\b|rgba?\([^)]*\)/gi,function(c){var r,g,b,a='';if(c[0]==='#'){r=parseInt(c.substr(1,2),16);g=parseInt(c.substr(3,2),16);b=parseInt(c.substr(5,2),16)}else{var m=c.match(/[\d.]+/g);if(!m||m.length<3)return c;r=+m[0];g=+m[1];b=+m[2];if(m.length>3)a=m[3]}var mx=Math.max(r,g,b),mn=Math.min(r,g,b),o;var hsl=toHsl(r,g,b);if(hsl[1]>=.35&&hsl[0]>=195&&hsl[0]<=255&&mx-mn>40){var q=toRgb(262,hsl[1],hsl[2]);o=q}else if(dark&&mx!==mn&&mx-mn<=28&&mx<=110){var l=Math.round(.299*r+.587*g+.114*b);o=[l,l,l]}else if(dark&&mx===mn&&mx<=110){return c}else{return c}return a===''?'rgb('+o[0]+','+o[1]+','+o[2]+')':'rgba('+o[0]+','+o[1]+','+o[2]+','+a+')'})}function proc(rule){try{var st=rule.style;if(st){for(var i=0;i<st.length;i++){var p=st[i],v=st.getPropertyValue(p),n=fx(v);if(n!==v)st.setProperty(p,n,st.getPropertyPriority(p))}}if(rule.cssRules)for(var j=0;j<rule.cssRules.length;j++)proc(rule.cssRules[j])}catch(e){}}function sheet(sh){try{for(var i=0;i<sh.cssRules.length;i++)proc(sh.cssRules[i])}catch(e){}}var ins=CSSStyleSheet.prototype.insertRule;CSSStyleSheet.prototype.insertRule=function(t,i){var k=ins.apply(this,arguments);try{proc(this.cssRules[k])}catch(e){}return k};function all(){for(var i=0;i<document.styleSheets.length;i++)sheet(document.styleSheets[i])}new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.tagName==='STYLE')sheet(n.sheet);if(n.tagName==='LINK')n.addEventListener('load',all)})})}).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',all);addEventListener('load',all)})();</script>";
+/// `MLflow` paints itself with a Databricks design system (blue accents and blue-greys in dark mode). Instead of hue-rotating, map its
+/// generated CSS rules by role onto the console's `--loamz-*` tokens while leaving chart and run-colour dots untouched.
+const DARK_FIX: &str = r"<script>(function(){var dark=false;try{dark=localStorage.getItem('_mlflow_dark_mode_toggle_enabled')==='true'}catch(e){}function toHsl(r,g,b){r/=255;g/=255;b/=255;var mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,h=0,s=0,d=mx-mn;if(d){s=l>.5?d/(2-mx-mn):d/(mx+mn);h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4;h*=60}return[h,s,l]}function fx(p,v){return v.replace(/#[0-9a-f]{6}\b|rgba?\([^)]*\)/gi,function(c){var r,g,b;if(c[0]==='#'){r=parseInt(c.substr(1,2),16);g=parseInt(c.substr(3,2),16);b=parseInt(c.substr(5,2),16)}else{var m=c.match(/[\d.]+/g);if(!m||m.length<3)return c;r=+m[0];g=+m[1];b=+m[2]}var mx=Math.max(r,g,b),mn=Math.min(r,g,b),hsl=toHsl(r,g,b);if(hsl[1]>=.35&&hsl[0]>=195&&hsl[0]<=255&&mx-mn>40){if(p==='background-color'||p==='background')return hsl[2]>0.85?'color-mix(in srgb, var(--loamz-accent) 12%, transparent)':c;return'var(--loamz-accent)'}if(dark&&mx!==mn&&mx-mn<=28&&mx<=110){var l=Math.round(.299*r+.587*g+.114*b);return l<28?'var(--loamz-background)':l<36?'var(--loamz-surface)':'var(--loamz-card)'}return c})}function proc(rule){try{var sel=rule.selectorText||'';if(/\b(svg|circle|path|recharts|plotly)\b/i.test(sel))return;var st=rule.style;if(st){for(var i=0;i<st.length;i++){var p=st[i],v=st.getPropertyValue(p),n=fx(p,v);if(n!==v)st.setProperty(p,n,st.getPropertyPriority(p))}}if(rule.cssRules)for(var j=0;j<rule.cssRules.length;j++)proc(rule.cssRules[j])}catch(e){}}function sheet(sh){try{for(var i=0;i<sh.cssRules.length;i++)proc(sh.cssRules[i])}catch(e){}}var ins=CSSStyleSheet.prototype.insertRule;CSSStyleSheet.prototype.insertRule=function(){var k=ins.apply(this,arguments);try{proc(this.cssRules[k])}catch(e){}return k};function all(){for(var i=0;i<document.styleSheets.length;i++)sheet(document.styleSheets[i])}new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.tagName==='STYLE')sheet(n.sheet);if(n.tagName==='LINK')n.addEventListener('load',all)})})}).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',all);addEventListener('load',all)})();</script>";
 
 /// Brings `MLflow`'s roles for the caller in step with what the catalog says they may do (native mode; nothing to do otherwise).
 async fn sync(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {

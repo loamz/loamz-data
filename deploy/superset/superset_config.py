@@ -14,11 +14,72 @@ APP_NAME = "Dashboards"
 # Only what differs is said; the rest of Superset's own tokens stay (the page does not start without them).
 from superset.config import THEME_DARK as _DARK, THEME_DEFAULT as _LIGHT  # noqa: E402
 
-_BRAND = {"brandLogoUrl": APP_ICON, "colorPrimary": "#7c3aed", "colorLink": "#7c3aed", "fontFamily": "Inter, Helvetica, Arial, sans-serif"}
-THEME_DEFAULT = {**_LIGHT, "token": {**_LIGHT["token"], **_BRAND, "colorBgBase": "#ffffff", "colorBgLayout": "#f4f5f8"}}
+_BRAND = {
+    "brandLogoUrl": APP_ICON,
+    "fontFamily": "'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    "borderRadius": 8,
+    "borderRadiusLG": 12,
+    "borderRadiusSM": 6,
+}
+THEME_DEFAULT = {
+    **_LIGHT,
+    "token": {
+        **_LIGHT["token"],
+        **_BRAND,
+        "colorPrimary": "#7c3aed",
+        "colorLink": "#7c3aed",
+        "colorBgBase": "#ffffff",
+        "colorBgLayout": "#f4f5f8",
+        "colorBgContainer": "#ffffff",
+        "colorBgElevated": "#ffffff",
+        "colorBorder": "#e2e4ea",
+        "colorBorderSecondary": "#e2e4ea",
+        "colorText": "#090a0f",
+        "colorTextSecondary": "#5e6472",
+        "colorTextTertiary": "#5e6472",
+        "colorTextDescription": "#5e6472",
+        "colorTextPlaceholder": "#5e6472",
+        "colorTextDisabled": "#5e6472",
+    },
+    "components": {
+        **_LIGHT.get("components", {}),
+        "Layout": {"headerBg": "#f4f5f8", "siderBg": "#ebedf2", "bodyBg": "#f4f5f8"},
+        "Button": {"colorPrimary": "#f95716", "colorPrimaryHover": "#e04609", "primaryColor": "#090a0f"},
+        "Tabs": {"inkBarColor": "#7c3aed", "itemSelectedColor": "#090a0f", "itemActiveColor": "#7c3aed"},
+        "Card": {"colorBgContainer": "#ffffff", "colorBorderSecondary": "#e2e4ea"},
+        "Table": {"headerBg": "#ebedf2", "rowHoverBg": "#f1f2f7", "borderColor": "#e2e4ea"},
+        "Menu": {"itemSelectedColor": "#090a0f", "itemSelectedBg": "rgba(124, 58, 237, 0.12)"},
+    },
+}
 THEME_DARK = {
     **_DARK,
-    "token": {**_DARK["token"], **_BRAND, "colorPrimary": "#a177f5", "colorLink": "#a177f5", "colorBgBase": "#171717", "colorBgLayout": "#171717"},
+    "token": {
+        **_DARK["token"],
+        **_BRAND,
+        "colorPrimary": "#a177f5",
+        "colorLink": "#a177f5",
+        "colorBgBase": "#171717",
+        "colorBgLayout": "#171717",
+        "colorBgContainer": "#1f1f1f",
+        "colorBgElevated": "#1f1f1f",
+        "colorBorder": "#2a2a2a",
+        "colorBorderSecondary": "#2a2a2a",
+        "colorText": "#f5f5f5",
+        "colorTextSecondary": "#9ca3af",
+        "colorTextTertiary": "#9ca3af",
+        "colorTextDescription": "#9ca3af",
+        "colorTextPlaceholder": "#9ca3af",
+        "colorTextDisabled": "#9ca3af",
+    },
+    "components": {
+        **_DARK.get("components", {}),
+        "Layout": {"headerBg": "#171717", "siderBg": "#1a1a1a", "bodyBg": "#171717"},
+        "Button": {"colorPrimary": "#ff8a47", "colorPrimaryHover": "#ff9d64", "primaryColor": "#171717"},
+        "Tabs": {"inkBarColor": "#a177f5", "itemSelectedColor": "#f5f5f5", "itemActiveColor": "#a177f5"},
+        "Card": {"colorBgContainer": "#1f1f1f", "colorBorderSecondary": "#2a2a2a"},
+        "Table": {"headerBg": "#1a1a1a", "rowHoverBg": "#262626", "borderColor": "#2a2a2a"},
+        "Menu": {"itemSelectedColor": "#f5f5f5", "itemSelectedBg": "rgba(161, 119, 245, 0.12)"},
+    },
 }
 SECRET_KEY = os.environ["SUPERSET_SECRET_KEY"]
 SQLALCHEMY_DATABASE_URI = os.environ["SUPERSET_DATABASE_URI"]

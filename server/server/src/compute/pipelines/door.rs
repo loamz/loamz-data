@@ -49,7 +49,7 @@ const TOOL: Tool = Tool {
     theme_value: "d?'dark':'light'",
     place: "path:location.pathname+location.search",
     place_listeners: "",
-    on_start: "",
+    on_start: "try{var d=localStorage.getItem(key)==='dark';document.documentElement.classList.toggle('dark',d);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.style.colorScheme=d?'dark':'light'}catch(e){}",
 };
 
 /// How long a token Airflow is given is good for, and how long one is kept before the grants are read again.
@@ -262,7 +262,23 @@ fn http() -> &'static reqwest::Client {
 
 /// Parts of Airflow's page that are not a person's to use here: its administrative menu, its documents, and its own account menu (the console
 /// shows who is signed in). Assets links/tabs and Triggerer health indicators are suppressed.
-pub const HIDE: &str = "<style>[data-testid=\"nav-assets-link\"],[data-testid=\"assets-tab\"],a[href*=\"/assets\"],a[aria-label*=\"Assets\" i],button[aria-label*=\"Assets\" i],[data-testid=\"nav-assets\"],[data-testid=\"triggerer-status\"],[data-testid=\"triggerer-health\"],[data-testid=\"triggerer-badge\"],[data-testid=\"health-triggerer\"],[aria-label*=\"triggerer\" i],[title*=\"triggerer\" i],.triggerer-status,button[aria-label=\"Browse\"],button[aria-label=\"Docs\"],button[aria-label=\"User\"]{display:none!important}</style>";
+pub const HIDE: &str = concat!(
+    "<style>",
+    "[data-testid=\"nav-assets-link\"],[data-testid=\"assets-tab\"],a[href*=\"/assets\"],a[aria-label*=\"Assets\" i],button[aria-label*=\"Assets\" i],[data-testid=\"nav-assets\"],",
+    "[data-testid=\"triggerer-status\"],[data-testid=\"triggerer-health\"],[data-testid=\"triggerer-badge\"],[data-testid=\"health-triggerer\"],[aria-label*=\"triggerer\" i],[title*=\"triggerer\" i],.triggerer-status,",
+    "button[aria-label=\"Browse\"],button[aria-label=\"Docs\"],button[aria-label=\"User\"]{display:none!important}",
+    ":root,.dark,[data-theme='dark'],[data-theme='light']{--chakra-colors-bg:var(--loamz-background)!important;--chakra-colors-bg-panel:var(--loamz-card)!important;--chakra-colors-bg-subtle:var(--loamz-surface)!important;--chakra-colors-bg-muted:var(--loamz-surface)!important;--chakra-colors-fg:var(--loamz-text)!important;--chakra-colors-fg-muted:var(--loamz-muted)!important;--chakra-colors-border:var(--loamz-border)!important}",
+    "html,body,#root,main{background-color:var(--loamz-background)!important;color:var(--loamz-text)!important;",
+    "font-family:'Geist Variable','Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif!important}",
+    "aside,nav,header,html body div:has(>nav),html body div:has(>aside),html body div:has(>a[href='/airflow-ui/']){background-color:var(--loamz-surface)!important;border-color:var(--loamz-border)!important;color:var(--loamz-text)!important}",
+    "a{color:var(--loamz-accent)!important}",
+    "html body main a[href]{color:var(--loamz-accent)!important;background-color:var(--loamz-card)!important}",
+    "nav a svg,aside a svg{color:var(--loamz-accent)!important}",
+    "button:not([disabled]){background-color:var(--loamz-card)!important;color:var(--loamz-text)!important;border-color:var(--loamz-border)!important}",
+    "[class*='badge'],[class*='chakra-badge']{font-weight:700!important}",
+    "a[aria-current=\"page\"],[aria-selected=\"true\"]{color:var(--loamz-text)!important;background-color:color-mix(in srgb,var(--loamz-accent) 12%,transparent)!important}",
+    "</style>"
+);
 
 async fn through(
     app: &Shared,

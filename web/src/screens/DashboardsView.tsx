@@ -4,6 +4,7 @@ import * as api from "@/api";
 import { Page, PageEmpty } from "@/design";
 import { hrefOf } from "@/route";
 import { supersetOrigin } from "@/site";
+import { postFrameTokens, readFrameTokens } from "@/theme";
 
 /** Superset's own screens (dashboards and SQL Lab) inside the console, the way MLflow's are (see MlflowView). The page is Superset's, served by
  * the Data server's door at `/superset-ui/` on its own address to this person's cookie; where you are in it is kept in this page's address, so
@@ -30,12 +31,18 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
     const watch = new MutationObserver(() => {
       if (isDark() === dark) return;
       dark = isDark();
+      say({ loamz: "superset-tokens", tokens: readFrameTokens() });
       say({ loamz: "superset-theme", dark });
     });
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     const heard = (e: MessageEvent) => {
       const d = e.data as { loamz?: string; path?: string } | null;
-      if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "superset-place" || typeof d.path !== "string") return;
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      if (d?.loamz === "superset-ready") {
+        postFrameTokens(frame.current, "superset", origin);
+        return;
+      }
+      if (d?.loamz !== "superset-place" || typeof d.path !== "string") return;
       const nextTo = d.path.replace(/^\/superset-ui\/?/, "");
       reported.current = nextTo;
       document.title = nextTo.startsWith("sqllab") ? "SQL editor · Loamz Data" : "Dashboards · Loamz Data";
@@ -91,7 +98,7 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
             <Loader2 className="animate-spin" aria-hidden /> Opening dashboards…
           </div>
         ) : (
-          <iframe ref={frame} title="Dashboards" src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
+          <iframe ref={frame} title="Dashboards" onLoad={() => postFrameTokens(frame.current, "superset", origin)} src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
         )}
       </div>
     </div>

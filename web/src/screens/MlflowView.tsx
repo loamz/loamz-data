@@ -5,6 +5,7 @@ import { Body, Page, PageEmpty } from "@/design";
 import { useLoad } from "@/hooks";
 import { go, hrefOf, PLAYGROUND } from "@/route";
 import { mlflowOrigin } from "@/site";
+import { postFrameTokens, readFrameTokens } from "@/theme";
 import { firstExperiment, getExperiment, resolveCatalogObject } from "./ai/api";
 
 /** MLflow tells an experiment for building agents (GenAI) from one for training models by a tag; it opens on Traces or on Runs. */
@@ -107,13 +108,19 @@ function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { c
     const watch = new MutationObserver(() => {
       if (isDark() === dark) return;
       dark = isDark();
+      say({ loamz: "mlflow-tokens", tokens: readFrameTokens() });
       say({ loamz: "mlflow-theme", dark });
     });
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     // It says where in MLflow the person is, so this page's address (back, reload, a shared link) follows.
     const heard = (e: MessageEvent) => {
       const d = e.data as { loamz?: string; hash?: string } | null;
-      if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
+      if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      if (d?.loamz === "mlflow-ready") {
+        postFrameTokens(frame.current, "mlflow", origin);
+        return;
+      }
+      if (d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
       document.title = "MLflow · Loamz Data";
       said.current = d.hash.replace(/^#\/?/, "");
       history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: said.current }));
@@ -173,7 +180,7 @@ function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { c
               <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
             </div>
           ) : (
-            <iframe ref={frame} title="MLflow" src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
+            <iframe ref={frame} title="MLflow" onLoad={() => postFrameTokens(frame.current, "mlflow", origin)} src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
           )}
         </div>
       </div>
