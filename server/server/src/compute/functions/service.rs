@@ -278,6 +278,7 @@ pub async fn submit(
                     output: String::new(),
                     table_writes: vec![],
                     fetch: None,
+                    features: None,
                     target: None,
                     memory_mb: None,
                     cpu_millis: None,

@@ -124,6 +124,13 @@ async fn create(
         let definition = serde_json::from_value(value)
             .map_err(|_| Error::Invalid("invalid endpoint definition".into()))?;
         crate::compute::serving::service::create(&app, &c, draft, definition).await?
+    } else if kind == Kind::FeatureView {
+        let value = req
+            .definition
+            .ok_or_else(|| Error::Invalid("a feature view needs a definition".into()))?;
+        let definition = serde_json::from_value(value)
+            .map_err(|e| Error::Invalid(format!("invalid feature view definition: {e}")))?;
+        crate::compute::features::service::create(&app, &c, draft, definition).await?
     } else if kind == Kind::Pipeline {
         let value = req
             .definition

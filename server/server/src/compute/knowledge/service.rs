@@ -471,6 +471,7 @@ async fn queue_index(
         output,
         table_writes: Vec::new(),
         fetch: None,
+        features: None,
         target: None,
         memory_mb: Some(512),
         cpu_millis: None,

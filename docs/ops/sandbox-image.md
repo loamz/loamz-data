@@ -12,6 +12,16 @@ It is `server/runner/rootfs/Dockerfile`, on Python 3.12, with these pinned (`/op
 | polars 2.1.0, pyarrow 26.0.1, pandas 3.1.1, numpy 2.5.4, matplotlib 3.11.2 | what a job analyses data with |
 | pypdf 7.2.0 | reads PDF files for a knowledge base (pure Python) |
 | python-docx 1.2.0, lxml 6.2.0, typing_extensions 4.16.0 | reads Word (.docx) files for a knowledge base |
+| dlt 1.9.0, psycopg2-binary, SQLAlchemy | reads a database for an ingest job; psycopg2 also writes the feature store's online values |
+| feast 0.68.0, in `/opt/feast` | the feature store's joins and materialization (proposal 0017) |
+
+Feast needs pandas below 3, and the image's own code uses pandas 3, so Feast is installed in a folder of its own (`/opt/feast`, with its own
+pandas 2, numpy and pyarrow; `/opt/feast-versions.txt` lists them). Only the feature store's job scripts put that folder on `sys.path`; every
+other job sees the packages above. It adds about 550 MB to the filesystem.
+
+A compute machine needs the filesystem built again to run feature jobs (`server/runner/rootfs/build.sh`); with an older one a feature job fails with
+`No module named 'feast'`. To try a new filesystem while others use the current one, build it beside it:
+`server/runner/rootfs/build.sh ~/.cache/loamz/rootfs-features` and start that agent with `LOAMZ_ROOTFS` pointing at it.
 
 ## Reading untrusted documents
 

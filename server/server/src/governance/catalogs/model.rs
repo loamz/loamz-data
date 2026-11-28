@@ -21,6 +21,8 @@ pub enum Kind {
     Pipeline,
     Endpoint,
     KnowledgeBase,
+    /// Features computed from a table, for training (point in time) and serving (an online store); proposal 0017.
+    FeatureView,
 }
 
 impl Kind {
@@ -41,6 +43,7 @@ impl Kind {
             Self::Pipeline => "pipeline",
             Self::Endpoint => "endpoint",
             Self::KnowledgeBase => "knowledge_base",
+            Self::FeatureView => "feature_view",
         }
     }
 
@@ -61,6 +64,7 @@ impl Kind {
             "pipeline" => Self::Pipeline,
             "endpoint" => Self::Endpoint,
             "knowledge_base" => Self::KnowledgeBase,
+            "feature_view" => Self::FeatureView,
             _ => return None,
         })
     }
@@ -88,7 +92,8 @@ impl Kind {
             | Self::Function
             | Self::Pipeline
             | Self::Endpoint
-            | Self::KnowledgeBase => Some(Self::Schema),
+            | Self::KnowledgeBase
+            | Self::FeatureView => Some(Self::Schema),
         }
     }
 }

@@ -7,6 +7,7 @@ import {
   FolderTree,
   MessageSquareQuote,
   Table2,
+  Sigma,
   Variable,
   Workflow,
   type LucideIcon,
@@ -24,6 +25,7 @@ export const kindIcon: Record<Kind, LucideIcon> = {
   prompt: MessageSquareQuote,
   function: Variable,
   pipeline: Workflow,
+  feature_view: Sigma,
 };
 
 export const kindLabel: Record<Kind, string> = {
@@ -37,6 +39,7 @@ export const kindLabel: Record<Kind, string> = {
   prompt: "Prompt",
   function: "Function",
   pipeline: "Pipeline",
+  feature_view: "Feature view",
 };
 
 /** What a schema holds, grouped into categories. */
@@ -48,6 +51,7 @@ export const GROUPS: { label: string; kinds: Kind[] }[] = [
   { label: "Prompts", kinds: ["prompt"] },
   { label: "Functions", kinds: ["function"] },
   { label: "Pipelines", kinds: ["pipeline"] },
+  { label: "Feature views", kinds: ["feature_view"] },
 ];
 
 export const privilegeLabel: Record<string, string> = {
@@ -64,6 +68,7 @@ export const privilegeLabel: Record<string, string> = {
   CREATE_PROMPT: "Create prompt",
   CREATE_FUNCTION: "Create function",
   CREATE_PIPELINE: "Create pipeline",
+  CREATE_FEATURE_VIEW: "Create feature view",
   SELECT: "Select",
   MODIFY: "Modify",
   READ_VOLUME: "Read volume",

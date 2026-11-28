@@ -335,6 +335,11 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
                 <a href={mlflowPage.href}>{mlflowPage.label}</a>
               </Button>
             )}
+            {item.kind === "feature_view" && (
+              <Button variant="primary" onClick={() => go({ screen: "features", ws, id: item.id })}>
+                Open feature view
+              </Button>
+            )}
             {isTable && fullName && (
               <>
                 <Button variant="secondary" onClick={() => setImporting(true)}>

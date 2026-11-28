@@ -32,6 +32,7 @@ pub enum Privilege {
     CreateMcpServer,
     CreateFunction,
     CreateEndpoint,
+    CreateFeatureView,
     CreatePipeline,
     CreateKnowledgeBase,
     Select,
@@ -46,13 +47,13 @@ pub enum Privilege {
 }
 
 use Privilege::{
-    AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFunction,
-    CreateKnowledgeBase, CreateMcpServer, CreateModel, CreatePipeline, CreatePrompt, CreateSchema,
-    CreateSkill, CreateTable, CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume,
-    Select, UseCatalog, UseConnection, UseSchema, WriteVolume,
+    AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFeatureView,
+    CreateFunction, CreateKnowledgeBase, CreateMcpServer, CreateModel, CreatePipeline,
+    CreatePrompt, CreateSchema, CreateSkill, CreateTable, CreateView, CreateVolume, Execute,
+    Manage, Modify, ReadVolume, Select, UseCatalog, UseConnection, UseSchema, WriteVolume,
 };
 
-const ALL: [Privilege; 25] = [
+const ALL: [Privilege; 26] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -68,6 +69,7 @@ const ALL: [Privilege; 25] = [
     CreateMcpServer,
     CreateFunction,
     CreateEndpoint,
+    CreateFeatureView,
     CreatePipeline,
     CreateKnowledgeBase,
     Select,
@@ -100,6 +102,7 @@ impl Privilege {
             CreateMcpServer => "CREATE_MCP_SERVER",
             CreateFunction => "CREATE_FUNCTION",
             CreateEndpoint => "CREATE_ENDPOINT",
+            CreateFeatureView => "CREATE_FEATURE_VIEW",
             CreatePipeline => "CREATE_PIPELINE",
             CreateKnowledgeBase => "CREATE_KNOWLEDGE_BASE",
             Select => "SELECT",
@@ -158,6 +161,7 @@ impl Role {
                 CreateMcpServer,
                 CreateFunction,
                 CreateEndpoint,
+                CreateFeatureView,
                 CreatePipeline,
                 CreateKnowledgeBase,
             ],
@@ -181,6 +185,7 @@ impl Role {
                 CreateMcpServer,
                 CreateFunction,
                 CreateEndpoint,
+                CreateFeatureView,
                 CreatePipeline,
                 CreateKnowledgeBase,
                 Manage,

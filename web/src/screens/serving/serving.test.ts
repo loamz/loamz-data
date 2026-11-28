@@ -28,6 +28,9 @@ describe("the endpoint definition", () => {
     const again = toDraft(built.definition);
     expect(again).toMatchObject({ pin: "alias", alias: "champion", minInstances: "1", memoryGb: "2", cpus: "0.5", compute: "this-machine" });
     expect(again.secrets.sort()).toEqual(["api_key", "db"]);
+    // Set through the API; saving from the dialog keeps it.
+    const kept = buildDefinition(toDraft({ ...built.definition, feature_views: ["ml.fs.stats"] }));
+    expect(kept.ok && kept.definition.feature_views).toEqual(["ml.fs.stats"]);
     expect(pinLabel(built.definition)).toBe("@champion");
     expect(pinLabel({ version: "3" })).toBe("v3");
     // The server answers the unused one as null.

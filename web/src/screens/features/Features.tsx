@@ -1,13 +1,7 @@
-import { Table2 } from "lucide-react";
-import { Body, ObjectHeader, PageEmpty } from "@/design";
+import { FeatureDetail } from "./FeatureDetail";
+import { FeatureList } from "./FeatureList";
 
-export function Features(_props: { ws: string; id: string | null }) {
-  return (
-    <Body>
-      <ObjectHeader title="Features" icon={Table2} />
-      <PageEmpty icon={Table2} title="Feature store is not available yet">
-        The feature store is not set up on this server yet.
-      </PageEmpty>
-    </Body>
-  );
+/** The feature store: the feature views of a workspace, and one of them. */
+export function Features({ ws, id }: { ws: string; id: string | null }) {
+  return id ? <FeatureDetail key={id} ws={ws} id={id} /> : <FeatureList ws={ws} />;
 }

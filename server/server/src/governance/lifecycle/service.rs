@@ -556,6 +556,10 @@ async fn remove_subtree(app: &App, org: &str, id: &str) -> Result<()> {
         if entry.kind == Kind::Pipeline {
             crate::compute::pipelines::service::forget(app, &entry.id).await?;
         }
+        // A feature view's values in the online store go first; the drop task retries until the store has answered.
+        if entry.kind == Kind::FeatureView {
+            crate::compute::features::service::forget(app, &entry.id).await?;
+        }
         // An experiment, a model or a prompt also exists in MLflow: it goes there first, so the catalog never forgets what MLflow keeps.
         if matches!(
             entry.kind,
@@ -1046,6 +1050,7 @@ async fn erase_run_files(app: &App, run: &store::RunForErase, folder: &str) -> R
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn erase(app: &App, task: &Task) -> Result<()> {
     let org = &task.org_id;
     let mut entries = Vec::new();
@@ -1069,6 +1074,10 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
     }
     let raw_subject = task.subject.strip_prefix("user:").unwrap_or("");
     let erased_as = tombstone(org, raw_subject);
+    // Values a feature view keeps in an online store go first (and before the unit of work: this reads the database).
+    for entry in entries.iter().filter(|e| e.kind == Kind::FeatureView) {
+        crate::compute::features::service::forget(app, &entry.id).await?;
+    }
     let mut uow = Uow::begin(app).await?;
     orgs::can_forget_principal_in(&mut uow.tx, org, &task.subject).await?;
     super::system_tables::erase(app, &mut uow, org).await?;

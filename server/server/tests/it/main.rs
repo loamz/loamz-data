@@ -10,6 +10,7 @@ mod compute;
 mod compute_choice;
 mod connections;
 mod erase;
+mod features;
 mod functions;
 mod gateway;
 mod ide;
