@@ -15,6 +15,9 @@ import type { MouseEvent } from "react";
 export type SettingsTab = "members" | "principals" | "secrets" | "storage" | "entitlements" | "workspace";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
+/** The place in MLflow's frame that means "its Playground, in the experiment you used last" (MLflow's Playground belongs to an experiment). */
+export const PLAYGROUND = "playground";
+
 export type Route =
   | { screen: "agents"; ws: string; id: string | null }
   | { screen: "home" }
@@ -23,7 +26,6 @@ export type Route =
   | { screen: "runs"; ws: string }
   | { screen: "job"; ws: string; id: string }
   | { screen: "run"; ws: string; id: string }
-  | { screen: "playground"; ws: string }
   | { screen: "gateway"; ws: string }
   | { screen: "experiments"; ws: string }
   | { screen: "models"; ws: string }
@@ -78,7 +80,6 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
       if (parts[1]) return { screen: "run", ws, id: parts[1] };
       return { screen: "runs", ws };
     }
-    if (parts[0] === "playground") return { screen: "playground", ws };
     if (parts[0] === "gateway") return { screen: "gateway", ws };
     if (parts[0] === "experiments") return { screen: "experiments", ws };
     if (parts[0] === "models") return { screen: "models", ws };
@@ -134,8 +135,6 @@ export function hrefOf(r: Route): string {
       return "/jobs";
     case "runs":
       return "/runs";
-    case "playground":
-      return "/playground";
     case "gateway":
       return "/gateway";
     case "experiments":
