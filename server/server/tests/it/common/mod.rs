@@ -76,7 +76,7 @@ fn keys() -> &'static Keys {
 }
 
 /// Who a token says it is.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Who {
     pub sub: String,
     pub orgs: Vec<(String, String)>,
@@ -168,7 +168,15 @@ fn mint_with(who: &Who, pem: &str, audience: &str, issuer: &str) -> String {
 }
 
 pub fn token(who: &Who) -> String {
-    mint_with(who, &keys().pem, "loamz-data", ISSUER)
+    // The suite runs for at most two minutes. Reuse the one-hour token only for exactly the same claims.
+    static TOKENS: OnceLock<Mutex<HashMap<Who, String>>> = OnceLock::new();
+    TOKENS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap()
+        .entry(who.clone())
+        .or_insert_with(|| mint_with(who, &keys().pem, "loamz-data", ISSUER))
+        .clone()
 }
 
 pub fn forged(who: &Who) -> String {
@@ -515,64 +523,103 @@ fn schema_fingerprint() -> String {
     format!("{:016x}", h.finish())
 }
 
-/// A database of its own: a copy of one that already has the schema (a template, made once per schema), so a test does not run the
-/// 400-line migration again: a `SQLite` file, or a throwaway `Postgres` database.
-pub async fn fresh_db(postgres: bool) -> Db {
-    let fingerprint = schema_fingerprint();
-    if postgres {
-        let base = std::env::var("LOAMZ_TEST_POSTGRES_URL")
-            .expect("set LOAMZ_TEST_POSTGRES_URL to run the Postgres tests");
-        let (head, _) = base.rsplit_once('/').unwrap();
-        let admin = Db::connect(&base).await.unwrap();
-        let template = format!("t_tpl_{fingerprint}");
-        {
-            // One process makes the template; the others wait for it (a session lock, so on one connection).
-            let mut conn = admin.pool().acquire().await.unwrap();
-            sqlx::query("SELECT pg_advisory_lock(7461)")
-                .execute(&mut *conn)
-                .await
-                .unwrap();
-            let exists: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
-                    .bind(&template)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .unwrap();
-            if exists == 0 {
-                sqlx::query(&format!("CREATE DATABASE {template}"))
-                    .execute(&mut *conn)
-                    .await
-                    .unwrap();
-                let made = Db::connect(&format!("{head}/{template}")).await.unwrap();
-                made.migrate(&MIGRATIONS).await.unwrap();
-                made.pool().close().await;
-            }
-            sqlx::query("SELECT pg_advisory_unlock(7461)")
-                .execute(&mut *conn)
-                .await
-                .unwrap();
+struct PostgresTemplate {
+    base: String,
+    name: String,
+}
+
+impl PostgresTemplate {
+    fn url(&self, name: &str) -> String {
+        let (path, options) = self.base.split_once('?').unwrap_or((&self.base, ""));
+        let (head, _) = path.rsplit_once('/').unwrap();
+        if options.is_empty() {
+            format!("{head}/{name}")
+        } else {
+            format!("{head}/{name}?{options}")
         }
-        let name = format!("t_{}", new_id().replace('-', ""));
-        sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE {template}"))
-            .execute(admin.pool())
+    }
+}
+
+async fn prepare_postgres() -> PostgresTemplate {
+    let template = PostgresTemplate {
+        base: std::env::var("LOAMZ_TEST_POSTGRES_URL")
+            .expect("set LOAMZ_TEST_POSTGRES_URL to run the Postgres tests"),
+        name: format!("t_tpl_v2_{}", schema_fingerprint()),
+    };
+    let admin = Db::connect(&template.base).await.unwrap();
+    // One initializer across processes. The template name is published only after migration.
+    let mut conn = admin.pool().acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock(7461)")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+            .bind(&template.name)
+            .fetch_one(&mut *conn)
             .await
             .unwrap();
-        Db::connect(&format!("{head}/{name}")).await.unwrap()
+    if !exists {
+        let partial = format!("t_{}", new_id().replace('-', ""));
+        sqlx::query(&format!("CREATE DATABASE {partial}"))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let made = Db::connect(&template.url(&partial)).await.unwrap();
+        made.migrate(&MIGRATIONS).await.unwrap();
+        made.pool().close().await;
+        sqlx::query(&format!(
+            "ALTER DATABASE {partial} RENAME TO {}",
+            template.name
+        ))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    sqlx::query("SELECT pg_advisory_unlock(7461)")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    template
+}
+
+async fn prepare_sqlite() -> PathBuf {
+    let dir = std::env::temp_dir();
+    let template = dir.join(format!("loamz-data-template-{}.db", schema_fingerprint()));
+    if !template.exists() {
+        // Copying a prepared database on tmpfs is cheaper than running every migration in each test.
+        let partial = dir.join(format!("loamz-data-template-{}.partial", new_id()));
+        let made = Db::connect(&format!("sqlite:{}?mode=rwc", partial.display()))
+            .await
+            .unwrap();
+        made.migrate(&MIGRATIONS).await.unwrap();
+        made.pool().close().await;
+        std::fs::rename(&partial, &template).unwrap();
+    }
+    template
+}
+
+/// Every test owns its data. Only the immutable migrated template is shared.
+pub async fn fresh_db(postgres: bool) -> Db {
+    if postgres {
+        static POSTGRES: tokio::sync::OnceCell<PostgresTemplate> =
+            tokio::sync::OnceCell::const_new();
+        let template = POSTGRES.get_or_init(prepare_postgres).await;
+        let admin = Db::connect(&template.base).await.unwrap();
+        let name = format!("t_{}", new_id().replace('-', ""));
+        sqlx::query(&format!(
+            "CREATE DATABASE {name} TEMPLATE {}",
+            template.name
+        ))
+        .execute(admin.pool())
+        .await
+        .unwrap();
+        Db::connect(&template.url(&name)).await.unwrap()
     } else {
-        let dir = std::env::temp_dir();
-        let template = dir.join(format!("loamz-data-template-{fingerprint}.db"));
-        if !template.exists() {
-            // Made beside it and moved into place, so two processes never see half a file.
-            let partial = dir.join(format!("loamz-data-template-{}.partial", new_id()));
-            let made = Db::connect(&format!("sqlite:{}?mode=rwc", partial.display()))
-                .await
-                .unwrap();
-            made.migrate(&MIGRATIONS).await.unwrap();
-            made.pool().close().await;
-            std::fs::rename(&partial, &template).unwrap();
-        }
-        let file = dir.join(format!("loamz-data-test-{}.db", new_id()));
-        std::fs::copy(&template, &file).unwrap();
+        static SQLITE: tokio::sync::OnceCell<PathBuf> = tokio::sync::OnceCell::const_new();
+        let template = SQLITE.get_or_init(prepare_sqlite).await;
+        let file = std::env::temp_dir().join(format!("loamz-data-test-{}.db", new_id()));
+        std::fs::copy(template, &file).unwrap();
         Db::connect(&format!("sqlite:{}?mode=rwc", file.display()))
             .await
             .unwrap()
@@ -743,7 +790,7 @@ async fn build_with_rate_limit(
         airflow_step_key: None,
         openbao: None,
     };
-    db.migrate(&MIGRATIONS).await.unwrap();
+    // The database came from fresh_db, which copies the migrated template.
     let fake = Arc::new(FakeDirectory::default());
     let mail = Arc::new(FakeMailServer::start().await);
     let secrets = Secrets {

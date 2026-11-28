@@ -471,8 +471,7 @@ async fn failed_pipeline_run_triggers_alert(s: Server) {
     assert_eq!(status_res.status, 200);
     assert_eq!(status_res.json()["state"], "failed");
 
-    // Verify email was received by mail server
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The status request awaits SMTP, and the fake records the mail before acknowledging it.
     let emails = s.mail.received.lock().await.clone();
     assert_eq!(emails.len(), 1, "alert email was sent on failure");
     assert!(emails[0].contains("failed"));

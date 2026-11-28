@@ -714,15 +714,23 @@ async fn runs_can_be_narrowed_and_paged(s: Server) {
     )
     .await;
     let url = format!("/api/v1/workspaces/{}/sql/statements", l.ws);
-    for (who, n) in [(ana(), 1), (ana(), 2), (bob(), 3)] {
-        s.post(
-            &url,
-            &who,
-            json!({"sql": format!("SELECT {n}"), "wait_s": 0}),
-        )
-        .await;
-        // Runs are told apart by the millisecond they were asked.
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    for (who, n) in [(ana(), 1_i64), (ana(), 2), (bob(), 3)] {
+        let queued = s
+            .post(
+                &url,
+                &who,
+                json!({"sql": format!("SELECT {n}"), "wait_s": 0}),
+            )
+            .await;
+        assert_eq!(queued.status, 202, "{}", queued.text());
+        let body = queued.json();
+        // Give the cursor distinct timestamps even when the requests land in the same millisecond.
+        sqlx::query("UPDATE runs SET created_ms = $1 WHERE id = $2")
+            .bind(n)
+            .bind(body["id"].as_str().unwrap())
+            .execute(s.app.db.pool())
+            .await
+            .unwrap();
     }
     let list = |q: &'static str, who: Who| {
         let (s, ws) = (&s, l.ws.clone());

@@ -1958,7 +1958,36 @@ async fn location_like_wildcards_do_not_match_other_catalog_prefixes(s: Server) 
 }
 both!(location_like_wildcards_do_not_match_other_catalog_prefixes);
 
+async fn denying_s3() -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    // Only this fixture gets the storage denial. The real S3 client still makes the request.
+    let requested = Arc::new(AtomicBool::new(false));
+    let saw_request = Arc::clone(&requested);
+    let bucket = axum::Router::new().fallback(move || {
+        let saw_request = Arc::clone(&saw_request);
+        async move {
+            saw_request.store(true, Ordering::Relaxed);
+            (
+                axum::http::StatusCode::FORBIDDEN,
+                [(axum::http::header::CONTENT_TYPE, "application/xml")],
+                "<Error><Code>AccessDenied</Code><Message>Access denied</Message></Error>",
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, bucket).await.unwrap() });
+    (endpoint, requested)
+}
+
 async fn a_catalog_keeps_its_data_where_its_location_says(s: Server) {
+    use std::sync::atomic::Ordering;
+
+    let (endpoint, requested) = denying_s3().await;
     let ws = s.acme().await;
     s.assign(&ws, &[&bob()]).await;
     let base = format!("/api/v1/workspaces/{ws}/storage");
@@ -1966,7 +1995,7 @@ async fn a_catalog_keeps_its_data_where_its_location_says(s: Server) {
         .post(
             &format!("{base}/credentials"),
             &ana(),
-            json!({"name": "rustfs", "endpoint": "http://127.0.0.1:9000", "provider":"rustfs", "secret":{"kind":"sts", "access_key_id":"fake-key", "secret_access_key":"fake-secret"}}),
+            json!({"name": "rustfs", "endpoint": endpoint, "provider":"rustfs", "secret":{"kind":"sts", "access_key_id":"fake-key", "secret_access_key":"fake-secret"}}),
         )
         .await
         .json()["id"]
@@ -2046,10 +2075,14 @@ async fn a_catalog_keeps_its_data_where_its_location_says(s: Server) {
     // A location that holds a catalog cannot be removed until the catalog is gone.
     let del = format!("{base}/locations/{location}");
     assert_eq!(s.delete(&del, &ana()).await.status, 409);
-    // Dropping the catalog removes its files through the location's own store, which this test does not have: the drop stays
-    // pending (and the location stays), which is the right thing for a location that cannot be reached. The live test covers it.
+    // A denied delete leaves the drop pending and keeps the location. The live RustFS tests cover successful storage calls.
     assert_eq!(s.delete(&format!("{url}/{on}"), &ana()).await.status, 202);
+    requested.store(false, Ordering::Relaxed);
     s.work().await;
+    assert!(
+        requested.load(Ordering::Relaxed),
+        "drop tried the configured store"
+    );
     assert_eq!(s.delete(&del, &ana()).await.status, 409);
 }
 both!(a_catalog_keeps_its_data_where_its_location_says);

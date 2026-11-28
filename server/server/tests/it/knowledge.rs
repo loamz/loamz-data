@@ -577,22 +577,22 @@ async fn completed_index_is_searchable_only_through_current_source_grants(s: Ser
 
     s.grant(&ws, &ana(), &kb, "user:bob", "reader").await;
     let hash = "c".repeat(64);
-    // Many hidden outline rows, one statement each (a portable `$n` insert: SQLite and PostgreSQL both take it).
-    for i in 0..5001_i64 {
-        sqlx::query("INSERT INTO kb_outline (kb_id, source_id, path, node_id, parent_id, title, level, text, content_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-            .bind(&kb)
-            .bind(&source)
-            .bind("handbook/policy.md")
-            .bind(format!("hidden-{i}"))
-            .bind("")
-            .bind("Hidden")
-            .bind(1_i64)
-            .bind("")
-            .bind(&hash)
-            .execute(s.app.db.pool())
-            .await
-            .unwrap();
-    }
+    // Keep the 5,001-row authorization case without 5,001 database round trips.
+    sqlx::query(
+        "WITH RECURSIVE hidden(i) AS (
+            SELECT CAST(0 AS BIGINT)
+            UNION ALL SELECT i + 1 FROM hidden WHERE i < 5000
+         )
+         INSERT INTO kb_outline (kb_id, source_id, path, node_id, parent_id, title, level, text, content_hash)
+         SELECT $1, $2, 'handbook/policy.md', 'hidden-' || CAST(i AS TEXT), '', 'Hidden', 1, '', $3
+         FROM hidden",
+    )
+    .bind(&kb)
+    .bind(&source)
+    .bind(&hash)
+    .execute(s.app.db.pool())
+    .await
+    .unwrap();
     let search = format!("/api/v1/workspaces/{ws}/knowledge/{kb}/search");
     let before = w.provider.lock().unwrap().embedded.len();
     let hidden = s

@@ -58,3 +58,9 @@ Nothing else counts as a claim; output that was not just run is rejected.
   Never retry until green. (It found a real double-firing race in the scheduler.)
 - **Test time is a visibility rule.** A test over 2 s needs a one-line reason in a comment; `scripts/slowest.sh` lists the slowest ten.
 - Test databases are copies of a prepared template, so a test does not migrate a database each time.
+
+### Timing tests
+
+`scripts/full-check.sh --quick` builds the Rust test binaries separately, then gives the SQLite and PostgreSQL runs 120 seconds each. The second run selects the opt-in integration cases, including PostgreSQL, because the SQLite cases already ran. The stage time includes time waiting for the shared lock. The Rust summary also reports time inside the completed suites. A failing Rust stage lists the ten slowest finished tests and names tests still running when the log ended.
+
+Run `scripts/full-check.sh --quick` and `scripts/slowest.sh` directly. They acquire the shared lock for their own commands. The timing reports use the existing libtest processes and enable libtest's JSON timing output on the pinned Rust toolchain. Those processes share the test keys and database template setup. See [nextest's process model](https://www.nexte.st/docs/design/why-process-per-test/).
