@@ -136,7 +136,7 @@ Requires SELECT. Returns the description, the strategies, the state (not_indexed
 
 | Status | Description |
 |---|---|
-| `200` | The knowledge base |
+| `200` | Knowledge base metadata |
 | `404` | An RFC 9457 problem document. |
 
 ---
@@ -145,7 +145,7 @@ Requires SELECT. Returns the description, the strategies, the state (not_indexed
 
 **Queue a knowledge-base index run**
 
-Requires MODIFY on the knowledge base, current READ_VOLUME or SELECT on each source, and use of the gateway endpoints its definition names (`embedding` for a hybrid strategy, `extractor` for a graph). The extraction job runs as the caller with only its declared inputs and writes JSONL output; after it succeeds the server embeds the chunks and reads the graph out of them through the gateway as the caller (budgets, usage and traces apply), then keeps the result. A gateway refusal or failure is the run's error (`last_run.error` on the knowledge base). The vector size and model are kept per knowledge base; an endpoint whose model changed is refused with a request to index again with `rebuild`.
+Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
 
 ### Parameters
 
@@ -153,10 +153,6 @@ Requires MODIFY on the knowledge base, current READ_VOLUME or SELECT on each sou
 |---|---|---|---|---|
 | `ws` | `path` | Yes | `string` |  |
 | `id` | `path` | Yes | `string` |  |
-
-### Request Body
-
-- **Content-Type**: `application/json` (`object`)
 
 ### Responses
 
@@ -172,7 +168,7 @@ Requires MODIFY on the knowledge base, current READ_VOLUME or SELECT on each sou
 
 **Search a knowledge base**
 
-Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting. A hybrid search embeds the query through the gateway as the caller, who therefore needs use of the knowledge base's embedding endpoint (404 without it); nothing is asked of the gateway when the caller may read no source. `409` when the endpoint's model changed since the index was made.
+Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
 
 ### Parameters
 
@@ -1546,8 +1542,6 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 **List what is directly inside a parent (the metastore when `parent_id` is empty) that the caller may see from this workspace.**
 
-The workspace system catalog appears only for callers who can see it. Workspace admins have SELECT by default.
-
 ### Parameters
 
 | Name | In | Required | Type | Description |
@@ -1568,8 +1562,6 @@ The workspace system catalog appears only for callers who can see it. Workspace 
 ## `POST` /api/v1/workspaces/{ws}/securables
 
 **Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
-
-The workspace system catalog is reserved and read-only.
 
 ### Parameters
 
@@ -1630,8 +1622,6 @@ The workspace system catalog is reserved and read-only.
 
 **Drop an entry and everything inside it. Needs MANAGE. The entry disappears at once; the bytes are removed by a durable task.**
 
-Entries in the workspace system catalog cannot be dropped.
-
 ### Parameters
 
 | Name | In | Required | Type | Description |
@@ -1647,7 +1637,6 @@ Entries in the workspace system catalog cannot be dropped.
 | `401` | An RFC 9457 problem document. |
 | `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
-| `409` | An RFC 9457 problem document. |
 
 ---
 
@@ -2566,7 +2555,7 @@ The answer carries the agent's secret, once. Only a hash of it is kept.
 
 **Run a SQL statement and wait a while for its rows.**
 
-Needs the `sql-access` entitlement and `SELECT` on every table it reads. The statement is parsed first: only one plain query is accepted, and every table must be named `catalog.schema.table`. It comes back finished (200) or still running (202), with the run's id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output. The same authorization applies to read-only system tables such as system.compute.runs.
+Needs the `sql-access` entitlement and `SELECT` on every table it reads. The statement is parsed first: only one plain query is accepted, and every table must be named `catalog.schema.table`. It comes back finished (200) or still running (202), with the run's id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output.
 
 ### Parameters
 
@@ -2598,6 +2587,188 @@ Needs the `sql-access` entitlement and `SELECT` on every table it reads. The sta
 | `404` | An RFC 9457 problem document. |
 | `409` | An RFC 9457 problem document. |
 | `429` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/connections
+
+**List external database connections in the workspace (admins see details without passwords; members see names and kinds).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | List of connections. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/connections
+
+**Create an external database connection (admin only). Stores the password in OpenBao by reference.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Connection created. |
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `409` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/connections/{name}
+
+**Get an external database connection (admin only; never returns password).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Connection record. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/connections/{name}
+
+**Update an external database connection or rotate its password (admin only).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Connection updated. |
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/connections/{name}
+
+**Delete an external database connection and its OpenBao secret (admin only).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Connection deleted. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/connections/{name}/grants
+
+**List USE_CONNECTION grants on a connection (admin only).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | List of grants. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/connections/{name}/grants
+
+**Grant or revoke USE_CONNECTION on a connection for a principal (admin only).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Grant updated. |
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/connections/{name}/test
+
+**Test an external database connection by running SELECT 1 through the runner's egress door (admin only).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Test result with server version and discovered tables. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/ingest
+
+**Ingest tables or query results from an external connection into an Iceberg table using dlt. Answers 202 with the run.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | Ingestion run queued. |
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `409` | An RFC 9457 problem document. |
 
 ---
 
