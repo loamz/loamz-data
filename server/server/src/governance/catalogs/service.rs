@@ -24,6 +24,7 @@ use crate::{
 
 /// The catalog Loamz keeps in every workspace for code and files (proposal 0010): people cannot make, hand over or drop it, or anything inside it.
 pub const RESERVED: &str = "workspace";
+pub const SYSTEM: &str = "system";
 
 const MAX_DEPTH: usize = 4;
 const SEARCH_PAGE_LIMIT: i64 = 100;
@@ -96,7 +97,9 @@ fn in_workspace(workspace: &str, entry: &Securable) -> Result<()> {
 pub async fn count_in_workspace(app: &App, org: &str, workspace: &str) -> Result<i64> {
     let all = store::count_catalogs(app.db.pool(), org, workspace).await?;
     // The reserved catalog is Loamz's own and goes with the workspace.
-    Ok(all - i64::from(reserved_catalog(app, org, workspace).await?.is_some()))
+    Ok(all
+        - i64::from(reserved_catalog(app, org, workspace).await?.is_some())
+        - i64::from(system_catalog(app, org, workspace).await?.is_some()))
 }
 
 /// What `target` returns, also checking the entry is visible from this workspace.
@@ -189,16 +192,15 @@ pub async fn create_system(
 /// # Errors
 /// The database could not be read.
 pub async fn is_system(app: &App, org: &str, workspace: &str, id: &str) -> Result<bool> {
-    let Some(catalog) = store::child_by_name(app.db.pool(), org, workspace, "", RESERVED).await?
-    else {
-        return Ok(false);
-    };
-    if catalog.id == id {
-        return Ok(true);
-    }
+    let workspace_catalog = reserved_catalog(app, org, workspace).await?;
     Ok(match target(app, org, id).await {
-        Ok((_, t)) => t.chain.iter().any(|l| l.id == catalog.id),
-        Err(_) => false,
+        Ok((_, t)) => {
+            t.is_read_only_system()
+                || workspace_catalog
+                    .is_some_and(|catalog| t.chain.iter().any(|link| link.id == catalog.id))
+        }
+        Err(Error::NotFound(_)) => false,
+        Err(error) => return Err(error),
     })
 }
 
@@ -208,6 +210,14 @@ pub async fn is_system(app: &App, org: &str, workspace: &str, id: &str) -> Resul
 /// The database could not be read.
 pub async fn reserved_catalog(app: &App, org: &str, workspace: &str) -> Result<Option<Securable>> {
     store::child_by_name(app.db.pool(), org, workspace, "", RESERVED).await
+}
+
+pub async fn system_catalog(app: &App, org: &str, workspace: &str) -> Result<Option<Securable>> {
+    Ok(
+        store::child_by_name(app.db.pool(), org, workspace, "", SYSTEM)
+            .await?
+            .filter(|entry| entry.owner == format!("system:{workspace}")),
+    )
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -230,14 +240,20 @@ where
     >,
 {
     let draft = check(draft).map_err(Error::Invalid)?;
-    if system.is_none() && draft.kind == Kind::Catalog && draft.name == RESERVED {
-        return Err(Error::Conflict(format!("{RESERVED} is kept by Loamz")));
+    if system.is_none()
+        && draft.kind == Kind::Catalog
+        && matches!(draft.name.as_str(), RESERVED | SYSTEM)
+    {
+        return Err(Error::Conflict(format!("{} is kept by Loamz", draft.name)));
     }
     let (parent, parent_entry) = if draft.parent_id.is_empty() {
         (metastore(org), None)
     } else {
         let (p, t) = target_in(app, workspace, org, &draft.parent_id).await?;
-        if system.is_none() && is_system(app, org, workspace, &p.id).await? {
+        if system.is_none()
+            && !t.is_read_only_system()
+            && is_system(app, org, workspace, &p.id).await?
+        {
             return Err(Error::Conflict("that place is kept by Loamz".into()));
         }
         if Some(p.kind) != draft.kind.parent() {
@@ -802,6 +818,9 @@ pub async fn set_compute_policy(
         return Err(Error::Invalid("only a catalog has a compute policy".into()));
     }
     iam::require(app, identity, org, sides, Privilege::Manage, &target).await?;
+    if target.is_read_only_system() {
+        return Err(Error::Conflict("the system catalog is read-only".into()));
+    }
     let mut uow = Uow::begin(app).await?;
     store::set_compute_allowed(&mut uow.tx, catalog, targets).await?;
     uow.audit(
@@ -901,6 +920,9 @@ pub async fn set_policy(
         ));
     }
     iam::require(app, identity, org, sides, Privilege::Manage, &target).await?;
+    if target.is_read_only_system() {
+        return Err(Error::Conflict("the system catalog is read-only".into()));
+    }
     policy::validate(&rules).map_err(Error::Invalid)?;
     let who = Who::of(identity);
     let mut uow = Uow::begin(app).await?;

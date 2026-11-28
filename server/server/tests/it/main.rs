@@ -24,5 +24,6 @@ mod quality;
 mod roles;
 mod schedules;
 mod serving;
+mod system_tables;
 mod token;
 mod webdav;

@@ -12,6 +12,7 @@ pub enum TaskKind {
     Erase,
     /// `subject` is the id of a schedule to fire.
     ScheduleRun,
+    SystemExport,
 }
 
 impl TaskKind {
@@ -21,6 +22,7 @@ impl TaskKind {
             Self::Drop => "drop",
             Self::Erase => "erase",
             Self::ScheduleRun => "schedule.run",
+            Self::SystemExport => "system.export",
         }
     }
 
@@ -30,6 +32,7 @@ impl TaskKind {
             "drop" => Some(Self::Drop),
             "erase" => Some(Self::Erase),
             "schedule.run" => Some(Self::ScheduleRun),
+            "system.export" => Some(Self::SystemExport),
             _ => None,
         }
     }

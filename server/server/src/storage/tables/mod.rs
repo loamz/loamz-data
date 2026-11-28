@@ -6,3 +6,4 @@ pub mod api;
 pub mod manifests;
 pub mod model;
 pub mod service;
+mod snapshot;

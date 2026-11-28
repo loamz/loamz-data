@@ -42,6 +42,7 @@ prost = "0.14.6"
 arrow-flight = { version = "60", features = ["flight-sql"] }
 arrow-array = "60"
 arrow-schema = "60"
+parquet = { version = "60", default-features = false, features = ["arrow"] }
 base64 = "0.22"
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
