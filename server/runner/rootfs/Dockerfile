@@ -3,9 +3,11 @@ FROM python:3.12-slim
 ARG DUCKDB_VERSION=2.0.0
 # The Iceberg and S3 extensions are installed now, signed, into a fixed folder: a running sandbox has no network and cannot install any.
 ENV DUCKDB_EXTENSIONS=/opt/duckdb-extensions
-# What code in a sandbox analyses data with, and what a knowledge base reads PDF and Word files with (pypdf is pure Python; python-docx reads the
-# file's XML with lxml). Versions are recorded in /opt/versions.txt and listed in docs/ops/sandbox-image.md.
+# What code in a sandbox analyses data with; what a knowledge base reads PDF and Word files with (pypdf is pure Python; python-docx reads the
+# file's XML with lxml); and what an ingest job reads a database with (dlt, psycopg2, SQLAlchemy). Versions are recorded in /opt/versions.txt and
+# listed in docs/ops/sandbox-image.md.
 RUN pip install --no-cache-dir "duckdb==${DUCKDB_VERSION}" polars==2.1.0 pyarrow==26.0.1 pandas==3.1.1 numpy==2.5.4 matplotlib==3.11.2 \
     pypdf==7.2.0 python-docx==1.2.0 lxml==6.2.0 typing_extensions==4.16.0 \
+    "setuptools<81" dlt==1.9.0 psycopg2-binary sqlalchemy \
  && pip freeze > /opt/versions.txt && rm -rf /root/.cache \
  && python -c "import duckdb,os; c=duckdb.connect(config={'extension_directory': os.environ['DUCKDB_EXTENSIONS']}); [c.execute(f'INSTALL {e}') for e in ('httpfs','avro','iceberg')]"

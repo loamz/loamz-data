@@ -317,6 +317,30 @@ fn schedule_definition(draft: &ScheduleDraft) -> Result<(String, &'static str)> 
     }
 }
 
+async fn check_schedule_job_connections(
+    app: &App,
+    ctx: &WsCtx,
+    draft: &ScheduleDraft,
+) -> Result<()> {
+    let Some(job) = &draft.job else {
+        return Ok(());
+    };
+    let request: compute::JobRequest = serde_json::from_value(job.clone())
+        .map_err(|_| Error::Invalid("the job definition is invalid".into()))?;
+    if !request.connections.is_empty() {
+        crate::compute::connections::service::require_connections(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            &ctx.workspace.org_id,
+            &ctx.sides,
+            &request.connections,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Saves an immutable statement or job to run as the person who made it.
 ///
 /// # Errors
@@ -336,6 +360,7 @@ pub async fn create_schedule(
     }
     let (cadence_kind, cadence) = schedule_cadence(&draft)?;
     let (definition, entitlement) = schedule_definition(&draft)?;
+    check_schedule_job_connections(app, ctx, &draft).await?;
     if !workspaces::entitled(
         app,
         &ctx.identity,

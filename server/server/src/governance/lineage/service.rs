@@ -37,7 +37,7 @@ pub struct RunRecordInfo<'a> {
 /// # Errors
 /// The database could not be written.
 #[allow(clippy::too_many_lines)]
-pub async fn record(uow: &mut Uow<'_>, app: &App, info: RunRecordInfo<'_>) -> Result<()> {
+pub async fn record(uow: &mut Uow<'_>, _app: &App, info: RunRecordInfo<'_>) -> Result<()> {
     if info.outcome_state != "succeeded" {
         return Ok(());
     }
@@ -115,17 +115,30 @@ pub async fn record(uow: &mut Uow<'_>, app: &App, info: RunRecordInfo<'_>) -> Re
                 }
             }
         }
+        if let Some(conns) = spec.get("connections").and_then(Value::as_array) {
+            for conn in conns {
+                if let Some(name) = conn.as_str().filter(|s| !s.is_empty()) {
+                    sources.push(("connection".to_string(), name.to_string()));
+                }
+            }
+        }
         if let Some(writes) = spec.get("table_writes").and_then(Value::as_array) {
             for write in writes {
                 if let Some(id) = write.get("id").and_then(Value::as_str) {
                     destinations.push(("table".to_string(), id.to_string()));
                 } else if let Some(name) = write.get("name").and_then(Value::as_str) {
-                    let parts: Vec<String> = name.split('.').map(ToString::to_string).collect();
+                    let parts: Vec<&str> = name.split('.').collect();
                     if parts.len() == 3
-                        && let Ok((entry, _)) =
-                            catalogs::resolve(app, info.workspace_id, info.org_id, &parts).await
+                        && let Ok(Some(id)) = store::resolve_table_id(
+                            &mut uow.tx,
+                            info.workspace_id,
+                            parts[0],
+                            parts[1],
+                            parts[2],
+                        )
+                        .await
                     {
-                        destinations.push(("table".to_string(), entry.id));
+                        destinations.push(("table".to_string(), id));
                     }
                 }
             }
@@ -307,7 +320,14 @@ pub async fn get(
                     if nodes.len() >= 200 {
                         break;
                     }
-                    let other_node = if let Some(cached) = visible_cache.get(&e.src_id) {
+                    let other_node = if e.src_kind == "connection" {
+                        Some(LineageNode {
+                            id: e.src_id.clone(),
+                            kind: "connection".to_string(),
+                            name: e.src_id.clone(),
+                            path: format!("connection:{}", e.src_id),
+                        })
+                    } else if let Some(cached) = visible_cache.get(&e.src_id) {
                         cached.clone()
                     } else {
                         let looked_up =

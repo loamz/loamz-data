@@ -466,6 +466,7 @@ async fn queue_index(
         reads: read_ids,
         python_path: Vec::new(),
         secrets: Vec::new(),
+        connections: Vec::new(),
         commit: None,
         output,
         table_writes: Vec::new(),

@@ -60,6 +60,15 @@ pub struct Step {
     /// `check`: whether to fail or warn if the condition does not hold (default: fail).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_fail: Option<OnFail>,
+    /// `ingest`: external connection name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub connection: String,
+    /// `ingest`: source table names (empty when `sql` holds a custom query).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<String>,
+    /// `ingest`: key column for `merge` mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -68,6 +77,7 @@ pub enum StepKind {
     Sql,
     Job,
     Import,
+    Ingest,
     Check,
 }
 
@@ -391,6 +401,41 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
                 ));
             }
         }
+        StepKind::Ingest => {
+            if step.connection.trim().is_empty() {
+                return Err(format!(
+                    "step {}: an ingest step requires a connection",
+                    step.id
+                ));
+            }
+            if split_object(&step.target).is_none() {
+                return Err(format!(
+                    "step {}: name the table as catalog.schema.table",
+                    step.id
+                ));
+            }
+            if step.tables.is_empty() && step.sql.trim().is_empty() {
+                return Err(format!(
+                    "step {}: an ingest step requires tables or a query",
+                    step.id
+                ));
+            }
+            if !matches!(
+                step.mode.as_str(),
+                "" | "create" | "replace" | "append" | "merge"
+            ) {
+                return Err(format!(
+                    "step {}: mode is create, replace, append or merge",
+                    step.id
+                ));
+            }
+            if step.mode == "merge" && step.key.as_deref().is_none_or(|k| k.trim().is_empty()) {
+                return Err(format!(
+                    "step {}: merge mode requires a key column",
+                    step.id
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -533,6 +578,9 @@ mod tests {
             mode: String::new(),
             expect: None,
             on_fail: None,
+            connection: String::new(),
+            tables: Vec::new(),
+            key: None,
         }
     }
 

@@ -121,8 +121,8 @@ fn services_form_one_line_with_no_loop() {
         }
         checked += 1;
     }
-    // One service per name above, and those inside compute: functions, pipelines, knowledge and serving.
-    assert_eq!(checked, order.len() + 4);
+    // One service per name above, and those inside compute: functions, pipelines, knowledge, serving and connections.
+    assert_eq!(checked, order.len() + 5);
 }
 
 /// Does this code name a module called `name` (as in `name::item`, not `chain::item`)?

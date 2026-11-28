@@ -36,6 +36,7 @@ pub enum Privilege {
     Modify,
     ReadVolume,
     WriteVolume,
+    UseConnection,
     Execute,
     /// Grant and revoke, hand over ownership, drop.
     Manage,
@@ -45,11 +46,11 @@ pub enum Privilege {
 use Privilege::{
     AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFunction,
     CreateKnowledgeBase, CreateModel, CreatePipeline, CreatePrompt, CreateSchema, CreateTable,
-    CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog, UseSchema,
-    WriteVolume,
+    CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog,
+    UseConnection, UseSchema, WriteVolume,
 };
 
-const ALL: [Privilege; 22] = [
+const ALL: [Privilege; 23] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -69,6 +70,7 @@ const ALL: [Privilege; 22] = [
     Modify,
     ReadVolume,
     WriteVolume,
+    UseConnection,
     Execute,
     Manage,
     AllPrivileges,
@@ -98,6 +100,7 @@ impl Privilege {
             Modify => "MODIFY",
             ReadVolume => "READ_VOLUME",
             WriteVolume => "WRITE_VOLUME",
+            UseConnection => "USE_CONNECTION",
             Execute => "EXECUTE",
             Manage => "MANAGE",
             AllPrivileges => "ALL_PRIVILEGES",
@@ -344,7 +347,15 @@ pub fn authorize(sides: &[Side], need: Privilege, target: &Target, grants: &[Gra
 /// and `USE SCHEMA` let you into that catalog or schema, but do not by themselves show what is inside it.
 #[must_use]
 pub fn can_see(sides: &[Side], target: &Target, grants: &[Grant]) -> bool {
-    const SEEING: [Privilege; 6] = [Browse, Select, Modify, ReadVolume, WriteVolume, Manage];
+    const SEEING: [Privilege; 7] = [
+        Browse,
+        Select,
+        Modify,
+        ReadVolume,
+        WriteVolume,
+        UseConnection,
+        Manage,
+    ];
     let own_use = match target.chain[0].level {
         Level::Catalog => Some(UseCatalog),
         Level::Schema => Some(UseSchema),

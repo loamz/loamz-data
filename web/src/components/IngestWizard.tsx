@@ -74,6 +74,16 @@ export function IngestWizard({
   // Target and mode
   const [targetTable, setTargetTable] = useState(initialTarget);
   const [mode, setMode] = useState<IngestMode>(initialMode);
+  const [mergeKey, setMergeKey] = useState("");
+
+  // Database source
+  const [conns, setConns] = useState<api.Connection[]>([]);
+  const [connsLoading, setConnsLoading] = useState(false);
+  const [chosenConn, setChosenConn] = useState("");
+  const [discoveredTables, setDiscoveredTables] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [selectedTables, setSelectedTables] = useState<string[]>([]);
+  const [dbQuery, setDbQuery] = useState("");
 
   // Execution options
   const [executionOption, setExecutionOption] = useState<IngestExecutionOption>("run_now");
@@ -108,6 +118,10 @@ export function IngestWizard({
     setUrl("");
     setTargetTable(initialTarget);
     setMode(initialMode);
+    setMergeKey("");
+    setDiscoveredTables([]);
+    setSelectedTables([]);
+    setDbQuery("");
     setExecutionOption("run_now");
     setScheduleName("");
     setCadenceType("hourly");
@@ -136,6 +150,22 @@ export function IngestWizard({
       .finally(() => {
         setVolumesLoading(false);
       });
+
+    setConnsLoading(true);
+    api
+      .connections(ws)
+      .then((items) => {
+        setConns(items);
+        if (items.length > 0) {
+          setChosenConn(items[0]!.name);
+        }
+      })
+      .catch(() => {
+        setConns([]);
+      })
+      .finally(() => {
+        setConnsLoading(false);
+      });
   }, [open, ws, initialSourceType, initialVolumeId, initialPath, initialTarget, initialMode]);
 
   // Derive cadence expression
@@ -153,6 +183,10 @@ export function IngestWizard({
     path: sourceType === "volume" ? volumePath : undefined,
     folder: sourceType === "volume" ? volumePath : undefined,
     url: sourceType === "url" ? url : undefined,
+    connection: sourceType === "database" ? chosenConn : undefined,
+    tables: sourceType === "database" ? selectedTables : undefined,
+    query: sourceType === "database" ? dbQuery : undefined,
+    key: mode === "merge" ? mergeKey : undefined,
     target: targetTable,
     mode,
     executionOption,
@@ -209,23 +243,33 @@ export function IngestWizard({
 
     if (executionOption === "run_now") {
       try {
-        const payload: api.ImportFileRequest =
-          sourceType === "volume"
-            ? {
-                target: targetTable.trim(),
-                volume: chosenVolumeId,
-                path: volumePath.trim(),
-                mode,
-                format: inferFormat(volumePath),
-              }
-            : {
-                target: targetTable.trim(),
-                url: url.trim(),
-                mode,
-                format: inferFormat(url),
-              };
-
-        let r = await api.importFile(ws, payload);
+        let r: api.Run;
+        if (sourceType === "database") {
+          r = await api.ingestDatabase(ws, {
+            connection: chosenConn,
+            source: selectedTables.length > 0 ? { tables: selectedTables } : { query: dbQuery.trim() },
+            target: targetTable.trim(),
+            mode,
+            ...(mode === "merge" ? { key: mergeKey.trim() } : {}),
+          });
+        } else {
+          const payload: api.ImportFileRequest =
+            sourceType === "volume"
+              ? {
+                  target: targetTable.trim(),
+                  volume: chosenVolumeId,
+                  path: volumePath.trim(),
+                  mode: mode === "merge" ? "replace" : mode,
+                  format: inferFormat(volumePath),
+                }
+              : {
+                  target: targetTable.trim(),
+                  url: url.trim(),
+                  mode: mode === "merge" ? "replace" : mode,
+                  format: inferFormat(url),
+                };
+          r = await api.importFile(ws, payload);
+        }
         setRun(r);
         setSubmitting(false);
 
@@ -420,6 +464,7 @@ export function IngestWizard({
                   options={[
                     { value: "volume", label: "Volume folder/file" },
                     { value: "url", label: "URL (https)" },
+                    { value: "database", label: "From a database" },
                   ]}
                 />
               </div>
@@ -448,7 +493,7 @@ export function IngestWizard({
                     />
                   </label>
                 </div>
-              ) : (
+              ) : sourceType === "url" ? (
                 <div className="pt-1">
                   <label className="block space-y-1.5">
                     <span className="text-xs font-medium text-foreground">Web address (HTTPS)</span>
@@ -459,6 +504,98 @@ export function IngestWizard({
                       spellCheck={false}
                     />
                   </label>
+                </div>
+              ) : (
+                <div className="space-y-3 pt-1">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="min-w-44 flex-1 space-y-1.5">
+                      <span className="text-xs font-medium text-foreground">Connection</span>
+                      <Select
+                        value={chosenConn}
+                        onValueChange={(v) => {
+                          setChosenConn(v);
+                          setDiscoveredTables([]);
+                          setSelectedTables([]);
+                        }}
+                        placeholder={connsLoading ? "Loading connections…" : "Select a connection"}
+                        options={conns.map((c) => ({ value: c.name, label: `${c.name} (${c.kind})` }))}
+                        disabled={connsLoading || conns.length === 0}
+                      />
+                    </label>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!chosenConn || discovering}
+                      onClick={async () => {
+                        setDiscovering(true);
+                        setError(null);
+                        try {
+                          const res = await api.testConnection(ws, chosenConn);
+                          if (!res.ok) {
+                            setError(res.message ?? "Could not connect to database.");
+                          } else {
+                            setDiscoveredTables(res.tables ?? []);
+                            if ((res.tables?.length ?? 0) === 0) {
+                              toast.info("Connected", "No user tables found; enter a SQL query below.");
+                            }
+                          }
+                        } catch (err) {
+                          setError((err as Error).message);
+                        } finally {
+                          setDiscovering(false);
+                        }
+                      }}
+                    >
+                      {discovering ? "Discovering…" : "Discover tables"}
+                    </Button>
+                  </div>
+
+                  {discoveredTables.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-medium text-foreground">Tables</span>
+                      <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-background/50 p-2">
+                        {discoveredTables.map((t) => {
+                          const checked = selectedTables.includes(t);
+                          return (
+                            <label key={t} className="flex cursor-pointer items-center gap-2 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedTables((prev) => [...prev, t]);
+                                    setDbQuery("");
+                                    if (!targetTable) {
+                                      const leaf = t.split(".").pop() ?? t;
+                                      setTargetTable(`nyc.main.${leaf.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`);
+                                    }
+                                  } else {
+                                    setSelectedTables((prev) => prev.filter((x) => x !== t));
+                                  }
+                                }}
+                              />
+                              <span className="font-mono">{t}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedTables.length === 0 && (
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-medium text-foreground">
+                        {discoveredTables.length > 0 ? "Or custom SQL query" : "Table name or SQL query"}
+                      </span>
+                      <Input
+                        value={dbQuery}
+                        onChange={(e) => setDbQuery(e.target.value)}
+                        placeholder="SELECT * FROM public.orders"
+                        spellCheck={false}
+                      />
+                    </label>
+                  )}
                 </div>
               )}
             </div>
@@ -494,9 +631,21 @@ export function IngestWizard({
                     { value: "create", label: "New table" },
                     { value: "append", label: "Append to existing" },
                     { value: "replace", label: "Replace table" },
+                    ...(sourceType === "database" ? [{ value: "merge" as const, label: "Merge (upsert)" }] : []),
                   ]}
                 />
               </div>
+              {mode === "merge" && sourceType === "database" && (
+                <label className="block space-y-1.5 pt-1">
+                  <span className="text-xs font-medium text-foreground">Merge key column</span>
+                  <Input
+                    value={mergeKey}
+                    onChange={(e) => setMergeKey(e.target.value)}
+                    placeholder="id"
+                    spellCheck={false}
+                  />
+                </label>
+              )}
             </div>
 
             {/* 4. Execution options */}

@@ -16,6 +16,7 @@ pub mod broker;
 pub mod check;
 pub mod commit;
 pub mod door;
+pub mod egress;
 pub mod exec;
 pub mod fetch;
 pub mod pool;

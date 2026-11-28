@@ -515,6 +515,64 @@ export const runSecrets = async (ws: string) => (await json<{ items: RunSecret[]
 export const saveRunSecret = (ws: string, name: string, value: string) => send("PUT", `${W(ws)}/run-secrets/${enc(name)}`, { value }).then(() => undefined);
 export const deleteRunSecret = (ws: string, name: string) => send("DELETE", `${W(ws)}/run-secrets/${enc(name)}`).then(() => undefined);
 
+export interface Connection {
+  id?: string;
+  name: string;
+  kind: "postgres" | string;
+  host?: string;
+  port?: number | null;
+  database?: string;
+  username?: string;
+  tls_mode?: "require" | "disable" | string;
+  has_ca?: boolean;
+  secret?: string;
+  allowed_hosts?: string[];
+  last_tested_ms?: number | null;
+  status?: string;
+  created_ms?: number;
+  updated_ms?: number;
+}
+export interface SaveConnectionRequest {
+  name?: string;
+  kind: "postgres";
+  host: string;
+  port?: number | null;
+  database?: string;
+  username?: string;
+  password?: string;
+  tls_mode?: "require" | "disable";
+  ca_pem?: string;
+  allowed_hosts?: string[];
+}
+export interface ConnectionTestResult {
+  ok: boolean;
+  version?: string;
+  message?: string;
+  latency_ms?: number;
+  tables?: string[];
+  run_id?: string;
+}
+export interface IngestDatabaseRequest {
+  connection: string;
+  source: { tables?: string[]; query?: string };
+  target: string;
+  mode: "create" | "replace" | "append" | "merge";
+  key?: string;
+  target_compute?: string;
+}
+export const connections = async (ws: string) =>
+  (await json<{ items: Connection[] }>(send("GET", `${W(ws)}/connections`))).items;
+export const createConnection = (ws: string, body: SaveConnectionRequest) =>
+  json<Connection>(send("POST", `${W(ws)}/connections`, body));
+export const updateConnection = (ws: string, name: string, body: SaveConnectionRequest) =>
+  json<Connection>(send("PUT", `${W(ws)}/connections/${enc(name)}`, body));
+export const deleteConnection = (ws: string, name: string) =>
+  send("DELETE", `${W(ws)}/connections/${enc(name)}`).then(() => undefined);
+export const testConnection = (ws: string, name: string, target_compute?: string) =>
+  json<ConnectionTestResult>(send("POST", `${W(ws)}/connections/${enc(name)}/test`, target_compute ? { target_compute } : {}));
+export const ingestDatabase = (ws: string, body: IngestDatabaseRequest) =>
+  json<Run>(send("POST", `${W(ws)}/ingest`, body));
+
 /** Opens the person's session for MLflow's own screens (a cookie for `/mlflow-ui/`), before they are framed. */
 export const openMlflowUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/mlflow-ui/session`, {}));
 /** Ends the person's MLflow sessions here (signing out), so the next person at this browser finds nothing open. Never fails the sign-out. */

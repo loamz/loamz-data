@@ -83,6 +83,23 @@ pub async fn create(
     }
     validate(&definition).map_err(Error::Invalid)?;
     notifications(&ctx.workspace.id, &definition)?;
+    let ingest_conns: Vec<String> = definition
+        .steps
+        .iter()
+        .filter(|s| s.kind == StepKind::Ingest)
+        .map(|s| s.connection.clone())
+        .collect();
+    if !ingest_conns.is_empty() {
+        crate::compute::connections::service::require_connections(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            ctx.org(),
+            &ctx.sides,
+            &ingest_conns,
+        )
+        .await?;
+    }
     let description = definition.description.clone();
     let saved = definition.clone();
     let mut created = catalogs::create_with(
@@ -188,6 +205,23 @@ pub async fn update(app: &App, ctx: &WsCtx, id: &str, definition: Definition) ->
     .await?;
     validate(&definition).map_err(Error::Invalid)?;
     notifications(&ctx.workspace.id, &definition)?;
+    let ingest_conns: Vec<String> = definition
+        .steps
+        .iter()
+        .filter(|s| s.kind == StepKind::Ingest)
+        .map(|s| s.connection.clone())
+        .collect();
+    if !ingest_conns.is_empty() {
+        crate::compute::connections::service::require_connections(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            ctx.org(),
+            &ctx.sides,
+            &ingest_conns,
+        )
+        .await?;
+    }
     let mut uow = Uow::begin(app).await?;
     store::replace(&mut uow.tx, id, &definition).await?;
     sqlx::query("UPDATE securables SET description = $2, description_folded = $3 WHERE id = $1")
@@ -532,6 +566,24 @@ async fn submit_step(
                 target_compute: None,
             };
             compute::submit_import(app, ctx, request).await?
+        }
+        StepKind::Ingest => {
+            let request = crate::compute::connections::model::IngestRequest {
+                connection: step.connection.clone(),
+                source: crate::compute::connections::model::IngestSource {
+                    tables: step.tables.clone(),
+                    query: (!step.sql.trim().is_empty()).then(|| step.sql.clone()),
+                },
+                target: step.target.clone(),
+                mode: if step.mode.is_empty() {
+                    "replace".into()
+                } else {
+                    step.mode.clone()
+                },
+                key: step.key.clone(),
+                target_compute: None,
+            };
+            crate::compute::connections::service::submit_ingest(app, ctx, request).await?
         }
     })
 }

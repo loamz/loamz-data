@@ -54,3 +54,9 @@ def start(workspace):
     catalog = _bridge(f"{DOORS}/catalog.sock")
     storage = _bridge(f"{DOORS}/storage.sock")
     return f"http://127.0.0.1:{catalog}/api/v1/workspaces/{workspace}/iceberg", f"127.0.0.1:{storage}"
+
+
+def egress(name):
+    """Returns (host, port) on 127.0.0.1 bridged to the declared egress socket `/inputs/egress/<name>.sock`."""
+    port = _bridge(f"/inputs/egress/{name}.sock")
+    return "127.0.0.1", port

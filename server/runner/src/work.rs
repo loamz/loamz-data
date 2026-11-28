@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::{
     check::verify,
     door::{CatalogGrant, Doors, StorageGrant},
+    egress::{EgressDoors, EgressGrant},
     exec::{Gvisor, prepare_workspace, private_dir},
     spec::{Sandbox, User, oci_config},
 };
@@ -39,6 +40,9 @@ pub struct Lease {
     /// Secrets the job asked for: environment variable name to value. Given to the sandbox's environment and scrubbed from its output.
     #[serde(default)]
     pub secrets: std::collections::BTreeMap<String, String>,
+    /// External connections this job reaches through the runner's egress door.
+    #[serde(default)]
+    pub egress: Vec<EgressGrant>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -688,7 +692,13 @@ async fn go(
     } else {
         None
     };
-    let staged = stage(lease, &api, dir, writing, reading).await?;
+    let has_egress = lease.run.kind == "job" && !lease.egress.is_empty();
+    let egress_doors = if has_egress {
+        Some(EgressDoors::start(&dir.join("egress"), &lease.egress).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let staged = stage(lease, &api, dir, writing, reading, has_egress).await?;
     let workspace = dir.join("workspace");
     let report = sandboxed(lease, machine, dir, &workspace, staged, stop).await;
     if let Some(b) = &broker {
@@ -700,9 +710,12 @@ async fn go(
         );
     }
     drop(broker);
-    // The lease ends with the run: from here both doors refuse everything.
+    // The lease ends with the run: from here both doors and egress doors refuse everything.
     if let Some(doors) = &doors {
         doors.close().await;
+    }
+    if let Some(egress) = egress_doors {
+        egress.close().await;
     }
     let mut report = report?;
     if report.state == "running" && lease.run.spec["commit"].is_object() {
@@ -723,6 +736,7 @@ async fn stage(
     dir: &Path,
     writing: bool,
     reading: bool,
+    has_egress: bool,
 ) -> Result<Staged, String> {
     let io = |e: std::io::Error| e.to_string();
     let spec = &lease.run.spec;
@@ -790,11 +804,16 @@ async fn stage(
     if spec["function_id"].is_string() {
         stage_function(&code, spec).await?;
     }
-    if writing {
+    if writing || has_egress {
         tokio::fs::write(code.join("loamz_doors.py"), LOAMZ_DOORS)
             .await
             .map_err(io)?;
+    }
+    if writing {
         mounts.push(("doors".to_owned(), dir.join("doors")));
+    }
+    if has_egress {
+        mounts.push(("egress".to_owned(), dir.join("egress")));
     }
     if reading || spec["commit"].is_object() {
         stage_loamz_package(&code, lease).await?;
@@ -809,7 +828,7 @@ async fn stage(
         } else {
             "main.py"
         },
-        doors: writing || reading,
+        doors: writing || reading || has_egress,
         python_path,
     })
 }

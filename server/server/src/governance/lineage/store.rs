@@ -132,3 +132,25 @@ pub async fn securable_name<'e, E: Executor<'e, Database = Any>>(
             .await?,
     )
 }
+
+pub async fn resolve_table_id(
+    tx: &mut sqlx::Transaction<'_, Any>,
+    workspace_id: &str,
+    catalog: &str,
+    schema: &str,
+    table: &str,
+) -> Result<Option<String>> {
+    let row = sqlx::query(
+        "SELECT t.id FROM securables t \
+         JOIN securables s ON t.parent_id = s.id AND s.kind = 'schema' AND s.name = $3 \
+         JOIN securables c ON s.parent_id = c.id AND c.kind = 'catalog' AND c.name = $2 \
+         WHERE c.workspace_id = $1 AND t.kind = 'table' AND t.name = $4 AND t.state = 'active'",
+    )
+    .bind(workspace_id)
+    .bind(catalog)
+    .bind(schema)
+    .bind(table)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.and_then(|r| r.try_get("id").ok()))
+}
