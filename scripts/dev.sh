@@ -35,15 +35,23 @@ afpid=""
 sspid=""
 trap '[ -n "$mlpid" ] && kill -- -"$mlpid" 2>/dev/null; [ -n "$afpid" ] && kill -- -"$afpid" 2>/dev/null; [ -n "$sspid" ] && kill -- -"$sspid" 2>/dev/null; kill 0' EXIT
 # The first migration is edited in place while nothing is committed (no backward compatibility), so a database made by an older checkout is
-# refused. When the migration changed, the old development database is set aside (kept, never deleted) and a fresh one is made.
-want=$(cat server/server/migrations/*.sql | sha256sum | cut -c1-16)
-if [ -f .dev/data.db ] && [ "$(cat .dev/migrations.sha 2>/dev/null)" != "$want" ]; then
+# refused. When a migration it has already applied changed or is gone, the old development database is set aside (kept, never deleted) and a
+# fresh one is made. A new migration is not a reason: the server applies it to the database it has.
+if [ -f .dev/data.db ] && ! python3 - <<'PY'
+import glob, hashlib, os, re, sqlite3, sys
+files = {int(re.match(r"(\d+)_", os.path.basename(f)).group(1)): f for f in glob.glob("server/server/migrations/*.sql")}
+try:
+    applied = sqlite3.connect(".dev/data.db").execute("SELECT version, hex(checksum) FROM _sqlx_migrations").fetchall()
+except sqlite3.Error:
+    sys.exit(1)
+sys.exit(0 if all(v in files and hashlib.sha384(open(files[v], "rb").read()).hexdigest().upper() == c for v, c in applied) else 1)
+PY
+then
   mv .dev/data.db ".dev/data.db.old-$(date +%Y%m%d-%H%M%S)"; rm -f .dev/data.db-shm .dev/data.db-wal .dev/agent.secret
   # The pipelines of the old database are gone; so are their files, and Airflow's memory of them.
   rm -rf .dev/airflow/dags .dev/airflow/airflow.db
-  echo "dev: the database schema changed; the old development database was set aside as .dev/data.db.old-*, a new one starts empty" >&2
+  echo "dev: a migration the database already applied changed; the old development database was set aside as .dev/data.db.old-*, a new one starts empty" >&2
 fi
-printf %s "$want" >.dev/migrations.sha
 # MLflow, behind the gateway, as in production (its own server on this computer only). Without it the console's MLflow screens say it is not set up.
 MLFLOW_PY=${LOAMZ_CACHE:-$HOME/.cache/loamz}/mlflow-venv/bin/python
 if [ -x "$MLFLOW_PY" ]; then

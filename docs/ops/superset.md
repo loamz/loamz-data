@@ -6,6 +6,11 @@ Apache Superset behind Loamz Data's door (proposal 0019). People use it in the c
 - **Version:** Superset 7.0 (release candidate 3). It is not on PyPI yet, so `scripts/build-superset.sh` builds it from the Apache source release
   (checksum checked, frontend with Node 24+) into `~/.cache/loamz/superset-venv-7`, and keeps the wheels and pins in `~/.cache/loamz/superset-build/dist`
   for the server (`loamz-deploy` `roles/superset`). When 7.0.0 is on PyPI, install that with its pins instead and delete the script.
+- **Compute** is not part of the catalog, so it is not the Database dropdown (there is one database: the workspace). SQL Lab's compute picker
+  (`deploy/superset/extensions/compute-picker`, a Superset extension: the button beside the explorer's collapse and refresh) stores each person's
+  choice on the Data server (`GET`/`PUT /superset-ui/loamz/compute` on the door, table `compute_choices`); every SQL Lab query and chart of theirs runs
+  on it, and with none chosen the workspace picks. Extensions are "in development" in Superset 7.0 (`ENABLE_EXTENSIONS`); an editor holds the small
+  role `loamz-extensions` to load it.
 - **Sign-in:** `deploy/superset/loamz_superset/security.py` believes only the signed header the door sets (`X-Loamz-Identity: person|workspace|seconds|hmac`, key in OpenBao at
   `loamz-data/superset#key`, file for Superset in `LOAMZ_DOOR_KEY_FILE`). Everything else is refused; Superset's own login, user and role pages and API documents are not passed.
 - **Isolation and roles:** one Superset for every workspace, with Superset's own standard roles, never edited: a viewer has `Public` (read only);

@@ -32,7 +32,7 @@ use crate::{
         },
     },
     kernel::{
-        auth::{Identity, Kind as WhoKind, OrgRef, Scope},
+        auth::{BI_CLIENT, Identity, Kind as WhoKind, OrgRef, Scope},
         authz::{Privilege, Side},
         error::{Denied, Error, Result},
         new_id, now_ms,
@@ -415,6 +415,62 @@ pub async fn remove_target(
 pub async fn targets(app: &App, identity: &Identity, workspace: &str) -> Result<Vec<Target>> {
     workspaces::open(app, identity, workspace).await?;
     store::targets_in(app.db.pool(), workspace).await
+}
+
+/// The workspace's compute, whether each answers now, and the one the person chose for their BI queries (SQL Lab's compute picker). A choice
+/// whose compute is gone reads as none.
+///
+/// # Errors
+/// The workspace is not the caller's.
+pub async fn compute_choice(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+) -> Result<(Vec<(Target, bool)>, Option<String>)> {
+    let all = targets(app, identity, workspace).await?;
+    let used = store::last_used(app.db.pool(), workspace).await?;
+    let now = now_ms();
+    let chosen = store::compute_choice(app.db.pool(), workspace, &identity.subject)
+        .await?
+        .filter(|id| all.iter().any(|t| t.id == *id));
+    let listed = all
+        .into_iter()
+        .map(|t| {
+            let up = t.running(used.get(&t.id).copied().unwrap_or(0), now);
+            (t, up)
+        })
+        .collect();
+    Ok((listed, chosen))
+}
+
+/// Chooses the compute the person's BI queries run on in a workspace (none: the workspace picks). Only the workspace's own compute can be chosen.
+///
+/// # Errors
+/// The workspace is not the caller's, or no such compute in it.
+pub async fn choose_compute(
+    app: &App,
+    identity: &Identity,
+    workspace: &str,
+    target: Option<&str>,
+) -> Result<()> {
+    let all = targets(app, identity, workspace).await?;
+    if let Some(id) = target
+        && !all.iter().any(|t| t.id == id)
+    {
+        return Err(Error::NotFound("no such compute".into()));
+    }
+    let (w, _) = workspaces::open(app, identity, workspace).await?;
+    let mut uow = Uow::begin(app).await?;
+    store::set_compute_choice(&mut uow.tx, workspace, &identity.subject, target, now_ms()).await?;
+    uow.audit(
+        &w.org_id,
+        &Who::of(identity),
+        "compute.choose",
+        &format!("workspace {workspace} compute {}", target.unwrap_or("any")),
+        "ok",
+    )
+    .await?;
+    uow.commit().await
 }
 
 /// How many compute targets a workspace has. A workspace that has any cannot be deleted.
@@ -1197,10 +1253,27 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         let id = target["id"].as_str().unwrap_or_default();
         policies.push(catalogs::compute_policy_of(app, &ctx.workspace.org_id, id).await?);
     }
+    // A BI query (SQL Lab, a chart) names no compute: it runs on the one the person chose there, if it is still the workspace's.
+    let chosen = if req.target.is_none() && ctx.identity.client == BI_CLIENT {
+        store::compute_choice(app.db.pool(), &ctx.workspace.id, &ctx.identity.subject).await?
+    } else {
+        None
+    };
+    let asked = match (req.target.as_deref(), chosen.as_deref()) {
+        (Some(t), _) => Some(t),
+        (None, Some(t))
+            if store::target_by_id(app.db.pool(), &ctx.workspace.id, t)
+                .await?
+                .is_some() =>
+        {
+            Some(t)
+        }
+        _ => None,
+    };
     let target = pick(
         app,
         &ctx.workspace.id,
-        req.target.as_deref(),
+        asked,
         None,
         None,
         private || ctx.function_call.is_some() || target_table.is_some(),

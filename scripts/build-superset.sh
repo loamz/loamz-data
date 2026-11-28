@@ -26,4 +26,9 @@ uv venv --clear --python 3.12 "$cache/superset-venv-7"
 export VIRTUAL_ENV=$cache/superset-venv-7
 uv pip install -c "$build/dist/pins.txt" "$build"/dist/*.whl rich cachetools
 uv pip install -e "$repo/sdk"
-echo "built Superset $version into $cache/superset-venv-7; packages for the server in $build/dist"
+# Our extensions (SQL Lab's compute picker), with Superset's own extension tool from the same release.
+uv venv -q --clear --python 3.12 "$cache/superset-ext-venv"
+VIRTUAL_ENV=$cache/superset-ext-venv uv pip install -q ./superset-core ./superset-extensions-cli
+mkdir -p "$build/extensions" && rm -f "$build/extensions"/*.supx
+(cd "$repo/deploy/superset/extensions/compute-picker" && "$cache/superset-ext-venv/bin/superset-extensions" bundle -o "$build/extensions/")
+echo "built Superset $version into $cache/superset-venv-7; packages for the server in $build/dist and $build/extensions"

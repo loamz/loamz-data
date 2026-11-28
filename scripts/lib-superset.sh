@@ -12,13 +12,17 @@ superset_start() {
   (
     export PATH=$venv/bin:$PATH PYTHONPATH=$PWD/deploy/superset SUPERSET_CONFIG_PATH=$PWD/deploy/superset/superset_config.py
     export SUPERSET_SECRET_KEY SUPERSET_DATABASE_URI=sqlite:///$dir/superset.db LOAMZ_DOOR_KEY_FILE=$dir/key SUPERSET_APP_ROOT=/superset-ui FLASK_APP=superset
+    export LOAMZ_SUPERSET_EXTENSIONS=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-build/extensions
     SUPERSET_SECRET_KEY=$(cat "$dir/secret.key")
     # Its own tables and roles are made once (and again when its version changes).
     local version cache ready
     version=$("$venv/bin/python" -c 'import importlib.metadata as m; print(m.version("apache-superset"))')
-    ready="$dir/ready-$version"
+    # `superset init` makes the roles and permissions of what is switched on: again whenever our config or security manager changes.
+    local key
+    key="$version-$(cat "$PWD/deploy/superset/superset_config.py" "$PWD/deploy/superset/loamz_superset/security.py" | sha256sum | cut -c1-12)"
+    ready="$dir/ready-$key"
     # Its tables and roles take about a minute to make: a made copy (without anything of ours in it) is kept and copied for every new folder.
-    cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-metadata-$version.db
+    cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-metadata-$key.db
     if [ ! -f "$ready" ] && [ ! -f "$dir/superset.db" ] && [ -f "$cache" ]; then
       cp "$cache" "$dir/superset.db" && : >"$ready"
     fi

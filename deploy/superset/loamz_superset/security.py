@@ -38,10 +38,13 @@ HEADER = "X-Loamz-Identity"
 SERVICE_PERSON = "loamz-data"
 SERVICE_WORKSPACE = "_service"
 # The standard roles of each tier (made by `superset init`; `Public` needs PUBLIC_ROLE_LIKE = "Public").
-STANDARD_ROLES = {"viewer": ("Public",), "editor": ("Gamma", "sql_lab", "loamz-datasets")}
+STANDARD_ROLES = {"viewer": ("Public",), "editor": ("Gamma", "sql_lab", "loamz-datasets", "loamz-extensions")}
 TIERS = tuple(STANDARD_ROLES)
 # The one thing an editor needs beyond them: making datasets. They can only be made on a database the person reaches.
 _DATASETS = (("can_write", "Dataset"), ("can_duplicate", "Dataset"), ("can_get_or_create_dataset", "Dataset"))
+# And loading our extensions in SQL Lab (the compute picker): only Admin may by default.
+_EXTENSIONS = tuple((p, "ExtensionsRestApi") for p in ("can_get_list", "can_get", "can_content", "can_info"))
+_OWN_ROLES = {"loamz-datasets": _DATASETS, "loamz-extensions": _EXTENSIONS}
 WINDOW_SECONDS = 120
 _SAFE = re.compile(r"^[A-Za-z0-9_.:@-]{1,64}$")
 
@@ -200,8 +203,9 @@ class LoamzSecurityManager(SupersetSecurityManager):
     def _roles_of(self, session: Any, workspace: str, tier: str) -> list[Any]:
         names = STANDARD_ROLES[tier]
         found = {r.name: r for r in session.query(self.role_model).filter(self.role_model.name.in_(names)).all()}
-        if "loamz-datasets" in names and "loamz-datasets" not in found:
-            found["loamz-datasets"] = self._role(session, "loamz-datasets", _DATASETS)
+        for own, permissions in _OWN_ROLES.items():
+            if own in names and own not in found:
+                found[own] = self._role(session, own, permissions)
         missing = [n for n in names if n not in found]
         if missing:
             raise RuntimeError(f"Superset's roles {missing} are missing: run `superset init`")

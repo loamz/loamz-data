@@ -29,7 +29,7 @@ TALISMAN_ENABLED = False
 FAB_API_SWAGGER_UI = False
 ENABLE_PROXY_FIX = True
 # Synchronous queries only: no Celery, no Redis. Alerts and reports are off (alerts are Loamz's, proposal 0019).
-FEATURE_FLAGS = {"ALERT_REPORTS": False, "ENABLE_TEMPLATE_PROCESSING": False, "ENABLE_VIEWERS": True}
+FEATURE_FLAGS = {"ALERT_REPORTS": False, "ENABLE_TEMPLATE_PROCESSING": False, "ENABLE_VIEWERS": True, "ENABLE_EXTENSIONS": True}
 SQLLAB_ASYNC_TIME_LIMIT_SEC = 300
 # Off only for the spike, which uses SQLite files as stand-ins for the workspaces' data.
 PREVENT_UNSAFE_DB_CONNECTIONS = not os.environ.get("LOAMZ_SUPERSET_SPIKE")
@@ -56,6 +56,8 @@ def _people_of_my_workspace(query):
 
 
 EXTRA_RELATED_QUERY_FILTERS = {"user": _people_of_my_workspace}
+# Our extensions (built by scripts/build-superset.sh): SQL Lab's compute picker. Superset's extensions are still "in development" in 7.0.
+EXTENSIONS_PATH = os.environ.get("LOAMZ_SUPERSET_EXTENSIONS")
 # Which databases a person may reach is Superset's own check of roles (see loamz_superset.security).
 
 

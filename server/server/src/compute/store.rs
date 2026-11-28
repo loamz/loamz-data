@@ -888,6 +888,54 @@ pub async fn queue_depths<'e, E: Executor<'e, Database = Any>>(e: E) -> Result<V
         .map_err(Into::into)
 }
 
+/// The compute a person chose for their BI queries in a workspace, if any.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn compute_choice<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    workspace: &str,
+    person: &str,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT target_id FROM compute_choices WHERE workspace_id = $1 AND person = $2",
+    )
+    .bind(workspace)
+    .bind(person)
+    .fetch_optional(e)
+    .await?)
+}
+
+/// Saves (or, with none, forgets) the compute a person chose for their BI queries in a workspace.
+///
+/// # Errors
+/// The database could not be written.
+pub async fn set_compute_choice(
+    c: &mut sqlx::AnyConnection,
+    workspace: &str,
+    person: &str,
+    target: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    sqlx::query("DELETE FROM compute_choices WHERE workspace_id = $1 AND person = $2")
+        .bind(workspace)
+        .bind(person)
+        .execute(&mut *c)
+        .await?;
+    if let Some(target) = target {
+        sqlx::query(
+            "INSERT INTO compute_choices (workspace_id, person, target_id, updated_ms) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(workspace)
+        .bind(person)
+        .bind(target)
+        .bind(now)
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

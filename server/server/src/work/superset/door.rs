@@ -13,6 +13,7 @@ use std::{
 };
 
 use axum::{
+    Json,
     body::Bytes,
     extract::{Path, RawQuery, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 use crate::{
+    compute::service as compute_service,
     governance::workspaces::{
         model::Role,
         service as workspaces,
@@ -551,10 +553,47 @@ macro_rules! door {
     };
 }
 
+/// SQL Lab's compute picker (the extension `deploy/superset/extensions/compute-picker`): the workspace's compute and the person's choice, on
+/// Superset's own address and the person's cookie there. Viewers do not query, so they do not choose.
+async fn compute(State(app): State<Shared>, headers: HeaderMap) -> Result<Json<Value>> {
+    let identity = tool_door::who(&app, &TOOL, &headers).await?;
+    let workspace = ws_of(&identity)?;
+    let (all, chosen) = compute_service::compute_choice(&app, &identity, &workspace).await?;
+    let items: Vec<Value> = all
+        .into_iter()
+        .map(|(t, up)| json!({"id": t.id, "name": t.name, "kind": t.kind, "up": up}))
+        .collect();
+    Ok(Json(json!({"items": items, "chosen": chosen})))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choose {
+    compute: Option<String>,
+}
+
+async fn choose(State(app): State<Shared>, headers: HeaderMap, body: Bytes) -> Result<StatusCode> {
+    let identity = tool_door::who(&app, &TOOL, &headers).await?;
+    let workspace = ws_of(&identity)?;
+    if workspaces::open(&app, &identity, &workspace)
+        .await?
+        .1
+        .role()
+        == Role::Viewer
+    {
+        return Err(Error::NotFound("not found".into()));
+    }
+    let asked: Choose = crate::kernel::http::json(&body)?;
+    compute_service::choose_compute(&app, &identity, &workspace, asked.compute.as_deref()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The routes of the door.
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
+        .get("/superset-ui/loamz/compute", compute)
+        .put("/superset-ui/loamz/compute", choose)
         .post("/api/v1/workspaces/{ws}/superset-ui/session", open)
         .delete("/api/v1/workspaces/{ws}/superset-ui/session", close)
         .get("/superset-ui/exchange", exchange)

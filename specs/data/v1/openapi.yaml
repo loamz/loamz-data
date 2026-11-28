@@ -986,6 +986,26 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /superset-ui/loamz/compute:
+    get:
+      summary: SQL Lab's compute picker, on Superset's own address and the person's cookie there.
+      description: >-
+        The workspace's compute (`id`, `name`, `kind`, `up`) and the one this person chose (`chosen`, or null when the workspace picks). Every
+        SQL Lab query and chart of theirs runs on it.
+      responses:
+        '200':
+          description: The compute and the choice
+        '401':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: "Choose the compute this person's SQL Lab queries and charts run on (`{\"compute\": id}`, or null to let the workspace pick). Not for viewers."
+      responses:
+        '204':
+          description: Chosen
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /superset-ui/:
     get:
       summary: Superset's own page, framed by the console.

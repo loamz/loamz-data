@@ -1064,6 +1064,13 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
         now_ms(),
     )
     .await?;
+    sqlx::query(
+        "DELETE FROM compute_choices WHERE person = $1 AND workspace_id IN (SELECT id FROM workspaces WHERE org_id = $2)",
+    )
+    .bind(raw_subject)
+    .bind(org)
+    .execute(&mut *uow.tx)
+    .await?;
     for run in &runs {
         sqlx::query("DELETE FROM run_tokens WHERE run_id = $1")
             .bind(&run.id)
