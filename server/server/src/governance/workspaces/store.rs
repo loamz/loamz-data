@@ -30,6 +30,23 @@ pub async fn insert<'e, E: Executor<'e, Database = Any>>(
     Ok(())
 }
 
+pub async fn provision_system(c: &mut sqlx::AnyConnection, w: &Workspace) -> Result<()> {
+    let id = format!("system-{}", w.id);
+    sqlx::query(
+        "INSERT INTO securables (id, org_id, workspace_id, folder, kind, parent_id, name, owner,
+          classification, placement, consistency, state, created_ms, metadata)
+         VALUES ($1, $2, $3, $4, 'catalog', '', 'system', $5, 'normal', 'local', 'transaction', 'active', $6, '')",
+    )
+    .bind(&id).bind(&w.org_id).bind(&w.id).bind(format!("{}/{}", w.id, id))
+    .bind(format!("system:{}", w.id)).bind(w.created_ms)
+    .execute(&mut *c).await?;
+    sqlx::query("INSERT INTO system_exports (workspace_id) VALUES ($1)")
+        .bind(&w.id)
+        .execute(c)
+        .await?;
+    Ok(())
+}
+
 pub async fn get<'e, E: Executor<'e, Database = Any>>(e: E, id: &str) -> Result<Option<Workspace>> {
     let r = sqlx::query("SELECT id, org_id, name, created_ms FROM workspaces WHERE id = $1")
         .bind(id)

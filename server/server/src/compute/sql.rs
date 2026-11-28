@@ -5,8 +5,9 @@ use std::{collections::HashMap, collections::HashSet, ops::ControlFlow};
 
 use sqlparser::{
     ast::{
-        Expr, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, Visit, VisitMut,
-        Visitor, VisitorMut,
+        Expr, Ident, ObjectName, ObjectNamePart, Query, Select, SelectItem,
+        SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, Visit, VisitMut, Visitor,
+        VisitorMut,
     },
     dialect::DuckDbDialect,
     parser::Parser,
@@ -277,6 +278,75 @@ impl<S: std::hash::BuildHasher> VisitorMut for Wrap<'_, S> {
     }
 }
 
+// DuckDB reserves "system" for its built-in database. The private name starts with
+// an underscore, which is forbidden for Loamz catalog names.
+const SYSTEM_ALIAS: &str = "_loamz_system";
+
+#[must_use]
+pub(super) fn execution_name(name: &str) -> Option<String> {
+    name.strip_prefix("system.")
+        .map(|suffix| format!("{SYSTEM_ALIAS}.{suffix}"))
+}
+
+pub(super) fn execution_sql(sql: &str) -> Result<String, String> {
+    let mut statements = Parser::parse_sql(&DuckDbDialect {}, sql)
+        .map_err(|e| format!("the execution statement could not be parsed: {e}"))?;
+    let [statement] = statements.as_mut_slice() else {
+        return Err("expected one execution statement".into());
+    };
+    let _ = VisitMut::visit(statement, &mut SystemAlias);
+    Ok(statement.to_string())
+}
+
+struct SystemAlias;
+
+fn rename_system(catalog: &mut Ident) {
+    if catalog.value.eq_ignore_ascii_case("system") {
+        catalog.value = SYSTEM_ALIAS.into();
+    }
+}
+
+fn rename_system_name(name: &mut ObjectName) {
+    if let [ObjectNamePart::Identifier(catalog), _, _] = name.0.as_mut_slice() {
+        rename_system(catalog);
+    }
+}
+
+impl VisitorMut for SystemAlias {
+    type Break = ();
+
+    fn pre_visit_relation(&mut self, name: &mut ObjectName) -> ControlFlow<()> {
+        rename_system_name(name);
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+        match expr {
+            Expr::CompoundIdentifier(parts) => {
+                if let [catalog, _, _, _, ..] = parts.as_mut_slice() {
+                    rename_system(catalog);
+                }
+            }
+            Expr::QualifiedWildcard(name, _) => rename_system_name(name),
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<()> {
+        for item in &mut select.projection {
+            if let SelectItem::QualifiedWildcard(
+                SelectItemQualifiedWildcardKind::ObjectName(name),
+                _,
+            ) = item
+            {
+                rename_system_name(name);
+            }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -293,6 +363,19 @@ mod tests {
                     .collect(),
             },
         )])
+    }
+
+    #[test]
+    fn system_catalog_uses_a_private_name_only_in_execution_sql() {
+        let source = r#"SELECT "SYSTEM".compute.runs.*, system.compute.runs.id, 'system.compute.runs'
+            FROM "SYSTEM".compute.runs WHERE id IN (SELECT id FROM system.compute.runs)"#;
+        assert_eq!(
+            analyze(source).unwrap().relations,
+            [rel("system", "compute", "runs")]
+        );
+        let issued = execution_sql(source).unwrap();
+        assert_eq!(issued.matches(SYSTEM_ALIAS).count(), 4, "{issued}");
+        assert!(issued.contains("'system.compute.runs'"), "{issued}");
     }
 
     #[test]

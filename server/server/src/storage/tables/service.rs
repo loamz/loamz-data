@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use loamz_lake::{grants::Credentials, location::Place};
 use serde_json::{Value, json};
 
-use super::{manifests, model};
+use super::{manifests, model, snapshot};
 use crate::{
     governance::{
         audit::{model::Who, service as audit, service::Uow},
@@ -456,6 +456,18 @@ pub async fn create_under(
 }
 
 async fn create_in(app: &App, ask: &Ask<'_>, parent: Securable, new: NewTable) -> Result<Loaded> {
+    let (_, target) = catalogs::target_in(app, ask.workspace, ask.org, &parent.id).await?;
+    if target.is_read_only_system() {
+        iam::require(
+            app,
+            ask.identity,
+            ask.org,
+            ask.sides,
+            Privilege::CreateTable,
+            &target,
+        )
+        .await?;
+    }
     let id = new_id();
     // The table's folder is under its catalog's root, in the workspace's own prefix.
     let folder = join_folder(&parent.folder, &id);
@@ -595,6 +607,18 @@ async fn commit_new(
     updates: &[Value],
 ) -> Result<(String, Value)> {
     let parent = schema(app, ask, catalog_name, namespace).await?;
+    let (_, target) = catalogs::target_in(app, ask.workspace, ask.org, &parent.id).await?;
+    if target.is_read_only_system() {
+        iam::require(
+            app,
+            ask.identity,
+            ask.org,
+            ask.sides,
+            Privilege::CreateTable,
+            &target,
+        )
+        .await?;
+    }
     if table(app, ask, catalog_name, namespace, name).await.is_ok() {
         return Err(Error::Conflict(format!("{name} already exists here")));
     }
@@ -765,4 +789,168 @@ pub async fn column_stats(app: &App, ask: &Ask<'_>, id: &str) -> Result<Value> {
         "data_files": files.len(),
         "columns": stats.iter().map(|c| json!({"id": c.id, "name": c.name, "values": c.values, "nulls": c.nulls, "min": c.min, "max": c.max})).collect::<Vec<_>>(),
     }))
+}
+
+/// Makes an empty Iceberg table in the workspace's activity catalog. This is never called from a user write route.
+pub(crate) async fn create_managed(
+    app: &App,
+    identity: &crate::kernel::auth::Identity,
+    parent: &Securable,
+    name: &str,
+    columns: &[(String, String, bool)],
+) -> Result<Securable> {
+    let (_, target) =
+        catalogs::target_in(app, &parent.workspace_id, &parent.org_id, &parent.id).await?;
+    if !target.is_read_only_system() || parent.kind != Kind::Schema {
+        return Err(Error::Internal("invalid system table parent".into()));
+    }
+    let id = new_id();
+    let folder = join_folder(&parent.folder, &id);
+    let uri = app.places.uri(&folder).await?;
+    let schema = model::schema_from_columns(columns).map_err(Error::Invalid)?;
+    let meta = model::new_metadata(&uri, &id, schema, None, None, &json!({}), now_ms())
+        .map_err(Error::Invalid)?;
+    let rel = model::next_metadata_path("", &new_id());
+    write_metadata(app, &folder, &rel, &meta).await?;
+    let result = catalogs::create_system(
+        app,
+        identity,
+        &parent.workspace_id,
+        &parent.org_id,
+        &parent.owner,
+        Draft {
+            kind: Kind::Table,
+            parent_id: parent.id.clone(),
+            name: name.into(),
+            classification: String::new(),
+            placement: String::new(),
+            consistency: String::new(),
+            location: None,
+            table: Some((id, rel.clone())),
+        },
+    )
+    .await;
+    if result.is_ok() {
+        publish_hint(app, &folder, &rel).await;
+    } else {
+        let _ = app.places.remove_volume(&folder).await;
+    }
+    result
+}
+
+async fn write_snapshot_file(app: &App, folder: &str, rel: &str, bytes: &[u8]) -> Result<()> {
+    let mut upload = app.places.begin_put(folder, rel, MAX_METADATA).await?;
+    upload.write(bytes).await?;
+    upload.commit().await?;
+    Ok(())
+}
+
+/// Stages new immutable objects. The caller advances the pointer and its export checkpoint together.
+pub(crate) async fn stage_managed_append(
+    app: &App,
+    entry: &Securable,
+    parquet: &[u8],
+    rows: i64,
+    now: i64,
+) -> Result<String> {
+    if entry.kind != Kind::Table || entry.owner != format!("system:{}", entry.workspace_id) {
+        return Err(Error::Internal("not a system table".into()));
+    }
+    let previous = read_metadata(app, &entry.folder, &entry.metadata).await?;
+    let location = app.places.uri(&entry.folder).await?;
+    let seq = previous["last-sequence-number"].as_i64().unwrap_or(0) + 1;
+    let parent = previous["current-snapshot-id"].as_i64().unwrap_or(-1);
+    let snapshot = previous["snapshots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["snapshot-id"] == parent);
+    let prior = if let Some(path) = snapshot.and_then(|s| s["manifest-list"].as_str()) {
+        let key = path
+            .strip_prefix(&location)
+            .and_then(|s| s.strip_prefix('/'))
+            .ok_or_else(|| Error::Internal("invalid system manifest location".into()))?;
+        Some(read_bytes(app, &entry.folder, key).await?)
+    } else {
+        None
+    };
+    let id = new_id();
+    let data_file = format!("data/{id}.parquet");
+    let manifest_file = format!("metadata/{id}-manifest.avro");
+    let list_file = format!("metadata/{id}-list.avro");
+    let size = i64::try_from(parquet.len()).map_err(|_| Error::TooLarge)?;
+    let manifest = snapshot::manifest(
+        &previous["schemas"][0],
+        &format!("{location}/{data_file}"),
+        seq,
+        rows,
+        size,
+    )?;
+    let list = snapshot::manifest_list(
+        prior.as_deref().map(Vec::as_slice),
+        &format!("{location}/{manifest_file}"),
+        seq,
+        parent,
+        rows,
+        i64::try_from(manifest.len()).map_err(|_| Error::TooLarge)?,
+    )?;
+    write_snapshot_file(app, &entry.folder, &data_file, parquet).await?;
+    write_snapshot_file(app, &entry.folder, &manifest_file, &manifest).await?;
+    write_snapshot_file(app, &entry.folder, &list_file, &list).await?;
+    let previous_summary = snapshot.map(|s| &s["summary"]);
+    let total = |key: &str| {
+        previous_summary
+            .and_then(|s| s[key].as_str())
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+    let mut next = json!({"snapshot-id":seq,"sequence-number":seq,"timestamp-ms":now,
+        "manifest-list":format!("{location}/{list_file}"), "schema-id":0,
+        "summary":{"operation":"append","added-data-files":"1","added-records":rows.to_string(),
+            "added-files-size": size.to_string(), "total-records":(total("total-records") + rows).to_string(),
+            "total-data-files":(total("total-data-files") + 1).to_string(),
+            "total-files-size":(total("total-files-size") + size).to_string(),
+            "total-delete-files":"0", "total-position-deletes":"0", "total-equality-deletes":"0"}});
+    if parent > 0 {
+        next["parent-snapshot-id"] = json!(parent);
+    }
+    let mut meta = model::apply(&previous, &[
+        json!({"action":"add-snapshot","snapshot":next}),
+        json!({"action":"set-snapshot-ref","ref-name":"main","snapshot-id":seq,"type":"branch"}),
+    ], now).map_err(Error::Invalid)?;
+    model::log_previous(
+        &mut meta,
+        &format!("{location}/{}", entry.metadata),
+        previous["last-updated-ms"].as_i64().unwrap_or(0),
+    );
+    let rel = model::next_metadata_path(&entry.metadata, &id);
+    write_metadata(app, &entry.folder, &rel, &meta).await?;
+    Ok(rel)
+}
+
+pub(crate) async fn publish_managed_hint(app: &App, entry: &Securable, rel: &str) {
+    publish_hint(app, &entry.folder, rel).await;
+}
+
+/// Deletes every object from the old system table, including prior snapshots and staged files.
+/// The caller holds the same lock as the exporter and commits this new pointer with the erase.
+pub(crate) async fn reset_managed(
+    app: &App,
+    folder: &str,
+    id: &str,
+    columns: &[(String, String, bool)],
+) -> Result<String> {
+    app.places.remove_volume(folder).await?;
+    if app.places.exists(folder).await? {
+        return Err(Error::Internal(
+            "system snapshot files remain after erase".into(),
+        ));
+    }
+    let uri = app.places.uri(folder).await?;
+    let schema = model::schema_from_columns(columns).map_err(Error::Invalid)?;
+    let meta = model::new_metadata(&uri, id, schema, None, None, &json!({}), now_ms())
+        .map_err(Error::Invalid)?;
+    let rel = model::next_metadata_path("", &new_id());
+    write_metadata(app, folder, &rel, &meta).await?;
+    Ok(rel)
 }

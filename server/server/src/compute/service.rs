@@ -51,6 +51,7 @@ pub struct Enrolled {
 pub(crate) struct KnowledgeIndex {
     pub kb_id: String,
     pub embedding: String,
+    pub rebuild: bool,
 }
 
 /// Submits the server-authored knowledge extraction job and associates its durable task in the same transaction.
@@ -60,6 +61,7 @@ pub(crate) async fn submit_knowledge_job(
     req: JobRequest,
     kb_id: &str,
     embedding: &str,
+    rebuild: bool,
 ) -> Result<Run> {
     submit_job_inner(
         app,
@@ -68,6 +70,7 @@ pub(crate) async fn submit_knowledge_job(
         Some(KnowledgeIndex {
             kb_id: kb_id.to_owned(),
             embedding: embedding.to_owned(),
+            rebuild,
         }),
     )
     .await
@@ -927,8 +930,8 @@ async fn queue(
             .ok_or_else(|| Error::Internal("an indexing job has no output volume".into()))?;
         sqlx::query(
             "INSERT INTO kb_index_runs \
-             (run_id, kb_id, output_volume_id, requested_by, embedding, state, created_ms, updated_ms) \
-             VALUES ($1, $2, $3, $4, $5, 'queued', $6, $6)",
+             (run_id, kb_id, output_volume_id, requested_by, embedding, rebuild, state, created_ms, updated_ms) \
+             VALUES ($1, $2, $3, $4, $5, $7, 'queued', $6, $6)",
         )
         .bind(&run.id)
         .bind(&knowledge.kb_id)
@@ -936,6 +939,7 @@ async fn queue(
         .bind(&ctx.identity.subject)
         .bind(&knowledge.embedding)
         .bind(now_ms())
+        .bind(i64::from(knowledge.rebuild))
         .execute(&mut *uow.tx)
         .await?;
     }
@@ -2759,6 +2763,24 @@ async fn fail_unauthorized_lease(app: &App, target: &Target, run: &Run) -> Resul
     .await
 }
 
+/// Change only the dispatched SQL binding. Authorization and result checks use the catalog name and table IDs.
+fn map_system_catalog(spec: &mut Value) -> Result<()> {
+    let mut mapped = false;
+    for table in spec["tables"].as_array_mut().into_iter().flatten() {
+        if let Some(name) = table["name"].as_str().and_then(sql::execution_name) {
+            table["name"] = json!(name);
+            mapped = true;
+        }
+    }
+    if mapped {
+        let statement = spec["sql"]
+            .as_str()
+            .ok_or_else(|| Error::Internal("invalid queued SQL statement".into()))?;
+        spec["sql"] = json!(sql::execution_sql(statement).map_err(Error::Internal)?);
+    }
+    Ok(())
+}
+
 /// Hands the target its next queued run, with the token that run's files are read and written with. None if nothing is waiting.
 ///
 /// # Errors
@@ -2838,6 +2860,13 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
     let mut worker_spec = spec.clone();
     if let Some(fields) = worker_spec.as_object_mut() {
         fields.remove("source_sql");
+    }
+    if run.kind == "sql"
+        && let Err(error) = map_system_catalog(&mut worker_spec)
+    {
+        tracing::warn!(run = %run.id, %error, "queued SQL could not map its system catalog");
+        fail_unauthorized_lease(app, target, &run).await?;
+        return Ok(None);
     }
     run.spec = worker_spec.to_string();
     let limits = Limits {
@@ -3017,14 +3046,42 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
 
 async fn lease_serve(app: &App, target: &Target, run: Run) -> Result<Option<Lease>> {
     match serving::authorize_run(app, target, &run).await {
-        Ok(limits) => Ok(Some(Lease {
-            run,
-            limits,
-            token: String::new(),
-            storage: None,
-            secrets: std::collections::BTreeMap::new(),
-            egress: Vec::new(),
-        })),
+        Ok(limits) => {
+            // The secrets the endpoint's definition names reach the model server's environment, read from the vault now.
+            let spec: ServeSpec = serde_json::from_str(&run.spec)
+                .map_err(|_| Error::Internal("invalid serving run specification".into()))?;
+            let wanted: Vec<String> = spec.definition.env.values().cloned().collect();
+            match super::secrets::values(app, &run.workspace_id, &wanted).await {
+                Ok(secrets) => Ok(Some(Lease {
+                    run,
+                    limits,
+                    token: String::new(),
+                    storage: None,
+                    secrets,
+                    egress: Vec::new(),
+                })),
+                Err(error) => {
+                    tracing::warn!(run = %run.id, error = ?error, "could not give a serving run its secrets");
+                    let error = match error {
+                        Error::Internal(_) | Error::Unavailable(_) => {
+                            "the secrets service did not answer, so this endpoint could not start: try again"
+                                .to_owned()
+                        }
+                        other => other.to_string(),
+                    };
+                    let report = Report {
+                        state: "failed".into(),
+                        exit_code: -1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        result: String::new(),
+                        error,
+                    };
+                    complete(app, target, &run.id, report).await?;
+                    Ok(None)
+                }
+            }
+        }
         Err(error) => {
             tracing::warn!(run = %run.id, error = ?error, "serving run could not be authorized");
             fail_unauthorized_lease(app, target, &run).await?;

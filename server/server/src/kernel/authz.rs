@@ -231,6 +231,14 @@ pub struct Target {
 }
 
 impl Target {
+    /// Whether this is a workspace's server-owned activity catalog or anything inside it.
+    #[must_use]
+    pub fn is_read_only_system(&self) -> bool {
+        self.chain
+            .iter()
+            .any(|link| link.level == Level::Catalog && link.owner.starts_with("system:"))
+    }
+
     #[must_use]
     pub fn id(&self) -> &str {
         &self.chain[0].id
@@ -284,14 +292,17 @@ pub type Sides = Vec<Side>;
 
 fn holds(side: &Side, need: Privilege, from: usize, target: &Target, grants: &[Grant]) -> bool {
     let named: HashSet<&str> = side.principals.iter().map(String::as_str).collect();
-    target.chain[from..].iter().any(|link| {
-        named.contains(link.owner.as_str())
-            || grants.iter().any(|g| {
-                g.securable == link.id
-                    && named.contains(g.principal.as_str())
-                    && (g.privilege == need || g.privilege == AllPrivileges)
-            })
-    })
+    target.chain[from..]
+        .iter()
+        .filter(|link| !target.is_read_only_system() || link.level != Level::Metastore)
+        .any(|link| {
+            named.contains(link.owner.as_str())
+                || grants.iter().any(|g| {
+                    g.securable == link.id
+                        && named.contains(g.principal.as_str())
+                        && (g.privilege == need || g.privilege == AllPrivileges)
+                })
+        })
 }
 
 fn allowed_for(side: &Side, need: Privilege, target: &Target, grants: &[Grant]) -> bool {
@@ -321,6 +332,11 @@ fn allowed_for(side: &Side, need: Privilege, target: &Target, grants: &[Grant]) 
 /// Whether every side of the request holds `need` on `target`.
 #[must_use]
 pub fn authorize(sides: &[Side], need: Privilege, target: &Target, grants: &[Grant]) -> bool {
+    if target.is_read_only_system()
+        && !matches!(need, Select | Browse | UseCatalog | UseSchema | Manage)
+    {
+        return false;
+    }
     !sides.is_empty() && sides.iter().all(|s| allowed_for(s, need, target, grants))
 }
 

@@ -329,15 +329,25 @@ pub async fn require_active(app: &App, org: &str) -> Result<()> {
 }
 
 /// Suspends or resumes an organization and cancels its work in the same audited transaction.
+/// Only the installation's admin reaches a platform route; anyone else is told it is not there, before anything they sent is read.
+///
+/// # Errors
+/// Not the platform admin (not found).
+pub fn require_platform_admin(identity: &Identity) -> Result<()> {
+    if identity.has_role(PLATFORM_ADMIN_ROLE) {
+        Ok(())
+    } else {
+        Err(Error::NotFound("not found".into()))
+    }
+}
+
 pub async fn set_suspended(
     app: &App,
     identity: &Identity,
     org: &str,
     suspended: bool,
 ) -> Result<()> {
-    if !identity.has_role(PLATFORM_ADMIN_ROLE) {
-        return Err(Error::NotFound("not found".into()));
-    }
+    require_platform_admin(identity)?;
     let found = store::get(app.db.pool(), org)
         .await?
         .ok_or_else(|| Error::NotFound("no such organization".into()))?;

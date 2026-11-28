@@ -24,6 +24,8 @@ use crate::{
 pub struct Machine {
     pub gvisor: Gvisor,
     pub rootfs: PathBuf,
+    /// The root filesystem of a serve run (Python, `MLflow`'s scoring server and scikit-learn). A machine without one cannot serve models.
+    pub serving_rootfs: Option<PathBuf>,
     pub work: PathBuf,
 }
 
