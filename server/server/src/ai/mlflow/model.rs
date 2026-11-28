@@ -400,6 +400,10 @@ mod tests {
             ("POST", "api/3.0/mlflow/datasets/d-0123/records"),
             ("POST", "api/3.0/mlflow/scorers/register"),
             ("POST", "api/3.0/mlflow/gateway/invoke"),
+            // MLflow's own jobs: running a scorer, scoring live traces on a schedule, optimising a prompt.
+            ("POST", "api/3.0/mlflow/scorer/invoke"),
+            ("PUT", "api/3.0/mlflow/scorers/online-config"),
+            ("POST", "api/3.0/mlflow/prompt-optimization/jobs"),
             ("POST", "graphql"),
             ("GET", ""),
             ("GET", "api/2.0/mlflow/experiments/get/extra"),
