@@ -444,3 +444,167 @@ async fn usage_is_counted_once_per_call_and_budgets_refuse_at_the_amount(s: Serv
     );
 }
 gateway!(usage_is_counted_once_per_call_and_budgets_refuse_at_the_amount);
+
+/// What `MLflow`'s own Playground (framed at `/mlflow-ui/`) does: list the endpoints it may query, and send a message. Both go through our
+/// door: only what the person may use is listed, a message is counted and held to budgets, and none of `MLflow`'s gateway administration is there.
+async fn the_framed_playground_goes_through_our_door(s: Server, fake: Shared) {
+    use axum::body::Body;
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    setup(&s, &ws).await;
+    let base = format!("/api/v1/workspaces/{ws}/gateway");
+    let id = s.get(&format!("{base}/endpoints"), &ana()).await.json()["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let host = format!("m-{ws}.data.test");
+    let ana_cookie = format!(
+        "loamz_ml={}",
+        crate::mlflow::ui_cookie_for(&s, &ws, &ana()).await
+    );
+    let bob_cookie = format!(
+        "loamz_ml={}",
+        crate::mlflow::ui_cookie_for(&s, &ws, &bob()).await
+    );
+    let page = |cookie: &str,
+                method: &'static str,
+                path: &'static str,
+                body: Option<serde_json::Value>| {
+        let (s, host, cookie) = (&s, host.clone(), cookie.to_owned());
+        async move {
+            s.send_with_headers(
+                method,
+                &format!("/mlflow-ui/{path}"),
+                None,
+                body.map_or_else(Body::empty, |b| Body::from(b.to_string())),
+                &[
+                    ("x-forwarded-host", host.as_str()),
+                    ("cookie", cookie.as_str()),
+                    ("content-type", "application/json"),
+                ],
+            )
+            .await
+        }
+    };
+    let list = "ajax-api/3.0/mlflow/gateway/endpoints/list";
+    let chat = "gateway/mlflow/v1/chat/completions";
+    let hello = json!({"model": "chat", "messages": [{"role": "user", "content": "hello"}]});
+
+    // The list is what the person may use, in MLflow's shape, without the provider key's name or id or who made things.
+    let seen = page(&ana_cookie, "GET", list, None).await;
+    assert_eq!(seen.status, 200, "{}", seen.text());
+    assert_eq!(seen.json()["endpoints"][0]["name"], "chat");
+    assert_eq!(seen.json()["endpoints"][0]["endpoint_id"], id.as_str());
+    assert_eq!(
+        seen.json()["endpoints"][0]["model_mappings"][0]["model_definition"]["model_name"],
+        "gpt-4o-mini"
+    );
+    for hidden in ["secret", "created_by", SECRET] {
+        assert!(!seen.text().contains(hidden), "{hidden}: {}", seen.text());
+    }
+    // Bob has no access: the list is empty and a message is "not found"; it never reaches MLflow as him.
+    assert_eq!(
+        page(&bob_cookie, "GET", list, None).await.json()["endpoints"],
+        json!([])
+    );
+    let refused = page(&bob_cookie, "POST", chat, Some(hello.clone())).await;
+    assert_eq!(refused.status, 404, "{}", refused.text());
+    assert!(
+        fake.lock().unwrap().calls.iter().all(|(p, _)| p != "bob"),
+        "{:?}",
+        fake.lock().unwrap().calls
+    );
+
+    // A message from the page is answered, as the person, and counted under them like any call to the gateway.
+    let sent = page(&ana_cookie, "POST", chat, Some(hello.clone())).await;
+    assert_eq!(sent.status, 200, "{}", sent.text());
+    assert!(sent.text().contains("fake answer"), "{}", sent.text());
+    assert!(
+        fake.lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(p, path)| p == "ana" && path == "gateway/mlflow/v1/chat/completions")
+    );
+    assert_eq!(
+        loamz_data_server::ai::gateway::usage::sync_workspace(&s.app, &ws)
+            .await
+            .unwrap(),
+        1
+    );
+    let usage = s.get(&format!("{base}/usage?by=person"), &ana()).await;
+    assert_eq!(usage.json()["items"][0]["key"], ana().id());
+    assert_eq!(usage.json()["items"][0]["requests"], 1);
+
+    // Once the budget is used up, the next message from the page is refused (a budget this small is spent by the call above).
+    let made = s.put(&format!("{base}/budgets"), &ana(), json!({"scope": "person", "target": ana().id(), "amount_usd": 0.0001, "period": "day", "action": "reject"})).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let calls = fake.lock().unwrap().calls.len();
+    let over = page(&ana_cookie, "POST", chat, Some(hello.clone())).await;
+    assert_eq!(over.status, 429, "{}", over.text());
+    assert!(over.text().contains("budget"), "{}", over.text());
+    assert_eq!(
+        fake.lock().unwrap().calls.len(),
+        calls,
+        "a refused call does not reach MLflow"
+    );
+
+    // Given access, bob lists the endpoint and sends a message.
+    s.put(
+        &format!("{base}/endpoints/{id}/access"),
+        &ana(),
+        json!({"principals": [{"principal": bob().id()}]}),
+    )
+    .await;
+    assert_eq!(
+        page(&bob_cookie, "GET", list, None).await.json()["endpoints"][0]["name"],
+        "chat"
+    );
+    assert_eq!(
+        page(&bob_cookie, "POST", chat, Some(hello.clone()))
+            .await
+            .status,
+        200
+    );
+
+    // MLflow's gateway administration is not there, for anyone (an admin of the workspace included): not found, and nothing changed.
+    let (keys, endpoints) = {
+        let f = fake.lock().unwrap();
+        (f.secrets.len(), f.endpoints.len())
+    };
+    for (method, path, body) in [
+        ("GET", "ajax-api/3.0/mlflow/gateway/secrets/list", None),
+        (
+            "POST",
+            "ajax-api/3.0/mlflow/gateway/secrets/create",
+            Some(
+                json!({"secret_name": "mine", "provider": "openai", "secret_value": {"api_key": "x"}}),
+            ),
+        ),
+        (
+            "POST",
+            "ajax-api/3.0/mlflow/gateway/endpoints/create",
+            Some(json!({"name": "mine"})),
+        ),
+        (
+            "DELETE",
+            "ajax-api/3.0/mlflow/gateway/endpoints/delete",
+            Some(json!({"endpoint_id": id})),
+        ),
+        ("GET", "ajax-api/3.0/mlflow/gateway/budgets/list", None),
+        ("GET", "ajax-api/3.0/mlflow/gateway/provider-config", None),
+        ("GET", "ajax-api/3.0/mlflow/gateway/endpoints/get", None),
+        (
+            "POST",
+            "gateway/assistant/mlflow/invocations",
+            Some(json!({"input": ["a"]})),
+        ),
+        ("POST", "gateway/mlflow/v1/embeddings", Some(hello.clone())),
+    ] {
+        let r = page(&ana_cookie, method, path, body).await;
+        assert_eq!(r.status, 404, "{method} {path}: {}", r.text());
+    }
+    let f = fake.lock().unwrap();
+    assert_eq!((f.secrets.len(), f.endpoints.len()), (keys, endpoints));
+}
+gateway!(the_framed_playground_goes_through_our_door);
