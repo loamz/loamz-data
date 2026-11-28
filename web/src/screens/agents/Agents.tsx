@@ -400,7 +400,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
             <div className="rounded-lg border border-border bg-card p-4">
               <p className="text-sm font-medium">Data MCP server</p>
               <p className="mt-1 break-all font-mono text-xs text-muted">{mcp}</p>
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap gap-2">
                 <Button
                   variant="secondary"
                   size="sm"
@@ -412,6 +412,20 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
                   }}
                 >
                   <Copy /> Copy address
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => go({ screen: "mlflow-view", ws, to: "mcp-registry" })}
+                >
+                  Open MCP registry
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => go({ screen: "mlflow-view", ws, to: "skills" })}
+                >
+                  Open Skills registry
                 </Button>
               </div>
               <p className="mt-2 text-xs text-muted">
