@@ -156,7 +156,8 @@ jobs:
             echo 'rsa is now a runtime or build dependency; review RUSTSEC-2023-0071'
             exit 1
           fi
-      - run: cargo audit --file Cargo.lock --ignore RUSTSEC-2023-0071
+      # RUSTSEC-2026-0459 is the C SQLite in sqlx 0.8 (development and tests; deployments run PostgreSQL): leave it with the sqlx 0.9 upgrade.
+      - run: cargo audit --file Cargo.lock --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
 
   supply:
     runs-on: ubuntu-latest
