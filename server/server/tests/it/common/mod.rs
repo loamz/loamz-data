@@ -757,6 +757,7 @@ async fn build_with_rate_limit(
     let mut app = App::new(&settings, &secrets, db).unwrap();
     let vault = Arc::new(FakeVault::default());
     app.vault = Some(vault.clone());
+    loamz_data_server::ai::gateway::call::attach(&mut app);
     if issuer.is_some() {
         app.places = loamz_data_server::kernel::places::Places::new(
             loamz_lake::objects::Store::folder(dir.clone()),

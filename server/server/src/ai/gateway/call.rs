@@ -2,8 +2,9 @@
 //! The same checks as the door: the endpoint must be one the person may use, their roles in MLflow are brought up to date, the budgets that cover
 //! them must not be used up, and the call goes to MLflow as them, so its traces name them and its usage counts. Nothing here is a model of ours.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
+use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::door::{before_call, ensure_synced, usable};
@@ -12,9 +13,10 @@ use crate::{
         gateway_access,
         gateway_client::{enabled, invoke, not_set_up},
     },
-    governance::context::WsCtx,
+    governance::{context::WsCtx, orgs::service as orgs, workspaces::service as workspaces},
     kernel::{
         error::{Error, Result},
+        models::{Asker, Embedded, EndpointKind, Models},
         state::App,
     },
 };
@@ -26,10 +28,68 @@ const FIRST_WAIT: Duration = Duration::from_millis(250);
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
 
-/// What an embedding call answered: one vector per input, in order, and the model that made them.
-pub struct Embedded {
-    pub vectors: Vec<Vec<f32>>,
-    pub model: String,
+/// The gateway as the server's models: what `App.models` holds.
+pub struct Gateway;
+
+/// Gives the app the gateway's models (called once at start, after `App::new`).
+pub fn attach(app: &mut App) {
+    app.models = Some(Arc::new(Gateway));
+}
+
+#[async_trait]
+impl Models for Gateway {
+    async fn require(
+        &self,
+        app: &App,
+        who: &Asker<'_>,
+        name: &str,
+        kind: EndpointKind,
+    ) -> Result<()> {
+        require(app, &context(app, who).await?, name, kind.as_str()).await
+    }
+
+    async fn embed(
+        &self,
+        app: &App,
+        who: &Asker<'_>,
+        name: &str,
+        inputs: &[String],
+    ) -> Result<Embedded> {
+        embed(app, &context(app, who).await?, name, inputs).await
+    }
+
+    async fn complete(
+        &self,
+        app: &App,
+        who: &Asker<'_>,
+        name: &str,
+        instruction: &str,
+        text: &str,
+        max_tokens: u32,
+    ) -> Result<String> {
+        complete(
+            app,
+            &context(app, who).await?,
+            name,
+            instruction,
+            text,
+            max_tokens,
+        )
+        .await
+    }
+}
+
+/// What the door knows of a request, worked out again for a person who is not at the door now.
+async fn context(app: &App, who: &Asker<'_>) -> Result<WsCtx> {
+    let (workspace, standing) = workspaces::open(app, who.identity, who.workspace).await?;
+    let sides = orgs::sides(app, who.identity, &workspace.org_id).await?;
+    Ok(WsCtx {
+        identity: who.identity.clone(),
+        workspace,
+        standing,
+        sides,
+        params: std::collections::HashMap::new(),
+    })
 }
 
 fn gone() -> Error {
@@ -60,7 +120,7 @@ async fn endpoint(app: &App, c: &WsCtx, name: &str, kind: &str) -> Result<Value>
 ///
 /// # Errors
 /// The gateway is not set up, or there is no such endpoint for this person (the same answer for one that is not theirs).
-pub async fn require(app: &App, c: &WsCtx, name: &str, kind: &str) -> Result<()> {
+async fn require(app: &App, c: &WsCtx, name: &str, kind: &str) -> Result<()> {
     endpoint(app, c, name, kind)
         .await
         .map(drop)
@@ -146,7 +206,7 @@ async fn call(app: &App, c: &WsCtx, path: &str, payload: &Value) -> Result<Value
 /// The endpoint is not the caller's (`NotFound`), a budget is used up, the provider refused or kept throttling, or its answer was not one
 /// vector of numbers per text.
 #[allow(clippy::cast_possible_truncation)]
-pub async fn embed(app: &App, c: &WsCtx, name: &str, inputs: &[String]) -> Result<Embedded> {
+async fn embed(app: &App, c: &WsCtx, name: &str, inputs: &[String]) -> Result<Embedded> {
     let found = endpoint(app, c, name, "embedding").await?;
     ensure_synced(app, c).await?;
     before_call(app, c, found["endpoint_id"].as_str().unwrap_or_default()).await?;
@@ -199,7 +259,7 @@ pub async fn embed(app: &App, c: &WsCtx, name: &str, inputs: &[String]) -> Resul
 ///
 /// # Errors
 /// As `embed`, and an answer with no text.
-pub async fn complete(
+async fn complete(
     app: &App,
     c: &WsCtx,
     name: &str,

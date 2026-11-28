@@ -3,10 +3,13 @@
 import fnmatch
 import hashlib
 import html.parser
+import io
 import json
 import os
 import re
+import signal
 import sys
+import zipfile
 
 import duckdb
 import loamz
@@ -16,6 +19,13 @@ SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_RECORDS = 100_000
+# PDF and Word files are untrusted and expensive to open: bounded in bytes, pages, text and time. A file over a bound is left out, and said so.
+MAX_BINARY_BYTES = 20 * 1024 * 1024
+MAX_PDF_PAGES = 500
+MAX_TEXT_CHARS = 4_000_000
+MAX_DOCX_UNPACKED_BYTES = 100 * 1024 * 1024
+MAX_DOCX_PARTS = 2000
+READ_SECONDS = 30
 records = 0
 total_bytes = 0
 
@@ -32,6 +42,10 @@ class Section:
 class Document:
     def __init__(self, sections):
         self.sections = sections
+
+
+class LeftOut(Exception):
+    """A file that is not indexed, with the plain reason a person is told (never a part of the file's content)."""
 
 
 class _Html(html.parser.HTMLParser):
@@ -63,14 +77,116 @@ class _Html(html.parser.HTMLParser):
 TEXT_SUFFIXES = {".txt", ".text", ".log", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".rst", ".sql", ".py"}
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
 HTML_SUFFIXES = {".html", ".htm"}
+PDF_SUFFIXES = {".pdf"}
+WORD_SUFFIXES = {".docx"}
+
+
+class _TooSlow(Exception):
+    pass
+
+
+def _alarm(_signal, _frame):
+    raise _TooSlow()
 
 
 def read_document(data, filename):
-    """Sections of a document, by its headings. Markdown and HTML have headings; other text is one section titled by its file name.
-    Anything else (a PDF, an office file, an image) is not read here: say so by returning None, so the file is left out and named."""
+    """Sections of a document, by its headings: Markdown, HTML and Word have headings, a PDF has pages, other text is one section titled by its
+    file name. A file that is not read raises LeftOut with the reason, so it is named to the person and the rest are still indexed."""
     suffix = os.path.splitext(filename)[1].lower()
-    if suffix not in TEXT_SUFFIXES | MARKDOWN_SUFFIXES | HTML_SUFFIXES or b"\0" in data[:4096]:
-        return None
+    binary = suffix in PDF_SUFFIXES | WORD_SUFFIXES
+    if suffix not in TEXT_SUFFIXES | MARKDOWN_SUFFIXES | HTML_SUFFIXES | PDF_SUFFIXES | WORD_SUFFIXES:
+        raise LeftOut("not a kind of file that is read")
+    if binary and len(data) > MAX_BINARY_BYTES:
+        raise LeftOut("larger than %d MB" % (MAX_BINARY_BYTES // (1024 * 1024)))
+    if not binary and b"\0" in data[:4096]:
+        raise LeftOut("not text")
+    signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(READ_SECONDS)
+    try:
+        if suffix in PDF_SUFFIXES:
+            return read_pdf(data, filename)
+        if suffix in WORD_SUFFIXES:
+            return read_word(data, filename)
+        return read_text(data, filename, suffix)
+    except LeftOut:
+        raise
+    except MemoryError:
+        raise LeftOut("needs more memory than an index job has")
+    except _TooSlow:
+        raise LeftOut("took more than %d seconds to read" % READ_SECONDS)
+    except Exception as error:  # a damaged file: the kind of error is said, the content never
+        raise LeftOut("could not be read (%s)" % type(error).__name__)
+    finally:
+        signal.alarm(0)
+
+
+def read_pdf(data, filename):
+    """One section per page that has text, under the file's name. A PDF with a password or with no text (a scan) is left out."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data), strict=False)
+    if reader.is_encrypted:
+        raise LeftOut("protected by a password")
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise LeftOut("more than %d pages" % MAX_PDF_PAGES)
+    sections, characters = [], 0
+    for number, page in enumerate(reader.pages, 1):
+        text = (page.extract_text() or "").strip()
+        characters += len(text)
+        if characters > MAX_TEXT_CHARS:
+            raise LeftOut("more than %d million characters of text" % (MAX_TEXT_CHARS // 1_000_000))
+        if text:
+            sections.append(Section([filename, "Page %d" % number], text))
+    if not sections:
+        raise LeftOut("has no text to read (a scan?)")
+    return Document(sections)
+
+
+def read_word(data, filename):
+    """Sections by the document's headings (Title and Heading 1 to 9 styles); a table is read row by row, cells joined with ` | `."""
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        parts = package.infolist()
+        if len(parts) > MAX_DOCX_PARTS or sum(part.file_size for part in parts) > MAX_DOCX_UNPACKED_BYTES:
+            raise LeftOut("larger than it looks when unpacked")
+    from docx import Document as WordDocument
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    document = WordDocument(io.BytesIO(data))
+    lines, characters = [], 0
+
+    def add(line):
+        nonlocal characters
+        characters += len(line)
+        if characters > MAX_TEXT_CHARS:
+            raise LeftOut("more than %d million characters of text" % (MAX_TEXT_CHARS // 1_000_000))
+        lines.append(line)
+
+    for child in document.element.body.iterchildren():
+        if child.tag.endswith("}p"):
+            paragraph = Paragraph(child, document)
+            style = (paragraph.style.name if paragraph.style is not None else "") or ""
+            text = paragraph.text.strip()
+            heading = re.fullmatch(r"Heading ([1-9])", style)
+            if text and (heading or style == "Title"):
+                add("#" * (int(heading.group(1)) if heading else 1) + " " + text)
+            elif text:
+                add(text)
+        elif child.tag.endswith("}tbl"):
+            for row in Table(child, document).rows:
+                cells = []
+                for cell in row.cells:
+                    if cell.text.strip() and (not cells or cell.text.strip() != cells[-1]):
+                        cells.append(cell.text.strip())
+                if cells:
+                    add(" | ".join(cells))
+    document = read_text("\n".join(lines).encode("utf-8"), filename, ".md")
+    if not document.sections:
+        raise LeftOut("has no text to read")
+    return document
+
+
+def read_text(data, filename, suffix):
     text = data.decode("utf-8", errors="replace")
     if suffix in HTML_SUFFIXES:
         parser = _Html()
@@ -133,18 +249,27 @@ def chunks(text, size, overlap):
 
 
 def add_document(source, path, data, chunk_size, chunk_overlap, outputs):
+    """`data` is the file's bytes, or its size (an int) when it is too large to be read at all: then it is left out, with a stand-in for its hash
+    that the server computes the same way when it checks whether the file changed (knowledge/service.rs `volume_files`)."""
     global total_bytes
-    if len(data) > MAX_FILE_BYTES:
-        raise ValueError("a source file exceeds the indexing limit")
-    total_bytes += len(data)
-    if total_bytes > MAX_TOTAL_BYTES:
-        raise ValueError("the sources exceed the indexing limit")
-    content_hash = hashlib.sha256(data).hexdigest()
     filename = os.path.basename(path) or "document.txt"
-    document = read_document(data, filename)
-    if document is None:
-        # Said in the run's own output, which the person who asked can read; the rest of the files are still indexed.
-        print("left out (not a kind of file that is read): " + path, file=sys.stderr)
+    if isinstance(data, int):
+        content_hash = digest("size:%d" % data)
+    else:
+        total_bytes += len(data)
+        if total_bytes > MAX_TOTAL_BYTES:
+            raise ValueError("the sources exceed the indexing limit")
+        content_hash = hashlib.sha256(data).hexdigest()
+    try:
+        if isinstance(data, int):
+            raise LeftOut("larger than %d MB" % (MAX_FILE_BYTES // (1024 * 1024)))
+        document = read_document(data, filename)
+    except LeftOut as why:
+        # Said to the server, which tells the person who asked (`last_run.left_out`); the rest of the files are still indexed.
+        write(outputs["chunks"], {
+            "type": "skipped", "source_id": source["id"], "source_kind": source["kind"],
+            "path": path, "content_hash": content_hash, "reason": str(why)
+        })
         return
     write(outputs["chunks"], {
         "type": "document", "source_id": source["id"], "source_kind": source["kind"],
@@ -192,11 +317,12 @@ def volume_documents(source):
         relative = info.path[len(root) + 1:]
         if not any(fnmatch.fnmatchcase(relative, glob) for glob in source["globs"]):
             continue
+        path = "/".join(part for part in (source["folder"], relative) if part)
         if info.size > MAX_FILE_BYTES:
-            raise ValueError("a source file exceeds the indexing limit")
+            yield path, info.size
+            continue
         with fs.open_input_file(info.path) as file:
             data = file.read(MAX_FILE_BYTES + 1)
-        path = "/".join(part for part in (source["folder"], relative) if part)
         yield path, data
 
 

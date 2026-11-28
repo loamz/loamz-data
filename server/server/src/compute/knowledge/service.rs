@@ -13,13 +13,12 @@ use super::{
     embedder::GatewayEmbedder,
     extractor::GatewayExtractor,
     model::{
-        Definition, GraphRecord, MAX_CHUNKS, OutlineRecord, OutputRecord, Source, Strategy,
-        node_id, object_path, validate,
+        Definition, GraphRecord, LeftOut, MAX_CHUNKS, OutlineRecord, OutputRecord, RefreshMode,
+        Source, Strategy, fnmatch, node_id, object_path, validate,
     },
     store::{self, Chunk, IndexTask, Outline},
 };
 use crate::{
-    ai::gateway::call as gateway,
     compute::{
         model::Run,
         model::mount_names,
@@ -40,6 +39,8 @@ use crate::{
         auth::{Identity, Kind as IdentityKind, OrgRef},
         authz::Privilege,
         error::{Error, Result},
+        hash_secret,
+        models::{Asker, EndpointKind},
         new_id, now_ms,
         state::{App, Shared},
     },
@@ -50,6 +51,18 @@ const OUTPUT_FILE_LIMIT: usize = 64 * 1024 * 1024;
 const OUTPUT_TOTAL_LIMIT: usize = 256 * 1024 * 1024;
 /// A graph strategy asks the model once per chunk; this is the most one run asks about.
 const MAX_GRAPH_CHUNKS: usize = 5000;
+/// A knowledge base that refreshes on change is looked at this often, the first time this long after it was made, and the look starts an index
+/// at most `MAX_AUTOMATIC_PER_HOUR` times an hour (a source that keeps changing, or a failing index, does not run up the models' bill).
+const CHECK_EVERY_MS: i64 = 15 * 60 * 1000;
+const FIRST_CHECK_MS: i64 = 60 * 1000;
+const MAX_AUTOMATIC_PER_HOUR: i64 = 2;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+/// The most files an index names as left out, and how many of them a person is shown.
+const MAX_LEFT_OUT: usize = 5000;
+const SHOWN_LEFT_OUT: usize = 50;
+/// What the job reads of one file and of all files (`index_job.py`); a source bigger than that cannot be indexed, so it cannot be checked either.
+const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
 #[async_trait]
 pub trait TraceSink: Send + Sync {
@@ -103,6 +116,7 @@ struct IndexedChunk {
 }
 
 struct IndexedOutput {
+    left_out: Vec<LeftOut>,
     documents: Vec<Document>,
     chunks: Vec<IndexedChunk>,
     outlines: Vec<OutlineRecord>,
@@ -124,6 +138,7 @@ pub async fn create(
     let body = serde_json::to_string(&definition)
         .map_err(|e| Error::Internal(format!("could not save the knowledge definition: {e}")))?;
     let description = definition.description.clone();
+    let refresh = definition.refresh.mode;
     let mut created = catalogs::create_with(
         app,
         &ctx.identity,
@@ -141,7 +156,16 @@ pub async fn create(
                 .bind(description.to_lowercase())
                 .execute(&mut *tx)
                 .await?;
-                store::insert_definition(&mut *tx, &entry.id, &body, now_ms()).await
+                let now = now_ms();
+                store::insert_definition(
+                    &mut *tx,
+                    &entry.id,
+                    &body,
+                    refresh,
+                    now.saturating_add(FIRST_CHECK_MS),
+                    now,
+                )
+                .await
             })
         },
     )
@@ -152,13 +176,26 @@ pub async fn create(
 
 /// The endpoints a definition names must be there, of the right kind, and the person's to use.
 async fn check_models(app: &App, ctx: &WsCtx, definition: &Definition) -> Result<()> {
+    let who = asker(ctx);
     if let Some(name) = definition.embedding_endpoint() {
-        gateway::require(app, ctx, name, "embedding").await?;
+        app.models()?
+            .require(app, &who, name, EndpointKind::Embedding)
+            .await?;
     }
     for name in definition.extractors() {
-        gateway::require(app, ctx, name, "chat").await?;
+        app.models()?
+            .require(app, &who, name, EndpointKind::Chat)
+            .await?;
     }
     Ok(())
+}
+
+/// Who a model is called for: the person of this request, in its workspace.
+fn asker(ctx: &WsCtx) -> Asker<'_> {
+    Asker {
+        identity: &ctx.identity,
+        workspace: &ctx.workspace.id,
+    }
 }
 
 /// The knowledge base as the caller may see it: its state and numbers, and (to those who may change it) the sources it reads.
@@ -196,13 +233,19 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
     let status = store::status(app.db.pool(), id).await?;
     let state = match &status.last_run {
         None => "not_indexed",
-        Some((_, run, _, _)) if run == "queued" || run == "processing" => "indexing",
-        Some((_, run, _, _)) if run == "failed" && status.chunks == 0 => "failed",
+        Some(run) if run.state == "queued" || run.state == "processing" => "indexing",
+        Some(run) if run.state == "failed" && status.chunks == 0 => "failed",
         Some(_) if status.chunks == 0 && status.documents == 0 => "not_indexed",
         Some(_) => "ready",
     };
-    let last_run = status.last_run.map(|(run, state, error, at)| {
-        json!({"run_id": run, "state": state, "error": error, "at_ms": at})
+    let last_run = status.last_run.map(|run| {
+        json!({
+            "run_id": run.run_id, "state": run.state, "error": run.error, "at_ms": run.at_ms,
+            "automatic": run.auto,
+            "left_out_count": run.left_out.len(),
+            "left_out": run.left_out.iter().take(SHOWN_LEFT_OUT)
+                .map(|file| json!({"path": file.path, "reason": file.reason})).collect::<Vec<_>>(),
+        })
     });
     let mut shown = json!({
         "id": entry.id,
@@ -213,12 +256,18 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
             Strategy::Tree => "tree",
             Strategy::Graph { .. } => "graph",
         }).collect::<Vec<_>>(),
+        "refresh": {"mode": definition.refresh.mode.as_str()},
         "state": state,
         "documents": status.documents,
         "chunks": status.chunks,
         "indexed_ms": status.indexed_ms,
         "last_run": last_run,
     });
+    if may_change && definition.refresh.mode == RefreshMode::OnChange {
+        let (checked_ms, note) = store::check_state(app.db.pool(), id).await?;
+        shown["refresh"]["checked_ms"] = json!((checked_ms > 0).then_some(checked_ms));
+        shown["refresh"]["note"] = json!(note);
+    }
     if may_change {
         shown["definition"] = serde_json::to_value(&definition)
             .map_err(|e| Error::Internal(format!("could not show the definition: {e}")))?;
@@ -226,9 +275,17 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
     Ok(shown)
 }
 
-/// Queues a server-authored indexing script as the person who asked. `rebuild` indexes every document again from scratch, which is how an index
-/// goes on after the embedding endpoint's model changed.
-pub async fn index(app: &App, ctx: &WsCtx, id: &str, rebuild: bool) -> Result<Run> {
+/// A knowledge base the person may index, with its sources found and each of them checked against the person's current rights.
+struct Plan {
+    entry: Securable,
+    definition: Definition,
+    /// `(source, the volume or table it names, the folder in the volume)`
+    sources: Vec<(Source, Securable, String)>,
+}
+
+/// Everything an index needs to be allowed: MODIFY on the knowledge base, the endpoints its definition names, and the right to read each source,
+/// as of now. A person who may not see a thing is told it is not there.
+async fn plan(app: &App, ctx: &WsCtx, id: &str) -> Result<Plan> {
     let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
     if entry.kind != Kind::KnowledgeBase {
         return Err(Error::NotFound("not found".into()));
@@ -245,18 +302,10 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str, rebuild: bool) -> Result<Ru
     if ctx.identity.kind != IdentityKind::Person {
         return Err(Error::NotFound("not found".into()));
     }
-    let body = store::definition(app.db.pool(), id)
-        .await?
-        .ok_or_else(|| Error::NotFound("not found".into()))?;
-    let definition: Definition = serde_json::from_str(&body)
-        .map_err(|e| Error::Internal(format!("bad stored knowledge definition: {e}")))?;
+    let definition = get_definition(app, id).await?;
     check_models(app, ctx, &definition).await?;
 
     let mut resolved = Vec::new();
-    let mut input_ids = Vec::new();
-    let mut read_ids = Vec::new();
-    let mut input_names = Vec::new();
-    let mut read_names = Vec::new();
     for source in &definition.sources {
         let (catalog, schema, name, folder) = object_path(source.path())
             .ok_or_else(|| Error::Internal("bad stored knowledge source".into()))?;
@@ -296,14 +345,50 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str, rebuild: bool) -> Result<Ru
                 "a table with row or column rules cannot be indexed by a job".into(),
             ));
         }
-        if expected == Kind::Table {
+        resolved.push((source.clone(), object, folder.to_owned()));
+    }
+    Ok(Plan {
+        entry,
+        definition,
+        sources: resolved,
+    })
+}
+
+/// Queues a server-authored indexing script as the person who asked. `rebuild` indexes every document again from scratch, which is how an index
+/// goes on after the embedding endpoint's model changed.
+pub async fn index(app: &App, ctx: &WsCtx, id: &str, rebuild: bool) -> Result<Run> {
+    let planned = plan(app, ctx, id).await?;
+    queue_index(app, ctx, planned, rebuild, false).await
+}
+
+/// Queues the job of a planned index. `auto`: the check for changed files asked for it, as the knowledge base's owner.
+async fn queue_index(
+    app: &App,
+    ctx: &WsCtx,
+    planned: Plan,
+    rebuild: bool,
+    auto: bool,
+) -> Result<Run> {
+    let Plan {
+        entry,
+        definition,
+        sources: resolved,
+    } = planned;
+    let id = entry.id.as_str();
+    let mut input_ids = Vec::new();
+    let mut read_ids = Vec::new();
+    let mut input_names = Vec::new();
+    let mut read_names = Vec::new();
+    let mut marks = serde_json::Map::new();
+    for (_, object, _) in &resolved {
+        if object.kind == Kind::Table {
             input_ids.push(object.id.clone());
             input_names.push(object.name.clone());
+            marks.insert(object.id.clone(), json!(object.metadata));
         } else {
             read_ids.push(object.id.clone());
             read_names.push(object.name.clone());
         }
-        resolved.push((source.clone(), object, folder.to_owned()));
     }
 
     let mut names = input_names;
@@ -391,9 +476,16 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str, rebuild: bool) -> Result<Ru
         app,
         &compute_ctx,
         job,
-        id,
-        definition.embedding_endpoint().unwrap_or_default(),
-        rebuild,
+        compute::KnowledgeIndex {
+            kb_id: id.to_owned(),
+            embedding: definition
+                .embedding_endpoint()
+                .unwrap_or_default()
+                .to_owned(),
+            rebuild,
+            auto,
+            marks: serde_json::Value::Object(marks).to_string(),
+        },
     )
     .await
 }
@@ -542,7 +634,7 @@ async fn search_chunks(
         let (size, model) = store::vector_info(app.db.pool(), kb_id).await?;
         let mut embedded = GatewayEmbedder::new(
             app,
-            ctx,
+            asker(ctx),
             endpoint,
             "searching this knowledge base needs access to its embedding endpoint: ask a workspace admin".into(),
         )
@@ -809,25 +901,211 @@ pub async fn work_forever(app: Shared) {
     }
 }
 
-/// The person who asked for the index, as the gateway sees them: what they may use now, not what they could when they asked.
-async fn requester(app: &App, task: &IndexTask, workspace: &str, org: &str) -> Result<WsCtx> {
+// ---- refresh on change ------------------------------------------------------------------------------------------
+
+/// Looks, once a minute, at the knowledge bases that refresh on change.
+pub async fn refresh_forever(app: Shared) {
+    let mut interval = tokio::time::interval(Duration::from_mins(1));
+    loop {
+        interval.tick().await;
+        if let Err(error) = refresh_due(&app, now_ms()).await {
+            tracing::error!(error = %error, "the knowledge refresh check failed");
+        }
+    }
+}
+
+/// What a look at one knowledge base came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Looked {
+    /// The files changed: an index was queued.
+    Started,
+    /// The sources are as they were indexed.
+    Unchanged,
+    /// Something kept the look from its work, said in plain words to the people who may change the knowledge base.
+    Held(String),
+}
+
+/// Looks at every knowledge base whose look is due, and queues an index for those whose sources changed. Safe to run on several servers: each look
+/// is taken by one of them. Returns how many indexes were queued.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn refresh_due(app: &App, now: i64) -> Result<usize> {
+    let mut started = 0;
+    for due in store::due_checks(app.db.pool(), now, 50).await? {
+        if !store::claim_check(
+            app.db.pool(),
+            &due.kb_id,
+            now,
+            now.saturating_add(CHECK_EVERY_MS),
+        )
+        .await?
+        {
+            continue;
+        }
+        let note = match look(app, &due, now).await {
+            Ok(Looked::Started) => {
+                started += 1;
+                String::new()
+            }
+            Ok(Looked::Unchanged) => String::new(),
+            Ok(Looked::Held(why)) => why,
+            Err(Error::NotFound(_) | Error::Denied(_)) => {
+                "its owner may no longer index it: they cannot see it, or a source, or a model it uses".into()
+            }
+            Err(error) => {
+                tracing::warn!(kb = %due.kb_id, error = %error, "a knowledge base could not be looked at");
+                format!("could not check for changes: {error}")
+            }
+        };
+        store::record_check(
+            app.db.pool(),
+            &due.kb_id,
+            now,
+            &note.chars().take(300).collect::<String>(),
+        )
+        .await?;
+    }
+    Ok(started)
+}
+
+/// One look: the owner's current rights decide whether anything is read at all; the files are then compared with what the index keeps.
+async fn look(app: &App, due: &store::Due, now: i64) -> Result<Looked> {
+    if store::active_runs(app.db.pool(), &due.kb_id).await? > 0 {
+        return Ok(Looked::Held("an index is already running".into()));
+    }
+    if store::automatic_since(app.db.pool(), &due.kb_id, now - HOUR_MS).await?
+        >= MAX_AUTOMATIC_PER_HOUR
+    {
+        return Ok(Looked::Held(format!(
+            "it has already been indexed {MAX_AUTOMATIC_PER_HOUR} times in the last hour because files changed; the next change is picked up later"
+        )));
+    }
+    let Some(subject) = due.owner.strip_prefix("user:") else {
+        return Ok(Looked::Held(
+            "its owner is not a person, so it cannot refresh by itself: give it to a person".into(),
+        ));
+    };
+    let owner = requester(app, subject, &due.workspace_id, &due.org_id).await?;
+    let planned = plan(app, &owner, &due.kb_id).await?;
+    if !sources_changed(app, &planned).await? {
+        return Ok(Looked::Unchanged);
+    }
+    queue_index(app, &owner, planned, false, true).await?;
+    Ok(Looked::Started)
+}
+
+/// Is any source different from what the last finished index read? A volume's files are compared by the hash of their bytes with what the index
+/// keeps (the files it took and the ones it left out); a table by the version it had then.
+async fn sources_changed(app: &App, planned: &Plan) -> Result<bool> {
+    let kb_id = planned.entry.id.as_str();
+    let mut conn = app.db.pool().acquire().await?;
+    let known = store::known_files(&mut conn, kb_id).await?;
+    let marks = store::last_marks(&mut conn, kb_id).await?;
+    drop(conn);
+    let mut budget = MAX_TOTAL_BYTES;
+    for (source, object, folder) in &planned.sources {
+        match source {
+            Source::Table { .. } => {
+                if marks.get(&object.id) != Some(&object.metadata) {
+                    return Ok(true);
+                }
+            }
+            Source::Volume { globs, .. } => {
+                let current = volume_files(app, &object.folder, folder, globs, &mut budget).await?;
+                let before: HashMap<&String, &String> = known
+                    .iter()
+                    .filter(|((id, _), _)| id == &object.id)
+                    .map(|((_, path), hash)| (path, hash))
+                    .collect();
+                if current.len() != before.len()
+                    || current
+                        .iter()
+                        .any(|(path, hash)| before.get(path) != Some(&hash))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The files of a volume's folder that the globs choose, as the job chooses them, with the hash of each one's bytes (a file too large to be read
+/// has the hash the job gives it: of its size).
+async fn volume_files(
+    app: &App,
+    volume_folder: &str,
+    folder: &str,
+    globs: &[String],
+    budget: &mut u64,
+) -> Result<HashMap<String, String>> {
+    use sha2::{Digest, Sha256};
+    let unavailable = || Error::Unavailable("the source's files could not be read".into());
+    let mut entries = app
+        .places
+        .list(volume_folder)
+        .await
+        .map_err(|_| unavailable())?;
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let prefix = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}/")
+    };
+    let mut found = HashMap::new();
+    for entry in entries {
+        let Some(relative) = entry.path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if !globs.iter().any(|glob| fnmatch(relative, glob)) {
+            continue;
+        }
+        let hash = if entry.size > MAX_FILE_BYTES {
+            hash_secret(&format!("size:{}", entry.size))
+        } else {
+            *budget = budget.checked_sub(entry.size).ok_or_else(|| {
+                Error::Invalid("the sources are larger than an index job reads".into())
+            })?;
+            let (mut file, _) = app
+                .places
+                .open(volume_folder, &entry.path)
+                .await
+                .map_err(|_| unavailable())?;
+            let mut sha = Sha256::new();
+            while let Some(part) = file.next().await {
+                sha.update(part.map_err(|_| unavailable())?);
+            }
+            sha.finalize().iter().fold(String::new(), |mut out, b| {
+                use std::fmt::Write;
+                let _ = write!(out, "{b:02x}");
+                out
+            })
+        };
+        found.insert(entry.path.clone(), hash);
+    }
+    Ok(found)
+}
+
+/// The person who asked for the index (or who owns the knowledge base, when the check asked), as the gateway sees them: what they may use now, not what they could when they asked.
+async fn requester(app: &App, subject: &str, workspace: &str, org: &str) -> Result<WsCtx> {
     let gone = || {
         Error::Unavailable(
             "the person who asked for this index can no longer be asked on behalf of".into(),
         )
     };
-    if orgs::is_erasing(app, org, &format!("user:{}", task.requested_by)).await? {
+    if orgs::is_erasing(app, org, &format!("user:{subject}")).await? {
         return Err(gone());
     }
     let groups = match &app.directory {
-        Some(directory) => directory.groups(&task.requested_by).await?,
+        Some(directory) => directory.groups(subject).await?,
         None => Vec::new(),
     };
     let identity = Identity {
-        subject: task.requested_by.clone(),
+        subject: subject.to_owned(),
         kind: IdentityKind::Person,
         client: "knowledge-worker".into(),
-        name: task.requested_by.clone(),
+        name: subject.to_owned(),
         email: String::new(),
         groups,
         orgs: if org.starts_with("personal:") {
@@ -917,7 +1195,7 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
         .retain(|row| changed.contains(&(row.source_id.clone(), row.path.clone())));
 
     // The model's work, as the person who asked, before anything is kept.
-    let person = requester(app, task, &workspace, &kb_org).await?;
+    let person = requester(app, &task.requested_by, &workspace, &kb_org).await?;
     let (old_size, old_model) = store::vector_info(app.db.pool(), &task.kb_id).await?;
     let mut vectors = (old_size, old_model.clone());
     if let Some(endpoint) = definition.embedding_endpoint()
@@ -930,7 +1208,7 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
             .collect();
         let embedded = GatewayEmbedder::new(
             app,
-            &person,
+            asker(&person),
             endpoint,
             format!(
                 "the embedding endpoint {endpoint} is not available to the person who asked for this index: it was removed, or their access to it was taken away"
@@ -957,7 +1235,7 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
         }
         let extractor = GatewayExtractor::new(
             app,
-            &person,
+            asker(&person),
             endpoint,
             format!(
                 "the graph endpoint {endpoint} is not available to the person who asked for this index: it was removed, or their access to it was taken away"
@@ -1114,11 +1392,12 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
         store::set_vector_info(&mut *uow.tx, &task.kb_id, vectors.0, &vectors.1).await?;
     }
     sqlx::query(
-        "UPDATE kb_index_runs SET state = 'succeeded', worker_id = '', lease_until = 0, error = '', updated_ms = $2 \
+        "UPDATE kb_index_runs SET state = 'succeeded', worker_id = '', lease_until = 0, error = '', updated_ms = $2, left_out = $3 \
          WHERE run_id = $1",
     )
     .bind(&task.run_id)
     .bind(now_ms())
+    .bind(serde_json::to_string(&output.left_out).map_err(|e| Error::Internal(e.to_string()))?)
     .execute(&mut *uow.tx)
     .await?;
     uow.audit(
@@ -1258,10 +1537,39 @@ fn parse_output(
     let outlines: Vec<OutlineRecord> = parse_jsonl(outline)?;
     let mut documents = Vec::new();
     let mut document_keys = HashSet::new();
+    let mut left_out: Vec<LeftOut> = Vec::new();
     let mut indexed_chunks = Vec::new();
     let mut chunk_keys = HashSet::new();
     for record in records {
         match record {
+            OutputRecord::Skipped {
+                source_id,
+                source_kind,
+                path,
+                content_hash,
+                reason,
+            } => {
+                if !source_ids.contains(&source_id)
+                    || !matches!(source_kind.as_str(), "volume" | "table")
+                    || !safe_output_path(&path)
+                    || !valid_hash(&content_hash)
+                    || reason.is_empty()
+                    || reason.chars().count() > 200
+                    || reason.chars().any(char::is_control)
+                    || left_out.len() >= MAX_LEFT_OUT
+                    || left_out
+                        .iter()
+                        .any(|file| file.source_id == source_id && file.path == path)
+                {
+                    return Err(Error::Invalid("the indexing output is invalid".into()));
+                }
+                left_out.push(LeftOut {
+                    source_id,
+                    path,
+                    content_hash,
+                    reason,
+                });
+            }
             OutputRecord::Document {
                 source_id,
                 source_kind,
@@ -1273,6 +1581,9 @@ fn parse_output(
                     || !safe_output_path(&path)
                     || !valid_hash(&content_hash)
                     || !document_keys.insert((source_id.clone(), path.clone()))
+                    || left_out
+                        .iter()
+                        .any(|file| file.source_id == source_id && file.path == path)
                 {
                     return Err(Error::Invalid("the indexing output is invalid".into()));
                 }
@@ -1356,6 +1667,7 @@ fn parse_output(
         }
     }
     Ok(IndexedOutput {
+        left_out,
         documents,
         chunks: indexed_chunks,
         outlines,

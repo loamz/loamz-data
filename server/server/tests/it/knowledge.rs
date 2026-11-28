@@ -284,11 +284,28 @@ async fn index_run(
         .await;
     assert_eq!(queued.status, 202, "{}", queued.text());
     let run_id = queued.json()["id"].as_str().unwrap().to_owned();
+    finish_run(s, source, target, &run_id, documents, &[]).await;
+    run_id
+}
+
+/// A file the job left out: `(path, hash of its bytes, reason)`.
+type Skipped<'a> = (&'a str, String, &'a str);
+
+/// Plays the sandbox job of a queued run (see `index_run`; `skipped` are the files it left out), completes it, and lets the server's worker keep
+/// the result.
+async fn finish_run(
+    s: &Server,
+    source: &str,
+    target: &Target,
+    run_id: &str,
+    documents: &[(&str, Vec<String>)],
+    skipped: &[Skipped<'_>],
+) {
     let lease = compute::lease(&s.app, target).await.unwrap().unwrap();
     assert_eq!(lease.run.id, run_id);
     let output_volume: String =
         sqlx::query_scalar("SELECT output_volume_id FROM kb_index_runs WHERE run_id = $1")
-            .bind(&run_id)
+            .bind(run_id)
             .fetch_one(s.app.db.pool())
             .await
             .unwrap();
@@ -298,6 +315,12 @@ async fn index_run(
         .await
         .unwrap();
     let (mut chunks, mut outline) = (Vec::new(), Vec::new());
+    for (path, hash, reason) in skipped {
+        chunks.push(json!({
+            "type": "skipped", "source_id": source, "source_kind": "volume",
+            "path": path, "content_hash": hash, "reason": reason
+        }));
+    }
     for (path, texts) in documents {
         let hash = sha(&texts.join("\n"));
         let node = format!("section-{}", sha(path));
@@ -337,7 +360,7 @@ async fn index_run(
     compute::complete(
         &s.app,
         target,
-        &run_id,
+        run_id,
         compute::Report {
             state: "succeeded".into(),
             exit_code: 0,
@@ -350,7 +373,6 @@ async fn index_run(
     .await
     .unwrap();
     assert!(knowledge::work_once(&s.app, now_ms()).await.unwrap());
-    run_id
 }
 
 async fn shown(s: &Server, ws: &str, kb: &str) -> Value {
@@ -997,3 +1019,315 @@ async fn a_knowledge_base_shows_its_state_and_hides_its_sources_from_readers(s: 
     assert!(seen.json().get("definition").is_none());
 }
 both!(a_knowledge_base_shows_its_state_and_hides_its_sources_from_readers);
+
+/// The newest run of a knowledge base.
+async fn newest_run(s: &Server, kb: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT run_id FROM kb_index_runs WHERE kb_id = $1 ORDER BY created_ms DESC, run_id DESC LIMIT 1",
+    )
+    .bind(kb)
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap()
+}
+
+async fn files_that_cannot_be_read_are_named_and_never_called_ready(s: Server, _w: World) {
+    let ws = s.acme().await;
+    endpoints(&s, &ws).await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "docs").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let source = s.make(&ws, &ana(), "volume", &schema, "handbook").await;
+    let kb = make_knowledge_base(&s, &ws, &schema, "docs.main.handbook").await;
+    let target = agent(&s, &ws).await;
+    let queued = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/knowledge/{kb}/index"),
+            &ana(),
+            json!({}),
+        )
+        .await;
+    let run = queued.json()["id"].as_str().unwrap().to_owned();
+    let scan = (
+        "handbook/scan.pdf",
+        "a".repeat(64),
+        "has no text to read (a scan?)",
+    );
+    finish_run(
+        &s,
+        &source,
+        &target,
+        &run,
+        &[(
+            "handbook/policy.md",
+            vec!["Policy applies to staff.".into()],
+        )],
+        std::slice::from_ref(&scan),
+    )
+    .await;
+    let now = shown(&s, &ws, &kb).await;
+    assert_eq!(now["state"], "ready", "{now}");
+    assert_eq!(now["documents"], 1);
+    assert_eq!(now["last_run"]["left_out_count"], 1, "{now}");
+    assert_eq!(
+        now["last_run"]["left_out"],
+        json!([{"path": scan.0, "reason": scan.2}]),
+        "the person is told which files are missing, and why"
+    );
+    // Said again by the next run: a file that was read and now cannot be is dropped from the index, and named.
+    let again = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/knowledge/{kb}/index"),
+            &ana(),
+            json!({}),
+        )
+        .await;
+    let run = again.json()["id"].as_str().unwrap().to_owned();
+    let broken = (
+        "handbook/policy.md",
+        sha("damaged"),
+        "could not be read (PdfReadError)",
+    );
+    finish_run(&s, &source, &target, &run, &[], &[scan.clone(), broken]).await;
+    let after = shown(&s, &ws, &kb).await;
+    assert_eq!(after["last_run"]["left_out_count"], 2, "{after}");
+    assert_eq!(after["documents"], 0, "{after}");
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_chunks WHERE kb_id = $1")
+        .bind(&kb)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(kept, 0, "what cannot be read now is not searched");
+    // A reason that is not plain words, or a file named twice, is not an output the server keeps.
+    let third = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/knowledge/{kb}/index"),
+            &ana(),
+            json!({}),
+        )
+        .await;
+    let run = third.json()["id"].as_str().unwrap().to_owned();
+    finish_run(
+        &s,
+        &source,
+        &target,
+        &run,
+        &[],
+        &[("a.pdf", "b".repeat(64), "bad\u{7}reason")],
+    )
+    .await;
+    let failed = shown(&s, &ws, &kb).await;
+    assert!(
+        failed["last_run"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid"),
+        "{failed}"
+    );
+}
+
+both!(files_that_cannot_be_read_are_named_and_never_called_ready);
+
+async fn on_change_looks_at_the_files_as_the_owner_and_is_capped(s: Server, _w: World) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "docs").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let source = s.make(&ws, &ana(), "volume", &schema, "handbook").await;
+    let target = agent(&s, &ws).await;
+    let def = |mode: &str| {
+        json!({
+            "description": "policies",
+            "sources": [{"kind": "volume", "path": "docs.main.handbook", "globs": ["**/*.md"]}],
+            "strategies": [{"kind": "tree"}],
+            "refresh": {"mode": mode}
+        })
+    };
+    let kb = make_knowledge_base_as(&s, &ws, &schema, "watched", def("on_change")).await;
+    let manual = make_knowledge_base_as(&s, &ws, &schema, "by_hand", def("manual")).await;
+    let leave = "# Leave\nTwenty five days.";
+    assert_eq!(
+        s.upload(&ws, &source, "docs/leave.md", &ana(), leave.as_bytes())
+            .await
+            .status,
+        201
+    );
+    // A file the globs do not choose, and one that is not under them, never counts.
+    s.upload(&ws, &source, "docs/photo.png", &ana(), b"x").await;
+    s.upload(&ws, &source, "top.md", &ana(), b"x").await;
+
+    let t0 = now_ms();
+    // A look `minutes` after the start (the server's clock is the argument; the looks of one knowledge base are 15 minutes apart, which a test
+    // does not wait for: it makes the next look due).
+    let look = async |minutes: i64| {
+        sqlx::query("UPDATE kb_defs SET next_check_ms = 0")
+            .execute(s.app.db.pool())
+            .await
+            .unwrap();
+        knowledge::refresh_due(&s.app, t0 + minutes * 60_000)
+            .await
+            .unwrap()
+    };
+    assert_eq!(
+        knowledge::refresh_due(&s.app, t0).await.unwrap(),
+        0,
+        "not due in the first minute"
+    );
+    // Never indexed, and there are files: the first look queues an index, as the owner, and says so.
+    assert_eq!(look(2).await, 1);
+    assert_eq!(
+        knowledge::refresh_due(&s.app, t0 + 2 * 60_000)
+            .await
+            .unwrap(),
+        0,
+        "a look is taken by one server only"
+    );
+    let seen = shown(&s, &ws, &kb).await;
+    assert_eq!(seen["state"], "indexing", "{seen}");
+    assert_eq!(seen["last_run"]["automatic"], true);
+    assert_eq!(seen["refresh"]["mode"], "on_change");
+    assert!(seen["refresh"]["checked_ms"].as_i64().is_some(), "{seen}");
+    let (who, auto): (String, i64) =
+        sqlx::query_as("SELECT requested_by, auto FROM kb_index_runs WHERE kb_id = $1")
+            .bind(&kb)
+            .fetch_one(s.app.db.pool())
+            .await
+            .unwrap();
+    assert_eq!((who.as_str(), auto), ("ana", 1), "the owner's index");
+    // While it runs, another look waits for it.
+    assert_eq!(look(10).await, 0);
+    assert_eq!(
+        shown(&s, &ws, &kb).await["refresh"]["note"],
+        "an index is already running"
+    );
+    let run = newest_run(&s, &kb).await;
+    finish_run(
+        &s,
+        &source,
+        &target,
+        &run,
+        &[("docs/leave.md", vec![leave.to_owned()])],
+        &[],
+    )
+    .await;
+    // The files are as indexed: nothing to do, and no note.
+    assert_eq!(look(20).await, 0);
+    assert_eq!(shown(&s, &ws, &kb).await["refresh"]["note"], "");
+    // A file changes, and another appears.
+    let changed = "# Leave\nThirty days.";
+    s.upload(&ws, &source, "docs/leave.md", &ana(), changed.as_bytes())
+        .await;
+    s.upload(&ws, &source, "docs/pay.md", &ana(), b"# Pay\nMonthly.")
+        .await;
+    assert_eq!(look(30).await, 1);
+    let run = newest_run(&s, &kb).await;
+    finish_run(
+        &s,
+        &source,
+        &target,
+        &run,
+        &[
+            ("docs/leave.md", vec![changed.to_owned()]),
+            ("docs/pay.md", vec!["# Pay\nMonthly.".to_owned()]),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(look(35).await, 0, "indexed as it is");
+    // A file removed is a change too, and so is a new one; but two automatic indexes have been made in the last hour, so this waits and says why.
+    assert_eq!(
+        s.delete(
+            &format!("/api/v1/workspaces/{ws}/volumes/{source}/files/docs/pay.md"),
+            &ana()
+        )
+        .await
+        .status,
+        204
+    );
+    s.upload(&ws, &source, "docs/more.md", &ana(), b"# More\nText.")
+        .await;
+    assert_eq!(look(40).await, 0);
+    let held = shown(&s, &ws, &kb).await;
+    assert!(
+        held["refresh"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("2 times in the last hour"),
+        "{held}"
+    );
+    // Later the hour has passed, and the changes are picked up.
+    assert_eq!(look(200).await, 1);
+    // Only those who may change the knowledge base see how it was looked at.
+    s.grant(&ws, &ana(), &kb, "user:bob", "reader").await;
+    let for_bob = s
+        .get(&format!("/api/v1/workspaces/{ws}/knowledge/{kb}"), &bob())
+        .await
+        .json();
+    assert_eq!(for_bob["refresh"], json!({"mode": "on_change"}));
+    // Every automatic index is audited as such, in the owner's name.
+    let audited: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit WHERE action = 'knowledge.refresh'")
+            .fetch_one(s.app.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(audited, 3);
+    // A knowledge base that refreshes by hand is never looked at.
+    let by_hand = shown(&s, &ws, &manual).await;
+    assert_eq!(by_hand["state"], "not_indexed", "{by_hand}");
+    assert_eq!(by_hand["refresh"], json!({"mode": "manual"}));
+}
+
+both!(on_change_looks_at_the_files_as_the_owner_and_is_capped);
+
+async fn a_refresh_runs_with_the_owners_rights_not_more(s: Server, _w: World) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "docs").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let source = s.make(&ws, &ana(), "volume", &schema, "handbook").await;
+    agent(&s, &ws).await;
+    let kb = make_knowledge_base_as(
+        &s,
+        &ws,
+        &schema,
+        "watched",
+        json!({
+            "sources": [{"kind": "volume", "path": "docs.main.handbook", "globs": ["**/*.md"]}],
+            "strategies": [{"kind": "tree"}],
+            "refresh": {"mode": "on_change"}
+        }),
+    )
+    .await;
+    s.upload(&ws, &source, "docs/leave.md", &ana(), b"# Leave\nDays.")
+        .await;
+    // Bob owns it now but may not read the source: the look runs as him, finds nothing it may read, queues nothing, and says so.
+    let handed = s
+        .put(
+            &format!("/api/v1/workspaces/{ws}/securables/{kb}/owner"),
+            &ana(),
+            json!({"owner": "user:bob"}),
+        )
+        .await;
+    assert_eq!(handed.status, 204, "{}", handed.text());
+    assert_eq!(
+        knowledge::refresh_due(&s.app, now_ms() + 2 * 60_000)
+            .await
+            .unwrap(),
+        0
+    );
+    let note = shown(&s, &ws, &kb).await;
+    assert!(
+        note["refresh"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("owner may no longer"),
+        "{note}"
+    );
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_index_runs WHERE kb_id = $1")
+        .bind(&kb)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(runs, 0);
+}
+
+both!(a_refresh_runs_with_the_owners_rights_not_more);

@@ -126,21 +126,31 @@ const fn default_chunk_overlap() -> usize {
     100
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// When an index is made again: when a person asks (`manual`), or when the server finds that a source's files changed (`on_change`: a check
+/// every 15 minutes, as the knowledge base's owner, at most twice an hour).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshMode {
+    #[default]
+    Manual,
+    OnChange,
+}
+
+impl RefreshMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::OnChange => "on_change",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Refresh {
-    #[serde(default = "manual")]
-    pub mode: String,
-}
-
-fn manual() -> String {
-    "manual".into()
-}
-
-impl Default for Refresh {
-    fn default() -> Self {
-        Self { mode: manual() }
-    }
+    #[serde(default)]
+    pub mode: RefreshMode,
 }
 
 pub fn validate(definition: &Definition) -> Result<(), String> {
@@ -171,9 +181,6 @@ pub fn validate(definition: &Definition) -> Result<(), String> {
             "a graph strategy needs `extractor`: the name of a gateway endpoint of kind chat"
                 .into(),
         );
-    }
-    if definition.refresh.mode != "manual" {
-        return Err("refresh mode must be manual".into());
     }
     let mut source_paths = HashSet::new();
     for source in &definition.sources {
@@ -267,6 +274,14 @@ fn valid_column(column: &str) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum OutputRecord {
+    /// A file the job did not read, and why (a plain reason, never a part of the file). The hash is of the file's bytes, so a change is seen.
+    Skipped {
+        source_id: String,
+        source_kind: String,
+        path: String,
+        content_hash: String,
+        reason: String,
+    },
     Document {
         source_id: String,
         source_kind: String,
@@ -297,6 +312,86 @@ pub struct OutlineRecord {
     pub level: usize,
     pub text: String,
     pub content_hash: String,
+}
+
+/// A file the index leaves out, kept with the run that left it out.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LeftOut {
+    pub source_id: String,
+    pub path: String,
+    pub content_hash: String,
+    pub reason: String,
+}
+
+/// Does `name` match the shell-style pattern (`*` any run of characters, `?` one, `[abc]`, `[a-z]`, `[!abc]`)? As Python's `fnmatch.fnmatchcase`, which
+/// the indexing job chooses its files with; `*` matches `/` too.
+#[must_use]
+pub fn fnmatch(name: &str, pattern: &str) -> bool {
+    let name: Vec<char> = name.chars().collect();
+    let pattern: Vec<char> = pattern.chars().collect();
+    let (mut n, mut p) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        let step = match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, n));
+                p += 1;
+                continue;
+            }
+            Some('?') => Some(1),
+            Some('[') => match class_end(&pattern, p) {
+                Some(end) => class_has(&pattern[p + 1..end], name[n]).then_some(end + 1 - p),
+                // A `[` that is never closed is only itself.
+                None => (name[n] == '[').then_some(1),
+            },
+            Some(&c) => (c == name[n]).then_some(1),
+            None => None,
+        };
+        if let Some(width) = step {
+            n += 1;
+            p += width;
+        } else if let Some((at, from)) = star {
+            star = Some((at, from + 1));
+            (p, n) = (at + 1, from + 1);
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
+}
+
+/// Where a `[...]` class that starts at `at` ends (the index of its `]`), if it does end: a `]` right after the `[` or `[!` is a member.
+fn class_end(pattern: &[char], at: usize) -> Option<usize> {
+    let mut i = at + 1;
+    if pattern.get(i) == Some(&'!') {
+        i += 1;
+    }
+    if pattern.get(i) == Some(&']') {
+        i += 1;
+    }
+    pattern[i.min(pattern.len())..]
+        .iter()
+        .position(|c| *c == ']')
+        .map(|offset| i + offset)
+}
+
+fn class_has(class: &[char], c: char) -> bool {
+    let (negated, members) = match class.split_first() {
+        Some(('!', rest)) => (true, rest),
+        _ => (false, class),
+    };
+    let mut found = false;
+    let mut i = 0;
+    while i < members.len() {
+        if i + 2 < members.len() && members[i + 1] == '-' {
+            found |= members[i] <= c && c <= members[i + 2];
+            i += 3;
+        } else {
+            found |= members[i] == c;
+            i += 1;
+        }
+    }
+    found != negated
 }
 
 /// A node or an edge of a knowledge base's graph, as a chat endpoint found it in one chunk.
@@ -478,6 +573,52 @@ mod tests {
             parse_extraction("{\"entities\":[],\"relations\":[]}").unwrap(),
             Extraction::default()
         );
+    }
+
+    #[test]
+    fn globs_choose_files_as_pythons_fnmatch_does() {
+        for (name, pattern, expected) in [
+            ("a/b.md", "**/*.md", true),
+            ("b.md", "**/*.md", false),
+            ("b.md", "*.md", true),
+            ("a/b/c.md", "*.md", true),
+            ("a/b.markdown", "*.md", false),
+            ("a.pdf", "*.[pP][dD][fF]", true),
+            ("a.txt", "*.[!t]xt", false),
+            ("a.dxt", "*.[!t]xt", true),
+            ("x1.md", "x?.md", true),
+            ("x12.md", "x?.md", false),
+            ("a]b", "a[]]b", true),
+            ("a-b", "a[a-c-]b", true),
+            ("anything", "*", true),
+            ("", "*", true),
+            ("ab", "a[b", false),
+            ("a[b", "a[b", true),
+        ] {
+            assert_eq!(fnmatch(name, pattern), expected, "{name} against {pattern}");
+        }
+    }
+
+    #[test]
+    fn refresh_is_manual_or_on_change() {
+        let make = |refresh: serde_json::Value| {
+            serde_json::from_value::<Definition>(serde_json::json!({
+                "sources": [{"kind":"volume","path":"docs.main.files","globs":["*.md"]}],
+                "strategies": [{"kind":"tree"}], "refresh": refresh
+            }))
+        };
+        assert_eq!(
+            make(serde_json::json!({"mode": "on_change"}))
+                .unwrap()
+                .refresh
+                .mode,
+            RefreshMode::OnChange
+        );
+        assert_eq!(
+            make(serde_json::json!({})).unwrap().refresh.mode,
+            RefreshMode::Manual
+        );
+        assert!(make(serde_json::json!({"mode": "hourly"})).is_err());
     }
 
     #[test]

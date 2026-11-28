@@ -1,15 +1,12 @@
-//! Vectors for a knowledge base come from one of the gateway's embedding endpoints, called as a person (the one who asked for the index, or the
+//! Vectors for a knowledge base come from one of the gateway's embedding endpoints (through `App.models`), called as a person (the one who asked for the index, or the
 //! one who searches), so the gateway's access, budgets, usage and traces apply to every call. There is no model of ours here.
 
 use std::ops::Range;
 
-use crate::{
-    ai::gateway::call::{self, Embedded},
-    governance::context::WsCtx,
-    kernel::{
-        error::{Error, Result},
-        state::App,
-    },
+use crate::kernel::{
+    error::{Error, Result},
+    models::{Asker, Embedded},
+    state::App,
 };
 
 /// A call carries at most this many texts, and at most this many tokens (counted as a quarter of the characters, rounded up), so a provider's
@@ -19,7 +16,7 @@ const MAX_TOKENS: usize = 30_000;
 
 pub struct GatewayEmbedder<'a> {
     app: &'a App,
-    ctx: &'a WsCtx,
+    who: Asker<'a>,
     endpoint: &'a str,
     refusal: String,
 }
@@ -27,10 +24,10 @@ pub struct GatewayEmbedder<'a> {
 impl<'a> GatewayEmbedder<'a> {
     /// `refusal` is what a person is told when the endpoint is not theirs to use (the gateway says only "not found").
     #[must_use]
-    pub fn new(app: &'a App, ctx: &'a WsCtx, endpoint: &'a str, refusal: String) -> Self {
+    pub fn new(app: &'a App, who: Asker<'a>, endpoint: &'a str, refusal: String) -> Self {
         Self {
             app,
-            ctx,
+            who,
             endpoint,
             refusal,
         }
@@ -39,12 +36,15 @@ impl<'a> GatewayEmbedder<'a> {
     /// One vector per text, in order, and the model that made them. Every vector has the same size.
     ///
     /// # Errors
-    /// The gateway refused (see `call::embed`), or two calls answered vectors of different sizes or models.
+    /// The gateway refused (see `Models::embed`), or two calls answered vectors of different sizes or models.
     pub async fn embed(&self, texts: &[String]) -> Result<Embedded> {
         let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
         let mut model = String::new();
         for range in batches(texts) {
-            let part = call::embed(self.app, self.ctx, self.endpoint, &texts[range])
+            let part = self
+                .app
+                .models()?
+                .embed(self.app, &self.who, self.endpoint, &texts[range])
                 .await
                 .map_err(|e| match e {
                     Error::NotFound(_) => Error::NotFound(self.refusal.clone()),

@@ -125,6 +125,51 @@ fn services_form_one_line_with_no_loop() {
     assert_eq!(checked, order.len() + 4);
 }
 
+/// Does this code name a module called `name` (as in `name::item`, not `chain::item`)?
+fn names_module(body: &str, name: &str) -> bool {
+    let wanted = format!("{name}::");
+    body.match_indices(&wanted).any(|(at, _)| {
+        !body[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+#[test]
+fn the_module_check_sees_paths_and_not_words() {
+    assert!(names_module("use crate::ai::gateway::call;", "ai"));
+    assert!(names_module("ai::mcp::api::routes()", "ai"));
+    assert!(names_module("use crate::ai::gateway::call;", "gateway"));
+    assert!(!names_module("let chain::x = 1; email::send()", "ai"));
+}
+
+/// The AI products (the gateway, `MLflow`, MCP) come after everything the platform is made of: the kernel, governance, storage and compute know none
+/// of their code, in any file, not only in a service. A feature that needs a model asks for one through a kernel trait (`kernel::models`) that the
+/// gateway implements. Only lifecycle, last in the line, may reach up to them (it erases what they keep).
+#[test]
+fn nothing_below_the_ai_products_names_them() {
+    let mut checked = 0;
+    for (path, src) in all() {
+        let below = ["/kernel/", "/storage/", "/compute/", "/governance/"]
+            .iter()
+            .any(|d| path.contains(d))
+            && !path.contains("/governance/lifecycle/");
+        if !below {
+            continue;
+        }
+        checked += 1;
+        let body = code(&src);
+        for ai in ["ai", "gateway", "mlflow", "mcp"] {
+            assert!(
+                !names_module(&body, ai),
+                "{path} names `{ai}::`, which is above it: ask for it through a kernel trait"
+            );
+        }
+    }
+    assert!(checked > 50, "found the sources below the AI products");
+}
+
 /// Data works without Agents, and never depends on it: Agents is a customer of Data's public API. The only link is configuration
 /// (the names of clients whose tokens are an agent acting for a person), which is a string, not a dependency.
 /// Every Python file below `dir`: what runs in a sandbox.
