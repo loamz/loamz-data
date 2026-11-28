@@ -136,6 +136,11 @@ pub async fn assign(
 ) -> Result<()> {
     refuse_editor(identity, target)?;
     require(app, identity, org, sides, Privilege::Manage, target).await?;
+    if target.is_read_only_system() && role != Role::Reader {
+        return Err(Error::Invalid(
+            "system tables can only be shared with the reader role".into(),
+        ));
+    }
     if !crate::governance::orgs::model::valid_principal(principal) {
         return Err(Error::Invalid("principal is not valid".into()));
     }

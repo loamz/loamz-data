@@ -21,6 +21,27 @@ pub async fn held_by(
                 });
             }
         }
+        // Workspace role changes apply immediately, including for each side of a delegated request.
+        let catalogs = sqlx::query_scalar::<_, String>(
+            "SELECT s.id FROM workspace_members m JOIN securables s ON s.workspace_id = m.workspace_id
+             WHERE m.principal = $1 AND m.role = 'admin' AND s.org_id = $2
+               AND s.kind = 'catalog' AND s.name = 'system' AND s.owner = 'system:' || s.workspace_id",
+        ).bind(p).bind(org).fetch_all(&mut *c).await?;
+        for id in catalogs {
+            for privilege in [
+                Privilege::Browse,
+                Privilege::UseCatalog,
+                Privilege::UseSchema,
+                Privilege::Select,
+                Privilege::Manage,
+            ] {
+                out.push(Grant {
+                    principal: p.clone(),
+                    securable: id.clone(),
+                    privilege,
+                });
+            }
+        }
     }
     Ok(out)
 }

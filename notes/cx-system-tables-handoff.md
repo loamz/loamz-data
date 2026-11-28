@@ -1,0 +1,16 @@
+# Handoff for system tables
+
+- New workspaces have a workspace-owned `system` catalog. Workspace admins can read it and can grant the reader role on its objects. A reader sees workspace-wide metadata in the shared table, including person identifiers or object names where those are columns. All writes use the durable export task. Migration `0204_system_tables.sql` provisions existing workspaces when the catalog name is free. A pre-existing user catalog called `system` is preserved and that workspace does not export until an operator resolves the collision.
+- The normal query authorizes `system.compute.runs` by name and table ID. The lease maps the binding to a private catalog name because DuckDB reserves `system`. Both runner paths receive the mapped query through their usual lease.
+- A pass runs about every three minutes and appends at most 500 new rows per table. The source-key ledger and Iceberg pointer commit together. A backlog or failed attempt can increase lag. The runs table starts at terminal state. There is no compaction or history retention policy in this change.
+- Audit scope uses exact action and target matches. `workspace.create` and `workspace.rename` must target this workspace ID. `sql.submit`, `job.submit`, `run.cancel` and `run.finished` must target a run ID in this organization and workspace. `create.table`, `table.load`, `table.commit` and `table.policy.set` must target a non-system table ID in the same organization and workspace. Unscoped or ambiguous targets and entries whose person can no longer be resolved are omitted. Organization-wide audit remains in the original chain.
+- Erase deletes the old system table object keys for the organization, verifies the live prefixes, and resets metadata. Readers can briefly see empty tables while the retained activity is rebuilt. The verification covers ordinary object keys. Bucket versioning, object-lock retention, and copies already exported by a reader require separate operational handling.
+- The focused integration tests exercised the governed catalog, usage and metadata exports, and erase on SQLite and PostgreSQL. The layering and route/spec checks ran as well. Migration from a legacy workspace with a colliding catalog name, external BI clients, object versioning and crash recovery under storage faults were outside these checks.
+
+## Live SQL and Superset
+
+In a separate development server, a workspace member without a grant got 404 for the system catalog. After assigning that member the workspace admin role, `SELECT count(*) FROM system.compute.runs` returned 2 through the real runner. The run list also had 2 rows before the count query was submitted.
+
+`scripts/dev-dashboards.py http://127.0.0.1:<port> --workspace "System Smoke" --system` created the dashboard in a separate Superset instance and queried all three datasets through the door. Runs per day by state returned one group. Estimated gateway cost and calls by person each returned zero groups in that live workspace. The focused tests exercised nonempty AI exports. Chart rendering in a browser and Modal compute were outside the live check.
+
+The final repository check uses `scripts/full-check.sh --quick`. The dashboard and SQL proof were run separately against gVisor, Keycloak, OpenBao and RustFS without restarting the shared dev stack.

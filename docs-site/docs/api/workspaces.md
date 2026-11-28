@@ -1546,6 +1546,8 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 **List what is directly inside a parent (the metastore when `parent_id` is empty) that the caller may see from this workspace.**
 
+The workspace system catalog appears only for callers who can see it. Workspace admins have SELECT by default.
+
 ### Parameters
 
 | Name | In | Required | Type | Description |
@@ -1566,6 +1568,8 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 ## `POST` /api/v1/workspaces/{ws}/securables
 
 **Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
+
+The workspace system catalog is reserved and read-only.
 
 ### Parameters
 
@@ -1626,6 +1630,8 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 **Drop an entry and everything inside it. Needs MANAGE. The entry disappears at once; the bytes are removed by a durable task.**
 
+Entries in the workspace system catalog cannot be dropped.
+
 ### Parameters
 
 | Name | In | Required | Type | Description |
@@ -1641,6 +1647,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 | `401` | An RFC 9457 problem document. |
 | `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
+| `409` | An RFC 9457 problem document. |
 
 ---
 
@@ -2559,7 +2566,7 @@ The answer carries the agent's secret, once. Only a hash of it is kept.
 
 **Run a SQL statement and wait a while for its rows.**
 
-Needs the `sql-access` entitlement and `SELECT` on every table it reads. The statement is parsed first: only one plain query is accepted, and every table must be named `catalog.schema.table`. It comes back finished (200) or still running (202), with the run's id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output.
+Needs the `sql-access` entitlement and `SELECT` on every table it reads. The statement is parsed first: only one plain query is accepted, and every table must be named `catalog.schema.table`. It comes back finished (200) or still running (202), with the run's id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output. The same authorization applies to read-only system tables such as system.compute.runs.
 
 ### Parameters
 
