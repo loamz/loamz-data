@@ -14,6 +14,6 @@ mlflow_native() {
   MLFLOW_DISABLE_AGENT_HINT=1 PYTHONPATH="$PWD/deploy/mlflow" MLFLOW_AUTH_CONFIG_PATH="$dir/auth.ini" MLFLOW_AUTH_ADMIN_PASSWORD="$(cat "$dir/admin.pass")" \
     MLFLOW_FLASK_SERVER_SECRET_KEY="$(cat "$dir/flask.key")" LOAMZ_DOOR_KEY_FILE="$dir/door.key" MLFLOW_CRYPTO_KEK_PASSPHRASE="$(cat "$dir/kek")" \
     setsid "$py" -m mlflow server --host 127.0.0.1 --port "$port" --app-name basic-auth --enable-workspaces \
-      --backend-store-uri "sqlite:///$dir/mlflow.db" --default-artifact-root "$dir/artifacts" --static-prefix /mlflow-ui --workers 1 >"$dir/mlflow.log" 2>&1 &
+      --backend-store-uri "sqlite:///$dir/mlflow.db" --artifacts-destination "$dir/artifacts" --serve-artifacts --static-prefix /mlflow-ui --workers 1 >"$dir/mlflow.log" 2>&1 &
   MLFLOW_PID=$!
 }

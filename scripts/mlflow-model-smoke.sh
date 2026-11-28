@@ -57,9 +57,6 @@ vault bucket '{"data": {"key_id": "loamz-dev", "secret": "loamz-dev-only"}}'
 curl -s --max-time 5 -o /dev/null -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "loamz-dev:loamz-dev-only" http://127.0.0.1:9000/loamz-data || { echo "smoke: RustFS is not running" >&2; exit 2; }
 
 source scripts/lib-mlflow.sh
-# MLflow as the deploy runs it, with one change: its files are proxied (`mlflow-artifacts:/`), so a client's uploads and reads go through the gateway at
-# the tracking address. lib-mlflow.sh's `--default-artifact-root <folder>` makes a client on the same computer write into that folder itself.
-eval "$(declare -f mlflow_native | sed 's#--default-artifact-root "$dir/artifacts"#--artifacts-destination "$dir/artifacts" --serve-artifacts#')"
 mlflow_native "$run/mlflow" "$mlflow_port" "$MLFLOW_PY"
 pids+=("$MLFLOW_PID")
 vault mlflow "{\"data\": {\"door_key\": \"$(cat "$run/mlflow/door.key")\", \"kek\": \"$(cat "$run/mlflow/kek")\"}}"
