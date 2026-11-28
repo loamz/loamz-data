@@ -147,23 +147,26 @@ conn.close()
     console.log(`   Connected to workspace origin: ${wsOrigin}`);
     pass("Opened workspace Main on its dedicated origin");
 
-    const runSqlInLab = async (sql, navigateToSql = true) => {
-      if (navigateToSql) {
-        const sqlNav = page.getByRole("link", { name: "SQL editor" }).first();
-        await sqlNav.waitFor({ state: "visible", timeout: 15000 });
-        await sqlNav.click();
-      }
+    // Counts a table's rows in SQL Lab, inside the frame. SQL Lab keeps a tab's last results, so each count has its own column name and the
+    // answer is read only once that column is shown.
+    let counts = 0;
+    const countInLab = async (table) => {
+      const column = `rows_${++counts}`;
+      const sqlNav = page.getByRole("link", { name: "SQL editor" }).first();
+      await sqlNav.waitFor({ state: "visible", timeout: 15000 });
+      await sqlNav.click();
       const sqlFrame = page.frameLocator("iframe[title='Dashboards']");
       const ace = sqlFrame.locator(".ace_editor").first();
       await ace.waitFor({ state: "visible", timeout: 45000 });
       await ace.click();
       await page.keyboard.press("Control+A");
-      await page.keyboard.type(sql);
+      await page.keyboard.type(`SELECT count(*) AS ${column} FROM ${table}`);
       const runBtn = sqlFrame.getByRole("button", { name: /^Run/i }).first();
       await runBtn.waitFor({ state: "visible", timeout: 15000 });
       await runBtn.click();
+      await sqlFrame.getByText(column, { exact: true }).last().waitFor({ state: "visible", timeout: 45000 });
       const resultCell = sqlFrame.locator("[role='gridcell'], .rt-td, table tbody tr td").last();
-      await resultCell.waitFor({ state: "visible", timeout: 45000 });
+      await resultCell.waitFor({ state: "visible", timeout: 15000 });
       return (await resultCell.innerText()).trim();
     };
 
@@ -171,7 +174,7 @@ conn.close()
     // 2. Run SELECT count(*) FROM nyc.main.trips in SQL Lab inside the frame
     // -------------------------------------------------------------------------
     console.log("2. Running SQL query: SELECT count(*) FROM nyc.main.trips...");
-    const countValue = await runSqlInLab("SELECT count(*) FROM nyc.main.trips");
+    const countValue = await countInLab("nyc.main.trips");
     console.log(`   Query result returned count: ${countValue}`);
     assert.ok(Number(countValue.replace(/,/g, "")) > 0, `Expected positive count, got ${countValue}`);
     pass(`Ran 'SELECT count(*) FROM nyc.main.trips' in SQL Lab and saw count number: ${countValue}`);
@@ -469,7 +472,7 @@ conn.close()
 
     // Go to SQL Lab to verify row count
     console.log(`   Verifying SELECT count(*) FROM nyc.main.${testImportTable}...`);
-    const count1 = await runSqlInLab(`SELECT count(*) FROM nyc.main.${testImportTable}`);
+    const count1 = await countInLab(`nyc.main.${testImportTable}`);
     console.log(`   Count after create: ${count1}`);
     assert.equal(Number(count1.replace(/,/g, "")), 2, `Expected 2 rows after initial import, got ${count1}`);
 
@@ -543,7 +546,7 @@ conn.close()
 
     // Go back to SQL Lab to verify appended count is now 3
     console.log(`   Verifying SELECT count(*) FROM nyc.main.${testImportTable} after append...`);
-    const count2 = await runSqlInLab(`SELECT count(*) FROM nyc.main.${testImportTable}`);
+    const count2 = await countInLab(`nyc.main.${testImportTable}`);
     console.log(`   Count after append: ${count2}`);
     assert.equal(Number(count2.replace(/,/g, "")), 3, `Expected 3 rows after append import, got ${count2}`);
 
@@ -625,7 +628,7 @@ conn.close()
 
     // Go back to SQL Lab to verify count is now 1 (replaced, not 4)
     console.log(`   Verifying SELECT count(*) FROM nyc.main.${testImportTable} after replace...`);
-    const count3 = await runSqlInLab(`SELECT count(*) FROM nyc.main.${testImportTable}`);
+    const count3 = await countInLab(`nyc.main.${testImportTable}`);
     console.log(`   Count after replace: ${count3}`);
     assert.equal(Number(count3.replace(/,/g, "")), 1, `Expected 1 row after replace import, got ${count3}`);
 

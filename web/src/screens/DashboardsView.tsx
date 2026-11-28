@@ -11,13 +11,17 @@ import { supersetOrigin } from "@/site";
 export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; viewer?: boolean }) {
   const [state, setState] = useState<"opening" | { src: string } | { error: string }>("opening");
   const frame = useRef<HTMLIFrameElement>(null);
+  // Where the frame opens. A viewer starts at the list of dashboards: Superset's Home also lists charts, which are only the parts of a dashboard.
+  // The frame opens again whenever the console asks for a place the frame did not report itself (a sidebar click), even one it opened at
+  // before: `n` counts the asks.
+  const [first, setFirst] = useState(() => ({ to: to || (viewer ? "dashboard/list/" : ""), n: 0 }));
+  const asked = useRef(to);
   const reported = useRef<string | null>(null);
-  const [first, setFirst] = useState(() => to || (viewer ? "dashboard/list/" : ""));
   useEffect(() => {
-    if (to === reported.current) return;
-    reported.current = null;
-    setFirst(to || (viewer ? "dashboard/list/" : ""));
-  }, [to, viewer]);
+    const fromFrame = to === asked.current || to === reported.current;
+    asked.current = to;
+    if (!fromFrame) setFirst((f) => ({ to, n: f.n + 1 }));
+  }, [to]);
   const origin = supersetOrigin(ws);
   useEffect(() => {
     const say = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, origin);
@@ -49,7 +53,7 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
         ({ ticket, expires_ms }) => {
           if (!live) return;
           if (firstTime) {
-            setState({ src: `${origin}/superset-ui/exchange?ticket=${encodeURIComponent(ticket)}&dark=${dark}${first ? `&to=${encodeURIComponent(first)}` : ""}` });
+            setState({ src: `${origin}/superset-ui/exchange?ticket=${encodeURIComponent(ticket)}&dark=${dark}${first.to ? `&to=${encodeURIComponent(first.to)}` : ""}` });
           } else {
             say({ loamz: "superset-ticket", ticket });
           }
