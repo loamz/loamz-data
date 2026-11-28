@@ -13,17 +13,17 @@ How a tool is added: [integrating a tool](../process/integrating-a-tool.md). Loa
 | Experiments, models, prompts, traces, evals | MLflow 3.18 (Apache-2.0) | built, framed | | lead | grants for datasets, judges, review queues for non-admins still open |
 | Pipelines (batch workflows) | Airflow 3.4 (Apache-2.0) | built | | lead, Antigravity | our own screens, quality, lineage, alerts, Airflow history drop |
 | Jobs and schedules | ours | built | | Antigravity (finish, `tasks/jobs-mature.md`) | |
-| **AI Gateway and Playground** | MLflow gateway or LiteLLM (MIT) | proposed | 1 | lead, Antigravity, Codex | provider keys in OpenBao, budgets, per-model grants |
-| **Loamz Agents connection** | Loamz Agents (ours) | partly (token exchange) | 1 | lead, Agents repo | tools = functions and MCP; traces and evals into MLflow; a pipeline step `agent`; triggers start pipelines |
-| **Model serving** (online) | `mlflow models serve` in gVisor | proposed | 2 | lead, Codex | one process per endpoint, scale to zero, grants, usage; LLMs via the gateway |
-| **Knowledge bases / RAG** | Loamz Agents retrieval strategies; Data owns sources and grants | proposed | 2 | lead, Agents repo, Codex | vector, hybrid, document tree, graph, SQL; retrieval filtered by the caller's grants |
+| **AI Gateway and Playground** | MLflow gateway (Apache-2.0) | built | 1 | lead, Antigravity, Codex | keys in OpenBao, budgets per person, who may use which model, usage; MLflow's own Gateway pages also open in its frame (one place to keep: open question) |
+| **Loamz Agents connection** | Loamz Agents (ours) | partly | 1 | lead, Agents repo | token exchange and the Data MCP server (`/workspaces/{ws}/mcp`) built; the console page reads agents and runs; triggers wait for workspace-scoped, secret-free listing in Agents; the `agent` pipeline step and traces and evals into MLflow not built |
+| **Model serving** (online) | `mlflow models serve` in gVisor | server half built; no model runs yet | 2 | lead (runner), Codex (`cx-mlflow-models`), Antigravity (`console-serving`) | needs model versions in the gateway first, then the runner; scale to zero, grants and usage are built |
+| **Knowledge bases / RAG** | Loamz Agents retrieval strategies; Data owns sources and grants | built in Data (index, search, outline, section) | 2 | Codex, Antigravity | the page shows no state or definition yet (no read route for them); strategies beyond hybrid and tree open |
 | **Feature store** | Feast (Apache-2.0) | proposed | 2 | lead, Codex | offline on Iceberg, online on the customer's Postgres or Redis; feature views as catalog objects |
-| **BI and dashboards** | Apache Superset (Apache-2.0) | proposed | 3 | lead, Antigravity | our security manager, framed, datasets over governed SQL as the viewer |
+| **BI and dashboards** | Apache Superset 7 (Apache-2.0) | built | 3 | lead, Antigravity | roles, sharing with workspace people, SQL Lab is the SQL editor with our compute picker; not yet deployed (`loamz-deploy` role uncommitted) |
 | SQL alerts and notifications | ours, shared SMTP/webhook | built | 3 | Codex, Antigravity | shared by jobs, pipelines, queries |
 | Data quality | checks as pipeline steps | built | 3 | Codex, Antigravity | quality tab on tables, expectation conditions |
 | Event workflows (email, webhook, file arrives) | Loamz Agents triggers and connectors (MCP) | in Agents | | Agents repo | writes into Data; can start a pipeline |
-| Notebooks | Jupyter kernels on our compute | not built | 4 | lead, Antigravity | inside the editor |
-| Ingestion connectors, federated reads | dlt (Apache-2.0), DuckDB scanners | not built | 4 | Codex | an import step source; external Postgres and MySQL |
+| Notebooks | Jupyter kernels on our compute | not built (the first version was a stand-in and was removed) | 4 | lead, Antigravity | inside the editor |
+| Ingestion connectors, federated reads | dlt (Apache-2.0), DuckDB scanners | not built (the first version was removed) | 4 | Codex | an import step source; external Postgres and MySQL |
 | Lineage | edges from parsed SQL and declared job reads and writes (OpenLineage later) | built | 4 | Codex, Antigravity | a Lineage tab, up/down/both graph view |
 | Python environments | uv, per workspace | proposed | 4 | lead | |
 | Apps hosting | Streamlit, Gradio behind the door | proposed | 5 | lead, Antigravity | per-app grants |
