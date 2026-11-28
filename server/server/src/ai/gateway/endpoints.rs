@@ -118,15 +118,16 @@ async fn list(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
         return Err(not_set_up());
     }
     let ws = c.workspace.id.as_str();
-    let may: Vec<String> = if c.standing.is_admin() {
-        Vec::new()
-    } else {
-        gateway_access::usable_by(&app, &c).await?
-    };
+    let all = endpoints_of(&app, ws).await?;
+    let ids: Vec<String> = all
+        .iter()
+        .filter_map(|e| e["endpoint_id"].as_str().map(str::to_owned))
+        .collect();
+    let may = gateway_access::usable_by_sides(&app, &c, &ids).await?;
     let mut items = Vec::new();
-    for e in endpoints_of(&app, ws).await? {
+    for e in all {
         let id = e["endpoint_id"].as_str().unwrap_or_default();
-        if c.standing.is_admin() || may.iter().any(|m| m == id) {
+        if may.iter().any(|m| m == id) {
             items.push(view(&app, ws, &e).await?);
         }
     }
@@ -513,10 +514,12 @@ async fn put_access(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<
     for g in &req.principals {
         if g.can.as_deref().is_some_and(|can| can != "use")
             || !valid_principal(&g.principal)
-            || !(g.principal.starts_with("user:") || g.principal.starts_with("group:"))
+            || !(g.principal.starts_with("user:")
+                || g.principal.starts_with("group:")
+                || g.principal.starts_with("sp:"))
         {
             return Err(Error::Invalid(
-                "access is given as use to user:<id> or group:<name>".into(),
+                "access is given as use to user:<id>, group:<name> or sp:<client> (an agents service acts only where it is given access too)".into(),
             ));
         }
         if !principals.contains(&g.principal) {

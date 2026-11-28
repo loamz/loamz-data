@@ -4,7 +4,7 @@
 use sqlx::Row;
 
 use crate::{
-    governance::context::WsCtx,
+    governance::{context::WsCtx, workspaces},
     kernel::{error::Result, now_ms, state::App},
 };
 
@@ -93,6 +93,36 @@ pub async fn usable_by(app: &App, c: &WsCtx) -> Result<Vec<String>> {
     }
     out.sort();
     out.dedup();
+    Ok(out)
+}
+
+/// Of these endpoints (ids), the ones every side of the request may use: "the pair gets what both may do" (`kernel/authz.rs`). A side that is
+/// an admin of the workspace may use all; any other side only those its principals were given. With no agent acting there is one side.
+///
+/// # Errors
+/// A database failure.
+pub async fn usable_by_sides(app: &App, c: &WsCtx, all: &[String]) -> Result<Vec<String>> {
+    let admins = workspaces::service::admin_sides(app, &c.workspace.id, &c.sides).await?;
+    let mut out = all.to_vec();
+    for (side, admin) in c.sides.iter().zip(admins) {
+        if admin {
+            continue;
+        }
+        let mut listed: Vec<String> = Vec::new();
+        for principal in &side.principals {
+            let rows = sqlx::query(
+                "SELECT endpoint_id FROM gateway_access WHERE workspace_id = $1 AND principal = $2",
+            )
+            .bind(&c.workspace.id)
+            .bind(principal)
+            .fetch_all(app.db.pool())
+            .await?;
+            for r in &rows {
+                listed.push(r.try_get::<String, _>("endpoint_id")?);
+            }
+        }
+        out.retain(|id| listed.contains(id));
+    }
     Ok(out)
 }
 
