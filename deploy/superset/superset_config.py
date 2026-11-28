@@ -157,3 +157,17 @@ def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):  # n
     if uri.get_backend_name() == "loamz":
         params.setdefault("connect_args", {}).update(token=token or "", statement_timeout=90)
     return uri, params
+
+
+def COMMON_BOOTSTRAP_OVERRIDES_FUNC(data):  # noqa: N802
+    """A workspace has exactly one database and the console hides SQL Lab's database picker, so choose that one: without it SQL Lab starts with no database
+    and its catalog and schema selectors cannot be opened. Anyone who may use more than one (or none) is left to choose."""
+    try:
+        from superset import security_manager
+
+        ids = list(security_manager.get_accessible_databases() or [])
+    except Exception:  # noqa: BLE001 - no user or no request yet: nothing to choose
+        return {}
+    if len(ids) != 1:
+        return {}
+    return {"conf": {**data.get("conf", {}), "SQLLAB_DEFAULT_DBID": ids[0]}}

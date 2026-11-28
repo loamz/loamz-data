@@ -82,6 +82,9 @@ const HIDE: &str = concat!(
     ".ant-menu-item [role='tab'][aria-selected='true'],.antd5-menu-item [role='tab'][aria-selected='true'],.ant-menu-item-selected [role='tab'],.antd5-menu-item-selected [role='tab']{background-color:transparent!important;border-color:transparent!important}",
     "button[class*='primary']:not(:disabled),[class*='btn-primary']:not(:disabled){background-color:var(--loamz-accent-2)!important;border-color:var(--loamz-accent-2)!important}",
     "html[data-loamz-dark='1'] button[class*='primary']:not(:disabled),html[data-loamz-dark='1'] button[class*='primary']:not(:disabled) *,html[data-loamz-dark='1'] [class*='btn-primary']:not(:disabled),html[data-loamz-dark='1'] [class*='btn-primary']:not(:disabled) *{color:var(--loamz-background)!important}",
+    // The icon buttons of SQL Lab's object tree (collapse, refresh) are tools, not the page's action: neutral, not the bright accent.
+    "html [data-test='sql-editor-left-bar'] button[class*='primary']:not(:disabled){background-color:var(--loamz-card)!important;color:var(--loamz-text)!important;border-color:var(--loamz-border)!important}",
+    "html [data-test='sql-editor-left-bar'] button[class*='primary']:not(:disabled) *{color:var(--loamz-text)!important}",
     "html:not([data-loamz-dark='1']) button[class*='primary']:not(:disabled),html:not([data-loamz-dark='1']) button[class*='primary']:not(:disabled) *,html:not([data-loamz-dark='1']) [class*='btn-primary']:not(:disabled),html:not([data-loamz-dark='1']) [class*='btn-primary']:not(:disabled) *{color:var(--loamz-text)!important}",
     "[data-test='TableSelector'] *,[data-test='DatabaseSelector'] *,[class*='select-disabled'],[class*='select-disabled'] *{opacity:1!important}",
     "[data-test='TableSelector'] [class*='placeholder'],[class*='select-selection-placeholder'],[class*='Select'] [class*='placeholder'],input::placeholder{color:var(--loamz-muted)!important;opacity:1!important}",
