@@ -80,7 +80,8 @@ for url, default_port in services:
 '
 [ $failed = 0 ] && hold_heavy
 stage test-clean  timeout --kill-after=5s 120 scripts/test-clean.sh
-stage build-tests nice -n 10 cargo test --workspace --no-run
+# The same RUSTC_BOOTSTRAP as the test stages below: a different value makes cargo rebuild everything, and the tests then time out compiling.
+stage build-tests nice -n 10 env RUSTC_BOOTSTRAP=1 cargo test --workspace --no-run
 timings=(-Z unstable-options --format json --report-time)
 stage test-sqlite nice -n 10 timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace -- "${timings[@]}"
 # SQLite cases already ran above. Run every opt-in integration case once.
