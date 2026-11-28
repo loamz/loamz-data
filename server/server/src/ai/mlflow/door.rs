@@ -79,6 +79,10 @@ fn hide_ungoverned() -> String {
     )
 }
 
+/// Under its logo `MLflow` prints its own version. That is its business, not the person's: the element has no stable name (its classes are
+/// generated), so the one in the sidebar whose whole text is a version number is hidden, now and when the page draws it later.
+const NO_VERSION: &str = r"<script>(function(){function go(){document.querySelectorAll('aside span').forEach(function(e){if(!e.children.length&&/^v?\d+\.\d+\.\d+/.test(e.textContent.trim()))e.style.display='none'})}new MutationObserver(go).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',go)})();</script>";
+
 /// In dark mode `MLflow` paints its surfaces in blue-greys; the console's are neutral. Every colour that is nearly grey and dark in its style
 /// rules (also the hover ones, which is why rules and not elements) is made the grey of the same lightness. Brand colours are left alone.
 const DARK_FIX: &str = r"<script>(function(){try{if(localStorage.getItem('_mlflow_dark_mode_toggle_enabled')!=='true')return}catch(e){return}function fx(v){return v.replace(/#[0-9a-f]{6}\b|rgba?\([^)]*\)/gi,function(c){var r,g,b,a='';if(c[0]==='#'){r=parseInt(c.substr(1,2),16);g=parseInt(c.substr(3,2),16);b=parseInt(c.substr(5,2),16)}else{var m=c.match(/[\d.]+/g);if(!m||m.length<3)return c;r=+m[0];g=+m[1];b=+m[2];if(m.length>3)a=m[3]}var mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx===mn||mx-mn>28||mx>110)return c;var l=Math.round(.299*r+.587*g+.114*b);return a===''?'rgb('+l+','+l+','+l+')':'rgba('+l+','+l+','+l+','+a+')'})}function proc(rule){try{var st=rule.style;if(st){for(var i=0;i<st.length;i++){var p=st[i],v=st.getPropertyValue(p),n=fx(v);if(n!==v)st.setProperty(p,n,st.getPropertyPriority(p))}}if(rule.cssRules)for(var j=0;j<rule.cssRules.length;j++)proc(rule.cssRules[j])}catch(e){}}function sheet(sh){try{for(var i=0;i<sh.cssRules.length;i++)proc(sh.cssRules[i])}catch(e){}}var ins=CSSStyleSheet.prototype.insertRule;CSSStyleSheet.prototype.insertRule=function(t,i){var k=ins.apply(this,arguments);try{proc(this.cssRules[k])}catch(e){}return k};function all(){for(var i=0;i<document.styleSheets.length;i++)sheet(document.styleSheets[i])}new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.tagName==='STYLE')sheet(n.sheet);if(n.tagName==='LINK')n.addEventListener('load',all)})})}).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',all);addEventListener('load',all)})();</script>";
@@ -145,7 +149,7 @@ async fn shell(State(app): State<Shared>, headers: HeaderMap) -> Result<Response
     let page = String::from_utf8_lossy(&bytes).replacen(
         "</head>",
         &format!(
-            "{}{DARK_FIX}{}</head>",
+            "{}{DARK_FIX}{NO_VERSION}{}</head>",
             tool_door::bridge(&TOOL),
             hide_ungoverned()
         ),
