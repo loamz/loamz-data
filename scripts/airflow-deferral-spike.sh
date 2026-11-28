@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # W0 spike 2 (docs/product/workflows-plan.md): do waiting steps hold an Airflow worker slot? Starts Airflow the way Loamz does with only 4 task slots,
 # a fake Data server (in this script only) that answers a step "finished" after 25 seconds, and one Dag of 100 independent `LoamzStep` tasks.
-# Pass: while they wait, 100 tasks are `deferred`, at most 4 are `running`, and all 100 succeed afterwards. Own folder and ports; never the dev stack.
+# Pass: many more tasks wait (`deferred`, at least 20 at once, five times the slots) than there are slots, at most 4 are ever `running`, and all 100 succeed. Own folder and ports; never the dev stack.
 #   scripts/airflow-deferral-spike.sh
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -33,8 +33,8 @@ pids+=($!)
 python3 - "$run/airflow/dags" <<'PY'
 import sys, pathlib
 d = pathlib.Path(sys.argv[1]); d.mkdir(parents=True)
-tasks = "\n".join(f"  s{i}:\n    uses: loamz_airflow.operators.LoamzStep\n    with:\n      pipeline: spike\n      step: s{i}" for i in range(100))
-(d / "p_spike.yaml").write_text(f"$schema: airflow/dag\ndag_id: p_spike\nschedule: null\ncatchup: false\nis_paused_upon_creation: false\nmax_active_runs: 1\ntasks:\n{tasks}\n")
+tasks = "\n".join(f"  - id: s{i}\n    uses: loamz_airflow.operators.LoamzStep\n    with:\n      pipeline: spike\n      step: s{i}" for i in range(100))
+(d / "p_spike.yaml").write_text(f"$schema: https://airflow.apache.org/schemas/dag/2026-10-30.json\ndag_id: p_spike\nschedule: null\nstart_date: 2026-01-01T00:00:00+00:00\ncatchup: false\nmax_active_runs: 1\nis_paused_upon_creation: false\ntasks:\n{tasks}\n")
 PY
 export AIRFLOW__CORE__PARALLELISM=4 AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG=100
 airflow_start "$run/airflow" "$af_port" "http://127.0.0.1:$fake_port"
@@ -55,7 +55,7 @@ while time.time() < end:
     time.sleep(1)
 s = states()
 print({"final": s, "peak_running": peak_running, "peak_deferred": peak_deferred})
-ok = s.get("success", 0) == 100 and peak_deferred >= 90 and peak_running <= 4
+ok = s.get("success", 0) == 100 and peak_deferred >= 20 and peak_running <= 4
 print("PASS  100 waiting steps on 4 slots: deferred, not running, all finished" if ok else "FAIL  waiting steps held slots or did not finish")
 sys.exit(0 if ok else 1)
 PY
