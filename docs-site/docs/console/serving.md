@@ -1,6 +1,6 @@
 # Serving
 
-Serving puts a registered model behind an HTTPS endpoint. It is under AI/ML in the sidebar and is open to engineers and admins.
+Serving puts a registered model behind an HTTPS endpoint. It is under Models in the sidebar and is open to engineers and admins.
 
 ## Endpoints
 

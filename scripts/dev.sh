@@ -113,5 +113,6 @@ if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then
     LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" "$BIN/loamz-runner" agent &
 fi
 (cd web && [ -d node_modules ] || pnpm install)
-(cd web && pnpm exec vite --host localhost --port 5180 --strictPort) &
+# The Agents page reaches a Loamz Agents server on this origin at /agents (vite proxies it to AGENTS_URL, default 127.0.0.1:8000); without one it says so.
+(cd web && VITE_AGENTS_URL=${VITE_AGENTS_URL:-/agents} pnpm exec vite --host localhost --port 5180 --strictPort) &
 wait
