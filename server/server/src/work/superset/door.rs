@@ -54,9 +54,19 @@ const TOOL: Tool = Tool {
     on_start: "",
 };
 
-/// What the console already gives and Superset must not show a second time: its Settings and theme menus (its logo stays: it is their product) (the
-/// person is signed in by the console, and the console's light or dark is the one that counts).
-const HIDE: &str = "<style>#main-menu li:has(>[data-menu-id$='-settings']),#main-menu li:has(>[data-menu-id$='-theme-sub-menu']),#main-menu li:has(>[data-menu-id$='-language-submenu']){display:none!important}</style>";
+/// What the console already gives and Superset must not show a second time: its Settings and theme menus (its logo stays: it is their product;
+/// the person is signed in by the console, and the console's light or dark is the one that counts). And SQL Lab's database choice: a workspace has
+/// exactly one database, so only its catalog and schema are chosen (and compute, by our own picker).
+const HIDE: &str = concat!(
+    "<style>",
+    "#main-menu li:has(>[data-menu-id$='-settings']),#main-menu li:has(>[data-menu-id$='-theme-sub-menu']),",
+    "#main-menu li:has(>[data-menu-id$='-language-submenu']),",
+    "[data-test=DatabaseSelector]>button:first-child,[data-test=DatabaseSelector]>button:first-child+[data-test=right],",
+    "[data-test=DatabaseSelector]>div:first-child{display:none!important}",
+    ".ant-popover [data-test=DatabaseSelector]>h5{font-size:0!important}",
+    ".ant-popover [data-test=DatabaseSelector]>h5::after{content:'Select catalog and schema';font-size:16px}",
+    "</style>"
+);
 
 /// The person every service call to Superset is made as: it holds Superset's administrator role and only this server can sign for it.
 const SERVICE: &str = "loamz-data";
