@@ -71,7 +71,8 @@ Gates: full-check holds the build lock and builds like it tests; browser test 27
 | Lead | reviews, merges, gates; Agents plan phase 3, traces: **Data side only** (`ai/mlflow/otlp.rs`, experiment grants) | `../loamz-data-lead-traces` |
 
 ### Next, in this order (each gets a brief and one owner when it starts)
-1. Antigravity, after the registries merge: Lane A items 4 and 5 (files arrive and work starts; tables you can trust).
+0. Antigravity, right after the registries hand-off: **the agent builder** (`tasks/ag-agent-builder.md`), before any new Lane A item. The first Agents screens were built from the API's four fields, not from how people build agents.
+1. Antigravity, then: Lane A items 4 and 5 (files arrive and work starts; tables you can trust).
 2. Lead, then whoever is free in the Agents repo, **after** the registries merge so the repo has one writer at a time: traces from Agents (OpenTelemetry to Data's collector), then evaluation.
 3. Codex: Lane B items 4 (Git folders, `loamz deploy`), 6 (discovery), 7 (operate it: second instance, metrics, load test).
 4. Not scheduled: Lane A 3, 6, 8; Lane B 3, 8; Lane C 8 (AI in SQL); Agents plan phase 5 (pipeline `agent` step, triggers, service principals, tenant erase).
