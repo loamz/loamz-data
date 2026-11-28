@@ -8,7 +8,7 @@ import {
   Building2,
   Briefcase,
   Cpu,
-  Table2,
+  Sigma,
   Database,
   FlaskConical,
   Workflow,
@@ -134,7 +134,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
-    { to: { screen: "features", ws, id: null }, label: "Features", icon: Table2, active: route.screen === "features", show: true, group: "ai" },
+    { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
     { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
     { to: { screen: "playground", ws }, label: "Playground", icon: MessageCircle, active: route.screen === "playground", show: true, group: "ai" },
     { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use super::{
     model::{
         Connection, ConnectionKind, ConnectionRow, ConnectionTestResult, EgressGrant,
-        IngestRequest, SaveConnectionRequest, is_private_host_literal, valid_ca_pem, valid_host,
-        valid_name, valid_port,
+        IngestRequest, SaveConnectionRequest, ServerLink, is_private_host_literal, valid_ca_pem,
+        valid_host, valid_name, valid_port,
     },
     store,
 };
@@ -526,6 +526,7 @@ pub async fn test_connection(
         output: String::new(),
         table_writes: Vec::new(),
         fetch: None,
+        features: None,
         target: target_compute,
         memory_mb: None,
         cpu_millis: None,
@@ -670,6 +671,50 @@ pub async fn egress_grants(
     Ok(grants)
 }
 
+/// What the server needs to open its own connection to a workspace connection's database: the row and its password, read from the vault by
+/// reference at the pinned version. The caller has checked who may use it. Missing, and a vault that does not answer, are told apart.
+///
+/// # Errors
+/// No such connection, or the vault does not have its secret.
+pub async fn server_link(app: &App, workspace: &str, name: &str) -> Result<ServerLink> {
+    let row = store::get_connection(app.db.pool(), workspace, name)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("no such connection `{name}`")))?;
+    let kind = ConnectionKind::parse(&row.kind)
+        .ok_or_else(|| Error::Invalid(format!("unsupported connection kind {}", row.kind)))?;
+    let vault = app
+        .vault
+        .as_deref()
+        .ok_or_else(|| Error::Unavailable("vault unavailable".into()))?;
+    let data = vault
+        .read_version(&row.secret_path, row.secret_version)
+        .await
+        .map_err(|_| Error::Unavailable("connection secret unavailable".into()))?;
+    let password = data
+        .get("password")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| Error::Unavailable("connection password missing in vault".into()))?
+        .to_owned();
+    Ok(ServerLink {
+        id: row.id,
+        version: row.secret_version,
+        updated_ms: row.updated_ms,
+        kind: row.kind,
+        host: row.host,
+        port: row
+            .port
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|&p| p > 0)
+            .unwrap_or_else(|| kind.default_port()),
+        database: row.database,
+        username: row.username,
+        password,
+        tls_mode: row.tls_mode,
+        ca_pem: row.ca_pem,
+        allowed_hosts: serde_json::from_str(&row.allowed_hosts).unwrap_or_default(),
+    })
+}
+
 async fn validate_ingest_request(
     app: &App,
     ctx: &Ctx<'_>,
@@ -788,6 +833,7 @@ pub async fn submit_ingest(app: &App, ctx: &Ctx<'_>, req: IngestRequest) -> Resu
         output: String::new(),
         table_writes: vec![req.target],
         fetch: None,
+        features: None,
         target: req.target_compute,
         memory_mb: Some(1024),
         cpu_millis: None,

@@ -143,6 +143,24 @@ pub async fn record(uow: &mut Uow<'_>, _app: &App, info: RunRecordInfo<'_>) -> R
                 }
             }
         }
+        // A feature job: materializing feeds its views; a point-in-time join reads them.
+        if let Some(features) = spec.get("features") {
+            let op = features.get("op").and_then(Value::as_str).unwrap_or("");
+            for view in features
+                .get("views")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let side = if op == "materialize" {
+                    &mut destinations
+                } else {
+                    &mut sources
+                };
+                side.push(("feature_view".to_string(), view.to_string()));
+            }
+        }
         if let Some(output) = spec
             .get("output")
             .and_then(Value::as_str)
@@ -189,6 +207,39 @@ pub async fn record(uow: &mut Uow<'_>, _app: &App, info: RunRecordInfo<'_>) -> R
         }
     }
 
+    Ok(())
+}
+
+/// Records that a serving endpoint was started for a model that reads these feature views: an edge from each view to the endpoint, in the
+/// same transaction as the start.
+///
+/// # Errors
+/// The database could not be written.
+pub async fn serving(
+    conn: &mut sqlx::AnyConnection,
+    workspace: &str,
+    views: &[String],
+    endpoint: &str,
+    name: &str,
+    run: &str,
+) -> Result<()> {
+    for view in views {
+        store::upsert(
+            &mut *conn,
+            &new_id(),
+            workspace,
+            "feature_view",
+            view,
+            "endpoint",
+            endpoint,
+            "serving",
+            endpoint,
+            name,
+            run,
+            now_ms(),
+        )
+        .await?;
+    }
     Ok(())
 }
 

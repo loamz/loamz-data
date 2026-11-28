@@ -1561,7 +1561,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ## `POST` /api/v1/workspaces/{ws}/securables
 
-**Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
+**Create a catalog, schema, table, volume, view, function, serving endpoint, feature view or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
 
 ### Parameters
 
@@ -1576,7 +1576,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
   **Fields:**
 
   - `kind` (`any`):
-  - `definition` (`any`): Required for functions and serving endpoints.
+  - `definition` (`any`): Required for functions, serving endpoints and feature views.
   - `parent_id` (`string`):
   - `name` (`string`): Lower case letters, digits and underscores, starting with a letter.
   - `classification` (`any`):
@@ -3628,6 +3628,139 @@ Returns where a securable comes from and goes to. Nodes the caller may not BROWS
 | `200` | Alert check history |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/features
+
+**List the feature views the caller has SELECT on.**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Visible views: id, name, definition (the connection name only with MODIFY), last_materialized_ms |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/features/{id}
+
+**Read a feature view and how much its online store holds. Requires SELECT.**
+
+store.state is none (not online), ready (entities and written_ms say what it holds) or unreachable.
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The view |
+| `404` | Not found |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/features/{id}
+
+**Replace a feature view's definition. Requires MODIFY, and SELECT on the source table.**
+
+Values already in the online store are removed when the keys, the connection or online change, so nothing stale is served.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+  **Fields:**
+
+  - `entities` (`array`):
+  - `source` (`string`): The table
+  - `timestamp` (`string`): The source column that says when each row's values were true.
+  - `features` (`array`):
+  - `ttl_hours` (`integer`):
+  - `online` (`boolean`):
+  - `connection` (`string`): The workspace connection (PostgreSQL) that holds the online values. Needed when online.
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Definition replaced |
+| `400` | Invalid definition |
+| `404` | Not found |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/features/{id}/runs
+
+**The jobs that materialized or read a feature view, newest first. Requires SELECT.**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | run_id, op (materialize or historical), state, times and rows |
+| `404` | Not found |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/features/{id}/materialize
+
+**Write a view's newest values to its online store. Requires MODIFY on the view, SELECT on its source and USE_CONNECTION.**
+
+Queues a job as the caller that Feast runs in a sandbox; it reads the source table and writes the connection's PostgreSQL database through the egress door. Checked again when the job is leased.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | The run |
+| `400` | The view is not online |
+| `404` | Not found |
+| `503` | The online store cannot be reached |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/features/historical
+
+**Join each row of a table to feature views as they were at the row's time (a point-in-time join).**
+
+Queues a job as the caller that Feast runs in a sandbox and that creates the output table. Needs SELECT on the entity table, on every view and on every view's source table, and CREATE TABLE on the output's schema. No value that is later than a row's timestamp ever joins to it.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | The run |
+| `400` | An RFC 9457 problem document. |
+| `404` | A table or view is not found |
+| `409` | The output table exists |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/features/online
+
+**Read the newest values of some entities from views' online stores. Requires SELECT on each view.**
+
+Each answered row has the entity keys as given and one `<view>.<feature>` value per feature (null when nothing is stored, or the value is older than the view's ttl). Up to 8 views and 500 entities. 503 when a view has no online store.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | One row per entity |
+| `400` | An RFC 9457 problem document. |
+| `404` | A view is not found |
+| `503` | The view has no online store |
 
 ---
 

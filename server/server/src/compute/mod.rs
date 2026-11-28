@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod connections;
+pub mod features;
 pub mod functions;
 pub mod knowledge;
 pub mod model;

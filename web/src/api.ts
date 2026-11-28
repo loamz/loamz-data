@@ -13,7 +13,7 @@ export class ApiError extends Error {
   }
 }
 
-export type Kind = "catalog" | "schema" | "table" | "volume" | "view" | "experiment" | "model" | "prompt" | "function" | "pipeline";
+export type Kind = "catalog" | "schema" | "table" | "volume" | "view" | "experiment" | "model" | "prompt" | "function" | "pipeline" | "feature_view";
 export type Role = "reader" | "contributor" | "owner";
 
 export interface OrgInfo {
@@ -965,10 +965,16 @@ export type FunctionTool = { name: string; description: string; input_schema: un
 export const functionTools = async (ws: string) => (await json<{ items: FunctionTool[] }>(send("GET", `${W(ws)}/functions`))).items;
 // Serving and feature-store contract (0017).
 /** `version` and `alias` are one or the other: the server answers the unused one as null. */
-export interface ServingDefinition { model: string; version?: string | null; alias?: string | null; compute: string | null; memory_mb: number; cpu_millis: number; idle_minutes: number; min_instances: number; env: Record<string, string> }
+export interface ServingDefinition { model: string; version?: string | null; alias?: string | null; compute: string | null; memory_mb: number; cpu_millis: number; idle_minutes: number; min_instances: number; env: Record<string, string>; feature_views?: string[] }
 /** What a serving endpoint is saved as, and how it is doing: `model` and `version` echo the saved reference (`version` holds the alias when one was saved). */
 export interface ServingEndpoint { id: string; name: string; parent_id: string; definition: ServingDefinition; state: "stopped" | "starting" | "ready" | "failed"; model: string; version: string | null; compute: string | null; replicas: number; last_request_ms: number | null; requests_24h: number; errors_24h: number; p50_ms: number | null; p95_ms: number | null; error: string | null; signature?: unknown }
-export interface FeatureDefinition { entities: { name: string; key: string; type: string }[]; source: string; timestamp: string; features: { name: string; type: string; description: string }[]; ttl_hours: number | null; online: boolean }
+export interface FeatureDefinition { entities: { name: string; key: string; type: string }[]; source: string; timestamp: string; features: { name: string; type: string; description: string }[]; ttl_hours: number | null; online: boolean; connection: string | null }
+/** A feature view as the server lists it: the definition's `connection` is null for those who may only read it. */
+export interface FeatureView { id: string; name: string; parent_id: string; owner: string; definition: FeatureDefinition; online: boolean; can_modify: boolean; last_materialized_ms: number | null }
+/** `state` is `none` (not online), `ready` (it answers; `entities` are stored, the newest written at `written_ms`) or `unreachable`. */
+export interface FeatureViewDetail extends FeatureView { store: { state: "none" | "ready" | "unreachable"; entities?: number; written_ms?: number | null } }
+export interface FeatureRun { run_id: string; op: "materialize" | "historical"; state: string; requested_by: string; created_ms: number; started_ms: number; finished_ms: number; rows: number | null }
+export type FeatureRow = Record<string, string | number | boolean | null>;
 export const servingList = (ws: string) => json<{ items: ServingEndpoint[] }>(send("GET", `${W(ws)}/serving`));
 export const servingGet = (ws: string, id: string) => json<ServingEndpoint>(send("GET", `${W(ws)}/serving/${enc(id)}`));
 export const servingPower = (ws: string, id: string, start: boolean) => none(send("POST", `${W(ws)}/serving/${enc(id)}/${start ? "start" : "stop"}`));
@@ -1006,8 +1012,11 @@ export async function servingInvoke(ws: string, id: string, body: string): Promi
 }
 export const createServing = (ws: string, parent_id: string, name: string, definition: ServingDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "endpoint", parent_id, name, definition }));
 export const createFeature = (ws: string, parent_id: string, name: string, definition: FeatureDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "feature_view", parent_id, name, definition }));
+export const featureList = async (ws: string) => (await json<{ items: FeatureView[] }>(send("GET", `${W(ws)}/features`))).items;
+export const featureGet = (ws: string, id: string) => json<FeatureViewDetail>(send("GET", `${W(ws)}/features/${enc(id)}`));
+export const featureRuns = async (ws: string, id: string) => (await json<{ items: FeatureRun[] }>(send("GET", `${W(ws)}/features/${enc(id)}/runs`))).items;
 export const materializeFeature = (ws: string, id: string) => json<{ id: string }>(send("POST", `${W(ws)}/features/${enc(id)}/materialize`, {}));
-export const onlineFeatures = (ws: string, views: string[], entities: object[]) => json<{ rows: object[] }>(send("POST", `${W(ws)}/features/online`, { views, entities }));
+export const onlineFeatures = (ws: string, views: string[], entities: FeatureRow[]) => json<{ rows: FeatureRow[] }>(send("POST", `${W(ws)}/features/online`, { views, entities }));
 // Knowledge bases (proposal 0018). A hybrid strategy takes the name of an embedding endpoint of the gateway (`embedding`, once, at the top); a graph
 // strategy takes the name of a chat endpoint (`extractor`).
 export type KnowledgeSource = { kind: "volume"; path: string; globs: string[] } | { kind: "table"; path: string; text_column: string; id_column: string };

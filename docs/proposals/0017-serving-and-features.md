@@ -14,20 +14,41 @@ There is no inbound path to a machine (agents connect out), so the server **rela
 - **Runner (lead):** new run kind `serve`: a long-running lease (heartbeat, no timeout) that starts the model server in the sandbox, then runs a **relay loop**: `POST /api/v1/agent/serve/{run}/next` (long poll, up to 20 s) returns queued requests `{id, body, content_type}`; the runner forwards each to the local server and answers `POST /api/v1/agent/serve/{run}/respond/{id}`. Idle for `idle_minutes` → the server cancels the run (scale to zero).
 - **Usage:** every call is a row (`serving_calls`: endpoint, person, at, latency, status, bytes) for the usage view and budgets; no payloads are kept.
 
-## Feature store
+## Feature store (built 28 Nov 2026)
 
-**Tool:** Feast (Apache-2.0) used as a library in sandboxed jobs; the definitions are data, never a `feature_store.yaml` or Python a person wrote on our host.
+**Tool:** Feast **0.68.0** (Apache-2.0, pinned in `server/runner/rootfs/Dockerfile`), used as a library in sandboxed jobs; the definitions are
+data, never a `feature_store.yaml` or Python a person wrote on our host. Feast needs pandas below 3, so it is installed in `/opt/feast` with its own
+pandas, numpy and pyarrow, and only the feature job scripts look there. Looked at: Hopsworks (AGPL, a platform of its own), Featureform (a server we
+would have to govern beside the catalog); Feast is a library, so the catalog, grants and audit stay ours.
 
-- **Object:** catalog kind `feature_view` (`catalog.schema.name`), definition table `feature_defs`: `{entities:[{name, key:"user_id", type}], source:"catalog.schema.table", timestamp:"event_ts", features:[{name, type, description}], ttl_hours|null, online:true|false}`. SELECT on the source is needed to create or materialize (checked as the person); reading features needs SELECT on the view.
-- **Offline (training):** `POST /api/v1/workspaces/{ws}/features/historical` `{entity_table:"catalog.schema.table", views:["c.s.fv", ...], output:"catalog.schema.table"}` → 202 run: a job runs Feast's point-in-time join over the Iceberg sources and writes the result table (as the person; `table_writes`).
-- **Online (inference):** `POST /features/{id}/materialize` (job: Feast `materialize` into the online store, as the owner), `POST /features/online` `{views:["c.s.fv"], entities:[{"user_id": 12}, ...]}` → `{rows:[{...features}]}` (SELECT on each view; one query per call, p95 under 50 ms for 100 keys on the beta host).
-  Online store: a Postgres schema named by `LOAMZ_DATA_FEATURE_ONLINE_URL` (the customer's own database); keys and values only. Without it, the routes answer 503 "online store not set up".
-- **Lineage:** a materialization records edges source table to feature view; serving a model that names a feature view records view to endpoint (0020).
+- **Object:** catalog kind `feature_view` (`catalog.schema.name`), privileges `CREATE_FEATURE_VIEW`, `SELECT` (read features), `MODIFY` (change,
+  materialize), `MANAGE`. Definition table `feature_defs`: `{entities:[{name, key, type: int32|int64|string}], source:"catalog.schema.table",
+  timestamp, features:[{name, type, description}], ttl_hours|null, online, connection|null}`, checked on write against the source's real columns.
+  Created with `POST /securables`, changed with `PUT /features/{id}`. Code: `server/server/src/compute/features/`.
+- **Offline (training):** `POST /api/v1/workspaces/{ws}/features/historical` `{entity_table, timestamp, views, output}` queues a job as the person
+  (`inputs`: the entity table and the sources; `table_writes`: the output). Needs `SELECT` on the entity table, each view and each source, and
+  `CREATE TABLE` for the output, checked at submit and again at the lease. Feast merges training rows that share their keys and time, so the job
+  gives Feast each distinct (keys, time) once and joins its answer back to every training row.
+- **Online:** `POST /features/{id}/materialize` queues a job as the person (`MODIFY`, `SELECT` on the source, `USE_CONNECTION`) that Feast runs;
+  the newest row of each entity is written to `loamz_features.online (view_id, entity_key, vals, event_ms, written_ms)` in the PostgreSQL database
+  of the view's **governed connection**, through the runner's egress door (the password never enters the sandbox). `POST /features/online` (`SELECT`
+  on each view) reads it from the server, with its own TLS connection and the same secret by reference at its pinned version; the server applies the
+  ttl. The server creates the schema and table before the first materialization and touches nothing else in that database.
+  **Changed from the first draft:** a governed connection instead of the setting `LOAMZ_DATA_FEATURE_ONLINE_URL`, so each view's owner chooses a
+  database and `USE_CONNECTION` governs it; a view with no connection answers 503.
+  **The runner's door and the server follow one address rule** (never link-local or metadata addresses; private only when in `allowed_hosts`;
+  plain text only to loopback on the server's side).
+- **Drop and erase:** the view's rows are removed from the online store first, by the durable task (it retries until the store answers).
+  Changing the keys, source, timestamp, features, connection or `online` removes them too.
+- **Lineage:** materialization records source table to view; a point-in-time join records view to output table. Recording view to serving endpoint
+  is **not built**: an endpoint's definition does not name feature views, so there is nothing truthful to record yet.
+- **Latency:** the goal is p95 under 50 ms for 100 keys; measured values are in `notes/lead-features-handoff.md`.
 
 ## Console (Antigravity)
 
 Sidebar AI/ML: **Serving** (list: name, model and version, state dot, requests, p95, Start/Stop; page: Overview with the state and a "Try it" panel posting JSON to `/invocations`, Logs, Usage, Permissions) and **Features** (list of feature views; page: Schema, Source, Materialization history, "Preview" via the online route, Permissions).
-Create dialogs write the definition through `POST /securables` (kind `endpoint` or `feature_view` with `definition`).
+Create dialogs write the definition through `POST /securables` (kind `endpoint` or `feature_view` with `definition`). Features is built in
+`web/src/screens/features/`.
 
 ## Not here
 

@@ -30,6 +30,7 @@ pub enum Privilege {
     CreatePrompt,
     CreateFunction,
     CreateEndpoint,
+    CreateFeatureView,
     CreatePipeline,
     CreateKnowledgeBase,
     Select,
@@ -44,13 +45,13 @@ pub enum Privilege {
 }
 
 use Privilege::{
-    AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFunction,
-    CreateKnowledgeBase, CreateModel, CreatePipeline, CreatePrompt, CreateSchema, CreateTable,
-    CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog,
+    AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFeatureView,
+    CreateFunction, CreateKnowledgeBase, CreateModel, CreatePipeline, CreatePrompt, CreateSchema,
+    CreateTable, CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog,
     UseConnection, UseSchema, WriteVolume,
 };
 
-const ALL: [Privilege; 23] = [
+const ALL: [Privilege; 24] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -64,6 +65,7 @@ const ALL: [Privilege; 23] = [
     CreatePrompt,
     CreateFunction,
     CreateEndpoint,
+    CreateFeatureView,
     CreatePipeline,
     CreateKnowledgeBase,
     Select,
@@ -94,6 +96,7 @@ impl Privilege {
             CreatePrompt => "CREATE_PROMPT",
             CreateFunction => "CREATE_FUNCTION",
             CreateEndpoint => "CREATE_ENDPOINT",
+            CreateFeatureView => "CREATE_FEATURE_VIEW",
             CreatePipeline => "CREATE_PIPELINE",
             CreateKnowledgeBase => "CREATE_KNOWLEDGE_BASE",
             Select => "SELECT",
@@ -150,6 +153,7 @@ impl Role {
                 CreatePrompt,
                 CreateFunction,
                 CreateEndpoint,
+                CreateFeatureView,
                 CreatePipeline,
                 CreateKnowledgeBase,
             ],
@@ -171,6 +175,7 @@ impl Role {
                 CreatePrompt,
                 CreateFunction,
                 CreateEndpoint,
+                CreateFeatureView,
                 CreatePipeline,
                 CreateKnowledgeBase,
                 Manage,

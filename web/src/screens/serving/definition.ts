@@ -17,9 +17,11 @@ export interface Draft {
   minInstances: "0" | "1";
   /** Names of workspace secrets; each reaches the model as `LOAMZ_SECRET_<NAME>`. */
   secrets: string[];
+  /** Feature views the model reads, set through the API: kept as they are when the dialog saves. */
+  featureViews: string[];
 }
 
-export const emptyDraft: Draft = { model: "", pin: "version", version: "", alias: "", compute: "", memoryGb: "1", cpus: "1", idleMinutes: "15", minInstances: "0", secrets: [] };
+export const emptyDraft: Draft = { model: "", pin: "version", version: "", alias: "", compute: "", memoryGb: "1", cpus: "1", idleMinutes: "15", minInstances: "0", secrets: [], featureViews: [] };
 
 /** The variable a workspace secret is given as in the endpoint (the server accepts exactly this pairing). */
 export const envName = (secret: string): string => `LOAMZ_SECRET_${secret.toUpperCase()}`;
@@ -49,6 +51,7 @@ export function buildDefinition(d: Draft): Built {
       idle_minutes: Math.round(idle),
       min_instances: d.minInstances === "1" ? 1 : 0,
       env: Object.fromEntries(unique.map((name) => [envName(name), name])),
+      ...(d.featureViews.length ? { feature_views: d.featureViews } : {}),
     },
   };
 }
@@ -66,6 +69,7 @@ export function toDraft(def: ServingDefinition): Draft {
     idleMinutes: String(def.idle_minutes),
     minInstances: def.min_instances === 1 ? "1" : "0",
     secrets: Object.values(def.env),
+    featureViews: def.feature_views ?? [],
   };
 }
 

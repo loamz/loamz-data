@@ -268,6 +268,7 @@ describe("kinds and privileges", () => {
       "Prompts",
       "Functions",
       "Pipelines",
+      "Feature views",
     ]);
     expect(GROUPS.find((g) => g.label === "Tables")?.kinds).toEqual(["table", "view"]);
     expect(GROUPS.find((g) => g.label === "Volumes")?.kinds).toEqual(["volume"]);

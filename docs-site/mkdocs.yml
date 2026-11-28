@@ -47,6 +47,7 @@ nav:
       - Compute & Runners: console/compute.md
       - MLflow: console/mlflow.md
       - Serving: console/serving.md
+      - Features: console/features.md
       - Knowledge: console/knowledge.md
       - Workspace Settings: console/settings.md
   - Connect:

@@ -580,10 +580,19 @@ pub struct JobRequest {
     /// An address the runner downloads into `/inputs/fetched/data` before the sandbox starts. Set only by the server's own import.
     #[serde(skip)]
     pub fetch: Option<String>,
+    /// Set only by the feature store: the views this job materializes or reads (its history, lineage and recheck at the lease).
+    #[serde(skip)]
+    pub features: Option<FeatureJob>,
     pub target: Option<String>,
     pub memory_mb: Option<i64>,
     pub cpu_millis: Option<i64>,
     pub timeout_s: Option<i64>,
+}
+
+/// What a feature store job does and to which views (by id): `materialize` writes their online values, `historical` reads them.
+pub struct FeatureJob {
+    pub op: &'static str,
+    pub views: Vec<String>,
 }
 
 /// The person a run is for, as it will be rebuilt when its token is used. The groups are the ones they had when they asked.
@@ -937,6 +946,22 @@ async fn queue(
         .bind(&knowledge.marks)
         .execute(&mut *uow.tx)
         .await?;
+    }
+    if let Ok(spec) = serde_json::from_str::<Value>(&run.spec)
+        && let Some(op) = spec["features"]["op"].as_str()
+    {
+        for view in spec["features"]["views"].as_array().into_iter().flatten() {
+            sqlx::query(
+                "INSERT INTO feature_runs (run_id, view_id, op, requested_by, created_ms) VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(&run.id)
+            .bind(view.as_str().unwrap_or_default())
+            .bind(op)
+            .bind(&ctx.identity.subject)
+            .bind(now_ms())
+            .execute(&mut *uow.tx)
+            .await?;
+        }
     }
     if ctx.function_call.is_some() {
         sqlx::query("INSERT INTO function_calls (run_id, caller) VALUES ($1, $2)")
@@ -1332,6 +1357,14 @@ fn add_write_scope(spec: &Value, reads: &mut Vec<String>, writes: &mut Vec<Strin
             _ => {}
         }
     }
+    for id in spec["features"]["views"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        reads.push(id.to_owned());
+    }
     for id in spec["connection_ids"]
         .as_array()
         .into_iter()
@@ -1443,7 +1476,7 @@ pub struct ImportRequest {
     pub target_compute: Option<String>,
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes
         .iter()
@@ -1541,6 +1574,7 @@ pub async fn prepare_maintenance(
         commit: None,
         output: String::new(),
         fetch: None,
+        features: None,
         table_writes: vec![target],
         target: None,
         memory_mb: None,
@@ -1698,6 +1732,7 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
             Source::Volume(_) => None,
             Source::Address(url) => Some(url.to_string()),
         },
+        features: None,
         target: req.target_compute,
         memory_mb: None,
         cpu_millis: None,
@@ -2043,6 +2078,9 @@ async fn submit_job_inner(
     if let Some(file) = &req.file {
         spec["file"] = json!({"volume": file.volume, "path": file.path});
     }
+    if let Some(features) = &req.features {
+        spec["features"] = json!({"op": features.op, "views": features.views});
+    }
     let mut run = new_run(ctx, new_id(), "job", &title, &target, &spec);
     // A job that commits files holds its thread: the database lets only one be queued or running at a time.
     if !commit.is_null() {
@@ -2061,6 +2099,12 @@ async fn submit_job_inner(
                 "knowledge.refresh"
             } else {
                 "knowledge.index"
+            }
+        } else if let Some(features) = &req.features {
+            if features.op == "materialize" {
+                "features.materialize"
+            } else {
+                "features.historical"
             }
         } else {
             "job.submit"
@@ -2737,6 +2781,27 @@ async fn authorize_lease(app: &App, target: &Target, run: &Run, spec: &Value) ->
                 )
                 .await?;
             }
+        }
+        // A feature job's views are checked again as the person now: `SELECT` to read them, `MODIFY` to write their values.
+        let need = if spec["features"]["op"] == "materialize" {
+            Privilege::Modify
+        } else {
+            Privilege::Select
+        };
+        for id in spec["features"]["views"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let (entry, securable) =
+                catalogs::target_in(app, &run.workspace_id, &run.org_id, id).await?;
+            if entry.kind != Kind::FeatureView {
+                return Err(Error::Unauthorized);
+            }
+            let mut person = identity.clone();
+            person.scope = None;
+            iam::require(app, &person, &run.org_id, &sides, need, &securable).await?;
         }
         let conn_names: Vec<String> = spec["connections"]
             .as_array()
