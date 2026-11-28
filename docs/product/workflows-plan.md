@@ -67,5 +67,8 @@ N Agents workers, Airflow with Celery workers if the load test requires it. **St
 `scripts/workflows-smoke.py` on its own servers: ana publishes a workflow (event trigger, agent step, approval, pipeline step); a file arrives; the run starts under the workflow's principal; it waits for approval with no slot held; bob approves as an approver; the pipeline runs; the result shows in one trace; `kill -9` of the worker mid-run resumes without a duplicate effect;
 a stranger gets 404 on everything. Load tests against the W0 targets. `scripts/full-check.sh --quick` after `git merge main`; browser step for create, publish, approve.
 
+## Where it lives in the console (owner's question, 2026-11-28)
+Primary sidebar, AGENTS group: **Agents, Workflows, Knowledge** (a Tools item may join later). Creation (Describe it, From template, Blank) is on each page. The **second sidebar is for the inside of one object**: an agent (Build, Preview, Evaluate, Monitor, Access) or a workflow (Build canvas, Activity, Monitor, Triggers, Access); it is not a global Agents menu. `Pipelines` stays under Data engineering for Airflow data DAGs; agent workflows are `Workflows`, and the two meet through a `pipeline` step.
+
 ## Needs the owner
 Agree the W0 targets and the gate; confirm the split (Airflow for data, Agents runtime for agent workflows, canvas shared); confirm licences before any new engine is adopted (Temporal MIT as reported; Conductor/Kestra Apache unverified); a real server to run both once (`loamz-deploy` is still uncommitted); the model provider key for the end-to-end run.
