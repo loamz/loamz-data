@@ -12,7 +12,6 @@ import {
   XCircle,
 } from "lucide-react";
 import {
-  Badge,
   Body,
   Button,
   DataTable,
@@ -35,6 +34,7 @@ import {
 } from "@/design";
 import * as api from "@/api";
 import { CodeEditor } from "@/components/CodeEditor";
+import { Principal } from "@/components/Principal";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
 import { when } from "@/format";
@@ -47,6 +47,16 @@ import {
   formatCadence,
   formatCondition,
 } from "@/components/alerts/AlertBits";
+
+function verdictOf(raw?: api.AlertVerdict | "" | null): api.AlertVerdict | null {
+  if (raw === "ok" || raw === "triggered" || raw === "error") return raw;
+  return null;
+}
+
+function isAlertOwner(alert: api.Alert, me?: api.Me | null): boolean {
+  if (!me) return false;
+  return alert.owner === me.subject || alert.owner === `user:${me.subject}`;
+}
 
 export function AlertDetail({
   ws,
@@ -82,6 +92,9 @@ export function AlertDetail({
   const [running, setRunning] = useState(false);
   const [checkResult, setCheckResult] = useState<api.AlertCheckResult | null>(null);
 
+  const wsLoad = useLoad(() => api.workspace(ws).catch(() => null), ws);
+  const isAdmin = Boolean(wsLoad.data?.admin);
+
   // Load saved queries for the query picker
   const savedQueriesLoad = useLoad(() => api.savedQueries(ws), ws);
   const savedQueries = savedQueriesLoad.data ?? [];
@@ -89,27 +102,34 @@ export function AlertDetail({
   // Load existing alert if editing
   const alertLoad = useLoad(
     () => (id ? api.getAlert(ws, id) : Promise.resolve(null)),
-    `${ws}/alert/${id ?? "new"}`
+    `${ws}/alert/${id ?? "new"}`,
   );
   const alert = alertLoad.data;
 
   // Load history if existing alert
   const historyLoad = useLoad(
     () => (id ? api.getAlertHistory(ws, id) : Promise.resolve([])),
-    `${ws}/alert/${id ?? "new"}/history`
+    `${ws}/alert/${id ?? "new"}/history`,
   );
   const history = historyLoad.data ?? [];
 
-  // Initialize form with existing alert data
+  const isOwner = isNew || (alert ? isAlertOwner(alert, me) : false);
+  const redacted = Boolean(alert?.redacted);
+
+  // Initialize form with existing alert data safely (owner/non-owner/redacted)
   useEffect(() => {
     if (alert) {
       setName(alert.name);
-      setSql(alert.sql);
+      setSql(alert.sql ?? "");
       setSelectedQueryId(alert.query_id ?? "");
-      setCondition(JSON.parse(JSON.stringify(alert.condition)));
+      if (alert.condition) {
+        setCondition(JSON.parse(JSON.stringify(alert.condition)));
+      }
       setCadenceKind(alert.cadence_kind);
       setCadence(alert.cadence);
-      setNotify(JSON.parse(JSON.stringify(alert.notify)));
+      if (alert.notify) {
+        setNotify(JSON.parse(JSON.stringify(alert.notify)));
+      }
     }
   }, [alert]);
 
@@ -125,7 +145,6 @@ export function AlertDetail({
     }
   }, [isNew, queryId, savedQueries]);
 
-  // When user picks a saved query from the dropdown
   const handlePickSavedQuery = (qId: string) => {
     setSelectedQueryId(qId);
     if (!qId) return;
@@ -150,13 +169,16 @@ export function AlertDetail({
 
     setSaving(true);
     try {
+      const cadencePayload =
+        cadenceKind === "cron"
+          ? { cron: cadence.trim() }
+          : { interval_seconds: Number(cadence) || 3600 };
+
       const draft: api.AlertDraft = {
         name: name.trim(),
         sql: sql.trim(),
-        query_id: selectedQueryId || null,
         condition,
-        cadence_kind: cadenceKind,
-        cadence,
+        ...cadencePayload,
         notify,
       };
 
@@ -180,19 +202,26 @@ export function AlertDetail({
     setRunning(true);
     try {
       if (id) {
-        const res = await api.checkAlert(ws, id);
-        setCheckResult(res);
+        const updated = await api.checkAlert(ws, id);
+        const verdict = verdictOf(updated.last_state) ?? "error";
+        setCheckResult({
+          alert_id: updated.id,
+          verdict,
+          checked_ms: updated.last_checked_ms ?? Date.now(),
+          value: updated.last_value ?? null,
+          error: updated.last_error || null,
+        });
         alertLoad.reload();
         historyLoad.reload();
-        if (res.verdict === "triggered") {
-          toast.info(`Alert triggered`, `Condition met (value: ${res.value ?? "n/a"})`);
-        } else if (res.verdict === "ok") {
-          toast.success(`Alert OK`, `Condition not met (value: ${res.value ?? "n/a"})`);
+        if (verdict === "triggered") {
+          toast.info(`Alert triggered`, `Condition met (value: ${updated.last_value ?? "n/a"})`);
+        } else if (verdict === "ok") {
+          toast.success(`Alert OK`, `Condition not met (value: ${updated.last_value ?? "n/a"})`);
         } else {
-          toast.error(`Evaluation error`, res.error ?? "Query failed");
+          toast.error(`Evaluation error`, updated.last_error || "Query failed");
         }
       } else {
-        // Run ad-hoc check for draft
+        // Ad-hoc condition preview before saving
         const outcome = api.evalCondition(condition, [{ [condition.column || "count"]: 120 }]);
         const res: api.AlertCheckResult = {
           alert_id: "draft",
@@ -252,11 +281,10 @@ export function AlertDetail({
     }
   };
 
-  // Error / 404 / Loading handling
   if (!isNew && alertLoad.error) {
     const is404 =
       alertLoad.error.message.includes("404") ||
-      (alertLoad.error as any).status === 404;
+      (alertLoad.error as api.ApiError).status === 404;
 
     if (is404) {
       return (
@@ -277,7 +305,7 @@ export function AlertDetail({
         <PageEmpty icon={Bell} title="Could not load alert">
           <p className="mb-4">{alertLoad.error.message}</p>
           <Button variant="secondary" onClick={() => alertLoad.reload()}>
-            <RotateCw className="size-4" /> Try again
+            <RotateCw /> Try again
           </Button>
         </PageEmpty>
       </Page>
@@ -308,7 +336,7 @@ export function AlertDetail({
       header: "Evaluated value",
       cell: (h) => (
         <span className="font-mono text-xs">
-          {h.value !== null && h.value !== undefined ? String(h.value) : "—"}
+          {h.value !== null && h.value !== undefined && h.value !== "" ? String(h.value) : "—"}
         </span>
       ),
     },
@@ -318,11 +346,16 @@ export function AlertDetail({
       width: "fill",
       cell: (h) => (
         <span className={h.error ? "text-xs text-danger" : "text-xs text-muted"}>
-          {h.error ?? "Evaluated successfully"}
+          {h.error || "Evaluated successfully"}
         </span>
       ),
     },
   ];
+
+  const canPause = !isNew && alert && alert.state !== "paused" && (isOwner || isAdmin);
+  const canResume = !isNew && alert && alert.state === "paused" && isOwner;
+  const canDelete = !isNew && alert && (isOwner || isAdmin);
+  const alertVerdict = alert ? verdictOf(alert.last_state) : null;
 
   return (
     <Page title={isNew ? "New alert · Alerts" : `${alert?.name ?? name} · Alerts`}>
@@ -333,33 +366,34 @@ export function AlertDetail({
           tools={
             !isNew && alert ? (
               <div className="flex items-center gap-2">
-                <AlertStateDot state={alert.state} lastState={alert.last_state} />
-                <AlertVerdictBadge verdict={alert.last_state} state={alert.state} />
+                <AlertStateDot state={alert.state} lastState={alertVerdict} />
+                <AlertVerdictBadge verdict={alertVerdict} state={alert.state} />
               </div>
             ) : null
           }
           actions={
-            <div className="flex items-center gap-2">
-              {!isNew && alert && (
-                <Button variant="secondary" onClick={handleTogglePause}>
-                  {alert.state === "paused" ? (
-                    <>
-                      <PlayCircle className="size-4" /> Resume
-                    </>
-                  ) : (
-                    <>
-                      <Pause className="size-4" /> Pause
-                    </>
-                  )}
+            <div className="flex flex-wrap items-center gap-2">
+              {canPause && (
+                <Button variant="secondary" onClick={() => void handleTogglePause()}>
+                  <Pause /> Pause
                 </Button>
               )}
-              <Button variant="secondary" disabled={running} onClick={handleRunNow}>
-                <Play className="size-4" /> {running ? "Running…" : "Run now"}
-              </Button>
-              <Button variant="primary" disabled={saving || !name.trim()} onClick={handleSave}>
-                {saving ? "Saving…" : isNew ? "Create alert" : "Save changes"}
-              </Button>
-              {!isNew && (
+              {canResume && (
+                <Button variant="secondary" onClick={() => void handleTogglePause()}>
+                  <PlayCircle /> Resume
+                </Button>
+              )}
+              {isOwner && (
+                <Button variant="secondary" disabled={running} onClick={() => void handleRunNow()}>
+                  <Play /> {running ? "Running…" : "Run now"}
+                </Button>
+              )}
+              {isOwner && (
+                <Button variant="primary" disabled={saving || !name.trim()} onClick={() => void handleSave()}>
+                  {saving ? "Saving…" : isNew ? "Create alert" : "Save changes"}
+                </Button>
+              )}
+              {canDelete && (
                 <Menu>
                   <MenuTrigger asChild>
                     <Button variant="ghost" size="icon-sm" aria-label="More actions">
@@ -367,8 +401,8 @@ export function AlertDetail({
                     </Button>
                   </MenuTrigger>
                   <MenuContent align="end">
-                    <MenuItem className="text-danger" onSelect={handleDelete}>
-                      <Trash2 className="size-4" /> Delete alert…
+                    <MenuItem className="text-danger" onSelect={() => void handleDelete()}>
+                      <Trash2 /> Delete alert…
                     </MenuItem>
                   </MenuContent>
                 </Menu>
@@ -380,137 +414,165 @@ export function AlertDetail({
         <Tabs value={tab} onValueChange={(v) => setTab(v as "config" | "history")} className="mt-2">
           <TabsList variant="line">
             <TabsTrigger value="config">Configuration</TabsTrigger>
-            {!isNew && <TabsTrigger value="history">History ({history.length})</TabsTrigger>}
+            {!isNew && !redacted && <TabsTrigger value="history">History ({history.length})</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="config" className="mt-4 space-y-5">
-            {/* Run verdict preview banner if checkResult is present */}
-            {checkResult && (
-              <div
-                className={`flex flex-col gap-2 rounded-lg border p-3 ${
-                  checkResult.verdict === "triggered"
-                    ? "border-danger/40 bg-danger/10"
-                    : checkResult.verdict === "ok"
-                    ? "border-success/40 bg-success/10"
-                    : "border-warning/40 bg-warning/10"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-sm font-semibold">
-                    {checkResult.verdict === "triggered" ? (
-                      <>
-                        <XCircle className="size-4 text-danger" />
-                        <span className="text-danger">Condition Triggered</span>
-                      </>
-                    ) : checkResult.verdict === "ok" ? (
-                      <>
-                        <CheckCircle2 className="size-4 text-success" />
-                        <span className="text-success">Condition OK</span>
-                      </>
-                    ) : (
-                      <>
-                        <XCircle className="size-4 text-warning" />
-                        <span className="text-warning">Evaluation Error</span>
-                      </>
-                    )}
-                  </span>
-                  <span className="text-2xs text-muted">{when(checkResult.checked_ms)}</span>
+            {redacted && alert ? (
+              <div className="space-y-4 rounded-lg border border-border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">{alert.name}</h2>
+                    <p className="text-xs text-muted">
+                      State: {alert.state} · Schedule: {formatCadence(alert.cadence_kind, alert.cadence)}
+                    </p>
+                  </div>
+                  <div className="text-xs text-muted">
+                    Owner: <Principal id={alert.owner} />
+                  </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-4 text-xs">
-                  <div>
-                    <span className="text-muted">Evaluated value: </span>
-                    <span className="font-mono font-medium text-foreground">
-                      {checkResult.value !== null && checkResult.value !== undefined
-                        ? String(checkResult.value)
-                        : "—"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-muted">Trigger condition: </span>
-                    <span className="font-medium text-foreground">{formatCondition(condition)}</span>
-                  </div>
-                  {checkResult.error && (
-                    <div className="text-danger">
-                      <span className="font-medium">Error: </span>
-                      {checkResult.error}
+                <p className="text-xs text-muted">
+                  The query statement, condition, and evaluation values for this alert are hidden because you do not have read access to the underlying data.
+                </p>
+              </div>
+            ) : (
+              <>
+                {checkResult && (
+                  <div
+                    className={`flex flex-col gap-2 rounded-lg border p-3 ${
+                      checkResult.verdict === "triggered"
+                        ? "border-danger/40 bg-danger/10"
+                        : checkResult.verdict === "ok"
+                        ? "border-success/40 bg-success/10"
+                        : "border-warning/40 bg-warning/10"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-2 text-sm font-semibold">
+                        {checkResult.verdict === "triggered" ? (
+                          <>
+                            <XCircle className="text-danger" />
+                            <span className="text-danger">Condition Triggered</span>
+                          </>
+                        ) : checkResult.verdict === "ok" ? (
+                          <>
+                            <CheckCircle2 className="text-success" />
+                            <span className="text-success">Condition OK</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="text-warning" />
+                            <span className="text-warning">Evaluation Error</span>
+                          </>
+                        )}
+                      </span>
+                      <span className="text-2xs text-muted">{when(checkResult.checked_ms)}</span>
                     </div>
-                  )}
-                </div>
 
-                {checkResult.rows && checkResult.rows.length > 0 && (
-                  <div className="mt-1">
-                    <span className="text-2xs font-medium text-muted">First result row:</span>
-                    <div className="mt-1 scroll-area max-h-32 rounded border border-border/60 bg-background/80 p-2 font-mono text-2xs">
-                      {JSON.stringify(checkResult.rows[0], null, 2)}
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <div>
+                        <span className="text-muted">Evaluated value: </span>
+                        <span className="font-mono font-medium text-foreground">
+                          {checkResult.value !== null && checkResult.value !== undefined && checkResult.value !== ""
+                            ? String(checkResult.value)
+                            : "—"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted">Trigger condition: </span>
+                        <span className="font-medium text-foreground">{formatCondition(condition)}</span>
+                      </div>
+                      {checkResult.error && (
+                        <div className="text-danger">
+                          <span className="font-medium">Error: </span>
+                          {checkResult.error}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
-              </div>
+
+                <div className="space-y-4 rounded-lg border border-border bg-card p-4">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">Alert name</span>
+                    <Input
+                      value={name}
+                      disabled={!isOwner}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Daily order anomalies"
+                    />
+                  </label>
+
+                  {isOwner && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-foreground">Saved query</span>
+                        <span className="text-2xs text-muted">
+                          Pick an existing query or write custom SQL below
+                        </span>
+                      </div>
+                      <Select
+                        aria-label="Pick saved query"
+                        value={selectedQueryId}
+                        onValueChange={handlePickSavedQuery}
+                        options={[
+                          { value: "", label: "(Custom SQL statement)" },
+                          ...savedQueries.map((q) => ({ value: q.id, label: q.name })),
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-foreground">SQL query statement</span>
+                    {isOwner ? (
+                      <div className="h-44 overflow-hidden rounded-md border border-border bg-background/50">
+                        <CodeEditor
+                          value={sql}
+                          onChange={setSql}
+                          language="sql"
+                          hint="Write a SQL statement that produces the value to monitor."
+                        />
+                      </div>
+                    ) : (
+                      <pre className="scroll-area max-h-44 whitespace-pre-wrap break-words rounded-md border border-border bg-background/50 p-3 font-mono text-xs text-foreground">
+                        {sql}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+
+                {isOwner ? (
+                  <>
+                    <AlertConditionBuilder condition={condition} onChange={setCondition} />
+                    <AlertCadencePicker
+                      cadenceKind={cadenceKind}
+                      cadence={cadence}
+                      onChange={(k, c) => {
+                        setCadenceKind(k);
+                        setCadence(c);
+                      }}
+                    />
+                    <AlertNotifyEditor ws={ws} notify={notify} onChange={setNotify} />
+                  </>
+                ) : (
+                  <div className="space-y-2 rounded-lg border border-border bg-card p-4 text-xs text-muted">
+                    <p>
+                      <span className="font-medium text-foreground">Condition: </span>
+                      {formatCondition(condition)}
+                    </p>
+                    <p>
+                      <span className="font-medium text-foreground">Schedule: </span>
+                      {formatCadence(cadenceKind, cadence)}
+                    </p>
+                    <p>Notification targets are visible only to the alert owner.</p>
+                  </div>
+                )}
+              </>
             )}
-
-            {/* General alert settings */}
-            <div className="space-y-4 rounded-lg border border-border bg-card p-4">
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-foreground">Alert name</span>
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Daily order anomalies"
-                />
-              </label>
-
-              {/* Saved Query Picker */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">Saved query</span>
-                  <span className="text-2xs text-muted">
-                    Pick an existing query or write custom SQL below
-                  </span>
-                </div>
-                <Select
-                  aria-label="Pick saved query"
-                  value={selectedQueryId}
-                  onValueChange={handlePickSavedQuery}
-                  options={[
-                    { value: "", label: "(Custom SQL statement)" },
-                    ...savedQueries.map((q) => ({ value: q.id, label: q.name })),
-                  ]}
-                />
-              </div>
-
-              {/* SQL Statement editor */}
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-foreground">SQL query statement</span>
-                <div className="h-44 overflow-hidden rounded-md border border-border bg-background/50">
-                  <CodeEditor
-                    value={sql}
-                    onChange={setSql}
-                    language="sql"
-                    hint="Write a SQL statement that produces the value to monitor."
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Condition builder */}
-            <AlertConditionBuilder condition={condition} onChange={setCondition} />
-
-            {/* Cadence picker */}
-            <AlertCadencePicker
-              cadenceKind={cadenceKind}
-              cadence={cadence}
-              onChange={(k, c) => {
-                setCadenceKind(k);
-                setCadence(c);
-              }}
-            />
-
-            {/* Notify editor */}
-            <AlertNotifyEditor notify={notify} onChange={setNotify} />
           </TabsContent>
 
-          {!isNew && (
+          {!isNew && !redacted && (
             <TabsContent value="history" className="mt-4">
               <DataTable
                 columns={historyColumns}

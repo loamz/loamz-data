@@ -774,24 +774,26 @@ export interface AlertCondition {
 
 export type AlertNotify =
   | { kind: "webhook"; ref: string; to?: never }
-  | { kind: "email"; to: string[]; ref?: never }
-  | { kind: "both"; ref: string; to: string[] };
+  | { kind: "email"; to: string[]; ref?: never };
 
 export interface Alert {
   id: string;
   workspace_id: string;
   name: string;
   owner: string;
-  sql: string;
+  sql?: string;
   query_id?: string | null;
-  condition: AlertCondition;
+  condition?: AlertCondition;
   cadence_kind: "cron" | "interval";
   cadence: string;
-  notify: AlertNotify;
+  notify?: AlertNotify;
   state: AlertState;
-  last_checked_ms: number | null;
-  last_state: AlertVerdict | null;
-  last_value: string | number | null;
+  last_checked_ms?: number | null;
+  last_state?: AlertVerdict | "" | null;
+  last_value?: string | number | null;
+  last_error?: string;
+  next_run_ms?: number;
+  redacted?: boolean;
   shared?: boolean;
   created_ms: number;
   updated_ms: number;
@@ -800,10 +802,9 @@ export interface Alert {
 export interface AlertDraft {
   name: string;
   sql: string;
-  query_id?: string | null;
   condition: AlertCondition;
-  cadence_kind: "cron" | "interval";
-  cadence: string;
+  cron?: string;
+  interval_seconds?: number;
   notify: AlertNotify;
   shared?: boolean;
 }
@@ -877,11 +878,10 @@ export function evalCondition(
 }
 
 export function formatAlertNotify(notify: AlertNotify | null | undefined): string {
-  if (!notify) return "No notifications";
+  if (!notify) return "Hidden";
   if (notify.kind === "webhook") return `Webhook: ${notify.ref}`;
   if (notify.kind === "email") return `Email: ${notify.to.join(", ")}`;
-  if (notify.kind === "both") return `Webhook: ${notify.ref} · Email: ${notify.to.join(", ")}`;
-  return "None";
+  return "Hidden";
 }
 
 export async function listAlerts(ws: string, query?: string): Promise<Alert[]> {
@@ -906,16 +906,16 @@ export async function deleteAlert(ws: string, id: string): Promise<void> {
   await none(send("DELETE", `${W(ws)}/alerts/${enc(id)}`));
 }
 
-export async function checkAlert(ws: string, id: string): Promise<AlertCheckResult> {
-  return await json<AlertCheckResult>(send("POST", `${W(ws)}/alerts/${enc(id)}/check`, {}));
+export async function checkAlert(ws: string, id: string): Promise<Alert> {
+  return await json<Alert>(send("POST", `${W(ws)}/alerts/${enc(id)}/check`, {}));
 }
 
-export async function pauseAlert(ws: string, id: string): Promise<Alert> {
-  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/pause`, {}));
+export async function pauseAlert(ws: string, id: string): Promise<void> {
+  await none(send("PUT", `${W(ws)}/alerts/${enc(id)}/pause`, {}));
 }
 
-export async function resumeAlert(ws: string, id: string): Promise<Alert> {
-  return await json<Alert>(send("PUT", `${W(ws)}/alerts/${enc(id)}/resume`, {}));
+export async function resumeAlert(ws: string, id: string): Promise<void> {
+  await none(send("PUT", `${W(ws)}/alerts/${enc(id)}/resume`, {}));
 }
 
 export async function getAlertHistory(ws: string, id: string): Promise<AlertHistoryEntry[]> {

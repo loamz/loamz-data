@@ -16,7 +16,7 @@ export function AlertStateDot({
   className,
 }: {
   state: AlertState;
-  lastState: AlertVerdict | null | undefined;
+  lastState: AlertVerdict | "" | null | undefined;
   className?: string;
 }) {
   if (state === "paused") {
@@ -57,7 +57,7 @@ export function AlertVerdictBadge({
   verdict,
   state,
 }: {
-  verdict: AlertVerdict | null | undefined;
+  verdict: AlertVerdict | "" | null | undefined;
   state?: AlertState;
 }) {
   if (state === "paused") {

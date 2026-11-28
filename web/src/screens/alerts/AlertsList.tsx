@@ -17,23 +17,44 @@ import { go } from "@/route";
 import { when } from "@/format";
 import { AlertStateDot, alertStateLabels, formatCadence } from "@/components/alerts/AlertBits";
 
+function isAlertOwner(alert: api.Alert, me?: api.Me | null): boolean {
+  if (!me) return false;
+  return alert.owner === me.subject || alert.owner === `user:${me.subject}`;
+}
+
+function verdictOf(raw?: api.AlertVerdict | "" | null): api.AlertVerdict | null {
+  if (raw === "ok" || raw === "triggered" || raw === "error") return raw;
+  return null;
+}
+
 export function AlertsList({ ws, me }: { ws: string; me?: api.Me }) {
   const list = useLoad(() => api.listAlerts(ws), ws);
+  const wsLoad = useLoad(() => api.workspace(ws).catch(() => null), ws);
+  const isAdmin = Boolean(wsLoad.data?.admin);
 
   const extraColumns: CustomColumn<api.Alert>[] = [
     {
       key: "status",
       header: "Status",
       sortable: true,
-      sortValue: (a) => (a.state === "paused" ? "paused" : a.last_state ?? "pending"),
-      cell: (a) => (
-        <span className="inline-flex items-center gap-1.5">
-          <AlertStateDot state={a.state} lastState={a.last_state} />
-          <span className="text-xs">
-            {a.state === "paused" ? "Paused" : a.last_state ? alertStateLabels[a.last_state] : "Pending"}
+      sortValue: (a) => (a.state === "paused" ? "paused" : verdictOf(a.last_state) ?? "pending"),
+      cell: (a) => {
+        const verdict = verdictOf(a.last_state);
+        return (
+          <span className="inline-flex items-center gap-1.5">
+            <AlertStateDot state={a.state} lastState={verdict} />
+            <span className="text-xs">
+              {a.state === "paused"
+                ? "Paused"
+                : a.redacted
+                ? "Redacted"
+                : verdict
+                ? alertStateLabels[verdict]
+                : "Pending"}
+            </span>
           </span>
-        </span>
-      ),
+        );
+      },
     },
     {
       key: "last_checked",
@@ -73,12 +94,13 @@ export function AlertsList({ ws, me }: { ws: string; me?: api.Me }) {
     try {
       const res = await api.checkAlert(ws, a.id);
       list.reload();
-      if (res.verdict === "triggered") {
-        toast.info(`Alert "${a.name}" triggered`, `Condition met with value: ${res.value ?? "n/a"}`);
-      } else if (res.verdict === "ok") {
-        toast.success(`Alert "${a.name}" evaluated OK`, `Condition not met (value: ${res.value ?? "n/a"})`);
+      const verdict = verdictOf(res.last_state);
+      if (verdict === "triggered") {
+        toast.info(`Alert "${a.name}" triggered`, `Condition met with value: ${res.last_value ?? "n/a"}`);
+      } else if (verdict === "ok") {
+        toast.success(`Alert "${a.name}" evaluated OK`, `Condition not met (value: ${res.last_value ?? "n/a"})`);
       } else {
-        toast.error(`Alert "${a.name}" evaluation error`, res.error ?? "Query failed");
+        toast.error(`Alert "${a.name}" evaluation error`, res.last_error || "Query failed");
       }
     } catch (e) {
       toast.error("Could not run alert", (e as Error).message);
@@ -122,62 +144,75 @@ export function AlertsList({ ws, me }: { ws: string; me?: api.Me }) {
       extraColumns={extraColumns}
       searchPlaceholder="Filter alerts by name…"
       emptyMessage="No alerts set up yet. Create an alert to monitor queries on schedule."
-      renderRowMenu={(a) => (
-        <Menu>
-          <MenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Actions for ${a.name}`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <MoreHorizontal />
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="end" onClick={(e) => e.stopPropagation()}>
-            <MenuItem onSelect={() => handleRunNow(a)}>
-              <Play className="size-4" /> Run now
-            </MenuItem>
-            <MenuItem onSelect={() => handleTogglePause(a)}>
-              {a.state === "paused" ? (
-                <>
-                  <PlayCircle className="size-4" /> Resume
-                </>
-              ) : (
-                <>
-                  <Pause className="size-4" /> Pause
-                </>
+      renderRowMenu={(a) => {
+        const owner = isAlertOwner(a, me);
+        const canPause = a.state !== "paused" && (owner || isAdmin);
+        const canResume = a.state === "paused" && owner;
+        const canDelete = owner || isAdmin;
+        if (!owner && !canPause && !canDelete) return null;
+
+        return (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Actions for ${a.name}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <MoreHorizontal />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end" onClick={(e) => e.stopPropagation()}>
+              {owner && (
+                <MenuItem onSelect={() => void handleRunNow(a)}>
+                  <Play /> Run now
+                </MenuItem>
               )}
-            </MenuItem>
-            <MenuItem onSelect={() => go({ screen: "alert", ws, id: a.id })}>
-              <Pencil className="size-4" /> Edit
-            </MenuItem>
-            <MenuItem
-              className="text-danger"
-              onSelect={async () => {
-                if (
-                  !(await confirmAction({
-                    title: `Delete alert "${a.name}"?`,
-                    description: "The alert and its check history will be permanently removed.",
-                    confirmLabel: "Delete",
-                    danger: true,
-                  }))
-                )
-                  return;
-                try {
-                  await api.deleteAlert(ws, a.id);
-                  list.reload();
-                  toast.success("Alert deleted");
-                } catch (e) {
-                  toast.error("Could not delete alert", (e as Error).message);
-                }
-              }}
-            >
-              <Trash2 className="size-4" /> Delete…
-            </MenuItem>
-          </MenuContent>
-        </Menu>
-      )}
+              {canPause && (
+                <MenuItem onSelect={() => void handleTogglePause(a)}>
+                  <Pause /> Pause
+                </MenuItem>
+              )}
+              {canResume && (
+                <MenuItem onSelect={() => void handleTogglePause(a)}>
+                  <PlayCircle /> Resume
+                </MenuItem>
+              )}
+              {owner && (
+                <MenuItem onSelect={() => go({ screen: "alert", ws, id: a.id })}>
+                  <Pencil /> Edit
+                </MenuItem>
+              )}
+              {canDelete && (
+                <MenuItem
+                  className="text-danger"
+                  onSelect={async () => {
+                    if (
+                      !(await confirmAction({
+                        title: `Delete alert "${a.name}"?`,
+                        description: "The alert and all its history will be permanently deleted.",
+                        confirmLabel: "Delete",
+                        danger: true,
+                      }))
+                    )
+                      return;
+                    try {
+                      await api.deleteAlert(ws, a.id);
+                      toast.success("Alert deleted");
+                      list.reload();
+                    } catch (e) {
+                      toast.error("Could not delete alert", (e as Error).message);
+                    }
+                  }}
+                >
+                  <Trash2 /> Delete
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
+        );
+      }}
     />
   );
 }

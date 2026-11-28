@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Input, Select } from "@/design";
 import { cronToEnglish, intervalToEnglish } from "@/cron";
 
@@ -33,6 +33,12 @@ export function AlertCadencePicker({
     match ? match.id : cadenceKind === "interval" ? "custom-interval" : "custom-cron"
   );
   const [customValue, setCustomValue] = useState<string>(match ? "" : cadence);
+
+  useEffect(() => {
+    const m = PRESETS.find((p) => p.kind === cadenceKind && p.cadence === cadence);
+    setSelectedType(m ? m.id : cadenceKind === "interval" ? "custom-interval" : "custom-cron");
+    if (!m) setCustomValue(cadence);
+  }, [cadenceKind, cadence]);
 
   const handleTypeChange = (typeId: string) => {
     setSelectedType(typeId);
