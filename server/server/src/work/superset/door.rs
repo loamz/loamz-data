@@ -84,6 +84,13 @@ const HIDE: &str = concat!(
     "</style>",
     // SQL Lab opens with no query tab, and with none its catalog and schema selectors are disabled or not drawn at all: open the first tab for the person
     // (once, when the page has just loaded and nothing is selectable yet).
+    // SQL Lab opened with no catalog writes `FROM schema.table`, which Data refuses (it needs `catalog.schema.table`): open it on the person's first catalog,
+    // theirs before the system ones, by Superset's own start-up parameters.
+    "<script>(function(){if(location.pathname.indexOf('/sqllab')<0)return;var p=new URLSearchParams(location.search);if(p.get('catalog'))return;",
+    "var api='/superset-ui/api/v1/database/';fetch(api+'?q=(filters:!((col:database_name,opr:neq,value:examples)))',{credentials:'include'}).then(function(r){return r.json()}).then(function(j){",
+    "var d=(j.result||[])[0];if(!d)return;return fetch(api+d.id+'/catalogs/',{credentials:'include'}).then(function(r){return r.json()}).then(function(c){",
+    "var rank=function(x){return x==='system'||x==='workspace'?1:0};var l=(c.result||[]).slice().sort(function(a,b){return rank(a)-rank(b)||(a<b?-1:1)});if(!l.length)return;",
+    "p.set('dbid',d.id);p.set('catalog',l[0]);location.replace(location.pathname+'?'+p.toString())})}).catch(function(){})})();</script>",
     "<script>(function(){if(location.pathname.indexOf('/sqllab')<0)return;var n=0;var t=setInterval(function(){n++;if(n>60){clearInterval(t);return}",
     "var l=document.querySelector('[data-test=sql-editor-left-bar]');if(!l)return;",
     "if(l.querySelector('[data-test=DatabaseSelector] button:not(:disabled)')){clearInterval(t);return}",
