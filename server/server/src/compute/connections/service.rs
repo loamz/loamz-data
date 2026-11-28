@@ -7,17 +7,18 @@ use serde_json::{Value, json};
 use super::{
     model::{
         Connection, ConnectionKind, ConnectionRow, ConnectionTestResult, EgressGrant,
-        SaveConnectionRequest, valid_host, valid_name, valid_port,
+        IngestRequest, SaveConnectionRequest, valid_host, valid_name, valid_port,
     },
     store,
 };
 use crate::{
     compute::{
-        model::is_terminal,
+        model::{Run, is_terminal},
         service::{self as compute, Ctx, JobRequest},
     },
     governance::{
         audit::{model::Who, service::Uow},
+        catalogs::service as catalogs,
         workspaces::service::{deny, open},
     },
     kernel::{
@@ -29,6 +30,7 @@ use crate::{
 };
 
 const TEST_JOB: &str = include_str!("test_job.py");
+const INGEST_JOB: &str = include_str!("ingest_job.py");
 
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -465,4 +467,107 @@ pub async fn egress_grants(
         });
     }
     Ok(grants)
+}
+
+/// Submits an ingestion job that reads from a declared connection through the runner's egress door
+/// using `dlt` and writes an Iceberg table through the catalog door.
+pub async fn submit_ingest(app: &App, ctx: &Ctx<'_>, req: IngestRequest) -> Result<Run> {
+    let conn_name = req.connection.trim();
+    if conn_name.is_empty() {
+        return Err(Error::Invalid("connection name is required".into()));
+    }
+    let row = store::get_connection(app.db.pool(), &ctx.workspace.id, conn_name)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("no such connection `{conn_name}`")))?;
+
+    let has_tables = !req.source.tables.is_empty();
+    let has_query = req
+        .source
+        .query
+        .as_deref()
+        .is_some_and(|q| !q.trim().is_empty());
+    if !has_tables && !has_query {
+        return Err(Error::Invalid(
+            "ingest source must specify tables or a SQL query".into(),
+        ));
+    }
+    if has_tables && has_query {
+        return Err(Error::Invalid(
+            "ingest source takes tables or a SQL query, not both".into(),
+        ));
+    }
+
+    let mode = if req.mode.trim().is_empty() {
+        "replace"
+    } else {
+        req.mode.trim()
+    };
+    if !matches!(mode, "create" | "replace" | "append" | "merge") {
+        return Err(Error::Invalid(
+            "mode must be create, replace, append or merge".into(),
+        ));
+    }
+    if mode == "merge" && req.key.as_deref().is_none_or(|k| k.trim().is_empty()) {
+        return Err(Error::Invalid("merge mode requires a key column".into()));
+    }
+
+    let parts: Vec<String> = req.target.split('.').map(str::to_owned).collect();
+    if parts.len() != 3
+        || parts
+            .iter()
+            .any(|p| !crate::governance::catalogs::model::valid_name(p))
+    {
+        return Err(Error::Invalid(
+            "name the table as catalog.schema.table, in lower case with digits and underscores"
+                .into(),
+        ));
+    }
+    let exists = catalogs::resolve(app, &ctx.workspace.id, &ctx.workspace.org_id, &parts)
+        .await
+        .is_ok();
+    if mode == "create" && exists {
+        return Err(Error::Conflict(format!(
+            "{} already exists: use mode replace, append or merge",
+            req.target
+        )));
+    }
+    if matches!(mode, "append" | "merge") && !exists {
+        return Err(Error::NotFound(format!(
+            "target table {} does not exist",
+            req.target
+        )));
+    }
+
+    let spec = json!({
+        "workspace": ctx.workspace.id,
+        "connection": row.name,
+        "kind": row.kind,
+        "database": row.database,
+        "username": row.username,
+        "source": req.source,
+        "target": req.target,
+        "mode": mode,
+        "key": req.key,
+        "exists": exists,
+    });
+    let script = INGEST_JOB.replace("__SPEC__", &hex_encode(spec.to_string().as_bytes()));
+    let job = JobRequest {
+        title: format!("Ingest {} into {}", row.name, req.target),
+        script,
+        file: None,
+        inputs: Vec::new(),
+        reads: Vec::new(),
+        python_path: Vec::new(),
+        secrets: Vec::new(),
+        connections: vec![row.name],
+        commit: None,
+        output: String::new(),
+        table_writes: vec![req.target],
+        fetch: None,
+        target: req.target_compute,
+        memory_mb: Some(1024),
+        cpu_millis: None,
+        timeout_s: Some(900),
+    };
+    compute::submit_job(app, ctx, job).await
 }

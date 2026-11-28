@@ -296,3 +296,120 @@ async fn connection_crud_vault_and_404_for_non_admins(s: Server) {
 }
 
 both!(connection_crud_vault_and_404_for_non_admins);
+
+async fn ingest_submits_narrowed_write_job_and_records_lineage(s: Server) {
+    let ws = s.acme().await;
+    let cat = s.make(&ws, &ana(), "catalog", "", "analytics").await;
+    let sch = s.make(&ws, &ana(), "schema", &cat, "raw").await;
+
+    // Create connection
+    let r = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/connections"),
+            &ana(),
+            json!({
+                "name": "src_pg",
+                "kind": "postgres",
+                "host": "db.example.com",
+                "port": 5432,
+                "database": "app",
+                "username": "reader",
+                "password": "secret-password"
+            }),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
+    // Attach compute
+    let target = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/compute/targets"),
+            &ana(),
+            json!({ "name": "ingest-runner", "max_memory_mb": 2048, "max_cpu_millis": 1000 }),
+        )
+        .await;
+    let target_secret = target.json()["secret"].as_str().unwrap().to_owned();
+    compute::authenticate_agent(&s.app, &target_secret)
+        .await
+        .unwrap();
+    let _ = agent(
+        &s,
+        "POST",
+        "/api/v1/agent/lease?wait_s=0",
+        &target_secret,
+        None,
+    )
+    .await;
+
+    // Submit ingest
+    let ing = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/ingest"),
+            &ana(),
+            json!({
+                "connection": "src_pg",
+                "source": { "tables": ["public.orders"] },
+                "target": "analytics.raw.orders",
+                "mode": "create"
+            }),
+        )
+        .await;
+    assert_eq!(ing.status, 202, "{}", ing.text());
+    let run_id = ing.json()["id"].as_str().unwrap().to_owned();
+
+    // Runner leases it and gets egress + table_writes
+    let lease_reply = agent(
+        &s,
+        "POST",
+        "/api/v1/agent/lease?wait_s=2",
+        &target_secret,
+        None,
+    )
+    .await;
+    assert_eq!(lease_reply.status, 200, "{}", lease_reply.text());
+    let lease = lease_reply.json();
+    assert_eq!(lease["egress"][0]["name"], "src_pg");
+    assert_eq!(
+        lease["run"]["spec"]["table_writes"][0]["name"],
+        "analytics.raw.orders"
+    );
+
+    // Simulate table created in catalog and job succeeded
+    let tbl = s.make(&ws, &ana(), "table", &sch, "orders").await;
+    let comp = agent(
+        &s,
+        "POST",
+        &format!("/api/v1/agent/runs/{run_id}/complete"),
+        &target_secret,
+        Some(json!({
+            "state": "succeeded",
+            "exit_code": 0,
+            "stdout": "{\"rows\": 5}",
+            "stderr": "",
+            "result": "",
+            "error": ""
+        })),
+    )
+    .await;
+    assert_eq!(comp.status, 204, "{}", comp.text());
+
+    // Lineage shows connection src_pg -> table analytics.raw.orders
+    let lin = s
+        .get(
+            &format!("/api/v1/workspaces/{ws}/securables/{tbl}/lineage?direction=up"),
+            &ana(),
+        )
+        .await;
+    assert_eq!(lin.status, 200, "{}", lin.text());
+    let lin_json = lin.json();
+    assert!(
+        lin_json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["kind"] == "connection" && n["name"] == "src_pg"),
+        "{lin_json}"
+    );
+}
+
+both!(ingest_submits_narrowed_write_job_and_records_lineage);

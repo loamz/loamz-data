@@ -10,9 +10,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{model::SaveConnectionRequest, service};
+use super::{
+    model::{IngestRequest, SaveConnectionRequest},
+    service,
+};
 use crate::{
-    compute::api::ctx,
+    compute::api::{ctx, run_view},
     governance::context::WsCtx,
     kernel::{
         error::{Error, Result},
@@ -90,6 +93,20 @@ async fn test_connection(
     Ok(Json(result).into_response())
 }
 
+async fn ingest(
+    State(app): State<Shared>,
+    c: WsCtx,
+    body: Bytes,
+) -> Result<(StatusCode, Response)> {
+    let req: IngestRequest = body_json(&body)?;
+    let k = ctx(&c);
+    let run = service::submit_ingest(&app, &k, req).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(run_view(&run, true)).into_response(),
+    ))
+}
+
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
@@ -108,4 +125,5 @@ pub fn routes() -> Routes {
             "/api/v1/workspaces/{ws}/connections/{name}/test",
             test_connection,
         )
+        .post("/api/v1/workspaces/{ws}/ingest", ingest)
 }

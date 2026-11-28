@@ -320,6 +320,7 @@ async fn duckdb_is_locked_down_even_if_a_statement_got_past_the_parser() {
 #[tokio::test]
 #[ignore = "requires a configured gVisor runtime, root filesystem, and dev Postgres on 127.0.0.1:55434"]
 async fn egress_door_reaches_declared_postgres_and_nothing_else() {
+    let _ = tracing_subscriber::fmt().with_env_filter("warn").try_init();
     use loamz_runner::egress::{EgressDoors, EgressGrant};
     let lab = lab();
     let egress_dir = lab.dir.join("egress");
@@ -396,7 +397,7 @@ print("EGRESS_OK")
     let bundle = lab.dir.join("egress-bundle");
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("config.json"), config.to_string()).unwrap();
-    let (cmd, clean) = lab.gv.commands(&bundle, "egress-test");
+    let (cmd, clean) = lab.gv.worker_commands(&bundle, "egress-test");
     let o = run(
         cmd,
         Duration::from_secs(30),
@@ -406,7 +407,7 @@ print("EGRESS_OK")
     .await
     .unwrap();
     doors.close().await;
-    assert_eq!(o.exit_code, 0, "{}", show(&o));
+    assert_eq!(o.exit_code, Some(0), "{}", show(&o));
     assert!(
         String::from_utf8_lossy(&o.stdout).contains("EGRESS_OK"),
         "{}",

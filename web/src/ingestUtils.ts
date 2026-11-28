@@ -3,8 +3,8 @@
  * either on-demand or as automated recurring schedules.
  */
 
-export type IngestSourceType = "volume" | "url";
-export type IngestMode = "create" | "append" | "replace";
+export type IngestSourceType = "volume" | "url" | "database";
+export type IngestMode = "create" | "append" | "replace" | "merge";
 export type IngestExecutionOption = "run_now" | "schedule";
 
 export interface IngestConfig {
@@ -13,6 +13,10 @@ export interface IngestConfig {
   path?: string;
   folder?: string;
   url?: string;
+  connection?: string;
+  tables?: string[];
+  query?: string;
+  key?: string;
   target: string;
   mode?: IngestMode;
   format?: "csv" | "parquet";
@@ -117,8 +121,20 @@ export function validateIngestRequest(req: IngestConfig): { valid: boolean; erro
     if (!pathOrFolder) {
       return { valid: false, error: "Folder or file path is required." };
     }
+  } else if (req.sourceType === "database") {
+    if (!req.connection || !req.connection.trim()) {
+      return { valid: false, error: "Select a database connection." };
+    }
+    const hasTables = (req.tables?.length ?? 0) > 0;
+    const hasQuery = Boolean(req.query && req.query.trim());
+    if (!hasTables && !hasQuery) {
+      return { valid: false, error: "Select at least one table or enter a SQL query." };
+    }
+    if (req.mode === "merge" && (!req.key || !req.key.trim())) {
+      return { valid: false, error: "Merge mode requires a key column." };
+    }
   } else {
-    return { valid: false, error: "Source type must be 'volume' or 'url'." };
+    return { valid: false, error: "Source type must be 'volume', 'url', or 'database'." };
   }
 
   // 4. Schedule-specific validation

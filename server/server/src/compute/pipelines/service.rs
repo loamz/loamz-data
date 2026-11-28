@@ -533,6 +533,24 @@ async fn submit_step(
             };
             compute::submit_import(app, ctx, request).await?
         }
+        StepKind::Ingest => {
+            let request = crate::compute::connections::model::IngestRequest {
+                connection: step.connection.clone(),
+                source: crate::compute::connections::model::IngestSource {
+                    tables: step.tables.clone(),
+                    query: (!step.sql.trim().is_empty()).then(|| step.sql.clone()),
+                },
+                target: step.target.clone(),
+                mode: if step.mode.is_empty() {
+                    "replace".into()
+                } else {
+                    step.mode.clone()
+                },
+                key: step.key.clone(),
+                target_compute: None,
+            };
+            crate::compute::connections::service::submit_ingest(app, ctx, request).await?
+        }
     })
 }
 

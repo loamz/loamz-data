@@ -1,6 +1,6 @@
-import { Building2, Bot, Database, KeyRound, Lock, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
+import { Building2, Bot, Database, KeyRound, Lock, Plug, Trash2, UserMinus, UserPlus, Users, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Badge, Body, Button, DataTable, Input, ObjectHeader, Page, PageEmpty, Select, SidebarItem, confirmAction, toast, type Column } from "@/design";
+import { Badge, Body, Button, DataTable, Dialog, DialogContent, DialogFooter, Input, ObjectHeader, Page, PageEmpty, Select, SidebarItem, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
 import { Invitation } from "@/components/Invitation";
 import { Principal } from "@/components/Principal";
@@ -39,6 +39,7 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
     { tab: "members", label: "Members", icon: Users },
     { tab: "principals", label: "Service principals", icon: Bot },
     { tab: "secrets", label: "Secrets for jobs", icon: Lock },
+    { tab: "connections", label: "Connections", icon: Plug },
     { tab: "storage", label: "Storage", icon: Database },
     { tab: "entitlements", label: "Entitlements", icon: KeyRound },
     ...(here.account_admin ? [{ tab: "workspace" as const, label: "Workspace", icon: Building2 }] : []),
@@ -60,6 +61,7 @@ export function Settings({ ws, tab }: { ws: string; tab: SettingsTab; me: api.Me
           {now === "members" && <Members ws={ws} orgId={here.org_id} />}
           {now === "principals" && <ServicePrincipals ws={ws} />}
           {now === "secrets" && <RunSecrets ws={ws} />}
+          {now === "connections" && <Connections ws={ws} />}
           {now === "storage" && <Storage ws={ws} />}
           {now === "entitlements" && <Entitlements ws={ws} />}
           {now === "workspace" && <Danger ws={ws} workspace={here} />}
@@ -515,6 +517,216 @@ function Danger({ ws, workspace }: { ws: string; workspace: api.Workspace }) {
           <Trash2 /> Delete
         </Button>
       </div>
+    </Section>
+  );
+}
+
+function Connections({ ws }: { ws: string }) {
+  const list = useLoad(() => api.connections(ws), ws);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"postgres" | "mysql">("postgres");
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("");
+  const [database, setDatabase] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [allowedHosts, setAllowedHosts] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<{ name: string; res: api.ConnectionTestResult } | null>(null);
+  const [rotating, setRotating] = useState<api.Connection | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+
+  const runTest = async (connName: string) => {
+    setTesting(connName);
+    setTestResult(null);
+    try {
+      const res = await api.testConnection(ws, connName);
+      setTestResult({ name: connName, res });
+      if (res.ok) {
+        toast.success(`${connName} connected`, res.version ?? res.message);
+      } else {
+        toast.error(`${connName} test failed`, res.message);
+      }
+      list.reload();
+    } catch (err) {
+      toast.error(`Could not test ${connName}`, (err as Error).message);
+    } finally {
+      setTesting(null);
+    }
+  };
+
+  const columns: Column<api.Connection>[] = [
+    { key: "name", header: "Name", width: "fill", cell: (c) => <span className="font-mono text-xs">{c.name}</span> },
+    { key: "kind", header: "Kind", cell: (c) => <span className="text-xs uppercase text-muted">{c.kind}</span> },
+    {
+      key: "host",
+      header: "Host",
+      cell: (c) => <span className="font-mono text-xs text-muted">{c.host ?? "—"}{c.port ? `:${c.port}` : ""}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      cell: (c) => (
+        <Badge tone={c.status === "ok" ? "success" : c.status === "failed" ? "danger" : "neutral"}>
+          {c.status ?? "untested"}
+        </Badge>
+      ),
+    },
+    {
+      key: "actions",
+      header: "",
+      cell: (c) => (
+        <div className="flex items-center justify-end gap-1">
+          <Button variant="secondary" size="sm" disabled={testing === c.name} onClick={() => void runTest(c.name)}>
+            {testing === c.name ? "Testing…" : "Test"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setRotating(c);
+              setNewPassword("");
+            }}
+          >
+            Rotate password
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={async () => {
+              if (!(await confirmAction({ title: `Delete ${c.name}?`, description: "Jobs and pipelines using this connection will fail.", confirmLabel: "Delete", danger: true }))) return;
+              try {
+                await api.deleteConnection(ws, c.name);
+                if (testResult?.name === c.name) setTestResult(null);
+                list.reload();
+              } catch (err) {
+                toast.error("Could not delete connection", (err as Error).message);
+              }
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <Section title="Connections" note="External databases reached by jobs through the runner's egress door. Passwords are stored in OpenBao and never shown.">
+      <form
+        className="grid gap-2 sm:grid-cols-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSaving(true);
+          try {
+            const parsedPort = port.trim() ? Number(port.trim()) : undefined;
+            const allowed = allowedHosts.split(",").map((s) => s.trim()).filter(Boolean);
+            const created = await api.createConnection(ws, {
+              name: name.trim(),
+              kind,
+              host: host.trim(),
+              port: parsedPort,
+              database: database.trim() || undefined,
+              username: username.trim() || undefined,
+              password,
+              allowed_hosts: allowed,
+            });
+            setName("");
+            setHost("");
+            setPort("");
+            setDatabase("");
+            setUsername("");
+            setPassword("");
+            setAllowedHosts("");
+            list.reload();
+            toast.success("Connection saved", `${created.name} (${created.kind})`);
+          } catch (err) {
+            toast.error("Could not save connection", (err as Error).message);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Input aria-label="Connection name" placeholder="pg_prod" value={name} onChange={(e) => setName(e.target.value)} />
+        <Select
+          aria-label="Connection kind"
+          value={kind}
+          onValueChange={(v) => setKind(v as "postgres" | "mysql")}
+          options={[
+            { value: "postgres", label: "PostgreSQL" },
+            { value: "mysql", label: "MySQL" },
+          ]}
+        />
+        <Input aria-label="Host" placeholder="db.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
+        <Input aria-label="Port" placeholder={kind === "postgres" ? "5432" : "3306"} value={port} onChange={(e) => setPort(e.target.value)} />
+        <Input aria-label="Database" placeholder="database" value={database} onChange={(e) => setDatabase(e.target.value)} />
+        <Input aria-label="Username" placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} />
+        <Input aria-label="Password" type="password" placeholder="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Input aria-label="Allowed hosts" placeholder="allowed hosts (optional, comma-separated)" value={allowedHosts} onChange={(e) => setAllowedHosts(e.target.value)} />
+        <div className="sm:col-span-2 flex items-center gap-2">
+          <Button type="submit" variant="primary" disabled={saving || !name.trim() || !host.trim() || !password}>
+            {saving ? "Saving…" : "Add connection"}
+          </Button>
+        </div>
+      </form>
+
+      {testResult && (
+        <div className="rounded-lg border border-border bg-card p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">
+              Test result for <span className="font-mono">{testResult.name}</span>
+            </span>
+            <Badge tone={testResult.res.ok ? "success" : "danger"}>{testResult.res.ok ? "Connected" : "Failed"}</Badge>
+          </div>
+          {testResult.res.version && <p className="mt-1 font-mono text-muted">{testResult.res.version}</p>}
+          {testResult.res.message && <p className="mt-1 text-muted">{testResult.res.message}</p>}
+          {testResult.res.tables && testResult.res.tables.length > 0 && (
+            <p className="mt-1 text-muted">Discovered {testResult.res.tables.length} table(s)</p>
+          )}
+        </div>
+      )}
+
+      <DataTable
+        columns={columns}
+        rows={list.data ?? []}
+        rowKey={(c) => c.name}
+        empty={list.error ? list.error.message : "No connections yet."}
+      />
+
+      <Dialog open={!!rotating} onOpenChange={(o) => !o && setRotating(null)}>
+        <DialogContent title={`Rotate password for ${rotating?.name ?? ""}`} description="The new password is written to OpenBao as a new secret version.">
+          <form
+            className="mt-4 space-y-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!rotating || !newPassword) return;
+              try {
+                await api.updateConnection(ws, rotating.name, {
+                  kind: (rotating.kind === "mysql" ? "mysql" : "postgres"),
+                  host: rotating.host ?? "",
+                  port: rotating.port ?? undefined,
+                  database: rotating.database,
+                  username: rotating.username,
+                  password: newPassword,
+                  allowed_hosts: rotating.allowed_hosts,
+                });
+                toast.success("Password rotated");
+                setRotating(null);
+                list.reload();
+              } catch (err) {
+                toast.error("Could not rotate password", (err as Error).message);
+              }
+            }}
+          >
+            <Input aria-label="New password" type="password" placeholder="New password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setRotating(null)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={!newPassword}>Save password</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </Section>
   );
 }

@@ -27,7 +27,7 @@ use tokio::{
     task::JoinHandle,
     time::timeout,
 };
-use tracing::{debug, warn};
+use tracing::warn;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OPEN_SOCKETS: usize = 64;
@@ -179,7 +179,7 @@ impl EgressDoors {
                                     () = conn_stop.notified() => {}
                                     res = handle_client(client, &g, &bytes) => {
                                         if let Err(e) = res {
-                                            debug!(egress = %g.name, error = %e, "egress connection ended");
+                                            warn!(egress = %g.name, error = %e, "egress connection ended");
                                         }
                                     }
                                 }
