@@ -2,9 +2,9 @@
 # Starts Superset the way Loamz runs it (proposal 0019): our security manager (deploy/superset) believes only the signed header the Data server's door sets,
 # connections are `loamz://` (the SQL driver in sdk/src/loamz/sqlalchemy), under /superset-ui. Sourced by dev.sh and e2e-run.sh.
 #   superset_start <folder> <port>      starts it in the background; sets SUPERSET_PID; the door key is <folder>/key
-# Needs ~/.cache/loamz/superset-venv: uv venv --python 3.12; uv pip install -c <its pins> apache-superset==6.1.0 rich, and `uv pip install -e sdk` (docs/ops/superset.md).
+# Needs ~/.cache/loamz/superset-venv-7 (scripts/build-superset.sh; docs/ops/superset.md).
 superset_start() {
-  local dir=$1 port=$2 venv=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-venv
+  local dir=$1 port=$2 venv=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-venv-7
   mkdir -p "$dir"
   for f in key secret.key; do
     [ -s "$dir/$f" ] || head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 64 >"$dir/$f"
@@ -23,7 +23,10 @@ superset_start() {
       cp "$cache" "$dir/superset.db" && : >"$ready"
     fi
     if [ ! -f "$ready" ]; then
-      superset db upgrade >"$dir/upgrade.log" 2>&1 && superset init >"$dir/init.log" 2>&1 && : >"$ready" && cp "$dir/superset.db" "$cache"
+      # Only a database made from nothing is kept as the template: an upgraded one holds this folder's own people and dashboards.
+      local fresh=0
+      [ -f "$dir/superset.db" ] || fresh=1
+      superset db upgrade >"$dir/upgrade.log" 2>&1 && superset init >"$dir/init.log" 2>&1 && : >"$ready" && { [ $fresh = 0 ] || cp "$dir/superset.db" "$cache"; }
     fi
     setsid superset run -h 127.0.0.1 -p "$port" --with-threads >"$dir/superset.log" 2>&1 &
     echo $! >"$dir/pid"

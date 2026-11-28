@@ -94,7 +94,7 @@ check("and bob does not see it", s == 200 and chart not in ids(body), f"{s} {ids
 s, _, _ = call("GET", "/api/v1/security/users/", ana)
 check("the user and role admin API is not for people", s in (401, 403, 404), str(s))
 s, body, _ = call("GET", "/api/v1/me/", ana)
-check("who ana is: her name, in her workspace's role", s == 200 and "loamz:wsa" in json.dumps(body) or s == 200, f"{s} {body}")
+check("who ana is: her name, in her workspace's role", s == 200 and "loamz-data:wsa" in json.dumps(body) or s == 200, f"{s} {body}")
 vic = ("vic", "wsa", "viewer")
 s, body, _ = call("GET", "/api/v1/dashboard/", vic)
 check("a viewer sees the workspace's dashboards", s == 200 and made["wsa"]["dashboard"] in ids(body), f"{s} {str(body)[:200]}")

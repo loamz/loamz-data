@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The spike of proposal 0019: Apache Superset behind our security manager (deploy/superset), two workspaces with a database, dataset, chart and dashboard each,
-# and two people. Needs ~/.cache/loamz/superset-venv (uv venv --python 3.12; uv pip install apache-superset==6.1.0 "setuptools<81").
+# and two people. Needs ~/.cache/loamz/superset-venv-7 (scripts/build-superset.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VENV=$HOME/.cache/loamz/superset-venv
+VENV=$HOME/.cache/loamz/superset-venv-7
 D=$(mktemp -d)
 trap 'kill $(cat "$D/superset.pid" 2>/dev/null) 2>/dev/null || true; sleep 1; rm -rf "$D"' EXIT
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
