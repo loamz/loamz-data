@@ -1,19 +1,36 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Select } from "@/design";
 import { ask, newThread } from "@/agents";
 import { follow, newTurn, Thread, type Exchange } from "@/conversation";
 
 const ALL = "";
 
-/** "Ask anything" on Home: a question in words; the agent looks at the catalogs (all the person may read, or the one chosen), runs SQL on the
+/** "Ask anything" on Home (or an agent's conversation): a question in words; the agent looks at the catalogs (all the person may read, or the one chosen), runs SQL on the
  * workspace's compute and answers. It acts as the person, so it sees only what they may see. */
-export function Ask({ base, ws, catalogs }: { base: string; ws: string; catalogs: string[] }) {
+export function Ask({
+  base,
+  ws,
+  catalogs,
+  agentId,
+  initialThreadId,
+}: {
+  base: string;
+  ws: string;
+  catalogs: string[];
+  agentId?: string;
+  initialThreadId?: string | null;
+}) {
   const [text, setText] = useState("");
   const [catalog, setCatalog] = useState(ALL);
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [busy, setBusy] = useState(false);
-  const thread = useRef<string | null>(null);
+  const thread = useRef<string | null>(initialThreadId ?? null);
   const stop = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    thread.current = initialThreadId ?? null;
+    setExchanges([]);
+  }, [agentId, initialThreadId]);
 
   async function send() {
     const question = text.trim();
@@ -25,7 +42,7 @@ export function Ask({ base, ws, catalogs }: { base: string; ws: string; catalogs
     const put = (turn: Exchange["turn"]) => setExchanges((all) => [...all.slice(0, -1), { ask: question, turn }]);
     setExchanges((all) => [...all, { ask: question, turn: newTurn() }]);
     try {
-      thread.current ??= await newThread(base);
+      thread.current ??= await newThread(base, agentId);
       await follow(ask(base, ws, question, catalog === ALL ? [] : [catalog], thread.current, mine.signal), put);
     } catch (e) {
       put({ ...newTurn(), status: mine.signal.aborted ? "cancelled" : "failed", error: e instanceof Error ? e.message : "Something went wrong." });

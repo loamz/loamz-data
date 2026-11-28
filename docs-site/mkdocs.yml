@@ -48,6 +48,7 @@ nav:
       - MLflow: console/mlflow.md
       - Serving: console/serving.md
       - Knowledge: console/knowledge.md
+      - Agents: console/agents.md
       - Workspace Settings: console/settings.md
   - Connect:
       - Bring Data In: connect/bring-data-in.md
