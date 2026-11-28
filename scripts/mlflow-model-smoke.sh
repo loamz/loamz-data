@@ -3,6 +3,7 @@
 # and workspaces on (proposal 0013), then runs scripts/mlflow-model-smoke.py against it and always stops what it started.
 # It touches nothing of the dev stack's: not its ports, and its secrets go to the vault under loamz-data/smoke/ (not loamz-data/mlflow).
 #   scripts/mlflow-model-smoke.sh
+# When gVisor and the serving image are there (scripts/fetch-runsc.sh; server/runner/rootfs/build.sh --serving) a real runner also serves the model.
 # Needs the dev containers up (docker compose -f deploy/dev/compose.yml up -d) and `python3 deploy/dev/seed.py` run once on this computer.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -22,7 +23,11 @@ api_port=$(free_port); flight_port=$(free_port); mlflow_port=$(free_port)
 api=http://127.0.0.1:$api_port
 BIN=${LOAMZ_BIN_DIR:-${CARGO_TARGET_DIR:-target}/debug}
 # This tree's program (a build is incremental), copied at once: worktrees share one target folder, and a build in another would replace it.
-cargo build -p loamz-data-server
+cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}
+serving=${LOAMZ_SERVING_ROOTFS:-$cache/rootfs-serving}
+packages=(-p loamz-data-server)
+[ -x "$cache/runsc" ] && [ -x "$serving/usr/local/bin/mlflow" ] && packages+=(-p loamz-runner)
+cargo build "${packages[@]}"
 cp "$BIN/loamz-data" "$run/loamz-data"
 grep -aq 'serving\.model\.read' "$run/loamz-data" || { echo "smoke: $BIN/loamz-data was built from another tree (a shared target folder): build this one, then run again" >&2; exit 2; }
 
@@ -71,4 +76,8 @@ wait_for "$api/readyz" "${pids[-1]}" 60 "$run/server.log" "the server"
 
 # HOLD=<seconds>: leave the server up for that long and print its address, to try things by hand against it.
 if [ -n "${HOLD:-}" ]; then echo "smoke: server at $api for ${HOLD}s"; sleep "$HOLD"; exit 0; fi
-timeout 300 "$MLFLOW_PY" scripts/mlflow-model-smoke.py "$api"
+if [ "${#packages[@]}" -gt 2 ]; then
+  cp "$BIN/loamz-runner" "$run/loamz-runner"
+  export LOAMZ_SMOKE_RUNNER="$run/loamz-runner" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="$cache/rootfs" LOAMZ_SERVING_ROOTFS="$serving" LOAMZ_WORK="$run/agent"
+fi
+timeout 400 "$MLFLOW_PY" scripts/mlflow-model-smoke.py "$api"

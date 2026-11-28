@@ -7,9 +7,11 @@
 As ana: trains a small scikit-learn model, `mlflow.sklearn.log_model(..., registered_model_name="nyc.main.fare_model")` (once inside a run, once
 outside), loads `models:/nyc.main.fare_model/1` and `@champion` with `mlflow.pyfunc.load_model` and checks the predictions are the trained model's.
 As bob, who was given nothing: the same calls answer "not found". Then a serving run asks for the model's files the way the runner does, with its
-own secret: the version is fixed at the first call, and the bytes are what was logged.
+own secret: the version is fixed at the first call, and the bytes are what was logged. Last, when a runner is given (LOAMZ_SMOKE_RUNNER,
+LOAMZ_RUNSC, LOAMZ_ROOTFS, LOAMZ_SERVING_ROOTFS, LOAMZ_WORK, as the .sh sets them), a real runner serves version 1 in gVisor: it is scored
+through `/invocations`, bob is told nothing, and it is stopped.
 Needs the dev containers and `deploy/dev/seed.py` (people in Keycloak). Prints one line per check; exits 1 at the first that fails."""
-import json, os, subprocess, sys, urllib.error, urllib.request
+import atexit, json, os, signal, subprocess, sys, time, urllib.error, urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 api = sys.argv[1].rstrip("/")
@@ -47,6 +49,30 @@ def call(method, path, tok, body=None, ok=(200, 201, 202, 204)):
         if e.code in ok:
             return e.code, e.read()
         return e.code, e.read()
+
+
+def start_runner(secret):
+    """The real compute agent, holding only this secret; it is stopped, with its sandboxes, however this script ends."""
+    work = os.environ["LOAMZ_WORK"]
+    os.makedirs(work, exist_ok=True)
+    secret_file = os.path.join(work, "agent.secret")
+    with open(os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(secret)
+    log = open(os.path.join(work, "agent.log"), "w")
+    env = {**os.environ, "LOAMZ_DATA_URL": api, "LOAMZ_AGENT_SECRET_FILE": secret_file, "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace")}
+    env.pop("MLFLOW_TRACKING_TOKEN", None)
+    runner = subprocess.Popen([os.environ["LOAMZ_SMOKE_RUNNER"], "agent"], env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def end():
+        if runner.poll() is None:
+            os.killpg(runner.pid, signal.SIGTERM)
+            try:
+                runner.wait(10)
+            except subprocess.TimeoutExpired:
+                os.killpg(runner.pid, signal.SIGKILL)
+
+    atexit.register(end)
+    return runner, os.path.join(work, "agent.log")
 
 
 def jcall(method, path, tok, body=None, want=(200, 201, 202, 204)):
@@ -158,4 +184,62 @@ for entry in listing["files"]:
     check(status == 200 and got == same and len(got) == entry["size"], f"{entry['path']}: the run reads the bytes ana downloads ({entry['size']})", str(status))
 check(call("GET", f"/api/v1/agent/serve/{run_id}/files/../MLmodel", secret)[0] == 404, "a path out of the folder is not there")
 check(call("GET", f"/api/v1/agent/serve/{run_id}/files", bob)[0] == 401, "a person's token is not an agent")
+
+# ---- a real runner serves it -----------------------------------------------------------------------------------------------------------------
+if not os.environ.get("LOAMZ_SMOKE_RUNNER"):
+    print("SKIP  serving with a real runner: no LOAMZ_SMOKE_RUNNER (scripts/mlflow-model-smoke.sh sets it when the serving image is built)")
+    print("mlflow model smoke: all checks passed, the runner path was skipped")
+    sys.exit(0)
+jcall("POST", f"{S}/serving/{endpoint}/stop", ana, {})
+machine = jcall("POST", f"{S}/compute/targets", ana, {"name": "serving machine", "max_memory_mb": 2048, "max_cpu_millis": 2000}, want=(201,))
+runner, runner_log = start_runner(machine["secret"])
+schema = next(i["id"] for i in jcall("GET", f"{S}/securables?parent_id={catalog}", ana)["items"] if i["name"] == "main")
+live = jcall("POST", f"{S}/securables", ana, {"kind": "endpoint", "parent_id": schema, "name": "fare_live", "definition": {
+    "model": MODEL, "version": "1", "compute": "serving machine", "memory_mb": 2048, "cpu_millis": 2000, "idle_minutes": 5}}, want=(201,))["id"]
+for _ in range(50):  # the server places a run only on a machine it has heard from
+    status, raw = call("POST", f"{S}/serving/{live}/start", ana, {})
+    if status == 200 or runner.poll() is not None:
+        break
+    time.sleep(0.2)
+check(status == 200, "the endpoint starts on the runner's machine", f"{status} {raw[:200]!r}")
+
+
+def fail_with_log(what, detail):
+    with open(runner_log) as f:
+        print("---- runner log ----\n" + f.read()[-3000:])
+    check(False, what, detail)
+
+
+body = {"inputs": probe.tolist()}
+began = time.time()
+while True:
+    status, raw = call("POST", f"{S}/serving/{live}/invocations", ana, body)
+    if status != 503 or time.time() - began > 180 or runner.poll() is not None:
+        break
+    time.sleep(2)
+if status != 200:
+    fail_with_log("/invocations answers 200", f"{status} {raw[:600]!r}")
+predicted = np.asarray(json.loads(raw)["predictions"]).ravel()
+check(np.allclose(predicted, want), f"/invocations answers the trained model's predictions (first answer after {time.time() - began:.0f} s)", str(predicted))
+state = jcall("GET", f"{S}/serving/{live}", ana)
+check(state["state"] == "ready" and state["served_version"] == "1", "the endpoint is ready and says it serves version 1", json.dumps(state)[:300])
+check(call("POST", f"{S}/serving/{live}/invocations", bob, body)[0] == 404, "bob: /invocations answers 404")
+check(call("GET", f"{S}/serving/{live}", bob)[0] == 404, "bob: the endpoint answers 404")
+jcall("POST", f"{S}/serving/{live}/stop", ana, {})
+work = os.environ["LOAMZ_WORK"]
+
+
+def left():
+    """Folders of runs the agent still holds (its own gVisor state folder aside)."""
+    return [n for n in os.listdir(work) if os.path.isdir(os.path.join(work, n)) and n != "runsc-state"]
+
+
+for _ in range(300):
+    if jcall("GET", f"{S}/serving/{live}", ana)["state"] == "stopped" and not left() and subprocess.run(["pgrep", "-f", "runsc.*" + work], capture_output=True).returncode != 0:
+        break
+    time.sleep(0.2)
+sandboxes = subprocess.run(["pgrep", "-af", "runsc.*" + work], capture_output=True, text=True).stdout
+if left() or sandboxes:
+    fail_with_log("stop ends the sandbox and removes the model's folder", f"{left()} {sandboxes}")
+check(jcall("GET", f"{S}/serving/{live}", ana)["state"] == "stopped", "stop ends the run, its sandbox and the model's folder")
 print("mlflow model smoke: all checks passed")
