@@ -152,11 +152,15 @@ pub async fn claim(app: &crate::kernel::state::App, now: i64) -> Result<Option<I
     let run_id: String = row.try_get("run_id")?;
     if run_state != "succeeded" {
         sqlx::query(
-            "UPDATE kb_index_runs SET state = 'failed', error = 'the indexing job did not succeed', updated_ms = $2 \
+            "UPDATE kb_index_runs SET state = 'failed', error = $3, updated_ms = $2 \
              WHERE run_id = $1 AND state = 'queued'",
         )
         .bind(&run_id)
         .bind(now)
+        .bind(format!(
+            "the indexing job did not succeed (it {})",
+            run_state.replace('_', " ")
+        ))
         .execute(app.db.pool())
         .await?;
         return Ok(None);
