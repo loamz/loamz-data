@@ -101,7 +101,7 @@ fi
 # Airflow, for pipelines (proposal 0014), when its venv is there: our access manager, the Dag folder the server writes, its steps asking this server.
 # Superset, for dashboards (proposal 0019), when its venv is there: the Data server is its door, connections are `loamz://`.
 superset_env=()
-if [ -x "$HOME/.cache/loamz/superset-venv/bin/superset" ]; then
+if [ -x "$HOME/.cache/loamz/superset-venv-7/bin/superset" ]; then
   source scripts/lib-superset.sh
   superset_port=$(free_port)
   superset_start "$run/superset" "$superset_port"
