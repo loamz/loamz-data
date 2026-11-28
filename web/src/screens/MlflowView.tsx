@@ -83,8 +83,12 @@ function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { c
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     // It says where in MLflow the person is, so this page's address (back, reload, a shared link) follows.
     const heard = (e: MessageEvent) => {
-      const d = e.data as { loamz?: string; hash?: string } | null;
+      const d = e.data as { loamz?: string; hash?: string; to?: string } | null;
       if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      if (d?.loamz === "mlflow-open" && d.to === "gateway") {
+        go({ screen: "gateway", ws });
+        return;
+      }
       if (d?.loamz === "mlflow-ready") {
         postFrameTokens(frame.current, "mlflow", origin);
         return;

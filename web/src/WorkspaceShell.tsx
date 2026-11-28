@@ -3,7 +3,6 @@ import {
   Bot,
   Box,
   BookOpen,
-  Waypoints,
   Building2,
   Briefcase,
   Cpu,
@@ -130,11 +129,10 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "agents" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
-    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
+    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "gateway"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
     { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
-    { to: { screen: "gateway", ws }, label: mine?.admin ? "AI Gateway" : "Usage", icon: Waypoints, active: route.screen === "gateway", show: true, group: "ai" },
 
     // Alerts: scheduled checks on data, beside jobs and pipelines
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "data" },
