@@ -13,6 +13,7 @@ use rmcp::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tracing::Instrument as _;
 
 use super::{api::Caller, model};
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
         service::{self as compute, Ctx, SqlRequest},
     },
     governance::{
+        audit::{model::Who, service as audit},
         catalogs::{
             model::{Kind, valid_name},
             service::{self as catalogs, SearchRequest},
@@ -33,8 +35,12 @@ use crate::{
     kernel::{
         authz::Privilege,
         error::{Error, Result},
+        new_id,
     },
 };
+
+const ARGUMENT_LIMIT: usize = 64 * 1024;
+const RESULT_LIMIT: usize = 256 * 1024;
 
 pub(super) struct Handler;
 
@@ -67,8 +73,9 @@ impl ServerHandler for Handler {
     ) -> std::result::Result<CallToolResponse, ErrorData> {
         let caller = caller(&context)?;
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let outcome = dispatch(caller, &request.name, args).await;
+        let outcome = audited_call(caller, &request.name, args).await;
         let result = match outcome {
+            Ok(value) if run_failed(&value) => CallToolResult::structured_error(value),
             Ok(value) => CallToolResult::structured(value),
             Err(error) => {
                 let (status, message) = public_error(&error);
@@ -88,11 +95,77 @@ fn caller(context: &RequestContext<RoleServer>) -> std::result::Result<&Caller, 
         .ok_or_else(|| ErrorData::invalid_request("a workspace identity is required", None))
 }
 
+fn run_failed(value: &Value) -> bool {
+    matches!(
+        value["state"].as_str(),
+        Some("failed" | "cancelled" | "timed_out")
+    )
+}
+
+async fn audited_call(caller: &Caller, name: &str, args: Value) -> Result<Value> {
+    let ctx = &caller.ctx;
+    // Unknown names are caller input, so record only the tool category.
+    let category = match name {
+        model::CATALOG => model::CATALOG,
+        model::SQL => model::SQL,
+        model::KNOWLEDGE => model::KNOWLEDGE,
+        model::PIPELINE => model::PIPELINE,
+        _ => "function",
+    };
+    let call_id = new_id();
+    let span = tracing::info_span!(
+        "mcp.call",
+        workspace = %ctx.workspace.id,
+        tool = category,
+        call_id = %call_id,
+        status = tracing::field::Empty
+    );
+    let outcome = async {
+        audit::record(
+            &caller.app,
+            ctx.org(),
+            &Who::of(&ctx.identity),
+            "mcp.call",
+            &format!(
+                "workspace {} tool {category} call {call_id}",
+                ctx.workspace.id
+            ),
+            "requested",
+        )
+        .await?;
+        if encoded_size(&args)? > ARGUMENT_LIMIT {
+            return Err(Error::TooLarge);
+        }
+        let result = dispatch(caller, name, args).await?;
+        if encoded_size(&result)? > RESULT_LIMIT {
+            return Err(Error::TooLarge);
+        }
+        Ok(result)
+    }
+    .instrument(span.clone())
+    .await;
+    let status = match &outcome {
+        Ok(value) if run_failed(value) => 500,
+        Ok(_) => 200,
+        Err(error) => public_error(error).0,
+    };
+    span.record("status", status);
+    tracing::info!(parent: &span, status, "MCP tool finished");
+    outcome
+}
+
+fn encoded_size(value: &Value) -> Result<usize> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|_| Error::Internal("could not encode tool data".into()))
+}
+
 fn public_error(error: &Error) -> (u16, &'static str) {
     match error {
         Error::NotFound(_) | Error::Denied(_) => (404, "not found"),
         Error::Invalid(_) | Error::Unsupported(_) => (400, "invalid tool arguments or operation"),
         Error::Conflict(_) => (409, "the operation cannot run in its current state"),
+        Error::TooLarge => (413, "tool arguments or result exceed the byte limit"),
         Error::TooManyRequests(_) | Error::RateLimited(_) => (429, "the work limit was reached"),
         Error::Unavailable(_) | Error::GatewayTimeout(_) => (503, "the service is unavailable"),
         _ => (500, "the tool could not finish"),

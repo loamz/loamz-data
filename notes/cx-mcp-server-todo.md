@@ -2,5 +2,5 @@
 
 - [x] Authenticated Streamable HTTP and session binding.
 - [x] Governed tools.
-- [ ] Audit, traces and tool limits.
+- [x] Audit, traces and tool limits.
 - [ ] In-test client coverage.

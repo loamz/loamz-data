@@ -9,13 +9,19 @@ use loamz_data_server::{
     router, shared,
 };
 use loamz_lake::sql::Db;
+use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    // The SDK's debug events can include tool arguments and results.
+    let logs = tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::filter::filter_fn(
+        |metadata| metadata.target() != "rmcp" && !metadata.target().starts_with("rmcp::"),
+    ));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(logs)
         .init();
     let command = std::env::args().nth(1).unwrap_or_default();
     if command != "serve" && command != "migrate" {

@@ -48,7 +48,9 @@ pub(super) struct Caller {
 impl Door {
     fn new() -> Self {
         let sessions = Arc::new(LocalSessionManager::default());
-        let mut config = StreamableHttpServerConfig::default().enforce_origin_validation();
+        let mut config = StreamableHttpServerConfig::default()
+            .enforce_origin_validation()
+            .with_max_request_body_bytes(128 * 1024);
         if let Ok(hosts) = std::env::var("LOAMZ_DATA_MCP_HOSTS") {
             let hosts: Vec<_> = hosts
                 .split(',')

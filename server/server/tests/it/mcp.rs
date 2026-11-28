@@ -279,3 +279,60 @@ async fn tools_sqlite() {
 async fn tools_postgres() {
     functions_use_the_callers_rights(server(fresh_db(true).await).await).await;
 }
+
+async fn tool_calls_audit_metadata_and_bound_arguments(s: Server) {
+    let ws = s.acme().await;
+    let ana = ana();
+    let url = format!("/api/v1/workspaces/{ws}/mcp");
+    let session = open(&s, &url, &ana).await;
+    let result = rpc(
+        &s,
+        &url,
+        &ana,
+        &session,
+        "tools/call",
+        json!({"name":"sql_query","arguments":{"sql":"private-marker".repeat(6000)}}),
+    )
+    .await;
+    assert_eq!(result["result"]["isError"], true);
+    assert_eq!(result["result"]["structuredContent"]["status"], 413);
+    let result = rpc(
+        &s,
+        &url,
+        &ana,
+        &session,
+        "tools/call",
+        json!({"name":"private-marker","arguments":{}}),
+    )
+    .await;
+    assert_eq!(result["result"]["structuredContent"]["status"], 404);
+    let targets: Vec<String> =
+        sqlx::query_scalar("SELECT target FROM audit WHERE action = 'mcp.call' ORDER BY seq")
+            .fetch_all(s.app.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(targets.len(), 2);
+    assert!(targets[0].contains("tool sql_query"));
+    assert!(targets[1].contains("tool function"));
+    assert!(
+        targets
+            .iter()
+            .all(|target| !target.contains("private-marker"))
+    );
+    let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(runs, 0);
+}
+
+#[tokio::test]
+async fn audit_sqlite() {
+    tool_calls_audit_metadata_and_bound_arguments(server(fresh_db(false).await).await).await;
+}
+
+#[tokio::test]
+#[ignore = "needs LOAMZ_TEST_POSTGRES_URL"]
+async fn audit_postgres() {
+    tool_calls_audit_metadata_and_bound_arguments(server(fresh_db(true).await).await).await;
+}

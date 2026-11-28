@@ -4220,7 +4220,7 @@ paths:
     - *id002
     post:
       summary: Send an MCP Streamable HTTP request with a Loamz bearer token.
-      description: The legacy initialize handshake creates an MCP session. Subsequent requests send the returned Mcp-Session-Id using the same workspace and caller.
+      description: The legacy initialize handshake creates an MCP session. Subsequent requests send the returned Mcp-Session-Id using the same workspace and caller. The body limit is 128 KiB, with a 64 KiB tool argument limit and 256 KiB result limit. Tool failures are JSON-RPC tool results.
       parameters:
       - name: Mcp-Session-Id
         in: header
@@ -4245,6 +4245,7 @@ paths:
         '401': {$ref: '#/components/responses/Problem'}
         '403': {description: The HTTP Origin or Host is refused}
         '404': {description: Workspace or session not found}
+        '413': {description: The MCP request body exceeds the limit}
     get:
       summary: Standalone SSE streams are unavailable.
       responses:
