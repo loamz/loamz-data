@@ -88,7 +88,7 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
     let def = store::get(app.db.pool(), &entry.id).await?;
     let runtime = store::runtime(app.db.pool(), &entry.id).await?;
     let state = runtime.state();
-    let stats = store::calls::stats(app.db.pool(), &entry.id, now_ms()).await?;
+    let usage = store::calls::stats(app.db.pool(), &entry.id, now_ms()).await?;
     let name = catalogs::display_path(app, &entry.org_id, entry).await?;
     Ok(json!({
         "id": entry.id,
@@ -101,11 +101,11 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
         "state": state,
         "replicas": i32::from(state == State::Ready),
         "error": (state == State::Failed).then_some("the serving run ended before it was stopped"),
-        "last_request_ms": stats.last_request_ms,
-        "requests_24h": stats.requests_24h,
-        "errors_24h": stats.errors_24h,
-        "p50_ms": stats.p50_ms,
-        "p95_ms": stats.p95_ms,
+        "last_request_ms": usage.last_request_ms,
+        "requests_24h": usage.requests_24h,
+        "errors_24h": usage.errors_24h,
+        "p50_ms": usage.p50_ms,
+        "p95_ms": usage.p95_ms,
     }))
 }
 

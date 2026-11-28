@@ -10,6 +10,8 @@
 - List and detail status show the latest call time and the prior 24 hours of call counts, error counts, and nearest-rank p50 and p95 latency. Counts include valid, authorized requests refused for capacity or availability. Latency uses completed calls. Storage keeps only endpoint and caller IDs, timestamps, status, and byte counts. Erasing a person deletes their call rows in that organization.
 - The logs route returns up to 200 lines of saved stdout from the endpoint's current run. The caller must be the direct endpoint owner and retain access to the model used by that run. Output is available once the agent reports it, so this route does not stream live logs.
 
+- The single quick check on `fa0adb7d` stopped at Clippy. After the lint corrections, standalone Clippy and the focused serving and layering tests passed. The later quick-check stages remain unverified.
+
 ## WIRE
 
 - `compute/mod.rs` declares serving. `lib.rs` merges its routes. Migration `0201_serving.sql` creates the endpoint definitions and current run pointer.

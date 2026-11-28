@@ -1,5 +1,7 @@
 //! Storage for serving endpoint definitions.
 
+use sqlx::Row;
+
 use super::model::Definition;
 use crate::kernel::{
     error::{Error, Result},
@@ -63,7 +65,7 @@ impl Runtime {
     pub fn state(&self) -> super::model::State {
         use super::model::State;
         match (self.state.as_str(), self.cancel, self.activity_ms > 0) {
-            ("", _, _) | ("cancelled", _, _) | (_, true, _) => State::Stopped,
+            ("" | "cancelled", _, _) | (_, true, _) => State::Stopped,
             ("queued", _, _) | ("running", _, false) => State::Starting,
             ("running", _, true) => State::Ready,
             _ => State::Failed,
@@ -89,7 +91,6 @@ pub async fn runtime<'e>(
     .await?
     .ok_or_else(|| Error::NotFound("not found".into()))?;
 
-    use sqlx::Row;
     Ok(Runtime {
         run_id: row.try_get("run_id")?,
         activity_ms: row.try_get("activity_ms")?,

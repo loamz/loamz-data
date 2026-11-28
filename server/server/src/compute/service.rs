@@ -2904,7 +2904,7 @@ async fn lease_serve(app: &App, target: &Target, run: Run) -> Result<Option<Leas
             limits,
             token: String::new(),
             storage: None,
-            secrets: Default::default(),
+            secrets: std::collections::BTreeMap::new(),
         })),
         Err(error) => {
             tracing::warn!(run = %run.id, error = ?error, "serving run could not be authorized");

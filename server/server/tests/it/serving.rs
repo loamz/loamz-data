@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::fmt::Write as _;
+
 use crate::common::{Server, ana, bob, fresh_db, server};
 use serde_json::{Value, json};
 
@@ -509,9 +511,13 @@ async fn relay_scoring_uses_the_real_agent_routes(s: Server) {
     let logs = format!("{root}/serving/{endpoint}/logs");
     assert_eq!(s.get(&logs, &ana()).await.json()["lines"], json!([]));
     assert_eq!(s.get(&logs, &bob).await.status, 404);
+    let mut stdout = String::new();
+    for i in 0..205 {
+        writeln!(stdout, "line {i}").unwrap();
+    }
     let report = json!({
         "state": "succeeded",
-        "stdout": (0..205).map(|i| format!("line {i}\n")).collect::<String>(),
+        "stdout": stdout,
         "stderr": "not stdout",
     });
     let completed = post_agent(
