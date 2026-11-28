@@ -19,9 +19,17 @@ Server only (Rust, `server/server/src/<area>/<feature>/` as `model.rs` pure, `se
 (`both!` macro as in `tests/it/pipelines.rs`). Rules: every change and its audit entry are one `Uow`; a caller who may not see a thing gets 404; rights are checked with `iam::require` / `iam::may` as the person now;
 errors are problem+json; no secrets in logs. Do not edit `ai/mlflow/`, `compute/pipelines/door.rs`, `governance/workspaces/ui_session.rs`, `server/runner/`.
 
+## Decisions (2026-11-28)
+- Use the official Rust MCP SDK (`rmcp`, streamable HTTP server) mounted in our axum router; hand-write the protocol only if it cannot be made to fit,
+  and say why in the hand-off. We write the seam (sign-in, rights, audit), not the protocol.
+- The route is a workspace place: roles decide who reaches it (`governance/workspaces/model.rs`, `Role::allows`). Viewers and analysts do not; add
+  nothing to their lists.
+- No stand-ins: every tool calls the real service (`compute::submit_sql`, functions, `compute/knowledge`, pipelines' run). Follow the 2-minute test
+  rule in `CLAUDE.md`.
+
 ## Deliverables (one `- [ ]` each in `notes/cx-mcp-server-todo.md`)
 1. JSON-RPC over streamable HTTP (POST, `Mcp-Session-Id`, SSE not required), authenticated by the caller's Loamz token (a person, or an agent pair).
-2. Tools: one per function the caller may EXECUTE (`input_schema` from the function), `sql_query` (one statement through `submit_sql`, rows capped at 200), `list_catalog` (names the caller may BROWSE), `knowledge_search` when `compute/knowledge` exists (feature-gated by the route's presence), `run_pipeline` (EXECUTE).
+2. Tools: one per function the caller may EXECUTE (`input_schema` from the function), `sql_query` (one statement through `submit_sql`, rows capped at 200), `list_catalog` (names the caller may BROWSE), `knowledge_search` (`compute/knowledge`), `run_pipeline` (EXECUTE).
 3. Every call audited and traced; arguments size limits; tool results are plain text and JSON.
 4. Tests with a minimal in-test MCP client.
 
