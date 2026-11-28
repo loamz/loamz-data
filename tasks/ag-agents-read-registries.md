@@ -1,3 +1,5 @@
+Owner: Antigravity
+
 # Agents use the governed skills and MCP servers (repo `../loamz-agents`, branch task/ag-registries, new worktree `../loamz-agents-registries` from main)
 
 Read `../loamz-agents/CLAUDE.md`, `tasks/README.md` here, `docs/design/mlflow-contract.md`, `notes/ag-agents-registries-handoff.md`. Phase 2, second half. Data

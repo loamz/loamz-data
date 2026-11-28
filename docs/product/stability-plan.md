@@ -50,7 +50,33 @@ Order matters; each is a brief in `tasks/`.
 - A hostile review of every new door (identity, egress, kernel relay, serve relay) before it merges: the question is what a person with a valid token and bad intent can reach.
 - `loamz-deploy` is committed and run on a real machine once, before more services are added.
 
-## Who is busy with what now
-- Antigravity: Lane A item 1 (`tasks/de-ingestion.md`).
-- Codex: Lane B item 1 (`tasks/cx-system-tables.md`).
-- Lead: Lane C items 1 and 2 (the model files, then the runner), the reviews, the gates.
+## Where we are (2026-11-28) and who owns what
+
+**One rule against double work:** a brief belongs to the one builder named in its first line (`Owner:`) and in the table below. Nobody starts a brief, or an
+item of a brief, that names someone else, even if its text is pasted to them. Before starting, check `git worktree list` and this table. A builder who finds
+work already done says so and stops. Only the lead changes owners, here.
+
+### Done and merged
+Lane A: ingestion (connections, egress door, dlt), notebooks and kernels, jobs mature, alerts, pipelines API and pages, lineage, quality step.
+Lane B: system tables, Superset production (code; the `loamz-deploy` role has **never been run on a real machine**), dashboards as code, MCP server, fast tests.
+Lane C: model versions, serving in gVisor and its page, feature store (Feast), knowledge (real index, refresh), MLflow Playground through our door,
+Agents page against a real Agents server, Agents on Data's gateway and MCP, governed skills and MCP-server registries, agents held to endpoint access.
+Gates: full-check holds the build lock and builds like it tests; browser test 27/27 on merged main; upgrade drill from the last release (SQLite) passes.
+
+### Now
+| Owner | Doing | Where |
+|---|---|---|
+| Antigravity | Agents read the governed skills and MCP servers, pinned (`tasks/ag-agents-read-registries.md`) | `../loamz-agents-registries` only |
+| Codex | nothing in flight (limit reached); first when back: Lane B item 5, SDK and CLI from OpenAPI | new brief, `../loamz-data` server and `sdk/`, never `ai/mlflow` or `loamz-agents` |
+| Lead | reviews, merges, gates; Agents plan phase 3, traces: **Data side only** (`ai/mlflow/otlp.rs`, experiment grants) | `../loamz-data-lead-traces` |
+
+### Next, in this order (each gets a brief and one owner when it starts)
+1. Antigravity, after the registries merge: Lane A items 4 and 5 (files arrive and work starts; tables you can trust).
+2. Lead, then whoever is free in the Agents repo, **after** the registries merge so the repo has one writer at a time: traces from Agents (OpenTelemetry to Data's collector), then evaluation.
+3. Codex: Lane B items 4 (Git folders, `loamz deploy`), 6 (discovery), 7 (operate it: second instance, metrics, load test).
+4. Not scheduled: Lane A 3, 6, 8; Lane B 3, 8; Lane C 8 (AI in SQL); Agents plan phase 5 (pipeline `agent` step, triggers, service principals, tenant erase).
+
+### Not done, and needs the owner
+- `loamz-deploy`: 20 uncommitted files, never run on a server. Nothing about deployment is proven until it is.
+- Pushes: `loamz-data` main (many merges), `loamz-agents` main. CI has not seen them.
+- Light orange button contrast (3.28:1 against 4.5:1) lives in loamz-chat's design system.
