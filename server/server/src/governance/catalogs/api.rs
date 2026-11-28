@@ -91,7 +91,10 @@ async fn create(
         .ok_or_else(|| Error::Invalid("kind must be a supported securable kind".into()))?;
     // An experiment, a model and a prompt exist in MLflow as well: they are made through the MLflow address, never here, so there is
     // never a catalog entry with nothing behind it.
-    if matches!(kind, Kind::Experiment | Kind::Model | Kind::Prompt) {
+    if matches!(
+        kind,
+        Kind::Experiment | Kind::Model | Kind::Prompt | Kind::Skill | Kind::McpServer
+    ) {
         return Err(Error::Invalid(format!(
             "a {} is made with the MLflow client, at the workspace's MLflow address",
             kind.as_str()

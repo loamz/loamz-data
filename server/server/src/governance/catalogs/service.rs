@@ -274,6 +274,8 @@ where
         Kind::Experiment => Privilege::CreateExperiment,
         Kind::Model => Privilege::CreateModel,
         Kind::Prompt => Privilege::CreatePrompt,
+        Kind::Skill => Privilege::CreateSkill,
+        Kind::McpServer => Privilege::CreateMcpServer,
         Kind::Function => Privilege::CreateFunction,
         Kind::Pipeline => Privilege::CreatePipeline,
         Kind::Endpoint => Privilege::CreateEndpoint,
@@ -311,6 +313,8 @@ where
         | Kind::Experiment
         | Kind::Model
         | Kind::Prompt
+        | Kind::Skill
+        | Kind::McpServer
         | Kind::Function
         | Kind::Pipeline
         | Kind::Endpoint

@@ -28,6 +28,8 @@ pub enum Privilege {
     CreateExperiment,
     CreateModel,
     CreatePrompt,
+    CreateSkill,
+    CreateMcpServer,
     CreateFunction,
     CreateEndpoint,
     CreatePipeline,
@@ -45,12 +47,12 @@ pub enum Privilege {
 
 use Privilege::{
     AllPrivileges, Browse, CreateCatalog, CreateEndpoint, CreateExperiment, CreateFunction,
-    CreateKnowledgeBase, CreateModel, CreatePipeline, CreatePrompt, CreateSchema, CreateTable,
-    CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume, Select, UseCatalog,
-    UseConnection, UseSchema, WriteVolume,
+    CreateKnowledgeBase, CreateMcpServer, CreateModel, CreatePipeline, CreatePrompt, CreateSchema,
+    CreateSkill, CreateTable, CreateView, CreateVolume, Execute, Manage, Modify, ReadVolume,
+    Select, UseCatalog, UseConnection, UseSchema, WriteVolume,
 };
 
-const ALL: [Privilege; 23] = [
+const ALL: [Privilege; 25] = [
     CreateCatalog,
     UseCatalog,
     UseSchema,
@@ -62,6 +64,8 @@ const ALL: [Privilege; 23] = [
     CreateExperiment,
     CreateModel,
     CreatePrompt,
+    CreateSkill,
+    CreateMcpServer,
     CreateFunction,
     CreateEndpoint,
     CreatePipeline,
@@ -92,6 +96,8 @@ impl Privilege {
             CreateExperiment => "CREATE_EXPERIMENT",
             CreateModel => "CREATE_MODEL",
             CreatePrompt => "CREATE_PROMPT",
+            CreateSkill => "CREATE_SKILL",
+            CreateMcpServer => "CREATE_MCP_SERVER",
             CreateFunction => "CREATE_FUNCTION",
             CreateEndpoint => "CREATE_ENDPOINT",
             CreatePipeline => "CREATE_PIPELINE",
@@ -148,6 +154,8 @@ impl Role {
                 CreateExperiment,
                 CreateModel,
                 CreatePrompt,
+                CreateSkill,
+                CreateMcpServer,
                 CreateFunction,
                 CreateEndpoint,
                 CreatePipeline,
@@ -169,6 +177,8 @@ impl Role {
                 CreateExperiment,
                 CreateModel,
                 CreatePrompt,
+                CreateSkill,
+                CreateMcpServer,
                 CreateFunction,
                 CreateEndpoint,
                 CreatePipeline,

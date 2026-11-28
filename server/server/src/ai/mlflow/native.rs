@@ -466,6 +466,8 @@ async fn wanted_grants(app: &App, c: &WsCtx) -> Result<HashMap<(String, String),
             ("experiment", Kind::Experiment) => "experiment",
             ("model", Kind::Model) => "registered_model",
             ("model", Kind::Prompt) => "prompt",
+            ("skill", Kind::Skill) => "skill",
+            ("mcp_server", Kind::McpServer) => "mcp_server",
             _ => continue,
         };
         if let Some(permission) = level(app, c, &target).await? {

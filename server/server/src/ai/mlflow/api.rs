@@ -185,6 +185,22 @@ async fn handle_in(
     let body: Bytes = axum::body::to_bytes(body, service::MAX_BODY)
         .await
         .map_err(|_| Error::Invalid("the request is too large".into()))?;
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    if op == model::Op::SkillVersionCreate
+        && content_type.is_some_and(|ct| ct.to_ascii_lowercase().starts_with("multipart/form-data"))
+    {
+        let answer = super::skills::version_create_multipart(
+            &app,
+            &c,
+            path.trim_matches('/'),
+            content_type.unwrap_or("multipart/form-data"),
+            body.to_vec(),
+        )
+        .await?;
+        return Ok(Json(answer).into_response());
+    }
     let query = pairs(query);
     let json: Value = if body.is_empty() {
         Value::Null
@@ -203,7 +219,11 @@ async fn handle_in(
     // What a person has just made is theirs in `MLflow`'s own roles too, before they look at it there.
     let made = matches!(
         op,
-        model::Op::ExperimentCreate | model::Op::RegisteredModelCreate
+        model::Op::ExperimentCreate
+            | model::Op::RegisteredModelCreate
+            | model::Op::SkillCreate
+            | model::Op::SkillBulkRegister
+            | model::Op::McpServerCreate
     );
     if made {
         let synced = super::native::sync_person(&app, &c).await;

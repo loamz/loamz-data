@@ -14,6 +14,8 @@ pub enum Kind {
     Experiment,
     Model,
     Prompt,
+    Skill,
+    McpServer,
     Function,
     /// Several steps with dependencies, run by Airflow (proposal 0014); named and granted like a table.
     Pipeline,
@@ -33,6 +35,8 @@ impl Kind {
             Self::Experiment => "experiment",
             Self::Model => "model",
             Self::Prompt => "prompt",
+            Self::Skill => "skill",
+            Self::McpServer => "mcp_server",
             Self::Function => "function",
             Self::Pipeline => "pipeline",
             Self::Endpoint => "endpoint",
@@ -51,6 +55,8 @@ impl Kind {
             "experiment" => Self::Experiment,
             "model" => Self::Model,
             "prompt" => Self::Prompt,
+            "skill" => Self::Skill,
+            "mcp_server" => Self::McpServer,
             "function" => Self::Function,
             "pipeline" => Self::Pipeline,
             "endpoint" => Self::Endpoint,
@@ -77,6 +83,8 @@ impl Kind {
             | Self::Experiment
             | Self::Model
             | Self::Prompt
+            | Self::Skill
+            | Self::McpServer
             | Self::Function
             | Self::Pipeline
             | Self::Endpoint
