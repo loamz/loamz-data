@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the agents server's own client in the running local Keycloak, the way the realm template does, so token exchange can be
 tried without re-importing the realm: client loamz-agents (confidential, standard token exchange on, audience loamz-data), and
-the test client names loamz-agents in its tokens' audience. The client's secret goes to .dev/agents-client-secret (mode 600) and is
+the console's and the test client's tokens name loamz-agents in their audience. The client's secret goes to .dev/agents-client-secret (mode 600) and is
 never printed. Running it again keeps what exists. Development only.
 
   deploy/dev/agents_client.py
@@ -49,9 +49,11 @@ def main():
     fd = os.open(OUT, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.write(fd, secret.encode())
     os.close(fd)
-    test = next((c for c in api("GET", "/clients?clientId=loamz-data-test") or []), None)
-    if test:
-        api("POST", f"/clients/{test['id']}/protocol-mappers/models", audience("loamz-agents"))
+    # The console's browser tokens (and the test client's) name loamz-agents too: the console calls the agents server with the person's token.
+    for name in ("loamz-data", "loamz-data-test"):
+        client = next((c for c in api("GET", f"/clients?clientId={name}") or []), None)
+        if client:
+            api("POST", f"/clients/{client['id']}/protocol-mappers/models", audience("loamz-agents"))
     print("the loamz-agents client is in place; its secret is in .dev/agents-client-secret")
 
 
