@@ -684,13 +684,15 @@ pub async fn delete_ui_sessions_of_person(c: &mut sqlx::AnyConnection, person: &
     Ok(())
 }
 
-/// Keeps a person's newest `keep` sessions of `MLflow`'s screens in a workspace and ends the rest (and any that have run out).
+/// Keeps a person's newest `keep` sessions of the framed screens in a workspace and ends the rest (and any that have run out). Rows living no
+/// longer than `short_ms` are the framed tools' own query tokens, not sessions: they neither count nor are ended here.
 pub async fn trim_ui_sessions(
     c: &mut sqlx::AnyConnection,
     workspace: &str,
     person: &str,
     keep: i64,
     now: i64,
+    short_ms: i64,
 ) -> Result<()> {
     sqlx::query("DELETE FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 AND expires_ms < $3")
         .bind(workspace)
@@ -699,12 +701,13 @@ pub async fn trim_ui_sessions(
         .execute(&mut *c)
         .await?;
     sqlx::query(
-        "DELETE FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 AND id_hash NOT IN \
-         (SELECT id_hash FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 ORDER BY created_ms DESC LIMIT $3)",
+        "DELETE FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 AND expires_ms - created_ms > $4 AND id_hash NOT IN \
+         (SELECT id_hash FROM mlflow_ui_sessions WHERE workspace_id = $1 AND person = $2 AND expires_ms - created_ms > $4 ORDER BY created_ms DESC LIMIT $3)",
     )
     .bind(workspace)
     .bind(person)
     .bind(keep)
+    .bind(short_ms)
     .execute(&mut *c)
     .await?;
     Ok(())

@@ -117,6 +117,7 @@ pub async fn redeem(app: &App, ticket: &str, forwarded_host: &str) -> Result<Ope
         &session.person,
         MAX_SESSIONS,
         now,
+        TOOL_TOKEN_MS,
     )
     .await?;
     uow.commit().await?;

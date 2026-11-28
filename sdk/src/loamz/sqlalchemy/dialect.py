@@ -1,5 +1,5 @@
-"""The ``loamz`` SQLAlchemy dialect (proposal 0019). Names are ``catalog.schema.table``: a schema is shown as ``catalog.schema`` and written back as
-``"catalog"."schema"."table"``."""
+"""The ``loamz`` SQLAlchemy dialect (proposal 0019). Names are ``catalog.schema.table``. A connection with a catalog (Superset's catalog dropdown) lists
+that catalog's schemas by their own names; without one a schema is shown as ``catalog.schema``. Either is written back as ``"catalog"."schema"."table"``."""
 
 from __future__ import annotations
 
@@ -64,8 +64,9 @@ class LoamzDialect(default.DefaultDialect):
             raise ValueError("a Loamz connection is loamz://<workspace id>@<host>[:port]/?scheme=https")
         host = f"{url.host}:{url.port}" if url.port else url.host
         args = {"host": host, "workspace": url.username, "scheme": str(url.query.get("scheme", "https"))}
-        if url.query.get("compute"):
-            args["compute"] = str(url.query["compute"])
+        for option in ("compute", "catalog"):
+            if url.query.get(option):
+                args[option] = str(url.query[option])
         return [], args
 
     def do_ping(self, dbapi_connection: Any) -> bool:
@@ -75,19 +76,32 @@ class LoamzDialect(default.DefaultDialect):
         return "AUTOCOMMIT"
 
     # ---- reflection, from the catalog the person may see
+    def get_catalog_names(self, connection: Any, **kw: Any) -> list[str]:
+        # Superset lists them while a connection is being set up, by no person: there is nothing to see then.
+        if not connection.connection.signed_in:
+            return []
+        return sorted(c["name"] for c in connection.connection.catalog_children() if c.get("kind") == "catalog")
+
     def _schemas(self, connection: Any) -> dict[str, str]:
+        """Every schema the person sees, by `catalog.schema`, and by its own name too within the connection's catalog."""
         raw = connection.connection
+        current = raw.catalog
         found: dict[str, str] = {}
+        if not raw.signed_in:
+            return found
         for catalog in raw.catalog_children():
             if catalog.get("kind") != "catalog":
                 continue
             for schema in raw.catalog_children(catalog["id"]):
                 if schema.get("kind") == "schema":
                     found[f"{catalog['name']}.{schema['name']}"] = schema["id"]
+                    if catalog["name"] == current:
+                        found[schema["name"]] = schema["id"]
         return found
 
     def get_schema_names(self, connection: Any, **kw: Any) -> list[str]:
-        return sorted(self._schemas(connection))
+        within = bool(connection.connection.catalog)
+        return sorted(name for name in self._schemas(connection) if ("." not in name) == within)
 
     def get_table_names(self, connection: Any, schema: str | None = None, **kw: Any) -> list[str]:
         schemas = self._schemas(connection)

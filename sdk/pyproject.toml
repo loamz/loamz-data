@@ -44,6 +44,9 @@ git-credential-loamz = "loamz.git_credential:main"
 [project.entry-points."sqlalchemy.dialects"]
 loamz = "loamz.sqlalchemy.dialect:LoamzDialect"
 
+[project.entry-points."superset.db_engine_specs"]
+loamz = "loamz.sqlalchemy.superset:LoamzEngineSpec"
+
 [project.entry-points."mlflow.request_auth_provider"]
 loamz = "loamz.mlflow_auth:LoamzAuthProvider"
 

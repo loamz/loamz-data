@@ -2327,6 +2327,15 @@ async fn a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all(s: Serve
     assert_ne!(first, second);
     assert_eq!(status(first.clone()).await, 200);
     assert_eq!(status(second.clone()).await, 200);
+    // The short token a framed tool queries with is not a session: opening more screens must not take it away.
+    let identity =
+        loamz_data_server::governance::context::identity_of(&s.app, &common::token(&ana()))
+            .await
+            .unwrap();
+    let tool =
+        loamz_data_server::governance::workspaces::ui_session::tool_token(&s.app, &identity, &l.ws)
+            .await
+            .unwrap();
     // Only the newest five are kept.
     let mut all = vec![first.clone(), second.clone()];
     for _ in 0..5 {
@@ -2335,6 +2344,14 @@ async fn a_person_may_hold_a_few_sessions_and_signing_out_ends_them_all(s: Serve
     assert_eq!(status(first).await, 401, "the oldest went");
     assert_eq!(status(second).await, 401);
     assert_eq!(status(all[6].clone()).await, 200);
+    assert!(
+        loamz_data_server::governance::workspaces::ui_session::authenticate_tool_token(
+            &s.app, &tool
+        )
+        .await
+        .is_ok(),
+        "a tool token outlives other sessions being trimmed"
+    );
     // Bob's are his own: signing out is for the person who signs out.
     s.assign(&l.ws, &[&bob()]).await;
     let bobs = ui_cookie_for(&s, &l.ws, &bob()).await;

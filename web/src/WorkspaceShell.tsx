@@ -180,7 +180,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             </div>
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
             <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
-            <SidebarGroup label="SQL">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
+            <SidebarGroup label="BI">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
             <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
             <SidebarGroup label="AI/ML">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
           </Sidebar>

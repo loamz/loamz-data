@@ -80,3 +80,12 @@ def test_a_schema_with_a_dot_is_written_as_three_names():
 def test_the_dbapi_binds_question_marks_only_outside_quotes():
     assert dbapi._bind("select '?' , ? , \"a?\"", (7,)) == "select '?' , 7 , \"a?\""
     assert dbapi._bind("x ?", (None,)) == "x NULL"
+
+
+def test_within_a_catalog_schemas_go_by_their_own_names():
+    eng = sa.create_engine("loamz://ws1@data.test:8020/?scheme=http&catalog=nyc", connect_args={"token": "bt_person", "transport": server([])})
+    insp = sa.inspect(eng)
+    assert insp.get_schema_names() == ["main"]
+    assert insp.get_table_names("main") == insp.get_table_names("nyc.main") == ["trips"]
+    with eng.connect() as conn:
+        assert conn.dialect.get_catalog_names(conn) == ["nyc"]

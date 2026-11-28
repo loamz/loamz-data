@@ -71,14 +71,21 @@ class Connection:
         workspace: str,
         scheme: str = "https",
         compute: str | None = None,
+        catalog: str | None = None,
         token: str | None = None,
         timeout: float = 120.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.workspace = workspace
         self._compute = compute  # the compute this connection runs on (none: the workspace picks one)
+        self.catalog = catalog  # the catalog a schema name is looked for in (none: schemas are named `catalog.schema`)
         self._token = token or os.environ.get("LOAMZ_TOKEN")
         self._http = httpx.Client(base_url=f"{scheme}://{host}", timeout=timeout, transport=transport)
+
+    @property
+    def signed_in(self) -> bool:
+        """Whether the connection speaks for a person: without one it sees nothing and runs nothing."""
+        return bool(self._token)
 
     # ---- DB-API
     def cursor(self) -> Cursor:

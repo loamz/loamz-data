@@ -245,6 +245,8 @@ pub async fn ensure_workspace(app: &App, workspace: &str) -> Result<()> {
                 "allow_cvas": false,
                 "allow_run_async": false,
                 "allow_file_upload": false,
+                // SQL Lab shows the workspace's catalogs and lets people switch between them.
+                "extra": "{\"allow_multi_catalog\": true}",
             })),
         )
         .await?;
@@ -388,13 +390,19 @@ async fn token_for(app: &App, identity: &Identity, workspace: &str) -> Result<St
     let kept = KEPT.get_or_init(Mutex::default);
     let key = format!("{workspace}:{}", identity.subject);
     let now = now_ms();
-    if let Some((until, token)) = kept
+    let cached = kept
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&key)
-        && *until > now
+        .filter(|(until, _)| *until > now)
+        .map(|(_, token)| token.clone());
+    // Signing out ends the token while it is still kept here: ask before handing it on.
+    if let Some(token) = cached
+        && ui_session::authenticate_tool_token(app, &token)
+            .await
+            .is_ok()
     {
-        return Ok(token.clone());
+        return Ok(token);
     }
     let token = ui_session::tool_token(app, identity, workspace).await?;
     kept.lock()

@@ -59,7 +59,7 @@ SOURCE = (
     "CAST(round(distance) AS INTEGER) AS miles, distance, fare FROM nyc.main.trips"
 )
 dataset = existing("dataset", "table_name", f"taxi_trips_{ws[:8]}") or su(
-    "POST", "dataset/", {"database": database, "schema": "nyc.main", "table_name": f"taxi_trips_{ws[:8]}", "sql": SOURCE}
+    "POST", "dataset/", {"database": database, "catalog": "nyc", "schema": "main", "table_name": f"taxi_trips_{ws[:8]}", "sql": SOURCE}
 )["id"]
 if isinstance(dataset, dict):
     dataset = dataset["id"]
