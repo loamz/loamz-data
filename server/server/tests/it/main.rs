@@ -8,6 +8,7 @@ mod alerts;
 mod api;
 mod compute;
 mod compute_choice;
+mod connections;
 mod erase;
 mod functions;
 mod gateway;

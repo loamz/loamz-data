@@ -314,3 +314,102 @@ async fn duckdb_is_locked_down_even_if_a_statement_got_past_the_parser() {
         serde_json::from_str(&std::fs::read_to_string(ws.join("result.json")).unwrap()).unwrap();
     assert_eq!(v["rows"][0][0], 42, "{v}");
 }
+
+/// Even with an egress door, a sandboxed job reaches ONLY its declared Postgres via the Unix socket
+/// (with no password inside the sandbox) and cannot reach any other host or port.
+#[tokio::test]
+#[ignore = "requires a configured gVisor runtime, root filesystem, and dev Postgres on 127.0.0.1:55434"]
+async fn egress_door_reaches_declared_postgres_and_nothing_else() {
+    use loamz_runner::egress::{EgressDoors, EgressGrant};
+    let lab = lab();
+    let egress_dir = lab.dir.join("egress");
+    let grant = EgressGrant {
+        name: "devpg".into(),
+        host: "127.0.0.1".into(),
+        port: 55434,
+        kind: "postgres".into(),
+        database: "data".into(),
+        username: "data".into(),
+        password: "data-dev-only".into(),
+        allowed_hosts: vec!["127.0.0.1".into()],
+    };
+    let doors = EgressDoors::start(&egress_dir, &[grant]).unwrap();
+
+    let ws = lab.dir.join("egress-ws");
+    let user = if lab.rootless {
+        User::MappedRoot
+    } else {
+        User::Nobody
+    };
+    prepare_workspace(&ws, user).unwrap();
+    let job_dir = lab.dir.join("egress-job");
+    std::fs::create_dir_all(&job_dir).unwrap();
+    std::fs::write(
+        job_dir.join("loamz_doors.py"),
+        loamz_runner::work::LOAMZ_DOORS,
+    )
+    .unwrap();
+
+    let code = r#"
+import socket, struct, sys
+sys.path.insert(0, '/inputs/job')
+import loamz_doors
+
+# 1. Direct network to Postgres or external IP must fail (sandbox has no network).
+for addr in [('127.0.0.1', 55434), ('1.1.1.1', 80)]:
+    try:
+        s = socket.create_connection(addr, timeout=2.0)
+        s.close()
+        sys.exit(f"unexpected direct connection to {addr}")
+    except OSError:
+        pass
+
+# 2. Declared egress door succeeds without password inside the sandbox.
+host, port = loamz_doors.egress('devpg')
+s = socket.create_connection((host, port), timeout=5.0)
+params = b'user\x00nobody\x00database\x00data\x00\x00'
+s.sendall(struct.pack('!II', 8 + len(params), 196608) + params)
+buf = s.recv(4096)
+assert buf.startswith(b'R\x00\x00\x00\x08\x00\x00\x00\x00'), f"expected AuthenticationOk, got {buf!r}"
+s.sendall(b'Q\x00\x00\x00\x0dSELECT 1\x00')
+resp = s.recv(4096)
+assert b'1' in resp, f"expected SELECT 1 result, got {resp!r}"
+s.sendall(b'X\x00\x00\x00\x04')
+s.close()
+print("EGRESS_OK")
+"#;
+    let sandbox = Sandbox {
+        rootfs: lab.rootfs.clone(),
+        inputs: vec![("job".into(), job_dir), ("egress".into(), egress_dir)],
+        workspace: ws,
+        function_workspace: false,
+        python_path: vec![],
+        secrets: vec![],
+        args: vec!["python3".into(), "-c".into(), code.into()],
+        memory_bytes: 256 << 20,
+        pids_max: 32,
+        cpu_millis: 1000,
+        user,
+    };
+    let config = oci_config(&sandbox).unwrap();
+    verify(&config, user).unwrap();
+    let bundle = lab.dir.join("egress-bundle");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("config.json"), config.to_string()).unwrap();
+    let (cmd, clean) = lab.gv.commands(&bundle, "egress-test");
+    let o = run(
+        cmd,
+        Duration::from_secs(30),
+        std::future::pending(),
+        Some(clean),
+    )
+    .await
+    .unwrap();
+    doors.close().await;
+    assert_eq!(o.exit_code, 0, "{}", show(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("EGRESS_OK"),
+        "{}",
+        show(&o)
+    );
+}

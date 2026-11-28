@@ -286,6 +286,7 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
         reads: read_ids,
         python_path: Vec::new(),
         secrets: Vec::new(),
+        connections: Vec::new(),
         commit: None,
         output,
         table_writes: Vec::new(),

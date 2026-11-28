@@ -2959,6 +2959,87 @@ paths:
           $ref: '#/components/responses/Problem'
         '429':
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/connections:
+    get:
+      summary: List external database connections in the workspace (admins see details without passwords; members see names and kinds).
+      parameters:
+      - *id002
+      responses:
+        '200':
+          description: List of connections.
+    post:
+      summary: Create an external database connection (admin only). Stores the password in OpenBao by reference.
+      parameters:
+      - *id002
+      responses:
+        '201':
+          description: Connection created.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/connections/{name}:
+    get:
+      summary: Get an external database connection (admin only; never returns password).
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Connection record.
+        '404':
+          $ref: '#/components/responses/Problem'
+    put:
+      summary: Update an external database connection or rotate its password (admin only).
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Connection updated.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      summary: Delete an external database connection and its OpenBao secret (admin only).
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Connection deleted.
+        '404':
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{ws}/connections/{name}/test:
+    post:
+      summary: Test an external database connection by running SELECT 1 through the runner's egress door (admin only).
+      parameters:
+      - *id002
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Test result with server version and discovered tables.
+        '404':
+          $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/imports:
     post:
       summary: >-

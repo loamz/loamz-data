@@ -567,6 +567,9 @@ pub struct JobRequest {
     /// Names of the workspace's secrets this job is handed, as environment variables `LOAMZ_SECRET_<NAME>` (see `secrets`). At most 8.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// Names of external connections this job reaches through the runner's egress door. At most 8.
+    #[serde(default)]
+    pub connections: Vec<String>,
     /// Commit what the script leaves in `/workspace/out` to a person's volume, under `threads/<thread>/runs/<run id>/`, each file with
     /// "create only" so nothing is overwritten. Needs `WRITE` on the volume. One such job runs per thread at a time. The run's result
     /// lists the files that were committed and the ones that were not.
@@ -1527,6 +1530,7 @@ pub async fn prepare_maintenance(
         reads: Vec::new(),
         python_path: Vec::new(),
         secrets: Vec::new(),
+        connections: Vec::new(),
         commit: None,
         output: String::new(),
         fetch: None,
@@ -1679,6 +1683,7 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
         reads: Vec::new(),
         python_path: Vec::new(),
         secrets: Vec::new(),
+        connections: Vec::new(),
         commit: None,
         output: String::new(),
         table_writes: vec![req.target.clone()],
@@ -1980,6 +1985,7 @@ async fn submit_job_inner(
         && table_writes.is_empty()
         && commit.is_null()
         && ctx.function_call.is_none()
+        && req.connections.is_empty()
     {
         return Err(Error::Invalid(
             "a job needs somewhere to leave its results: an output volume or a table to write"
@@ -2009,7 +2015,8 @@ async fn submit_job_inner(
         .map_err(Error::Invalid)?;
     let title = job_title(&req.title, &req.script);
     super::secrets::check_names(app, &ctx.workspace.id, &req.secrets).await?;
-    let mut spec = json!({"as": As::of(ctx.identity), "secrets": req.secrets, "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
+    super::connections::service::ensure_exist(app, &ctx.workspace.id, &req.connections).await?;
+    let mut spec = json!({"as": As::of(ctx.identity), "secrets": req.secrets, "connections": req.connections, "script": req.script, "inputs": inputs, "reads": read_specs, "python_path": python_specs, "output": output_id, "commit": commit, "table_writes": table_writes, "memory_mb": limits.memory_mb, "cpu_millis": limits.cpu_millis, "timeout_s": limits.timeout_s});
     if let Some(call) = &ctx.function_call {
         spec["function_args"] = call.arguments.clone();
         spec["function_id"] = json!(call.id);
@@ -2330,6 +2337,8 @@ pub struct Lease {
     pub storage: Option<Value>,
     /// The secrets the job asked for, as environment variable name to value: read from the vault now, never stored with the run.
     pub secrets: std::collections::BTreeMap<String, String>,
+    /// External connections this job is allowed to reach through the runner's egress door.
+    pub egress: Vec<super::connections::model::EgressGrant>,
 }
 
 /// The tables a run reads, by id.
@@ -2961,12 +2970,48 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
             return Ok(None);
         }
     };
+    let conn_names: Vec<String> = spec["connections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(str::to_owned))
+        .collect();
+    let egress = match super::connections::service::egress_grants(
+        app,
+        &run.workspace_id,
+        &conn_names,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(run = %run.id, error = ?e, "could not prepare a run's egress grants");
+            let why = match e {
+                Error::Internal(_) | Error::Unavailable(_) => {
+                    "the connection secrets service did not answer, so this run could not start: try again"
+                        .to_owned()
+                }
+                other => other.to_string(),
+            };
+            let report = Report {
+                state: "failed".into(),
+                exit_code: -1,
+                stdout: String::new(),
+                stderr: String::new(),
+                result: String::new(),
+                error: why,
+            };
+            complete(app, target, &run.id, report).await?;
+            return Ok(None);
+        }
+    };
     Ok(Some(Lease {
         run,
         token,
         limits,
         storage,
         secrets,
+        egress,
     }))
 }
 
@@ -2978,6 +3023,7 @@ async fn lease_serve(app: &App, target: &Target, run: Run) -> Result<Option<Leas
             token: String::new(),
             storage: None,
             secrets: std::collections::BTreeMap::new(),
+            egress: Vec::new(),
         })),
         Err(error) => {
             tracing::warn!(run = %run.id, error = ?error, "serving run could not be authorized");
