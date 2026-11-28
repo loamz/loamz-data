@@ -54,7 +54,7 @@ export function Compute({ ws, me }: { ws: string; me: api.Me | undefined }) {
       cell: (c) => (
         <span className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           {info?.admin && c.kind === "serverless" && <PowerButton ws={ws} compute={c} state={computeState(c, now)} onChanged={reload} />}
-          <Button variant="secondary" size="sm" onClick={() => go({ screen: "sql", ws })}>
+          <Button variant="secondary" size="sm" onClick={() => go({ screen: "dashboards", ws, to: "sqllab/" })}>
             <TerminalSquare /> Query
           </Button>
           {info?.admin && (

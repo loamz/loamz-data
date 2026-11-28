@@ -45,7 +45,6 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
   const [loading, setLoading] = useState(false);
 
   const [catalogHits, setCatalogHits] = useState<api.SearchHit[]>([]);
-  const [savedQueries, setSavedQueries] = useState<api.SavedQuery[]>([]);
   const [schedules, setSchedules] = useState<api.Schedule[]>([]);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -74,7 +73,6 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
     } else {
       setQuery("");
       setCatalogHits([]);
-      setSavedQueries([]);
       setSchedules([]);
     }
   }, [open]);
@@ -84,7 +82,6 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
     const q = query.trim();
     if (!q) {
       setCatalogHits([]);
-      setSavedQueries([]);
       setSchedules([]);
       setLoading(false);
       return;
@@ -95,23 +92,18 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
 
     const timer = setTimeout(async () => {
       try {
-        const [hits, queries, scheds] = await Promise.all([
+        const [hits, scheds] = await Promise.all([
           api.search(ws, { q }).catch(() => []),
-          api.savedQueries(ws).catch(() => []),
           api.schedules(ws).catch(() => []),
         ]);
 
         if (cancelled) return;
 
-        const filteredQueries = queries.filter((item) =>
-          item.name.toLowerCase().includes(q.toLowerCase())
-        );
         const filteredScheds = scheds.filter((item) =>
           item.name.toLowerCase().includes(q.toLowerCase())
         );
 
         setCatalogHits(hits);
-        setSavedQueries(filteredQueries);
         setSchedules(filteredScheds);
         setSelectedIndex(0);
       } finally {
@@ -128,8 +120,8 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
   // Grouped search results
   const groups: SearchGroup[] = useMemo(() => {
     if (!query.trim()) return [];
-    return groupSearchResults(catalogHits, savedQueries, schedules);
-  }, [query, catalogHits, savedQueries, schedules]);
+    return groupSearchResults(catalogHits, schedules);
+  }, [query, catalogHits, schedules]);
 
   const flatItems: SearchResultItem[] = useMemo(() => {
     return flattenSearchGroups(groups);

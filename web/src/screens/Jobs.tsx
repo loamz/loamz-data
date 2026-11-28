@@ -448,7 +448,7 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
                   <Button variant="primary" onClick={() => go({ screen: "files", ws })}>
                     <FileCode /> Start from a file
                   </Button>
-                  <Button variant="secondary" onClick={() => go({ screen: "sql", ws })}>
+                  <Button variant="secondary" onClick={() => go({ screen: "dashboards", ws, to: "sqllab/" })}>
                     <TerminalSquare /> Start from SQL
                   </Button>
                 </div>

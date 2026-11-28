@@ -23,7 +23,6 @@ import {
   ObjectHeader,
   Page,
   PageEmpty,
-  Select,
   Tabs,
   TabsContent,
   TabsList,
@@ -61,12 +60,10 @@ function isAlertOwner(alert: api.Alert, me?: api.Me | null): boolean {
 export function AlertDetail({
   ws,
   id,
-  queryId,
   me,
 }: {
   ws: string;
   id?: string;
-  queryId?: string;
   me?: api.Me | null;
 }) {
   const isNew = !id;
@@ -75,7 +72,6 @@ export function AlertDetail({
   // Form states
   const [name, setName] = useState("");
   const [sql, setSql] = useState("SELECT count(*) AS total FROM nyc.main.orders");
-  const [selectedQueryId, setSelectedQueryId] = useState<string>(queryId ?? "");
   const [condition, setCondition] = useState<api.AlertCondition>({
     column: "total",
     op: ">",
@@ -94,10 +90,6 @@ export function AlertDetail({
 
   const wsLoad = useLoad(() => api.workspace(ws).catch(() => null), ws);
   const isAdmin = Boolean(wsLoad.data?.admin);
-
-  // Load saved queries for the query picker
-  const savedQueriesLoad = useLoad(() => api.savedQueries(ws), ws);
-  const savedQueries = savedQueriesLoad.data ?? [];
 
   // Load existing alert if editing
   const alertLoad = useLoad(
@@ -121,7 +113,6 @@ export function AlertDetail({
     if (alert) {
       setName(alert.name);
       setSql(alert.sql ?? "");
-      setSelectedQueryId(alert.query_id ?? "");
       if (alert.condition) {
         setCondition(JSON.parse(JSON.stringify(alert.condition)));
       }
@@ -132,30 +123,6 @@ export function AlertDetail({
       }
     }
   }, [alert]);
-
-  // If queryId is supplied on creation, populate SQL from that saved query
-  useEffect(() => {
-    if (isNew && queryId && savedQueries.length > 0) {
-      const q = savedQueries.find((x) => x.id === queryId);
-      if (q) {
-        setName(`Alert for ${q.name}`);
-        setSql(q.sql);
-        setSelectedQueryId(q.id);
-      }
-    }
-  }, [isNew, queryId, savedQueries]);
-
-  const handlePickSavedQuery = (qId: string) => {
-    setSelectedQueryId(qId);
-    if (!qId) return;
-    const q = savedQueries.find((x) => x.id === qId);
-    if (q) {
-      setSql(q.sql);
-      if (!name || name === "New alert") {
-        setName(`Alert for ${q.name}`);
-      }
-    }
-  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -502,26 +469,6 @@ export function AlertDetail({
                       placeholder="e.g. Daily order anomalies"
                     />
                   </label>
-
-                  {isOwner && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-foreground">Saved query</span>
-                        <span className="text-2xs text-muted">
-                          Pick an existing query or write custom SQL below
-                        </span>
-                      </div>
-                      <Select
-                        aria-label="Pick saved query"
-                        value={selectedQueryId}
-                        onValueChange={handlePickSavedQuery}
-                        options={[
-                          { value: "", label: "(Custom SQL statement)" },
-                          ...savedQueries.map((q) => ({ value: q.id, label: q.name })),
-                        ]}
-                      />
-                    </div>
-                  )}
 
                   <div className="space-y-1.5">
                     <span className="text-xs font-medium text-foreground">SQL query statement</span>

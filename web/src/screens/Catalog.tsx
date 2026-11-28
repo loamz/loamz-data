@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { Body, Button, DataTable, DetailBlock, DetailRow, Dialog, DialogContent, DialogFooter, Menu, MenuContent, MenuItem, MenuTrigger, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, TreePane, WithRail, Badge, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
 import { go } from "@/route";
-import { openInEditor } from "@/sqlTabs";
 import { AccessList } from "@/components/AccessList";
 import { CatalogCompute } from "@/components/CatalogCompute";
 import { TableRules } from "@/components/TableRules";
@@ -341,8 +340,17 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
                 <Button variant="secondary" onClick={() => setImporting(true)}>
                   <Upload /> Import from a file
                 </Button>
-                <Button variant="primary" onClick={() => openInEditor(ws, `SELECT * FROM ${fullName} LIMIT 100`, item.name)}>
-                  <TerminalSquare /> Query
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    go({
+                      screen: "dashboards",
+                      ws,
+                      to: `loamz/sql?sql=${encodeURIComponent(`SELECT * FROM ${fullName} LIMIT 100`)}&catalog=${encodeURIComponent(names[0])}&schema=${encodeURIComponent(names[1])}`,
+                    })
+                  }
+                >
+                  <TerminalSquare /> Open in SQL
                 </Button>
               </>
             )}

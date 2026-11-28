@@ -95,13 +95,14 @@ export function Run({ ws, id }: { ws: string; id: string }) {
   }
   if (!r) return <Body><p className="text-sm text-muted">Loading…</p></Body>;
 
-  const back = r.kind === "job" ? { label: "Runs", to: "runs" as const } : { label: "Query history", to: "history" as const };
   const crumbs = r.schedule_id
     ? [
         { label: "Jobs", onClick: () => go({ screen: "jobs", ws }) },
         { label: scheduleLoad.data?.name ?? "Job", onClick: () => go({ screen: "job", ws, id: r.schedule_id! }) },
       ]
-    : [{ label: back.label, onClick: () => go({ screen: back.to, ws }) }];
+    : r.kind === "job"
+      ? [{ label: "Runs", onClick: () => go({ screen: "runs", ws }) }]
+      : [{ label: "SQL editor", onClick: () => go({ screen: "dashboards", ws, to: "sqllab/" }) }];
 
   const isImport = isImportJob(r.spec?.script);
   const importInfo = isImport ? parseImportJob(r.spec?.script ?? "", r.stdout, r.title) : null;
