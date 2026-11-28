@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import logging
 
+from loamz_superset.cache import scope
 from superset.security import SupersetSecurityManager
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,7 @@ class LoamzSecurityManager(SupersetSecurityManager):
         # The person's short token for the Data server travels with the person for this request (SQL Lab runs a statement in a worker thread,
         # where the request is gone but the user is not): the connection mutator in superset_config reads it from there.
         if user is not None:
+            g.loamz_cache_scope = scope(who)
             user.loamz_token = request.headers.get("X-Loamz-Token")
         return user
 
@@ -124,7 +126,9 @@ class LoamzSecurityManager(SupersetSecurityManager):
     def _person(self, person: str, workspace: str, tier: str, name: str, email: str) -> Any:
         if workspace == SERVICE_WORKSPACE:
             return self._service(person)
-        username = f"{person}@{workspace}"[:64]
+        username = f"{person}@{workspace}"
+        if len(username) > 64:
+            username = hashlib.sha256(username.encode()).hexdigest()
         user = self.find_user(username=username)
         self._provision(username, workspace, tier, name or person, email)
         return self.find_user(username=username)

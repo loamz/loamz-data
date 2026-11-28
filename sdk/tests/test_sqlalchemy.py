@@ -89,3 +89,32 @@ def test_within_a_catalog_schemas_go_by_their_own_names():
     assert insp.get_table_names("main") == insp.get_table_names("nyc.main") == ["trips"]
     with eng.connect() as conn:
         assert conn.dialect.get_catalog_names(conn) == ["nyc"]
+
+
+def test_a_waiting_statement_reports_the_run_id_without_resubmitting(monkeypatch):
+    # Move only this module's clock so the production waiting limit need not elapse.
+    from types import SimpleNamespace
+
+    moments = iter([0, 89.8, 90])
+    monkeypatch.setattr(dbapi, "time", SimpleNamespace(monotonic=lambda: next(moments), sleep=lambda _: None))
+    requests = []
+
+    def queued(request):
+        requests.append(request)
+        return httpx.Response(202, json={"id": "run-123", "state": "queued"})
+
+    conn = dbapi.Connection(host="data.test", workspace="ws1", token="bt_person",
+                            statement_timeout=90, transport=httpx.MockTransport(queued))
+    with pytest.raises(dbapi.OperationalError, match="Follow Loamz run run-123 in Runs"):
+        conn.run_statement("select 1")
+    assert [request.method for request in requests] == ["POST"]
+    assert json.loads(requests[0].content)["wait_s"] == 60
+
+
+def test_a_timed_out_run_is_terminal():
+    def expired(_):
+        return httpx.Response(200, json={"id": "r1", "state": "timed_out", "error": "compute timed out"})
+
+    conn = dbapi.Connection(host="data.test", workspace="ws1", token="bt_person", transport=httpx.MockTransport(expired))
+    with pytest.raises(dbapi.ProgrammingError, match="compute timed out"):
+        conn.run_statement("select 1")

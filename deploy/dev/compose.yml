@@ -82,6 +82,15 @@ services:
       keycloak:
         condition: service_healthy
 
+  # Each Superset process gets its own container and an ephemeral host port (scripts/lib-superset.sh).
+  superset-redis:
+    profiles: [superset]
+    image: redis:7-alpine
+    command: ["redis-server", "--aclfile", "/etc/redis/superset.acl", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - ${LOAMZ_SUPERSET_REDIS_ACL:-/dev/null}:/etc/redis/superset.acl:ro
+    networks: [superset-cache]
+
   # The door in front of the Workspace editors (one container per person, started by the Data server from the image `loamz-ide:dev`,
   # built by scripts/build-ide-image.sh). Shares the private network `loamz-ide` with the editors (nothing else reaches them) and reaches the Data server through the host gateway.
   ide-door:
@@ -98,6 +107,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
 
 networks:
+  superset-cache:
   loamz-ide:
     name: loamz-ide
 

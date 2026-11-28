@@ -399,7 +399,7 @@ fn passed(path: &str, method: &Method) -> bool {
         || path.starts_with("api/v1/role"))
 }
 
-/// One person's token for Superset to hand the Data API, kept for four of its five minutes.
+/// One person's token for Superset to hand the Data API, reused for three of its five minutes so a 90-second statement can finish.
 async fn token_for(app: &App, identity: &Identity, workspace: &str) -> Result<String> {
     static KEPT: OnceLock<Mutex<HashMap<String, (i64, String)>>> = OnceLock::new();
     let kept = KEPT.get_or_init(Mutex::default);
@@ -422,7 +422,7 @@ async fn token_for(app: &App, identity: &Identity, workspace: &str) -> Result<St
     let token = ui_session::tool_token(app, identity, workspace).await?;
     kept.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key, (now + 4 * 60_000, token.clone()));
+        .insert(key, (now + 3 * 60_000, token.clone()));
     Ok(token)
 }
 

@@ -74,12 +74,15 @@ class Connection:
         catalog: str | None = None,
         token: str | None = None,
         timeout: float = 120.0,
+        statement_timeout: float = 600.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.workspace = workspace
         self._compute = compute  # the compute this connection runs on (none: the workspace picks one)
         self.catalog = catalog  # the catalog a schema name is looked for in (none: schemas are named `catalog.schema`)
-        self._token = token or os.environ.get("LOAMZ_TOKEN")
+        self._statement_timeout = statement_timeout
+        self._timeout = timeout
+        self._token = token if token is not None else os.environ.get("LOAMZ_TOKEN")
         self._http = httpx.Client(base_url=f"{scheme}://{host}", timeout=timeout, transport=transport)
 
     @property
@@ -114,13 +117,29 @@ class Connection:
         return reply.json() if reply.content else {}
 
     def run_statement(self, sql: str, limit: int = 100000) -> tuple[list[tuple[str, str]], list[list[Any]]]:
-        run = self._call("POST", "/sql/statements", json={"sql": sql, "limit": limit, "wait_s": 60, **({"target": self._compute} if self._compute else {})})
-        started = time.monotonic()
-        while run.get("state") not in ("succeeded", "failed", "cancelled", "canceled"):
-            if time.monotonic() - started > 600:
-                raise OperationalError("the statement did not finish in ten minutes")
-            time.sleep(0.5)
-            run = self._call("GET", f"/runs/{run['id']}")
+        deadline = time.monotonic() + self._statement_timeout
+        wait_s = min(60, max(0, int(self._statement_timeout) - 1))
+        request = {"sql": sql, "limit": limit, "wait_s": wait_s}
+        if self._compute:
+            request["target"] = self._compute
+        try:
+            run = self._call("POST", "/sql/statements", json=request, timeout=min(self._timeout, self._statement_timeout))
+        except httpx.TimeoutException as error:
+            raise OperationalError("Loamz did not confirm the statement. Check Runs before retrying.") from error
+        while run.get("state") not in ("succeeded", "failed", "cancelled", "timed_out"):
+            run_id = run["id"]
+            waiting = f"Stopped waiting in Superset. Follow Loamz run {run_id} in Runs."
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OperationalError(waiting)
+            time.sleep(min(0.5, remaining))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OperationalError(waiting)
+            try:
+                run = self._call("GET", f"/runs/{run_id}", timeout=min(self._timeout, remaining))
+            except httpx.TimeoutException as error:
+                raise OperationalError(waiting) from error
         if run["state"] != "succeeded":
             raise ProgrammingError(run.get("error") or f"the statement ended {run['state']}")
         result = run.get("result") or {}
