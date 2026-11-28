@@ -199,6 +199,9 @@ async fn handle_in(
             body.to_vec(),
         )
         .await?;
+        if let Err(e) = super::native::sync_person(&app, &c).await {
+            tracing::warn!(error = ?e, "MLflow's roles could not be brought in step after a skill create");
+        }
         return Ok(Json(answer).into_response());
     }
     let query = pairs(query);
@@ -224,6 +227,7 @@ async fn handle_in(
             | model::Op::SkillCreate
             | model::Op::SkillBulkRegister
             | model::Op::McpServerCreate
+            | model::Op::McpServerVersionCreate
     );
     if made {
         let synced = super::native::sync_person(&app, &c).await;

@@ -39,7 +39,6 @@ fn data_mcp_endpoint(ctx: &WsCtx) -> Value {
         "transport_type": "streamable-http",
         "workspace": ctx.workspace.id,
         "server_version": "1.0.0",
-        "resolved_version": "1.0.0",
     })
 }
 
@@ -230,6 +229,15 @@ pub(super) async fn handle(
         Op::McpServerCreate => create(app, ctx, body).await,
         Op::McpServerSearch => search(app, ctx, query).await,
         Op::McpServerEndpointSearchAll => search_all_endpoints(app, ctx, query).await,
+        Op::McpServerVersionCreate => {
+            let (given, tail) = name_and_tail_in_path(path)?;
+            if given == DATA_MCP_NAME {
+                return Err(Error::Invalid(
+                    "the built-in Loamz Data MCP server cannot be modified".into(),
+                ));
+            }
+            version_create(app, ctx, given, tail, body).await
+        }
         Op::McpServerDelete => {
             let (given, _) = name_and_tail_in_path(path)?;
             if given == DATA_MCP_NAME {
@@ -278,7 +286,6 @@ pub(super) async fn handle(
             Ok(v)
         }
         Op::McpServerUpdate
-        | Op::McpServerVersionCreate
         | Op::McpServerVersionUpdate
         | Op::McpServerVersionDelete
         | Op::McpServerEndpointCreate
@@ -325,6 +332,98 @@ pub(super) async fn handle(
         }
         _ => Err(missing()),
     }
+}
+
+async fn version_create(
+    app: &App,
+    ctx: &WsCtx,
+    given: &str,
+    tail: &str,
+    body: &Value,
+) -> Result<Value> {
+    let parts = model::parse_mcp_name(given).ok_or_else(missing)?;
+    let org = &ctx.workspace.org_id;
+    let full: Vec<String> = parts.to_vec();
+    let mut created_schema_id: Option<String> = None;
+    if let Ok((entry, target)) = catalogs::resolve(app, &ctx.workspace.id, org, &full).await {
+        if entry.kind != Kind::McpServer {
+            return Err(missing());
+        }
+        iam::require(
+            app,
+            &ctx.identity,
+            org,
+            &ctx.sides,
+            Privilege::Modify,
+            &target,
+        )
+        .await?;
+    } else {
+        let schema_path = vec![parts[0].clone(), parts[1].clone()];
+        let (schema, target) = catalogs::resolve(app, &ctx.workspace.id, org, &schema_path).await?;
+        if schema.kind != Kind::Schema {
+            return Err(missing());
+        }
+        iam::require(
+            app,
+            &ctx.identity,
+            org,
+            &ctx.sides,
+            Privilege::CreateMcpServer,
+            &target,
+        )
+        .await?;
+        created_schema_id = Some(schema.id);
+    }
+    let up = upstream_path(ctx, given, tail);
+    let upstream_name = kept(ctx, given);
+    let mut b = body.clone();
+    if b.get("name").and_then(Value::as_str).is_some() {
+        b["name"] = json!(upstream_name);
+    }
+    if b["server_json"]
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some()
+    {
+        b["server_json"]["name"] = json!(upstream_name);
+    }
+    let mut made = send(app, Method::POST, &up, &[], Some(&b)).await?;
+    if let Some(schema_id) = created_schema_id {
+        let draft = Draft {
+            kind: Kind::McpServer,
+            parent_id: schema_id,
+            name: parts[2].clone(),
+            classification: String::new(),
+            placement: String::new(),
+            consistency: String::new(),
+            location: None,
+            table: None,
+        };
+        let entry = catalogs::create(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            org,
+            &ctx.sides,
+            draft,
+        )
+        .await?;
+        store::insert(
+            app.db.pool(),
+            &ctx.workspace.id,
+            "mcp_server",
+            &upstream_name,
+            &entry.id,
+            &ctx.identity.subject,
+        )
+        .await?;
+    }
+    show_field(ctx, &mut made, "name");
+    if made["server_json"].is_object() {
+        show_field(ctx, &mut made["server_json"], "name");
+    }
+    Ok(made)
 }
 
 async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {

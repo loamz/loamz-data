@@ -334,12 +334,23 @@ fn skill_route(method: &str, path: &str) -> Option<Op> {
     if rest == "bulk-register" {
         return (method == "POST").then_some(Op::SkillBulkRegister);
     }
-    if rest.starts_with('@') {
-        return None;
-    }
-    let (name, tail) = match rest.split_once('/') {
-        Some((n, t)) => (n, Some(t)),
-        None => (rest, None),
+    let (name, tail) = if let Some(after_at) = rest.strip_prefix('@') {
+        let (org, more) = after_at.split_once('/')?;
+        if org.is_empty() {
+            return None;
+        }
+        match more.split_once('/') {
+            Some((n, t)) => {
+                let full_len = 1 + org.len() + 1 + n.len();
+                (&rest[..full_len], Some(t))
+            }
+            None => (rest, None),
+        }
+    } else {
+        match rest.split_once('/') {
+            Some((n, t)) => (n, Some(t)),
+            None => (rest, None),
+        }
     };
     if name.is_empty() {
         return None;

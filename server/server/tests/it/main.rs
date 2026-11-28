@@ -21,6 +21,7 @@ mod mcp;
 mod mlflow;
 mod mlflow_models;
 mod mlflow_native;
+mod mlflow_registries;
 mod pipelines;
 mod pipelines_overview;
 mod quality;

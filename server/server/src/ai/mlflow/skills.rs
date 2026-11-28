@@ -33,6 +33,12 @@ fn kept(ctx: &WsCtx, public: &str) -> String {
 }
 
 fn show_name(ctx: &WsCtx, v: &mut Value) {
+    if let Some(org) = v["organization"].as_str().filter(|s| !s.is_empty())
+        && let Some(public_org) = super::native::shown_name(&ctx.workspace.id, org)
+    {
+        v["organization"] = json!(public_org);
+        return;
+    }
     if let Some(up) = v["name"].as_str()
         && let Some(public) = super::native::shown_name(&ctx.workspace.id, up)
     {
@@ -48,10 +54,42 @@ fn show_list(ctx: &WsCtx, v: &mut Value, key: &str) {
     }
 }
 
+fn parse_skill_org_and_name(org: &str, name: &str) -> Option<[String; 3]> {
+    let (cat, sch) = org.split_once('.')?;
+    if cat.contains('.') || name.contains('.') || name.contains('/') {
+        return None;
+    }
+    (crate::governance::catalogs::model::valid_name(cat)
+        && crate::governance::catalogs::model::valid_name(sch)
+        && crate::governance::catalogs::model::valid_name(name))
+    .then(|| [cat.to_owned(), sch.to_owned(), name.to_owned()])
+}
+
+fn skill_parts_from_path_segment(given: &str) -> Option<[String; 3]> {
+    if let Some(after_at) = given.strip_prefix('@') {
+        let (org, name) = after_at.split_once('/')?;
+        return parse_skill_org_and_name(org, name);
+    }
+    model::parse_full_name(given)
+}
+
 fn skill_name_in_path(path: &str) -> Result<&str> {
     let rest = path
         .strip_prefix("api/3.0/mlflow/skills/")
         .ok_or_else(missing)?;
+    if let Some(after_at) = rest.strip_prefix('@') {
+        let (org, more) = after_at.split_once('/').ok_or_else(missing)?;
+        if org.is_empty() {
+            return Err(missing());
+        }
+        let name = more
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(missing)?;
+        let len = 1 + org.len() + 1 + name.len();
+        return Ok(&rest[..len]);
+    }
     rest.split('/')
         .next()
         .filter(|s| !s.is_empty())
@@ -63,6 +101,10 @@ fn upstream_path(ctx: &WsCtx, path: &str, given: &str) -> Result<String> {
         .strip_prefix("api/3.0/mlflow/skills/")
         .ok_or_else(missing)?;
     let tail = rest.strip_prefix(given).ok_or_else(missing)?;
+    if let Some(after_at) = given.strip_prefix('@') {
+        let (org, name) = after_at.split_once('/').ok_or_else(missing)?;
+        return Ok(format!("{PREFIX}/@{}/{name}{tail}", kept(ctx, org)));
+    }
     Ok(format!("{PREFIX}/{}{tail}", kept(ctx, given)))
 }
 
@@ -83,8 +125,13 @@ async fn quietly_may(app: &App, ctx: &WsCtx, need: Privilege, target: &Target) -
     }
 }
 
-async fn skill_for(app: &App, ctx: &WsCtx, given: &str, need: Privilege) -> Result<Securable> {
-    let parts = model::parse_full_name(given).ok_or_else(missing)?;
+pub(super) async fn skill_for(
+    app: &App,
+    ctx: &WsCtx,
+    given: &str,
+    need: Privilege,
+) -> Result<Securable> {
+    let parts = skill_parts_from_path_segment(given).ok_or_else(missing)?;
     let path: Vec<String> = parts.to_vec();
     let (entry, target) =
         catalogs::resolve(app, &ctx.workspace.id, &ctx.workspace.org_id, &path).await?;
@@ -103,15 +150,6 @@ async fn skill_for(app: &App, ctx: &WsCtx, given: &str, need: Privilege) -> Resu
     Ok(entry)
 }
 
-fn reject_organization(body: &Value) -> Result<()> {
-    if text(body, "organization").is_some() {
-        return Err(Error::Invalid(
-            "organizations are not used; name the skill catalog.schema.name".into(),
-        ));
-    }
-    Ok(())
-}
-
 pub(super) async fn version_create_multipart(
     app: &App,
     ctx: &WsCtx,
@@ -120,9 +158,78 @@ pub(super) async fn version_create_multipart(
     body: Vec<u8>,
 ) -> Result<Value> {
     let given = skill_name_in_path(path)?;
-    skill_for(app, ctx, given, Privilege::Modify).await?;
+    let parts = skill_parts_from_path_segment(given).ok_or_else(missing)?;
+    let org = &ctx.workspace.org_id;
+    let full: Vec<String> = parts.to_vec();
+    let mut created_schema_id: Option<String> = None;
+    if let Ok((entry, target)) = catalogs::resolve(app, &ctx.workspace.id, org, &full).await {
+        if entry.kind != Kind::Skill {
+            return Err(missing());
+        }
+        iam::require(
+            app,
+            &ctx.identity,
+            org,
+            &ctx.sides,
+            Privilege::Modify,
+            &target,
+        )
+        .await?;
+    } else {
+        let schema_path = vec![parts[0].clone(), parts[1].clone()];
+        let (schema, target) = catalogs::resolve(app, &ctx.workspace.id, org, &schema_path).await?;
+        if schema.kind != Kind::Schema {
+            return Err(missing());
+        }
+        iam::require(
+            app,
+            &ctx.identity,
+            org,
+            &ctx.sides,
+            Privilege::CreateSkill,
+            &target,
+        )
+        .await?;
+        created_schema_id = Some(schema.id);
+    }
     let up = upstream_path(ctx, path, given)?;
     let mut made = send_raw_json(app, Method::POST, &up, &[], Some(content_type), body).await?;
+    if let Some(schema_id) = created_schema_id {
+        let upstream_id = if let Some(after_at) = given.strip_prefix('@') {
+            let (org_name, name) = after_at.split_once('/').ok_or_else(missing)?;
+            format!("@{}/{name}", kept(ctx, org_name))
+        } else {
+            kept(ctx, given)
+        };
+        let draft = Draft {
+            kind: Kind::Skill,
+            parent_id: schema_id,
+            name: parts[2].clone(),
+            classification: String::new(),
+            placement: String::new(),
+            consistency: String::new(),
+            location: None,
+            table: None,
+        };
+        let entry = catalogs::create(
+            app,
+            &ctx.identity,
+            &ctx.workspace.id,
+            org,
+            &ctx.sides,
+            draft,
+        )
+        .await?;
+        store::insert(
+            app.db.pool(),
+            &ctx.workspace.id,
+            "skill",
+            &upstream_id,
+            &entry.id,
+            &ctx.identity.subject,
+        )
+        .await?;
+    }
     show_name(ctx, &mut made);
     Ok(made)
 }
@@ -178,11 +285,15 @@ pub(super) async fn handle(
                 None
             } else {
                 let mut b = body.clone();
-                if b.get("name").and_then(Value::as_str).is_some() {
+                if b.get("name").and_then(Value::as_str).is_some() && !given.starts_with('@') {
                     b["name"] = json!(kept(ctx, given));
                 }
-                if b.get("organization").is_some() {
-                    reject_organization(&b)?;
+                if let Some(org_name) = b
+                    .get("organization")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    b["organization"] = json!(kept(ctx, org_name));
                 }
                 Some(b)
             };
@@ -195,9 +306,12 @@ pub(super) async fn handle(
 }
 
 async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
-    reject_organization(body)?;
     let given = text(body, "name").ok_or_else(|| Error::Invalid("name it".into()))?;
-    let parts = model::parse_full_name(given).ok_or_else(missing)?;
+    let org_param = text(body, "organization");
+    let parts = match org_param {
+        Some(org_name) => parse_skill_org_and_name(org_name, given).ok_or_else(missing)?,
+        None => model::parse_full_name(given).ok_or_else(missing)?,
+    };
     let org = &ctx.workspace.org_id;
     let schema_path = vec![parts[0].clone(), parts[1].clone()];
     let (schema, target) = catalogs::resolve(app, &ctx.workspace.id, org, &schema_path).await?;
@@ -220,9 +334,19 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     {
         return Err(Error::Conflict(format!("{given} already exists")));
     }
-    let upstream_name = kept(ctx, given);
     let mut upstream = body.clone();
-    upstream["name"] = json!(upstream_name);
+    let (upstream_id, delete_path) = if let Some(org_name) = org_param {
+        let up_org = kept(ctx, org_name);
+        upstream["organization"] = json!(up_org);
+        (
+            format!("@{up_org}/{given}"),
+            format!("{PREFIX}/@{up_org}/{given}"),
+        )
+    } else {
+        let up_name = kept(ctx, given);
+        upstream["name"] = json!(up_name);
+        (up_name.clone(), format!("{PREFIX}/{up_name}"))
+    };
     let mut made = send(app, Method::POST, PREFIX, &[], Some(&upstream)).await?;
     let draft = Draft {
         kind: Kind::Skill,
@@ -249,7 +373,7 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
                 app.db.pool(),
                 &ctx.workspace.id,
                 "skill",
-                &upstream_name,
+                &upstream_id,
                 &entry.id,
                 &ctx.identity.subject,
             )
@@ -258,21 +382,14 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
             Ok(made)
         }
         Err(e) => {
-            let _ = send(
-                app,
-                Method::DELETE,
-                &format!("{PREFIX}/{upstream_name}"),
-                &[],
-                None,
-            )
-            .await;
+            let _ = send(app, Method::DELETE, &delete_path, &[], None).await;
             Err(e)
         }
     }
 }
 
 async fn bulk_register(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
-    reject_organization(body)?;
+    let org_param = text(body, "organization");
     let items = body["skills"]
         .as_array()
         .ok_or_else(|| Error::Invalid("name the skills to register".into()))?;
@@ -280,7 +397,10 @@ async fn bulk_register(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
     let mut pending_create: Vec<([String; 3], String, String)> = Vec::new();
     for item in items {
         let given = text(item, "name").ok_or_else(|| Error::Invalid("name each skill".into()))?;
-        let parts = model::parse_full_name(given).ok_or_else(missing)?;
+        let parts = match org_param {
+            Some(org_name) => parse_skill_org_and_name(org_name, given).ok_or_else(missing)?,
+            None => model::parse_full_name(given).ok_or_else(missing)?,
+        };
         let full: Vec<String> = parts.to_vec();
         if let Ok((entry, target)) = catalogs::resolve(app, &ctx.workspace.id, org, &full).await {
             if entry.kind != Kind::Skill {
@@ -311,14 +431,20 @@ async fn bulk_register(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
                 &target,
             )
             .await?;
-            let up = kept(ctx, given);
+            let up = if let Some(org_name) = org_param {
+                format!("@{}/{given}", kept(ctx, org_name))
+            } else {
+                kept(ctx, given)
+            };
             if !pending_create.iter().any(|(_, _, u)| u == &up) {
                 pending_create.push((parts, schema.id, up));
             }
         }
     }
     let mut upstream = body.clone();
-    if let Some(arr) = upstream["skills"].as_array_mut() {
+    if let Some(org_name) = org_param {
+        upstream["organization"] = json!(kept(ctx, org_name));
+    } else if let Some(arr) = upstream["skills"].as_array_mut() {
         for item in arr {
             if let Some(n) = item["name"].as_str() {
                 item["name"] = json!(kept(ctx, n));
@@ -391,14 +517,27 @@ async fn search(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Va
         }
         let got = send(app, Method::GET, PREFIX, &pairs, None).await?;
         for mut item in got["skills"].as_array().cloned().unwrap_or_default() {
-            let Some(public) = item["name"]
-                .as_str()
-                .and_then(|n| super::native::shown_name(&ctx.workspace.id, n))
-            else {
+            let Some(name) = item["name"].as_str() else {
                 continue;
             };
-            let Some(parts) = model::parse_full_name(&public) else {
-                continue;
+            let parts = if let Some(org_str) =
+                item["organization"].as_str().filter(|s| !s.is_empty())
+            {
+                let Some(public_org) = super::native::shown_name(&ctx.workspace.id, org_str) else {
+                    continue;
+                };
+                let Some(p) = parse_skill_org_and_name(&public_org, name) else {
+                    continue;
+                };
+                p
+            } else {
+                let Some(public) = super::native::shown_name(&ctx.workspace.id, name) else {
+                    continue;
+                };
+                let Some(p) = model::parse_full_name(&public) else {
+                    continue;
+                };
+                p
             };
             let path: Vec<String> = parts.to_vec();
             let Ok((entry, target)) =

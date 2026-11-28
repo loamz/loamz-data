@@ -147,8 +147,55 @@ pub(super) fn file_error(error: loamz_lake::files::FileError) -> Error {
 ///
 /// # Errors
 /// Not allowed (or not there: the same answer).
+async fn skill_artifact_path(app: &App, ctx: &WsCtx, path: &str) -> Result<Option<String>> {
+    let Some(rest) = path.strip_prefix("skills/") else {
+        return Ok(None);
+    };
+    if rest.split('/').any(|s| s == ".." || s == ".") {
+        return Err(Error::Invalid("invalid artifact path".into()));
+    }
+    let (given, tail) = if let Some(after_at) = rest.strip_prefix('@') {
+        let (org, more) = after_at.split_once('/').ok_or_else(missing)?;
+        let (name, t) = match more.split_once('/') {
+            Some((n, t)) => (n, format!("/{t}")),
+            None => (more, String::new()),
+        };
+        let len = 1 + org.len() + 1 + name.len();
+        (&rest[..len], t)
+    } else {
+        match rest.split_once('/') {
+            Some((n, t)) => (n, format!("/{t}")),
+            None => (rest, String::new()),
+        }
+    };
+    super::skills::skill_for(app, ctx, given, Privilege::Select).await?;
+    let up = if let Some(after_at) = given.strip_prefix('@') {
+        let (org, name) = after_at.split_once('/').ok_or_else(missing)?;
+        format!(
+            "skills/@{}/{name}{tail}",
+            super::native::up_name(&ctx.workspace.id, org)
+        )
+    } else {
+        format!(
+            "skills/{}{tail}",
+            super::native::up_name(&ctx.workspace.id, given)
+        )
+    };
+    Ok(Some(up))
+}
+
 pub async fn list(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<Value> {
     let given = query_of(query, "path").ok_or_else(missing)?;
+    if let Some(up) = skill_artifact_path(app, ctx, given).await? {
+        return super::service::send(
+            app,
+            reqwest::Method::GET,
+            "api/2.0/mlflow-artifacts/artifacts",
+            &[("path", up.as_str())],
+            None,
+        )
+        .await;
+    }
     let at = address(ctx, given, true)?;
     let home = home(app, ctx, &at, Privilege::Select).await?;
     let under = at.path;
@@ -189,6 +236,16 @@ pub async fn list(app: &App, ctx: &WsCtx, query: &[(String, String)]) -> Result<
 /// # Errors
 /// Not allowed, not there.
 pub async fn get(app: &App, ctx: &WsCtx, path: &str) -> Result<(Body, u64)> {
+    if let Some(up) = skill_artifact_path(app, ctx, path).await? {
+        let (status, _, bytes) =
+            super::service::fetch_raw(app, &format!("api/2.0/mlflow-artifacts/artifacts/{up}"))
+                .await?;
+        if status >= 400 {
+            return Err(missing());
+        }
+        let len = bytes.len() as u64;
+        return Ok((Body::from(bytes), len));
+    }
     let at = address(ctx, path, false)?;
     let home = home(app, ctx, &at, Privilege::Select).await?;
     let known = store::artifacts_under(app.db.pool(), &ctx.workspace.id, &home.run, at.path)
