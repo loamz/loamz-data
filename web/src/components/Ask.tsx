@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Button, Select } from "@/design";
-import { ask } from "@/agents";
+import { ask, newThread } from "@/agents";
 import { follow, newTurn, Thread, type Exchange } from "@/conversation";
 
 const ALL = "";
@@ -12,7 +12,7 @@ export function Ask({ base, ws, catalogs }: { base: string; ws: string; catalogs
   const [catalog, setCatalog] = useState(ALL);
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [busy, setBusy] = useState(false);
-  const thread = useRef(crypto.randomUUID());
+  const thread = useRef<string | null>(null);
   const stop = useRef<AbortController | null>(null);
 
   async function send() {
@@ -25,6 +25,7 @@ export function Ask({ base, ws, catalogs }: { base: string; ws: string; catalogs
     const put = (turn: Exchange["turn"]) => setExchanges((all) => [...all.slice(0, -1), { ask: question, turn }]);
     setExchanges((all) => [...all, { ask: question, turn: newTurn() }]);
     try {
+      thread.current ??= await newThread(base);
       await follow(ask(base, ws, question, catalog === ALL ? [] : [catalog], thread.current, mine.signal), put);
     } catch (e) {
       put({ ...newTurn(), status: mine.signal.aborted ? "cancelled" : "failed", error: e instanceof Error ? e.message : "Something went wrong." });

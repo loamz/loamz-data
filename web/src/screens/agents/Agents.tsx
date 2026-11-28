@@ -29,13 +29,13 @@ function Row({ children }: { children: ReactNode }) { return <div className="fle
 export function Agents({ ws, id }: { ws: string; id: string | null }) {
   const base = agentsUrl;
   const connected = !!base;
-  const people = useData<Agent[]>(async () => base ? (await listAgents(base)).filter((agent) => agent.workspace_id === ws) : [], `${base}-${ws}`);
+  const people = useData<Agent[]>(async () => base ? await listAgents(base, ws) : [], `${base}-${ws}`);
   const tools = useData<api.FunctionTool[]>(async () => base ? api.functionTools(ws) : [], `${ws}-tools`);
   // Trigger lists are tenant-wide and the webhook list currently returns secrets.
   // Do not fetch them into the browser until the API is workspace-scoped and redacted.
   const runs = useData<Run[]>(async () => {
     if (!base) return [];
-    const agents = (await listAgents(base)).filter((agent) => agent.workspace_id === ws);
+    const agents = await listAgents(base, ws);
     const groups = await Promise.all(agents.filter((a) => a.thread_id).map(async (a) => {
       const items = await listAgentRuns(base, a.thread_id!);
       return items.map((run) => ({ ...run, agent: a.name }));
