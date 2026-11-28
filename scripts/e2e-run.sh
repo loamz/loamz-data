@@ -137,8 +137,15 @@ cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}
 env LOAMZ_DATA_URL="$api" LOAMZ_AGENT_SECRET_FILE="$run/agent.secret" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="$cache/rootfs" LOAMZ_WORK="$run/agent" \
   LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" setsid "$BIN/loamz-runner" agent >"$run/agent.log" 2>&1 &
 pids+=($!)
-DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pnpm --dir web exec vite --host localhost --port 5180 >"$run/vite.log" 2>&1 &
+DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pnpm --dir web exec vite --host localhost --port 5180 --strictPort >"$run/vite.log" 2>&1 &
 pids+=($!)
+vite_pid=${pids[-1]}
+for _ in $(seq 1 300); do
+  grep -q 'Local:.*localhost:5180' "$run/vite.log" && break
+  if ! kill -0 "$vite_pid" 2>/dev/null; then echo "e2e: the web app stopped:" >&2; tail -20 "$run/vite.log" >&2; exit 4; fi
+  sleep 0.2
+done
+grep -q 'Local:.*localhost:5180' "$run/vite.log" || { echo "e2e: the web app did not bind port 5180" >&2; exit 5; }
 wait_for http://localhost:5180/ "${pids[-1]}" 60 "$run/vite.log" "the web app"
 export LOAMZ_E2E_DIR="$run"
-timeout 360 node web/e2e/workflow.spec.mjs || { rc=$?; echo "e2e: failed; server log tail:" >&2; tail -15 "$run/server.log" >&2; echo "e2e: agent log tail:" >&2; tail -8 "$run/agent.log" >&2; exit $rc; }
+timeout 360 node web/e2e/workflow.spec.mjs || { rc=$?; echo "e2e: failed; server log tail:" >&2; tail -15 "$run/server.log" >&2; echo "e2e: agent log tail:" >&2; tail -8 "$run/agent.log" >&2; echo "e2e: superset log tail:" >&2; tail -30 "$run/superset/superset.log" >&2; exit $rc; }

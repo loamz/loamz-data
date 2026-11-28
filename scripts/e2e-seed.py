@@ -30,6 +30,8 @@ org = next(o["id"] for o in me["orgs"] if o["alias"] == "acme")
 call("POST", f"/api/v1/orgs/{org}/account", ana, {}, ok=(201, 409))
 call("POST", f"/api/v1/orgs/{org}/workspaces", ana, {"name": "Main"}, ok=(201, 409))
 ws = next(w["id"] for w in call("GET", f"/api/v1/orgs/{org}/workspaces", ana)[1]["items"] if w["name"] == "Main")
+with open(os.path.join(run_dir, "workspace.id"), "w") as f:
+    f.write(ws)
 S = f"/api/v1/workspaces/{ws}"
 mk = lambda kind, parent, name: call("POST", f"{S}/securables", ana, {"kind": kind, "parent_id": parent, "name": name})[1]["id"]
 catalog = mk("catalog", "", "nyc")

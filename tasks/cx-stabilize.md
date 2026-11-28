@@ -4,6 +4,10 @@ Read `tasks/README.md`, `AGENTS.md`, `CLAUDE.md`, `docs/product/stability-plan.m
 branch for item 3). No new features. Antigravity is working in `server/server/src/ai/mlflow/` (tool and skill registries): stay out of it. Heavy
 commands through `scripts/heavy.sh`; tests under 2 minutes.
 
+## Already done by the lead (merged into main as `merge task/lead-stabilize`): items 2 (full-check lock, plus the RUSTC_BOOTSTRAP mismatch that was the real cause of
+## the recompiling), 4 (agents held to endpoint access: `sp:loamz-agents` in the endpoint's access list) and 3 (your own port-race fix in ../loamz-agents, on your branch).
+## Left for you: items 1 and 5, and commit what is in your worktree; `git merge main` first.
+
 ## Do, in order (commit after each)
 1. **The browser test, `scripts/e2e-run.sh`**, has not run since many merges (SQL Lab replaced our editor, new sidebar groups, serving, knowledge,
    ingestion, agents, MLflow Playground, one look). Run it and fix what fails: the product where it is a real bug, the test where the product changed
