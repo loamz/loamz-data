@@ -4,4 +4,4 @@
 - [x] Gateway calls, serving calls, lineage and workspace-scoped audit.
 - [x] Verified erase from exported files.
 - [x] Superset dashboard.
-- [ ] Documentation and generated API docs.
+- [x] Documentation and generated API docs.
