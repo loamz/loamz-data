@@ -1,6 +1,9 @@
 //! Durable exports from operational records into one workspace's Iceberg catalog.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use arrow_array::{ArrayRef, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
@@ -9,7 +12,10 @@ use sqlx::{Row, any::AnyRow};
 
 use crate::{
     governance::{
-        audit::{model::Who, service::Uow},
+        audit::{
+            model::{Who, tombstone},
+            service::Uow,
+        },
         catalogs::{
             model::{Draft, Kind, Securable},
             service as catalogs,
@@ -30,6 +36,7 @@ use super::{
 
 mod activity;
 mod model;
+mod reset;
 mod store;
 
 const INTERVAL_MS: i64 = 180_000;
@@ -120,7 +127,11 @@ async fn ensure_table(
     if let Some(entry) = find(app, org, ws, &[catalogs::SYSTEM, schema, name]).await? {
         return Ok(entry);
     }
-    let columns: Vec<_> = columns
+    tables::create_managed(app, &who, &parent, name, &schema_columns(columns)).await
+}
+
+fn schema_columns(columns: &[(&str, model::Type)]) -> Vec<(String, String, bool)> {
+    columns
         .iter()
         .map(|(name, ty)| {
             let iceberg = match ty {
@@ -129,8 +140,45 @@ async fn ensure_table(
             };
             ((*name).into(), iceberg.into(), false)
         })
-        .collect();
-    tables::create_managed(app, &who, &parent, name, &columns).await
+        .collect()
+}
+
+struct Definition {
+    schema: &'static str,
+    name: &'static str,
+    columns: &'static [(&'static str, model::Type)],
+    query: &'static str,
+}
+
+fn definitions() -> [Definition; 5] {
+    [
+        ("compute", "runs", model::RUNS, store::RUNS_ROWS),
+        (
+            "ai",
+            "gateway_calls",
+            activity::GATEWAY,
+            activity::GATEWAY_ROWS,
+        ),
+        (
+            "ai",
+            "serving_calls",
+            activity::SERVING,
+            activity::SERVING_ROWS,
+        ),
+        (
+            "access",
+            "lineage",
+            activity::LINEAGE,
+            activity::LINEAGE_ROWS,
+        ),
+        ("access", "audit", activity::AUDIT, activity::AUDIT_ROWS),
+    ]
+    .map(|(schema, name, columns, query)| Definition {
+        schema,
+        name,
+        columns,
+        query,
+    })
 }
 
 fn parquet_error(error: parquet::errors::ParquetError) -> Error {
@@ -172,39 +220,73 @@ fn parquet(rows: &[AnyRow], columns: &[(&str, model::Type)]) -> Result<Vec<u8>> 
     writer.into_inner().map_err(parquet_error)
 }
 
-async fn publish(
-    app: &App,
-    table: &Securable,
-    rows: Vec<AnyRow>,
-    columns: &[(&str, model::Type)],
-    now: i64,
-) -> Result<()> {
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let keys: Vec<String> = rows
-        .iter()
-        .map(|r| r.try_get("source_id"))
-        .collect::<std::result::Result<_, _>>()?;
-    let data = parquet(&rows, columns)?;
-    let row_count = i64::try_from(rows.len()).map_err(|_| Error::TooLarge)?;
-    let rel = tables::stage_managed_append(app, table, &data, row_count, now).await?;
+async fn publish(app: &App, table: &Securable, definition: &Definition, now: i64) -> Result<()> {
+    let org = &table.org_id;
+    let ws = &table.workspace_id;
     let mut uow = Uow::begin(app).await?;
-    if !catalogs::advance(&mut uow, &table.org_id, &table.id, &table.metadata, &rel).await? {
-        return Err(Error::Conflict("system table changed during export".into()));
-    }
-    store::mark(&mut uow.tx, &table.id, &keys).await?;
+    // Holding the org lock across source reads and storage writes prevents an older export
+    // from bringing back files removed by an erase, even on another server.
     uow.audit(
-        &table.org_id,
+        org,
         &Who::system(""),
         "system.export",
         &format!("table {}", table.id),
         "ok",
     )
     .await?;
+    if !store::available(&mut uow.tx, org, ws).await? {
+        return Ok(());
+    }
+    if !catalogs::advance(&mut uow, org, &table.id, &table.metadata, &table.metadata).await? {
+        return Err(Error::Conflict("system table changed during export".into()));
+    }
+    let source = activity::rows(&mut *uow.tx, definition.query, ws, &table.id).await?;
+    if source.is_empty() {
+        return Ok(());
+    }
+
+    let erased: HashSet<String> = if definition.name == "gateway_calls" {
+        store::erased_people(&mut uow.tx, org)
+            .await?
+            .into_iter()
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let mut keys = Vec::with_capacity(source.len());
+    let mut rows = Vec::with_capacity(source.len());
+    for row in source {
+        keys.push(row.try_get("source_id")?);
+        if !erased.is_empty() {
+            let person: String = row.try_get("person")?;
+            let person = person.strip_prefix("user:").unwrap_or(&person);
+            if erased.contains(&tombstone(org, person)) {
+                continue;
+            }
+        }
+        rows.push(row);
+    }
+    let rel = if rows.is_empty() {
+        None
+    } else {
+        let data = parquet(&rows, definition.columns)?;
+        let count = i64::try_from(rows.len()).map_err(|_| Error::TooLarge)?;
+        let rel = tables::stage_managed_append(app, table, &data, count, now).await?;
+        if !catalogs::advance(&mut uow, org, &table.id, &table.metadata, &rel).await? {
+            return Err(Error::Conflict("system table changed during export".into()));
+        }
+        Some(rel)
+    };
+    store::mark(&mut uow.tx, &table.id, &keys).await?;
     uow.commit().await?;
-    tables::publish_managed_hint(app, table, &rel).await;
+    if let Some(rel) = rel {
+        tables::publish_managed_hint(app, table, &rel).await;
+    }
     Ok(())
+}
+
+pub(super) async fn erase(app: &App, uow: &mut Uow<'_>, org: &str) -> Result<()> {
+    reset::rebuild(app, uow, org).await
 }
 
 pub async fn export(app: &App, task: &Task, now: i64) -> Result<()> {
@@ -216,31 +298,16 @@ pub async fn export(app: &App, task: &Task, now: i64) -> Result<()> {
     else {
         return Ok(());
     };
-    for (schema, name, columns, query) in [
-        ("compute", "runs", model::RUNS, store::RUNS_ROWS),
-        (
-            "ai",
-            "gateway_calls",
-            activity::GATEWAY,
-            activity::GATEWAY_ROWS,
-        ),
-        (
-            "ai",
-            "serving_calls",
-            activity::SERVING,
-            activity::SERVING_ROWS,
-        ),
-        (
-            "access",
-            "lineage",
-            activity::LINEAGE,
-            activity::LINEAGE_ROWS,
-        ),
-        ("access", "audit", activity::AUDIT, activity::AUDIT_ROWS),
-    ] {
-        let entry = ensure_table(app, &root, schema, name, columns).await?;
-        let rows = activity::rows(app.db.pool(), query, ws, &entry.id).await?;
-        publish(app, &entry, rows, columns, now).await?;
+    for definition in definitions() {
+        let entry = ensure_table(
+            app,
+            &root,
+            definition.schema,
+            definition.name,
+            definition.columns,
+        )
+        .await?;
+        publish(app, &entry, &definition, now).await?;
     }
     Ok(())
 }

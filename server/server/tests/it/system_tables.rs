@@ -53,11 +53,11 @@ async fn agent(s: &Server, ws: &str) -> String {
     secret
 }
 
-async fn completed(s: &Server, ws: &str, secret: &str) -> String {
+async fn completed(s: &Server, ws: &str, secret: &str, who: &crate::common::Who) -> String {
     let reply = s
         .post(
             &format!("/api/v1/workspaces/{ws}/sql/statements"),
-            &ana(),
+            who,
             json!({"sql":"SELECT 'private marker'", "wait_s":0}),
         )
         .await;
@@ -228,10 +228,10 @@ async fn runs_are_exported_once_and_governed(s: Server) {
     assert_eq!(denied.status, 403, "{}", denied.text());
 
     let token = agent(&s, &ws).await;
-    let first = completed(&s, &ws, &token).await;
+    let first = completed(&s, &ws, &token, &ana()).await;
     let now = now_ms() + 1;
     export(&s, now).await;
-    let second = completed(&s, &ws, &token).await;
+    let second = completed(&s, &ws, &token, &ana()).await;
     export(&s, now + 180_001).await;
     let (meta, ids) = contents(&s, &ws).await;
     assert_eq!(ids, [first, second]);
@@ -370,3 +370,87 @@ async fn usage_lineage_and_audit_stay_in_their_workspace(s: Server) {
     );
 }
 both!(usage_lineage_and_audit_stay_in_their_workspace);
+
+async fn gateway_event(s: &Server, ws: &str, id: &str, person: &str) {
+    sqlx::query(
+        "INSERT INTO gateway_calls (workspace_id, trace_id, person, endpoint_id, endpoint, at_ms,
+          input_tokens, output_tokens, cost_microusd, latency_ms, status)
+         VALUES ($1, $2, $3, 'endpoint', 'reporting', 100, 10, 20, 30, 40, 'ok')",
+    )
+    .bind(ws)
+    .bind(id)
+    .bind(person)
+    .execute(s.app.db.pool())
+    .await
+    .unwrap();
+}
+
+async fn erase_removes_old_snapshots_and_prevents_reexport(s: Server) {
+    let ws = s.acme().await;
+    let root = format!("/api/v1/workspaces/{ws}");
+    s.assign(&ws, &[&bob()]).await;
+    let entitlement = s
+        .put(
+            &format!("{root}/entitlements"),
+            &ana(),
+            json!({"principal":"user:bob","entitlement":"sql-access"}),
+        )
+        .await;
+    assert_eq!(entitlement.status, 204);
+    let token = agent(&s, &ws).await;
+    let retained = completed(&s, &ws, &token, &ana()).await;
+    let removed = completed(&s, &ws, &token, &bob()).await;
+    gateway_event(&s, &ws, "first", "bob").await;
+    gateway_event(&s, &ws, "second", "ana").await;
+    let clock = now_ms() + 1;
+    export(&s, clock).await;
+    assert!(contents(&s, &ws).await.1.contains(&removed));
+
+    let (runs, _) = catalogs::resolve(
+        &s.app,
+        &ws,
+        ACME,
+        &["system".into(), "compute".into(), "runs".into()],
+    )
+    .await
+    .unwrap();
+    let old = s.app.places.list(&runs.folder).await.unwrap();
+    assert!(old.iter().any(|entry| entry.path.ends_with(".parquet")));
+    let task = s
+        .post(
+            &format!("/api/v1/orgs/{ACME}/erase"),
+            &ana(),
+            json!({"subject":"user:bob"}),
+        )
+        .await;
+    assert_eq!(task.status, 202, "{}", task.text());
+    assert!(lifecycle::run_once(&s.app, clock + 1).await.unwrap());
+    let state: String = sqlx::query_scalar("SELECT state FROM tasks WHERE id = $1")
+        .bind(task.json()["task_id"].as_str().unwrap())
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(state, "done");
+    for entry in old {
+        assert!(
+            s.app.places.open(&runs.folder, &entry.path).await.is_err(),
+            "still present: {}",
+            entry.path
+        );
+    }
+    assert!(contents(&s, &ws).await.1.is_empty());
+
+    // A late trace rollup cannot bring a forgotten person's data back.
+    gateway_event(&s, &ws, "late", "bob").await;
+    export(&s, clock + 2).await;
+    assert_eq!(contents(&s, &ws).await.1, [retained]);
+    let (_, calls) = exported_rows(&s, &ws, "ai", "gateway_calls").await;
+    assert_eq!(text_column(&calls[0], "person"), ["ana"]);
+    let (_, events) = exported_rows(&s, &ws, "access", "audit").await;
+    assert!(
+        !text_column(&events[0], "actor")
+            .iter()
+            .any(|actor| actor == "bob")
+    );
+}
+both!(erase_removes_old_snapshots_and_prevents_reexport);

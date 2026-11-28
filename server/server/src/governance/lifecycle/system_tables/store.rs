@@ -34,6 +34,7 @@ pub const RUNS_ROWS: &str = "SELECT r.id AS source_id, r.id, r.kind, r.state,
            (SELECT MIN(p.pipeline_id) FROM pipeline_step_runs p WHERE p.run_id = r.id) AS pipeline
          FROM runs r WHERE r.workspace_id = $1 AND r.finished_ms > 0
          AND r.state IN ('succeeded','failed','cancelled','timed_out')
+         AND r.requested_by NOT LIKE 'erased:%' AND r.on_behalf_of NOT LIKE 'erased:%'
          AND NOT EXISTS (SELECT 1 FROM system_exported_rows e WHERE e.table_id = $2 AND e.source_id = r.id)
          ORDER BY r.finished_ms, r.id LIMIT 500";
 
@@ -47,4 +48,27 @@ pub async fn mark(c: &mut AnyConnection, table: &str, keys: &[String]) -> Result
             .await?;
     }
     Ok(())
+}
+
+pub async fn available(conn: &mut AnyConnection, org: &str, ws: &str) -> Result<bool> {
+    Ok(sqlx::query(
+        "SELECT w.id FROM workspaces w JOIN system_exports e ON e.workspace_id = w.id
+         WHERE w.id = $1 AND w.org_id = $2 AND NOT EXISTS (
+             SELECT 1 FROM tasks WHERE org_id = $2 AND kind = 'erase' AND state = 'pending')",
+    )
+    .bind(ws)
+    .bind(org)
+    .fetch_optional(conn)
+    .await?
+    .is_some())
+}
+
+pub async fn erased_people(conn: &mut AnyConnection, org: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT subject FROM tasks WHERE org_id = $1 AND kind = 'erase' AND state = 'done'
+         AND subject LIKE 'erased:%'",
+    )
+    .bind(org)
+    .fetch_all(conn)
+    .await?)
 }

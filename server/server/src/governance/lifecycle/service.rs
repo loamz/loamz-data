@@ -1043,6 +1043,7 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
     let erased_as = tombstone(org, raw_subject);
     let mut uow = Uow::begin(app).await?;
     orgs::can_forget_principal_in(&mut uow.tx, org, &task.subject).await?;
+    super::system_tables::erase(app, &mut uow, org).await?;
     for (run, folder) in run_files {
         erase_run_files(app, run, &folder).await?;
     }

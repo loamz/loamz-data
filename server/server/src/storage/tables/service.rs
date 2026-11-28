@@ -931,3 +931,26 @@ pub(crate) async fn stage_managed_append(
 pub(crate) async fn publish_managed_hint(app: &App, entry: &Securable, rel: &str) {
     publish_hint(app, &entry.folder, rel).await;
 }
+
+/// Deletes every object from the old system table, including prior snapshots and staged files.
+/// The caller holds the same lock as the exporter and commits this new pointer with the erase.
+pub(crate) async fn reset_managed(
+    app: &App,
+    folder: &str,
+    id: &str,
+    columns: &[(String, String, bool)],
+) -> Result<String> {
+    app.places.remove_volume(folder).await?;
+    if app.places.exists(folder).await? {
+        return Err(Error::Internal(
+            "system snapshot files remain after erase".into(),
+        ));
+    }
+    let uri = app.places.uri(folder).await?;
+    let schema = model::schema_from_columns(columns).map_err(Error::Invalid)?;
+    let meta = model::new_metadata(&uri, id, schema, None, None, &json!({}), now_ms())
+        .map_err(Error::Invalid)?;
+    let rel = model::next_metadata_path("", &new_id());
+    write_metadata(app, folder, &rel, &meta).await?;
+    Ok(rel)
+}

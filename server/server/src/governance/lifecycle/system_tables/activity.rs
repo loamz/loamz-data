@@ -67,6 +67,8 @@ pub const LINEAGE_ROWS: &str =
        LEFT JOIN securables sc ON sc.id = ss.parent_id AND sc.workspace_id = l.workspace_id
        LEFT JOIN securables dc ON dc.id = ds.parent_id AND dc.workspace_id = l.workspace_id
      WHERE l.workspace_id = $1 AND src.state = 'active' AND dst.state = 'active'
+       AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = l.run_id AND r.workspace_id = l.workspace_id
+         AND (r.requested_by LIKE 'erased:%' OR r.on_behalf_of LIKE 'erased:%'))
        AND NOT EXISTS (SELECT 1 FROM system_exported_rows x WHERE x.table_id = $2 AND x.source_id = l.id)
      ORDER BY l.at_ms, l.id LIMIT 500";
 
