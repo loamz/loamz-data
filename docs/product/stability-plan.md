@@ -73,6 +73,9 @@ P0 (fake pipelines and no-op triggers deleted, placeholders gone, sealing keys c
 | Codex | out until about two hours from 16:30; then P0 secrets and migrations (`tasks/cx-agents-p0.md`) | `../loamz-agents-p0-secrets` |
 | Lead | P0 truth: fake pipelines run, no-op triggers, placeholders, fail-closed resume; then P1 identity for background work | `../loamz-agents-p0` |
 
+### Workflows (`docs/product/workflows-plan.md`, approved 2026-11-28)
+Airflow stays for data pipelines (made cheaper to scale: deferrable step operator plus a triggerer); agent workflows run on the Agents runtime through an engine-neutral definition and an interpreter, behind a load-test gate that can swap in Temporal. Lead: W0 gate and spikes, then W1 to W4. Owner with Antigravity: W5, the canvas, live. Codex when back: W2/W3 parts and W6 deploy.
+
 ### Next, in order
 P1 service principals for automations (lead Data side, Codex Agents side), P2 real triggers and a Data event feed, P3 registry and audit API, P4 traces and evaluation, P5 console beside P0-P2, P6 safety, P7 A2A and MCP 2026-07-28. Lane A items 4 and 5 (Antigravity) wait behind P5.
 
