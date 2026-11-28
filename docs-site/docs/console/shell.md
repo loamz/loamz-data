@@ -11,10 +11,10 @@ The primary sidebar organizes workspace tools into focused, small-caps sections:
 - **Top Navigation**:
   - **Home**: Workspace overview and recent activity.
   - **Catalog**: Unified Unity/Iceberg Catalog explorer for catalogs, schemas, tables, and volumes.
-- **SQL**:
-  - **SQL editor**: Interactive query editor with multi-tab support and CodeMirror syntax highlighting.
-  - **Queries**: Saved queries with search, owner filtering, and execution shortcuts.
-  - **Query history**: Complete audit of executed SQL statements with duration, execution engine, and result metrics.
+- **BI**:
+  - **SQL editor**: Superset SQL Lab inside the console, with multi-tab queries, catalog/schema browser, saved queries, query history, and a compute picker in its toolbar.
+  - **Dashboards**: Superset dashboards and charts for the workspace.
+  - **Alerts**: Scheduled SQL condition checks and notifications.
 - **DATA ENGINEERING**:
   - **Jobs**: Definitions and schedules for repeatable workloads with plain-English cron triggers.
   - **Runs**: Flat workspace execution history across all scheduled and ad-hoc jobs.
@@ -50,7 +50,7 @@ Located at the very top of the sidebar, the **+ New** button provides quick shor
 Centered in the top bar, Global Search allows rapid keyboard-driven navigation across the workspace:
 
 - **Shortcut**: Press <kbd>Ctrl</kbd>+<kbd>P</kbd> (or <kbd>⌘</kbd>+<kbd>P</kbd> on macOS) anywhere in the application.
-- **Grouped Results**: Matches are categorized by kind: Tables, Views, Volumes, Saved Queries, Jobs & Pipelines, Experiments, Models, Prompts, and Functions.
+- **Grouped Results**: Matches are categorized by kind: Tables, Views, Volumes, Jobs & Pipelines, Experiments, Models, Prompts, and Functions.
 - **Keyboard Navigation**: Use <kbd>↑</kbd> and <kbd>↓</kbd> arrows to cycle through results; press <kbd>Enter</kbd> to open the selected item immediately (or the first result if none is selected). Press <kbd>Esc</kbd> to dismiss.
 - **Empty State**: Displays plain helpful words directing the user to search tables, queries, jobs, and models.
 
@@ -58,7 +58,7 @@ Centered in the top bar, Global Search allows rapid keyboard-driven navigation a
 
 ## The List Pattern
 
-Object listings (Queries, Jobs, Experiments, Models, Prompts, Functions) share a consistent, high-density layout:
+Object listings (Jobs, Experiments, Models, Prompts, Functions) share a consistent, high-density layout:
 
 - **Search & Filters**: Real-time name search, Owner filter (`All` vs `Owned by me`), and Type or Time-window filters.
 - **Sortable Columns**: Sort by Name (A–Z / Z–A), Owner, or Created/Modified timestamp.

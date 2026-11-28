@@ -4,9 +4,7 @@
 //                   /account/<org>[/<tab>]   the account console of an organization (tabs: workspaces, people, admins, activity, erase)
 //   workspace site  /                        the workspace's overview: what you can do in it
 //                   /catalog[/<id>]          its Catalog Explorer
-//                   /sql                     the SQL editor
-//                   /queries                 saved queries
-//                   /history                 every statement and job that ran, who ran it and how long it took
+//                   /dashboards[/<to>]       Superset dashboards and SQL Lab
 //                   /jobs                    jobs that ran, and the button to start one
 //                   /runs/<id>               one run: how it went and what it printed
 //                   /compute                 the compute work runs on
@@ -21,9 +19,6 @@ export type Route =
   | { screen: "agents"; ws: string; id: string | null }
   | { screen: "home" }
   | { screen: "files"; ws: string }
-  | { screen: "sql"; ws: string }
-  | { screen: "queries"; ws: string }
-  | { screen: "history"; ws: string }
   | { screen: "jobs"; ws: string }
   | { screen: "runs"; ws: string }
   | { screen: "job"; ws: string; id: string }
@@ -49,7 +44,7 @@ export type Route =
   | { screen: "settings"; ws: string; tab: SettingsTab }
   | { screen: "alerts"; ws: string }
   | { screen: "alert"; ws: string; id: string }
-  | { screen: "alert-new"; ws: string; queryId?: string }
+  | { screen: "alert-new"; ws: string }
   | { screen: "account"; org: string; tab: AccountTab };
 
 const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "storage", "entitlements", "workspace"];
@@ -74,9 +69,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
       if (parts[1] === "models" && parts[2]) return { screen: "mlflow-model", ws, id: parts[2] };
     }
     if (parts[0] === "settings") return { screen: "settings", ws, tab: SETTINGS_TABS.find((t) => t === parts[1]) ?? "members" };
-    if (parts[0] === "sql") return { screen: "sql", ws };
-    if (parts[0] === "queries") return { screen: "queries", ws };
-    if (parts[0] === "history") return { screen: "history", ws };
+    if (parts[0] === "sql" || parts[0] === "queries" || parts[0] === "history") return { screen: "dashboards", ws, to: "sqllab/" };
     if (parts[0] === "jobs") {
       if (parts[1]) return { screen: "job", ws, id: parts[1] };
       return { screen: "jobs", ws };
@@ -95,7 +88,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "knowledge") return { screen: "knowledge", ws, id: parts[1] ?? null };
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "alerts") {
-      if (parts[1] === "new") return { screen: "alert-new", ws, queryId: new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("query") ?? undefined };
+      if (parts[1] === "new") return { screen: "alert-new", ws };
       if (parts[1]) return { screen: "alert", ws, id: parts[1] };
       return { screen: "alerts", ws };
     }
@@ -137,12 +130,6 @@ export function hrefOf(r: Route): string {
       return `/mlflow/models/${encodeURIComponent(r.id)}`;
     case "settings":
       return r.tab === "members" ? "/settings" : `/settings/${r.tab}`;
-    case "sql":
-      return "/sql";
-    case "queries":
-      return "/queries";
-    case "history":
-      return "/history";
     case "jobs":
       return "/jobs";
     case "runs":
@@ -174,7 +161,7 @@ export function hrefOf(r: Route): string {
     case "alert":
       return `/alerts/${encodeURIComponent(r.id)}`;
     case "alert-new":
-      return r.queryId ? `/alerts/new?query=${encodeURIComponent(r.queryId)}` : "/alerts/new";
+      return "/alerts/new";
     case "account":
       return `/account/${encodeURIComponent(r.org)}/${r.tab}`;
   }

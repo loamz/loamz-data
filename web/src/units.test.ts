@@ -9,7 +9,6 @@ import { paginateRuns } from "./pagination";
 import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRuns";
 import { filterItems, paginateItems, sortItems } from "./listPatternUtils";
 import { flattenSearchGroups, groupSearchResults } from "./searchUtils";
-import { titleOf } from "./sqlTabs";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
 import { hrefOf, parseRoute } from "./route";
 import { relayTarget, siteOf } from "./site";
@@ -84,7 +83,9 @@ describe("routes", () => {
     expect(parseRoute("/settings", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
     expect(parseRoute("/settings/catalogs", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" }); // no such tab any more
     expect(parseRoute("/settings/nonsense", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
-    expect(parseRoute("/sql", "workspace", WS)).toEqual({ screen: "sql", ws: WS });
+    expect(parseRoute("/sql", "workspace", WS)).toEqual({ screen: "dashboards", ws: WS, to: "sqllab/" });
+    expect(parseRoute("/queries", "workspace", WS)).toEqual({ screen: "dashboards", ws: WS, to: "sqllab/" });
+    expect(parseRoute("/history", "workspace", WS)).toEqual({ screen: "dashboards", ws: WS, to: "sqllab/" });
     expect(parseRoute("/compute", "workspace", WS)).toEqual({ screen: "compute", ws: WS });
     expect(parseRoute("/account/acme/compute", "account")).toEqual({ screen: "account", org: "acme", tab: "workspaces" }); // compute is the workspace's now
     expect(parseRoute("/account/acme", "workspace", WS)).toEqual({ screen: "files", ws: WS }); // a workspace site has no account console
@@ -98,7 +99,7 @@ describe("routes", () => {
       [{ screen: "catalog", ws: WS, id }, "workspace"],
       [{ screen: "settings", ws: WS, tab: "members" }, "workspace"],
       [{ screen: "settings", ws: WS, tab: "entitlements" }, "workspace"],
-      [{ screen: "sql", ws: WS }, "workspace"],
+      [{ screen: "dashboards", ws: WS, to: "sqllab/" }, "workspace"],
       [{ screen: "jobs", ws: WS }, "workspace"],
       [{ screen: "job", ws: WS, id: "job-123" }, "workspace"],
       [{ screen: "compute", ws: WS }, "workspace"],
@@ -192,11 +193,6 @@ describe("results", () => {
   });
   it("shows cells as text", () => {
     expect([cellText(null), cellText(undefined), cellText(5), cellText(true), cellText([1, 2])]).toEqual(["", "", "5", "true", "[1,2]"]);
-  });
-  it("names a tab from the first words of its statement", () => {
-    expect(titleOf("SELECT * FROM a.b.c", "Query 1")).toBe("SELECT * FROM a.b.c");
-    expect(titleOf("-- note\nSELECT   count(*)\nFROM   shop.main.orders WHERE x", "Query 1")).toBe("SELECT count(*) FROM sho…");
-    expect(titleOf("  \n ", "Query 1")).toBe("Query 1");
   });
 });
 
@@ -673,32 +669,27 @@ describe("Console Shell: ListPattern & GlobalSearch utilities", () => {
     expect(page2.endItem).toBe(125);
   });
 
-  it("groups search results across catalogs, queries, and schedules with kind precedence", () => {
+  it("groups search results across catalogs and schedules with kind precedence", () => {
     const catalogHits = [
       { id: "h1", kind: "table" as const, parent_id: "s1", name: "trips", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.trips" },
       { id: "h2", kind: "experiment" as const, parent_id: "s1", name: "churn_exp", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.churn_exp" },
-    ];
-    const queries = [
-      { id: "q1", owner: "ana", name: "Recent bookings", sql: "SELECT * FROM trips", target_id: "", created_ms: 1, updated_ms: 2 },
     ];
     const schedules = [
       { id: "s1", name: "Nightly ETL", state: "active" as const, cadence_kind: "cron" as const, cadence: "0 0 * * *", next_run_ms: 0, alerts_enabled: false, last_error: "", owner: "ana", created_ms: 1 },
     ];
 
-    const groups = groupSearchResults(catalogHits, queries, schedules);
+    const groups = groupSearchResults(catalogHits, schedules);
     expect(groups.map((g) => g.groupTitle)).toEqual([
       "Tables",
-      "Saved Queries",
       "Jobs & Pipelines",
       "Experiments",
     ]);
 
     const flat = flattenSearchGroups(groups);
-    expect(flat.length).toBe(4);
+    expect(flat.length).toBe(3);
     expect(flat[0]?.title).toBe("trips");
-    expect(flat[1]?.title).toBe("Recent bookings");
-    expect(flat[2]?.title).toBe("Nightly ETL");
-    expect(flat[3]?.title).toBe("churn_exp");
+    expect(flat[1]?.title).toBe("Nightly ETL");
+    expect(flat[2]?.title).toBe("churn_exp");
   });
 });
 
@@ -1093,13 +1084,12 @@ describe("alert routes and navigation", () => {
   it("parses alerts routes correctly", () => {
     expect(parseRoute("/alerts", "workspace", WS)).toEqual({ screen: "alerts", ws: WS });
     expect(parseRoute("/alerts/alt-123", "workspace", WS)).toEqual({ screen: "alert", ws: WS, id: "alt-123" });
-    expect(parseRoute("/alerts/new", "workspace", WS)).toEqual({ screen: "alert-new", ws: WS, queryId: undefined });
+    expect(parseRoute("/alerts/new", "workspace", WS)).toEqual({ screen: "alert-new", ws: WS });
   });
 
   it("generates hrefs for alerts routes", () => {
     expect(hrefOf({ screen: "alerts", ws: WS })).toBe("/alerts");
     expect(hrefOf({ screen: "alert", ws: WS, id: "alt-123" })).toBe("/alerts/alt-123");
     expect(hrefOf({ screen: "alert-new", ws: WS })).toBe("/alerts/new");
-    expect(hrefOf({ screen: "alert-new", ws: WS, queryId: "q-456" })).toBe("/alerts/new?query=q-456");
   });
 });

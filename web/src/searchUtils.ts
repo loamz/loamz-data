@@ -1,8 +1,8 @@
-import type { Kind, SavedQuery, Schedule, SearchHit } from "./api";
+import type { Kind, Schedule, SearchHit } from "./api";
 
 export interface SearchResultItem {
   id: string;
-  kind: Kind | "query" | "job";
+  kind: Kind | "job";
   groupTitle: string;
   title: string;
   subtitle?: string;
@@ -20,7 +20,6 @@ const KIND_PRECEDENCE: Record<string, number> = {
   table: 1,
   view: 2,
   volume: 3,
-  query: 4,
   job: 5,
   pipeline: 5.5,
   experiment: 6,
@@ -35,7 +34,6 @@ const KIND_GROUP_NAMES: Record<string, string> = {
   table: "Tables",
   view: "Views",
   volume: "Volumes",
-  query: "Saved Queries",
   job: "Jobs & Pipelines",
   pipeline: "Pipelines",
   experiment: "Experiments",
@@ -61,19 +59,6 @@ export function formatCatalogHit(hit: SearchHit): SearchResultItem {
   };
 }
 
-/** Formats a saved query into a search result item. */
-export function formatSavedQuery(q: SavedQuery): SearchResultItem {
-  return {
-    id: q.id,
-    kind: "query",
-    groupTitle: "Saved Queries",
-    title: q.name,
-    subtitle: q.sql ? (q.sql.length > 50 ? q.sql.slice(0, 50) + "…" : q.sql) : undefined,
-    path: "/queries",
-    href: "/queries",
-  };
-}
-
 /** Formats a job/schedule into a search result item. */
 export function formatJobSchedule(s: Schedule): SearchResultItem {
   return {
@@ -90,12 +75,10 @@ export function formatJobSchedule(s: Schedule): SearchResultItem {
 /** Groups and sorts search results by their kind precedence. */
 export function groupSearchResults(
   catalogHits: SearchHit[],
-  queries: SavedQuery[],
   schedules: Schedule[]
 ): SearchGroup[] {
   const allItems: SearchResultItem[] = [
     ...catalogHits.map(formatCatalogHit),
-    ...queries.map(formatSavedQuery),
     ...schedules.map(formatJobSchedule),
   ];
 

@@ -147,72 +147,34 @@ conn.close()
     console.log(`   Connected to workspace origin: ${wsOrigin}`);
     pass("Opened workspace Main on its dedicated origin");
 
+    const runSqlInLab = async (sql, navigateToSql = true) => {
+      if (navigateToSql) {
+        const sqlNav = page.getByRole("link", { name: "SQL editor" }).first();
+        await sqlNav.waitFor({ state: "visible", timeout: 15000 });
+        await sqlNav.click();
+      }
+      const sqlFrame = page.frameLocator("iframe[title='Dashboards']");
+      const ace = sqlFrame.locator(".ace_editor").first();
+      await ace.waitFor({ state: "visible", timeout: 45000 });
+      await ace.click();
+      await page.keyboard.press("Control+A");
+      await page.keyboard.type(sql);
+      const runBtn = sqlFrame.getByRole("button", { name: /^Run/i }).first();
+      await runBtn.waitFor({ state: "visible", timeout: 15000 });
+      await runBtn.click();
+      const resultCell = sqlFrame.locator("[role='gridcell'], .rt-td, table tbody tr td").last();
+      await resultCell.waitFor({ state: "visible", timeout: 45000 });
+      return (await resultCell.innerText()).trim();
+    };
+
     // -------------------------------------------------------------------------
-    // 2. Run SELECT count(*) FROM nyc.main.trips in SQL screen and see the number
+    // 2. Run SELECT count(*) FROM nyc.main.trips in SQL Lab inside the frame
     // -------------------------------------------------------------------------
     console.log("2. Running SQL query: SELECT count(*) FROM nyc.main.trips...");
-    const sqlNav = page.getByRole("link", { name: "SQL editor" }).or(page.getByText("SQL editor")).first();
-    await sqlNav.click();
-
-    await page.waitForSelector(".cm-content", { timeout: 15000 });
-    const cmEditor = page.locator(".cm-content").first();
-    await cmEditor.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type("SELECT count(*) FROM nyc.main.trips");
-
-    // Ensure compute target is selected if not already
-    const runBtn = page.getByRole("button", { name: "Run", exact: true }).first();
-    await runBtn.waitFor({ state: "visible" });
-
-    if (await runBtn.isDisabled()) {
-      const computePicker = page.getByRole("combobox", { name: "Compute" }).first();
-      if (await computePicker.isVisible()) {
-        await computePicker.click();
-        await page.waitForTimeout(300);
-        const option = page.getByRole("option").filter({ hasText: "this-machine" }).or(page.getByRole("option").filter({ hasText: "dev-runner" })).or(page.getByRole("option").first());
-        if (await option.isVisible()) {
-          await option.click();
-        }
-      }
-    }
-
-    // Wait until run button is enabled and compute is online
-    await page.waitForSelector('button:has-text("Run"):not([disabled])', { timeout: 15000 });
-    for (let i = 0; i < 30; i++) {
-      const title = await runBtn.getAttribute("title");
-      if (!title || (!title.includes("Choose a compute") && !title.includes("Start the compute"))) break;
-      await page.waitForTimeout(1000);
-    }
-    await page.waitForTimeout(500);
-    await runBtn.click();
-
-    // If AttachCompute dialog opened because compute was not yet attached, confirm attachment
-    const attachDialog = page.locator("[role='dialog']:has-text('Attach to an existing compute resource')").first();
-    if (await attachDialog.isVisible({ timeout: 1500 }).catch(() => false)) {
-      const attachBtn = attachDialog.getByRole("button", { name: "Attach" }).first();
-      if (await attachBtn.isVisible()) {
-        await attachBtn.click();
-        await page.waitForTimeout(1500);
-        await runBtn.click();
-      }
-    }
-
-    // Wait for the query result grid/cell to display the count number
-    console.log("   Waiting for query execution...");
-    try {
-      await page.waitForSelector("tbody tr", { timeout: 25000 });
-    } catch (err) {
-      const pageText = await page.locator("body").innerText();
-      console.log("   [DEBUG SQL SCREEN STATE]:", pageText.slice(0, 500));
-      throw err;
-    }
-    const rowHeader = page.locator("tbody tr td").first();
-    const resultCell = page.locator("tbody tr td").nth(1);
-    await resultCell.waitFor({ state: "visible", timeout: 15000 });
-    const countValue = (await resultCell.innerText()).trim();
+    const countValue = await runSqlInLab("SELECT count(*) FROM nyc.main.trips");
     console.log(`   Query result returned count: ${countValue}`);
     assert.ok(Number(countValue.replace(/,/g, "")) > 0, `Expected positive count, got ${countValue}`);
-    pass(`Ran 'SELECT count(*) FROM nyc.main.trips' in SQL screen and saw count number: ${countValue}`);
+    pass(`Ran 'SELECT count(*) FROM nyc.main.trips' in SQL Lab and saw count number: ${countValue}`);
 
     // -------------------------------------------------------------------------
     // 3. Browse catalog to the table nyc.main.trips
@@ -505,34 +467,9 @@ conn.close()
     await importDoneBtn.click();
     await importDialog.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
 
-    // Go to SQL screen to verify row count
+    // Go to SQL Lab to verify row count
     console.log(`   Verifying SELECT count(*) FROM nyc.main.${testImportTable}...`);
-    await page.goto(`${wsOrigin}/sql`);
-    await page.waitForSelector(".cm-content", { timeout: 15000 });
-    const cm = page.locator(".cm-content").first();
-    await cm.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type(`SELECT count(*) FROM nyc.main.${testImportTable}`);
-
-    const sqlRunBtn = page.getByRole("button", { name: "Run", exact: true }).first();
-    if (await sqlRunBtn.isDisabled()) {
-      const computePicker = page.getByRole("combobox", { name: "Compute" }).first();
-      if (await computePicker.isVisible()) {
-        await computePicker.click();
-        await page.waitForTimeout(300);
-        const option = page.getByRole("option").filter({ hasText: "this-machine" }).or(page.getByRole("option").filter({ hasText: "dev-runner" })).or(page.getByRole("option").first());
-        if (await option.isVisible()) {
-          await option.click();
-        }
-      }
-    }
-    await page.waitForSelector('button:has-text("Run"):not([disabled])', { timeout: 15000 });
-    await sqlRunBtn.click();
-
-    await page.waitForSelector("tbody tr td", { timeout: 45000 });
-    const resCell1 = page.locator("tbody tr td").nth(1);
-    await resCell1.waitFor({ state: "visible", timeout: 15000 });
-    const count1 = (await resCell1.innerText()).trim();
+    const count1 = await runSqlInLab(`SELECT count(*) FROM nyc.main.${testImportTable}`);
     console.log(`   Count after create: ${count1}`);
     assert.equal(Number(count1.replace(/,/g, "")), 2, `Expected 2 rows after initial import, got ${count1}`);
 
@@ -604,23 +541,9 @@ conn.close()
     await appendDoneBtn.click();
     await appendDialog.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
 
-    // Go back to SQL screen to verify appended count is now 3
+    // Go back to SQL Lab to verify appended count is now 3
     console.log(`   Verifying SELECT count(*) FROM nyc.main.${testImportTable} after append...`);
-    await page.goto(`${wsOrigin}/sql`);
-    await page.waitForSelector(".cm-content", { timeout: 15000 });
-    const cm2 = page.locator(".cm-content").first();
-    await cm2.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type(`SELECT count(*) FROM nyc.main.${testImportTable}`);
-
-    const sqlRunBtn2 = page.getByRole("button", { name: "Run", exact: true }).first();
-    await page.waitForSelector('button:has-text("Run"):not([disabled])', { timeout: 15000 });
-    await sqlRunBtn2.click();
-
-    await page.waitForSelector("tbody tr td", { timeout: 45000 });
-    const resCell2 = page.locator("tbody tr td").nth(1);
-    await resCell2.waitFor({ state: "visible", timeout: 15000 });
-    const count2 = (await resCell2.innerText()).trim();
+    const count2 = await runSqlInLab(`SELECT count(*) FROM nyc.main.${testImportTable}`);
     console.log(`   Count after append: ${count2}`);
     assert.equal(Number(count2.replace(/,/g, "")), 3, `Expected 3 rows after append import, got ${count2}`);
 
@@ -700,34 +623,9 @@ conn.close()
     await replaceDoneBtn.click();
     await replaceDialog.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
 
-    // Go back to SQL screen to verify count is now 1 (replaced, not 4)
+    // Go back to SQL Lab to verify count is now 1 (replaced, not 4)
     console.log(`   Verifying SELECT count(*) FROM nyc.main.${testImportTable} after replace...`);
-    await page.goto(`${wsOrigin}/sql`);
-    await page.waitForSelector(".cm-content", { timeout: 15000 });
-    const cm3 = page.locator(".cm-content").first();
-    await cm3.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type(`SELECT count(*) FROM nyc.main.${testImportTable}`);
-
-    const sqlRunBtn3 = page.getByRole("button", { name: "Run", exact: true }).first();
-    if (await sqlRunBtn3.isDisabled()) {
-      const computePicker = page.getByRole("combobox", { name: "Compute" }).first();
-      if (await computePicker.isVisible()) {
-        await computePicker.click();
-        await page.waitForTimeout(300);
-        const option = page.getByRole("option").filter({ hasText: "this-machine" }).or(page.getByRole("option").filter({ hasText: "dev-runner" })).or(page.getByRole("option").first());
-        if (await option.isVisible()) {
-          await option.click();
-        }
-      }
-    }
-    await page.waitForSelector('button:has-text("Run"):not([disabled])', { timeout: 15000 });
-    await sqlRunBtn3.click();
-
-    await page.waitForSelector("tbody tr td", { timeout: 45000 });
-    const resCell3 = page.locator("tbody tr td").nth(1);
-    await resCell3.waitFor({ state: "visible", timeout: 15000 });
-    const count3 = (await resCell3.innerText()).trim();
+    const count3 = await runSqlInLab(`SELECT count(*) FROM nyc.main.${testImportTable}`);
     console.log(`   Count after replace: ${count3}`);
     assert.equal(Number(count3.replace(/,/g, "")), 1, `Expected 1 row after replace import, got ${count3}`);
 

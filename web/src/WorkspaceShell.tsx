@@ -35,7 +35,6 @@ import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { Jobs } from "./screens/Jobs";
 import { JobDetail } from "./screens/JobDetail";
-import { Queries } from "./screens/Queries";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
@@ -48,8 +47,6 @@ const Features = lazy(() => import("./screens/features/Features").then((m) => ({
 const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) => ({ default: m.Knowledge })));
 const Playground = lazy(() => import("./screens/gateway/Playground").then((m) => ({ default: m.Playground })));
 const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ default: m.Gateway })));
-const SqlEditor = lazy(() => import("./screens/SqlEditor").then((m) => ({ default: m.SqlEditor })));
-const QueryHistory = lazy(() => import("./screens/QueryHistory").then((m) => ({ default: m.QueryHistory })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
 const DashboardsView = lazy(() => import("./screens/DashboardsView").then((m) => ({ default: m.DashboardsView })));
 const AirflowView = lazy(() => import("./screens/AirflowView").then((m) => ({ default: m.AirflowView })));
@@ -106,6 +103,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   const who = useLoad(api.me, "me");
   const me = who.data;
   const mine = me?.workspaces.find((w) => w.id === ws);
+  const role = mine?.role;
+  const inSqlLab = route.screen === "dashboards" && (route.to.startsWith("sqllab") || route.to.startsWith("loamz/sql"));
 
   const places: {
     to: Route;
@@ -123,8 +122,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
 
     // SQL
-    { to: { screen: "sql", ws }, label: "SQL editor", icon: TerminalSquare, active: ["sql", "queries", "history"].includes(route.screen), show: true, group: "sql" },
-    { to: { screen: "dashboards", ws, to: "" }, label: "Dashboards", icon: LayoutDashboard, active: route.screen === "dashboards", show: true, group: "sql" },
+    { to: { screen: "dashboards", ws, to: "sqllab/" }, label: "SQL editor", icon: TerminalSquare, active: inSqlLab, show: role !== "viewer", group: "sql" },
+    { to: { screen: "dashboards", ws, to: "" }, label: "Dashboards", icon: LayoutDashboard, active: route.screen === "dashboards" && !inSqlLab, show: true, group: "sql" },
 
     // Data engineering
     { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
@@ -145,7 +144,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   ];
 
   // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.
-  const role = mine?.role;
   const shown = places.filter((p) => p.show && mayOpen(role, p.to.screen));
   useEffect(() => {
     if (mine && !mayOpen(role, route.screen)) go(startOf(role, ws));
@@ -217,8 +215,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
                 {route.screen === "playground" && <Playground ws={ws} />}
                 {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}
-                {route.screen === "sql" && <SqlEditor ws={ws} />}
-                {route.screen === "history" && <QueryHistory ws={ws} me={me} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
@@ -230,9 +226,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "mlflow-model" && <MlflowModel key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "alerts" && <AlertsList ws={ws} me={me} />}
                 {route.screen === "alert" && <AlertDetail ws={ws} id={route.id} me={me} />}
-                {route.screen === "alert-new" && <AlertDetail ws={ws} queryId={route.queryId} me={me} />}
+                {route.screen === "alert-new" && <AlertDetail ws={ws} me={me} />}
               </Suspense>
-              {route.screen === "queries" && <Queries ws={ws} me={me} />}
               {route.screen === "jobs" && <Jobs ws={ws} initialTab="jobs" />}
               {route.screen === "runs" && <Jobs ws={ws} initialTab="runs" />}
               {route.screen === "job" && <JobDetail ws={ws} id={route.id} me={me} />}

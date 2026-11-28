@@ -1,18 +1,23 @@
 import { Loader2, LayoutDashboard } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "@/api";
 import { Page, PageEmpty } from "@/design";
 import { hrefOf } from "@/route";
 import { supersetOrigin } from "@/site";
 
-/** Superset's own screens (dashboards) inside the console, the way MLflow's are (see MlflowView). The page is Superset's, served by the Data server's
- * door at `/superset-ui/` on its own address to this person's cookie; where you are in it is kept in this page's address, so the back button, a
- * reload and a shared link come back to the same place. */
+/** Superset's own screens (dashboards and SQL Lab) inside the console, the way MLflow's are (see MlflowView). The page is Superset's, served by
+ * the Data server's door at `/superset-ui/` on its own address to this person's cookie; where you are in it is kept in this page's address, so
+ * the back button, a reload and a shared link come back to the same place. */
 export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; viewer?: boolean }) {
   const [state, setState] = useState<"opening" | { src: string } | { error: string }>("opening");
   const frame = useRef<HTMLIFrameElement>(null);
-  // A viewer starts at the list of dashboards: Superset's Home also lists charts, which are only the parts a dashboard is made of.
-  const first = useMemo(() => to || (viewer ? "dashboard/list/" : ""), [ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reported = useRef<string | null>(null);
+  const [first, setFirst] = useState(() => to || (viewer ? "dashboard/list/" : ""));
+  useEffect(() => {
+    if (to === reported.current) return;
+    reported.current = null;
+    setFirst(to || (viewer ? "dashboard/list/" : ""));
+  }, [to, viewer]);
   const origin = supersetOrigin(ws);
   useEffect(() => {
     const say = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, origin);
@@ -27,8 +32,14 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
     const heard = (e: MessageEvent) => {
       const d = e.data as { loamz?: string; path?: string } | null;
       if (e.origin !== origin || e.source !== frame.current?.contentWindow || d?.loamz !== "superset-place" || typeof d.path !== "string") return;
-      document.title = "Dashboards · Loamz Data";
-      history.replaceState(history.state, "", hrefOf({ screen: "dashboards", ws, to: d.path.replace(/^\/superset-ui\/?/, "") }));
+      const nextTo = d.path.replace(/^\/superset-ui\/?/, "");
+      reported.current = nextTo;
+      document.title = nextTo.startsWith("sqllab") ? "SQL editor · Loamz Data" : "Dashboards · Loamz Data";
+      const nextHref = hrefOf({ screen: "dashboards", ws, to: nextTo });
+      if (nextHref !== `${location.pathname}${location.search}${location.hash}`) {
+        history.replaceState(history.state, "", nextHref);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }
     };
     window.addEventListener("message", heard);
     let live = true;

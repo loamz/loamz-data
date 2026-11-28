@@ -402,28 +402,6 @@ export const startCompute = (ws: string, id: string) => none(send("POST", `${W(w
 export const stopCompute = (ws: string, id: string) => none(send("POST", `${W(ws)}/compute/targets/${enc(id)}/stop`, {}));
 export const detachCompute = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/compute/targets/${enc(id)}`));
 
-// Saved queries
-export interface SavedQuery {
-  id: string;
-  owner: string;
-  name: string;
-  sql: string;
-  /** The compute it last ran on; empty for none. */
-  target_id: string;
-  created_ms: number;
-  updated_ms: number;
-}
-export interface QueryDraft {
-  name: string;
-  sql: string;
-  target_id?: string;
-}
-export const savedQueries = async (ws: string) => (await json<{ items: SavedQuery[] }>(send("GET", `${W(ws)}/queries`))).items;
-export const savedQuery = (ws: string, id: string) => json<SavedQuery>(send("GET", `${W(ws)}/queries/${enc(id)}`));
-export const saveQuery = (ws: string, d: QueryDraft) => json<SavedQuery>(send("POST", `${W(ws)}/queries`, d));
-export const changeQuery = (ws: string, id: string, d: QueryDraft) => json<SavedQuery>(send("PUT", `${W(ws)}/queries/${enc(id)}`, d));
-export const deleteQuery = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/queries/${enc(id)}`));
-
 // Schedules & Job definitions
 export type ScheduleState = "active" | "paused" | "deleted";
 export type CadenceKind = "cron" | "interval";

@@ -12,7 +12,7 @@ export const ROLES: { value: WsRole; label: string; blurb: string }[] = [
 
 const OPEN: Record<WsRole, Route["screen"][] | "all"> = {
   viewer: ["dashboards"],
-  analyst: ["dashboards", "catalog", "sql", "queries", "history"],
+  analyst: ["dashboards", "catalog"],
   user: "all",
   admin: "all",
 };
