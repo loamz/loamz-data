@@ -66,7 +66,7 @@ Gates: full-check holds the build lock and builds like it tests; browser test 27
 ### Now (the Agents plan is `docs/product/agents-enterprise-plan.md`: governed foundation first, then the builder)
 | Owner | Doing | Where |
 |---|---|---|
-| Antigravity | Agents read governed skills and MCP servers, pinned (`tasks/ag-agents-read-registries.md`); then P5, the agent builder with Agents and Automations tabs (`tasks/ag-agent-builder.md`) | `../loamz-agents-registries`, then `web/` only |
+| Antigravity | **Interactive UI with the owner, page by page** (Agents, Automations, then Serving, Knowledge, Connections), `web/` and `docs-site/` only, tests only at the end (`tasks/ag-agent-builder.md` is its direction). `tasks/ag-agents-read-registries.md` is **parked** (not started) until the lead or Codex takes it after P1 | `../loamz-data-ag-ui` |
 | Codex | out until about two hours from 16:30; then P0 secrets and migrations (`tasks/cx-agents-p0.md`) | `../loamz-agents-p0-secrets` |
 | Lead | P0 truth: fake pipelines run, no-op triggers, placeholders, fail-closed resume; then P1 identity for background work | `../loamz-agents-p0` |
 
