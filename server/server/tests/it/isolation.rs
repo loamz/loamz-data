@@ -6,7 +6,7 @@
 
 use crate::common;
 
-use common::{ACME, RIVAL, Server, Who, ana, fresh_db, person, server};
+use common::{ACME, RIVAL, Server, Who, ana, fresh_db, person, server_with_rate_limit};
 use serde_json::json;
 
 /// Routes that answer a stranger with something other than 404, and why. A path is `METHOD /path` as the document writes it.
@@ -61,6 +61,11 @@ fn fill(path: &str, ws: &str, org: &str, id: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The walk sends nearly two thousand calls on one token in a moment: the rate limit is not what is being tried here, so it is set out of the way.
+async fn unthrottled(postgres: bool) -> Server {
+    server_with_rate_limit(fresh_db(postgres).await, 1_000_000, 1_000_000).await
 }
 
 async fn strangers_get_not_found(s: Server) {
@@ -139,11 +144,11 @@ async fn strangers_get_not_found(s: Server) {
 
 #[tokio::test]
 async fn every_route_answers_a_stranger_not_found_sqlite() {
-    strangers_get_not_found(server(fresh_db(false).await).await).await;
+    strangers_get_not_found(unthrottled(false).await).await;
 }
 
 #[tokio::test]
 #[ignore = "needs LOAMZ_TEST_POSTGRES_URL"]
 async fn every_route_answers_a_stranger_not_found_postgres() {
-    strangers_get_not_found(server(fresh_db(true).await).await).await;
+    strangers_get_not_found(unthrottled(true).await).await;
 }
