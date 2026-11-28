@@ -175,7 +175,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               </UserMenu>
             }
           >
-            <div className="px-2 pb-2">
+            <div className="pb-2">
               <GlobalSearch ws={ws} inSidebar />
             </div>
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
