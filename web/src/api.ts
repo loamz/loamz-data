@@ -906,14 +906,46 @@ export async function getAlertHistory(ws: string, id: string): Promise<AlertHist
 export type FunctionTool = { name: string; description: string; input_schema: unknown };
 export const functionTools = async (ws: string) => (await json<{ items: FunctionTool[] }>(send("GET", `${W(ws)}/functions`))).items;
 // Serving and feature-store contract (0017).
-export interface ServingDefinition { model: string; version?: string; alias?: string; compute: string | null; memory_mb: number; cpu_millis: number; idle_minutes: number; min_instances: number; env: Record<string, string> }
-export interface ServingEndpoint { id: string; name: string; state: "stopped" | "starting" | "ready" | "failed"; model: string; version: string; compute: string | null; replicas: number; last_request_ms: number | null; requests_24h: number; errors_24h: number; p50_ms: number | null; p95_ms: number | null; error: string | null; parent_id?: string; signature?: unknown }
+/** `version` and `alias` are one or the other: the server answers the unused one as null. */
+export interface ServingDefinition { model: string; version?: string | null; alias?: string | null; compute: string | null; memory_mb: number; cpu_millis: number; idle_minutes: number; min_instances: number; env: Record<string, string> }
+/** What a serving endpoint is saved as, and how it is doing: `model` and `version` echo the saved reference (`version` holds the alias when one was saved). */
+export interface ServingEndpoint { id: string; name: string; parent_id: string; definition: ServingDefinition; state: "stopped" | "starting" | "ready" | "failed"; model: string; version: string | null; compute: string | null; replicas: number; last_request_ms: number | null; requests_24h: number; errors_24h: number; p50_ms: number | null; p95_ms: number | null; error: string | null; signature?: unknown }
 export interface FeatureDefinition { entities: { name: string; key: string; type: string }[]; source: string; timestamp: string; features: { name: string; type: string; description: string }[]; ttl_hours: number | null; online: boolean }
 export const servingList = (ws: string) => json<{ items: ServingEndpoint[] }>(send("GET", `${W(ws)}/serving`));
 export const servingGet = (ws: string, id: string) => json<ServingEndpoint>(send("GET", `${W(ws)}/serving/${enc(id)}`));
 export const servingPower = (ws: string, id: string, start: boolean) => none(send("POST", `${W(ws)}/serving/${enc(id)}/${start ? "start" : "stop"}`));
 export const servingLogs = (ws: string, id: string) => json<{ lines: string[] }>(send("GET", `${W(ws)}/serving/${enc(id)}/logs?tail=200`));
-export const servingInvoke = (ws: string, id: string, body: object) => json<unknown>(send("POST", `${W(ws)}/serving/${enc(id)}/invocations`, body));
+export const updateServing = (ws: string, id: string, definition: ServingDefinition) => none(send("PUT", `${W(ws)}/serving/${enc(id)}`, definition));
+/** One scoring call, answered as it came: the model server's own status and body, or the server's refusal (503 still starting, 504 no answer in time, and so on). */
+export interface ServingAnswer { status: number; ms: number; text: string; refused: boolean }
+export async function servingInvoke(ws: string, id: string, body: string): Promise<ServingAnswer> {
+  const t = await token();
+  if (!t) {
+    await signOut();
+    throw new ApiError(401, "Sign in to continue.");
+  }
+  const started = performance.now();
+  const res = await fetch(`${W(ws)}/serving/${enc(id)}/invocations`, { method: "POST", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json" }, body });
+  if (res.status === 401) throw new ApiError(401, "Your session ended. Sign in again.");
+  const raw = await res.text();
+  const ms = Math.round(performance.now() - started);
+  const refused = (res.headers.get("content-type") ?? "").includes("problem+json");
+  if (refused) {
+    try {
+      const detail = (JSON.parse(raw) as { detail?: unknown }).detail;
+      if (typeof detail === "string" && detail) return { status: res.status, ms, text: detail, refused };
+    } catch {
+      /* fall through to the text */
+    }
+  }
+  let text = raw;
+  try {
+    text = JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    /* not JSON: shown as it came */
+  }
+  return { status: res.status, ms, text, refused };
+}
 export const createServing = (ws: string, parent_id: string, name: string, definition: ServingDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "endpoint", parent_id, name, definition }));
 export const createFeature = (ws: string, parent_id: string, name: string, definition: FeatureDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "feature_view", parent_id, name, definition }));
 export const materializeFeature = (ws: string, id: string) => json<{ id: string }>(send("POST", `${W(ws)}/features/${enc(id)}/materialize`, {}));

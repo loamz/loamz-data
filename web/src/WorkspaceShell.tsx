@@ -210,7 +210,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
                 {route.screen === "agents" && <Agents ws={ws} id={route.id} />}
-                {route.screen === "serving" && <Serving ws={ws} id={route.id} />}
+                {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
                 {route.screen === "playground" && <Playground ws={ws} />}
