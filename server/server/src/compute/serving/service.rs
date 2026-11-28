@@ -88,6 +88,7 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
     let def = store::get(app.db.pool(), &entry.id).await?;
     let runtime = store::runtime(app.db.pool(), &entry.id).await?;
     let state = runtime.state();
+    let stats = store::calls::stats(app.db.pool(), &entry.id, now_ms()).await?;
     let name = catalogs::display_path(app, &entry.org_id, entry).await?;
     Ok(json!({
         "id": entry.id,
@@ -100,7 +101,50 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
         "state": state,
         "replicas": i32::from(state == State::Ready),
         "error": (state == State::Failed).then_some("the serving run ended before it was stopped"),
+        "last_request_ms": stats.last_request_ms,
+        "requests_24h": stats.requests_24h,
+        "errors_24h": stats.errors_24h,
+        "p50_ms": stats.p50_ms,
+        "p95_ms": stats.p95_ms,
     }))
+}
+
+pub async fn logs(app: &App, ctx: &WsCtx, id: &str, tail: usize) -> Result<Vec<String>> {
+    let hidden = || Error::NotFound("not found".into());
+    let entry = endpoint(app, ctx, id, Privilege::Select).await?;
+    if ctx.identity.kind != IdentityKind::Person
+        || ctx.identity.actor.is_some()
+        || entry.owner.strip_prefix("user:") != Some(&ctx.identity.subject)
+    {
+        return Err(hidden());
+    }
+    let Some((spec, stdout)) = store::stdout(app.db.pool(), id, &ctx.workspace.id).await? else {
+        return Ok(Vec::new());
+    };
+    let spec: ServeSpec = serde_json::from_str(&spec)
+        .map_err(|_| Error::Internal("invalid serving run specification".into()))?;
+    if spec.owner != entry.owner || spec.endpoint_id != id {
+        return Err(hidden());
+    }
+    let model = model_for(
+        app,
+        &ctx.identity,
+        &ctx.workspace.id,
+        ctx.org(),
+        &spec.definition.model,
+    )
+    .await?;
+    if model.id != spec.model_id {
+        return Err(hidden());
+    }
+    let mut lines: Vec<_> = stdout
+        .lines()
+        .rev()
+        .take(tail.min(200))
+        .map(str::to_owned)
+        .collect();
+    lines.reverse();
+    Ok(lines)
 }
 
 pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
@@ -346,6 +390,7 @@ async fn stop_run(app: &App, org: &str, id: &str, who: &Who, reason: Stop<'_>) -
 }
 
 pub async fn stop_idle(app: &App, now: i64) -> Result<()> {
+    store::calls::expire(app.db.pool(), now).await?;
     store::relay::sweep(app.db.pool(), now).await?;
     for (endpoint, org, run) in store::idle(app.db.pool(), now).await? {
         match stop_run(

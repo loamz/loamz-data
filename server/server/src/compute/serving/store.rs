@@ -213,4 +213,20 @@ pub async fn ids(pool: &sqlx::AnyPool, workspace: &str) -> Result<Vec<String>> {
     .await?)
 }
 
+pub(super) mod calls;
 pub(super) mod relay;
+
+pub async fn stdout(
+    pool: &sqlx::AnyPool,
+    endpoint: &str,
+    workspace: &str,
+) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT r.spec, r.stdout FROM endpoint_defs d JOIN runs r ON r.id = d.run_id
+         WHERE d.securable_id = $1 AND r.workspace_id = $2 AND r.kind = 'serve'",
+    )
+    .bind(endpoint)
+    .bind(workspace)
+    .fetch_optional(pool)
+    .await?)
+}

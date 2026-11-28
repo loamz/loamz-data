@@ -425,67 +425,112 @@ async fn relay_scoring_uses_the_real_agent_routes(s: Server) {
         413
     );
 
-    let (response, request) = tokio::join!(score(&s, &invoke, &bob, input.to_string()), async {
-        let run = lease_for_relay(&s, &secret).await;
-        let next = format!("/api/v1/agent/serve/{run}/next?wait_s=1");
-        assert_eq!(post_agent(&s, &next, &other, None).await.status, 404);
-        let taken = post_agent(&s, &next, &secret, None).await;
-        assert_eq!(taken.status, 200, "{}", taken.text());
-        assert_eq!(taken.cache_control, "no-store");
-        let taken = taken.json();
-        assert_eq!(taken["body"], input);
-        assert_eq!(taken["content_type"], "application/json");
-        let request = taken["id"].as_str().unwrap();
-        let respond = format!("/api/v1/agent/serve/{run}/respond/{request}");
-        let answer = json!({"status": 422, "content_type": "application/json", "body": {"error": "sample-model-output"}});
-        assert_eq!(
-            post_agent(&s, &respond, &other, Some(answer.clone()))
+    let (response, (request, run)) = tokio::join!(
+        score(&s, &invoke, &bob, input.to_string()),
+        async {
+            let run = lease_for_relay(&s, &secret).await;
+            let next = format!("/api/v1/agent/serve/{run}/next?wait_s=1");
+            assert_eq!(post_agent(&s, &next, &other, None).await.status, 404);
+            let taken = post_agent(&s, &next, &secret, None).await;
+            assert_eq!(taken.status, 200, "{}", taken.text());
+            assert_eq!(taken.cache_control, "no-store");
+            let taken = taken.json();
+            assert_eq!(taken["body"], input);
+            assert_eq!(taken["content_type"], "application/json");
+            let request = taken["id"].as_str().unwrap();
+            let respond = format!("/api/v1/agent/serve/{run}/respond/{request}");
+            let answer = json!({"status": 422, "content_type": "application/json", "body": {"error": "sample-model-output"}});
+            assert_eq!(
+                post_agent(&s, &respond, &other, Some(answer.clone()))
+                    .await
+                    .status,
+                404
+            );
+            assert_eq!(
+                post_agent(
+                    &s,
+                    &format!("/api/v1/agent/serve/{run}/next?wait_s=0"),
+                    &secret,
+                    None
+                )
                 .await
                 .status,
-            404
-        );
-        assert_eq!(
-            post_agent(
-                &s,
-                &format!("/api/v1/agent/serve/{run}/next?wait_s=0"),
-                &secret,
-                None
-            )
-            .await
-            .status,
-            204
-        );
-        let large = json!({"status": 200, "content_type": "application/json",
+                204
+            );
+            let large = json!({"status": 200, "content_type": "application/json",
             "body": "x".repeat(4 * 1024 * 1024)});
-        assert_eq!(
-            post_agent(&s, &respond, &secret, Some(large)).await.status,
-            413
-        );
-        let mut unsafe_answer = answer.clone();
-        unsafe_answer["content_type"] = json!("text/html");
-        assert_eq!(
-            post_agent(&s, &respond, &secret, Some(unsafe_answer))
-                .await
-                .status,
-            400
-        );
-        assert_eq!(
-            post_agent(&s, &respond, &secret, Some(answer.clone()))
-                .await
-                .status,
-            204
-        );
-        assert_eq!(
-            post_agent(&s, &respond, &secret, Some(answer)).await.status,
-            404
-        );
-        request.to_owned()
-    });
+            assert_eq!(
+                post_agent(&s, &respond, &secret, Some(large)).await.status,
+                413
+            );
+            let mut unsafe_answer = answer.clone();
+            unsafe_answer["content_type"] = json!("text/html");
+            assert_eq!(
+                post_agent(&s, &respond, &secret, Some(unsafe_answer))
+                    .await
+                    .status,
+                400
+            );
+            assert_eq!(
+                post_agent(&s, &respond, &secret, Some(answer.clone()))
+                    .await
+                    .status,
+                204
+            );
+            assert_eq!(
+                post_agent(&s, &respond, &secret, Some(answer)).await.status,
+                404
+            );
+            (request.to_owned(), run)
+        }
+    );
     assert_eq!(response.status, 422, "{}", response.text());
     assert_eq!(response.content_type, "application/json");
     assert_eq!(response.cache_control, "no-store");
     assert_eq!(response.header("x-content-type-options"), "nosniff");
     assert_eq!(response.json(), json!({"error": "sample-model-output"}));
+    let status = s.get(&format!("{root}/serving/{endpoint}"), &bob).await;
+    assert_eq!(status.status, 200, "{}", status.text());
+    let status = status.json();
+    assert_eq!(status["requests_24h"], 1);
+    assert_eq!(status["errors_24h"], 1);
+    assert_eq!(status["p50_ms"], status["p95_ms"]);
+    assert!(status["p50_ms"].is_number());
+    let call: (String, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT person, at_ms, status, request_bytes, response_bytes FROM serving_calls WHERE id = $1",
+    )
+    .bind(&request).fetch_one(s.app.db.pool()).await.unwrap();
+    assert_eq!(call.0, "bob");
+    assert_eq!(status["last_request_ms"], call.1);
+    assert_eq!(call.2, 422);
+    assert_eq!(usize::try_from(call.3).unwrap(), input.to_string().len());
+    assert_eq!(usize::try_from(call.4).unwrap(), response.bytes.len());
+
+    let logs = format!("{root}/serving/{endpoint}/logs");
+    assert_eq!(s.get(&logs, &ana()).await.json()["lines"], json!([]));
+    assert_eq!(s.get(&logs, &bob).await.status, 404);
+    let report = json!({
+        "state": "succeeded",
+        "stdout": (0..205).map(|i| format!("line {i}\n")).collect::<String>(),
+        "stderr": "not stdout",
+    });
+    let completed = post_agent(
+        &s,
+        &format!("/api/v1/agent/runs/{run}/complete"),
+        &secret,
+        Some(report),
+    )
+    .await;
+    assert_eq!(completed.status, 204, "{}", completed.text());
+    let tail = s.get(&format!("{logs}?tail=2"), &ana()).await;
+    assert_eq!(tail.cache_control, "no-store");
+    assert_eq!(tail.json(), json!({"lines": ["line 203", "line 204"]}));
+    let capped = s.get(&format!("{logs}?tail=1000"), &ana()).await.json();
+    let lines = capped["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 200);
+    assert_eq!(lines[0], "line 5");
+    assert_eq!(s.get(&logs, &bob).await.status, 404);
+
     let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM serve_requests WHERE id = $1")
         .bind(request)
         .fetch_one(s.app.db.pool())
@@ -588,6 +633,30 @@ async fn relay_caps_concurrency_and_discards_expired_requests(s: Server) {
         answers.iter().filter(|answer| answer.status == 200).count(),
         6
     );
+    sqlx::query(
+        "UPDATE serving_calls SET latency_ms = CASE WHEN status >= 400 THEN 50 ELSE 10 END",
+    )
+    .execute(s.app.db.pool())
+    .await
+    .unwrap();
+    let stats = s.get(&root, &owner).await.json();
+    assert_eq!(stats["requests_24h"], 9);
+    assert_eq!(stats["errors_24h"], 3);
+    assert_eq!(stats["p50_ms"], 10);
+    assert_eq!(stats["p95_ms"], 50);
+
+    let yesterday = loamz_data_server::kernel::now_ms() - 86_400_001;
+    sqlx::query("UPDATE serving_calls SET at_ms = $2 WHERE endpoint_id = $1 AND status >= 400")
+        .bind(&endpoint)
+        .bind(yesterday)
+        .execute(s.app.db.pool())
+        .await
+        .unwrap();
+    let stats = s.get(&root, &owner).await.json();
+    assert_eq!(stats["requests_24h"], 6);
+    assert_eq!(stats["errors_24h"], 0);
+    assert_eq!(stats["p95_ms"], 10);
+
     let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM serve_requests")
         .fetch_one(s.app.db.pool())
         .await

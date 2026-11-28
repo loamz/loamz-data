@@ -49,6 +49,24 @@ async fn stop(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
     Ok(Json(service::stop(&app, &ctx, id(&ctx)?).await?))
 }
 
+#[derive(Deserialize)]
+struct LogsParams {
+    tail: Option<usize>,
+}
+
+async fn logs(
+    State(app): State<Shared>,
+    ctx: WsCtx,
+    Query(query): Query<LogsParams>,
+) -> Result<Response> {
+    let lines = service::logs(&app, &ctx, id(&ctx)?, query.tail.unwrap_or(200)).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"lines": lines})),
+    )
+        .into_response())
+}
+
 async fn invoke(
     State(app): State<Shared>,
     ctx: WsCtx,
@@ -116,6 +134,7 @@ pub fn routes() -> Routes {
         .get("/api/v1/workspaces/{ws}/serving", list)
         .get("/api/v1/workspaces/{ws}/serving/{id}", get)
         .put("/api/v1/workspaces/{ws}/serving/{id}", put)
+        .get("/api/v1/workspaces/{ws}/serving/{id}/logs", logs)
         .post("/api/v1/workspaces/{ws}/serving/{id}/start", start)
         .post("/api/v1/workspaces/{ws}/serving/{id}/stop", stop)
         .post("/api/v1/workspaces/{ws}/serving/{id}/invocations", invoke)

@@ -4045,6 +4045,7 @@ paths:
     - *id004
     get:
       summary: Read a serving endpoint definition and current state. Requires SELECT.
+      description: last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable.
       responses:
         '200': {description: 'Endpoint id, name, definition and current state (stopped, starting, ready or failed)'}
         '404': {description: Endpoint not found}
@@ -4081,6 +4082,29 @@ paths:
       responses:
         '200': {description: Endpoint id and current state}
         '404': {description: Endpoint not found}
+  /api/v1/workspaces/{ws}/serving/{id}/logs:
+    parameters:
+    - *id002
+    - *id004
+    get:
+      summary: Read the tail of the current serve run's recorded stdout.
+      description: Requires the endpoint owner to retain access to the run's model.
+      parameters:
+      - name: tail
+        in: query
+        schema: {type: integer, minimum: 0, default: 200}
+        description: Number of lines, capped at 200. Lines are returned oldest first.
+      responses:
+        '200':
+          description: The requested log lines, or an empty list when no stdout is available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines]
+                properties:
+                  lines: {type: array, maxItems: 200, items: {type: string}}
+        '404': {$ref: '#/components/responses/Problem'}
   /api/v1/workspaces/{ws}/serving/{id}/invocations:
     parameters:
     - *id002

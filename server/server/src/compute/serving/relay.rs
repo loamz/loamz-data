@@ -9,7 +9,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 use super::{
     model::State,
     service::{authorize_run, decode, endpoint, queue_run},
-    store::{self, relay as queue},
+    store::{self, calls, relay as queue},
 };
 use crate::{
     compute::{model::Target, service::serving_run},
@@ -17,6 +17,7 @@ use crate::{
         audit::{model::Who, service::Uow},
         catalogs::model::Securable,
         context::WsCtx,
+        orgs::service as orgs,
     },
     kernel::{
         authz::Privilege,
@@ -77,25 +78,8 @@ pub(super) async fn invoke(
     body: &[u8],
 ) -> Result<(u16, String)> {
     let until = Instant::now() + CALL_WAIT;
-    let expires = now_ms() + CALL_WAIT_MS;
-    let request = new_id();
-    let run = timeout_at(until, admit(app, ctx, id, &request, body, expires))
-        .await
-        .map_err(|_| unavailable())??;
-    let mut ready = false;
-    timeout_at(until, wait_answer(app, ctx, id, &request, &run, &mut ready))
-        .await
-        .unwrap_or_else(|_| Err(timed_out(ready)))
-}
-
-async fn admit(
-    app: &App,
-    ctx: &WsCtx,
-    id: &str,
-    request: &str,
-    body: &[u8],
-    expires: i64,
-) -> Result<String> {
+    let at = now_ms();
+    let expires = at + CALL_WAIT_MS;
     let entry = endpoint(app, ctx, id, Privilege::Execute).await?;
     if body.len() > LIMIT {
         return Err(Error::TooLarge);
@@ -104,7 +88,76 @@ async fn admit(
         .ok()
         .filter(|value: &&RawValue| value.get().starts_with('{'))
         .ok_or_else(|| Error::Invalid("a scoring request must be a JSON object".into()))?;
-    let run = ensure_run(app, ctx, &entry).await?;
+    let request = new_id();
+    let result = timeout_at(until, async {
+        let mut uow = Uow::begin(app).await?;
+        uow.audit(
+            ctx.org(),
+            &Who::of(&ctx.identity),
+            "serving.invoke",
+            &format!("endpoint {id} request {request}"),
+            "accepted",
+        )
+        .await?;
+        let principal = match ctx.identity.kind {
+            crate::kernel::auth::Kind::Person => format!("user:{}", ctx.identity.subject),
+            crate::kernel::auth::Kind::Service => format!("sp:{}", ctx.identity.subject),
+        };
+        if orgs::is_erasing_in(&mut uow.tx, ctx.org(), &principal).await? {
+            return Err(Error::NotFound("not found".into()));
+        }
+        calls::begin(
+            &mut uow.tx,
+            &request,
+            id,
+            &ctx.identity.subject,
+            at,
+            expires,
+            byte_count(body.len()),
+        )
+        .await?;
+        uow.commit().await?;
+        admit(app, ctx, &entry, &request, value, expires).await
+    })
+    .await
+    .unwrap_or_else(|_| Err(unavailable()));
+
+    let result = match result {
+        Ok(run) => {
+            let mut ready = false;
+            timeout_at(until, wait_answer(app, ctx, id, &request, &run, &mut ready))
+                .await
+                .unwrap_or_else(|_| Err(timed_out(ready)))
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &result {
+        calls::finish(
+            app.db.pool(),
+            &request,
+            now_ms(),
+            error.status().as_u16(),
+            0,
+        )
+        .await?;
+    }
+    result
+}
+
+fn byte_count(size: usize) -> i64 {
+    i64::try_from(size).unwrap_or(i64::MAX)
+}
+
+async fn admit(
+    app: &App,
+    ctx: &WsCtx,
+    entry: &Securable,
+    request: &str,
+    value: &RawValue,
+    expires: i64,
+) -> Result<String> {
+    let id = &entry.id;
+    let run = ensure_run(app, ctx, entry).await?;
     let mut uow = Uow::begin(app).await?;
     if !queue::lock_run(&mut uow.tx, &run, now_ms(), true).await? {
         return Err(unavailable());
@@ -121,7 +174,7 @@ async fn admit(
     uow.audit(
         ctx.org(),
         &Who::of(&ctx.identity),
-        "serving.invoke",
+        "serving.queue",
         &format!("endpoint {id} request {request}"),
         "queued",
     )
@@ -293,6 +346,14 @@ pub(super) async fn respond(
         "serving.respond",
         &format!("endpoint {} request {request}", spec.endpoint_id),
         "ok",
+    )
+    .await?;
+    calls::finish(
+        &mut *uow.tx,
+        request,
+        now,
+        answer.status,
+        byte_count(answer.body.get().len()),
     )
     .await?;
     queue::activity(&mut uow.tx, run_id, now).await?;

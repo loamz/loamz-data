@@ -1,4 +1,4 @@
-# Handoff for serving items 1 to 3
+# Handoff for serving items 1 to 4
 
 - Endpoints are catalog objects with checked definitions and the CREATE_ENDPOINT, SELECT, MODIFY and MANAGE privileges. The owner chooses the model and the workspace secret names. A modifier can tune a stopped endpoint and start or stop its run.
 - Start uses the normal compute queue and run caps. The server checks the current owner's right to read the registered model and the model catalog's compute policy at lease and heartbeat. The agent sends `ready=true` to the existing run heartbeat only after the local model server accepts requests. A serve lease uses `timeout_s: 0` and carries no general purpose credential. Its spec carries the endpoint ID, model ID, owner and saved definition.
@@ -6,7 +6,9 @@
 - A scoring call checks EXECUTE, wakes a stopped endpoint as its owner, and waits up to 60 seconds. One endpoint admits eight concurrent calls. Both model inputs and outputs are JSON and have a 4 MiB limit. The caller gets the model's status and JSON body with no forwarded headers. The server answers 503 if the model is unavailable or still starting at the deadline, and 504 if a ready model did not answer.
 - After reporting ready, the runner polls `POST /api/v1/agent/serve/{run}/next`. An agent gets only requests for its live serve lease. A successful poll returns `{id, body, content_type}` with the scoring object in `body`. The runner posts `{status, body, content_type}` to `/respond/{id}` on the same run. The relay does not retry a claimed call if the runner disappears. Responses are checked against current EXECUTE before release.
 - The database holds each payload only for the live call. It clears the input on claim, deletes the answer on collection, and sweeps expired rows. Audit entries hold IDs and outcomes. Accepting, claiming, and answering calls update activity, and pending calls prevent idle stop.
-- Both databases passed the focused tests with a test runner using the real lease, heartbeat, next and respond routes. Layering passed. The existing runner was not changed, and a real MLflow model was not started. The runner still needs scoped model retrieval and secret delivery. Usage stats and the logs route are outside the assignment.
+- Both databases passed the focused tests with a test runner using the real lease, heartbeat, next and respond routes. Layering passed. The existing runner was not changed, and a real MLflow model was not started. The runner still needs scoped model retrieval and secret delivery. The relay still uses temporary queue rows for in-flight bodies. Usage rows and audit entries contain no payloads.
+- List and detail status show the latest call time and the prior 24 hours of call counts, error counts, and nearest-rank p50 and p95 latency. Counts include valid, authorized requests refused for capacity or availability. Latency uses completed calls. Storage keeps only endpoint and caller IDs, timestamps, status, and byte counts. Erasing a person deletes their call rows in that organization.
+- The logs route returns up to 200 lines of saved stdout from the endpoint's current run. The caller must be the direct endpoint owner and retain access to the model used by that run. Output is available once the agent reports it, so this route does not stream live logs.
 
 ## WIRE
 
@@ -14,3 +16,4 @@
 - Catalog model, create dispatch, create privileges and path display support endpoints. `compute/service.rs` uses the shared queue for serve runs and handles serve leases and idle runs. `compute/api.rs` accepts the readiness flag on the existing heartbeat.
 - OpenAPI lists the catalog definition, status, start, stop and readiness contracts. The integration test binary includes `serving`, and the layering test counts the new service.
 - The serving API adds the three relay routes. The request middleware bounds the invocation body and the agent response envelope. Migration `0201_serving.sql` also creates the request queue.
+- Migration `0201_serving.sql` creates `serving_calls`. The lifecycle store erases serving usage for erased callers. Serving exposes aggregate statistics and the stdout tail through OpenAPI.
