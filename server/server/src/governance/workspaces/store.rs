@@ -84,12 +84,11 @@ pub async fn has_storage(c: &mut sqlx::AnyConnection, workspace: &str) -> Result
         .bind(workspace).fetch_optional(&mut *c).await?.is_some())
 }
 
-/// Removes a workspace and everything that hangs on it (members, entitlements, saved queries).
+/// Removes a workspace and everything that hangs on it (members, entitlements, tokens, sessions).
 pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
     for table in [
         "workspace_members",
         "entitlements",
-        "saved_queries",
         "service_principals",
         "workspace_quotas",
         "editor_tokens",

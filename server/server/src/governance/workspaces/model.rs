@@ -8,7 +8,7 @@ pub const ENTITLEMENTS: [&str; 3] = ["sql-access", "compute-create", "sandbox-ac
 pub enum Role {
     /// Sees dashboards and nothing else (clients, a chatbot's service principal). Read-only.
     Viewer,
-    /// Viewer, plus the data catalog, SQL and saved queries, and makes dashboards.
+    /// Viewer, plus the data catalog and SQL (SQL Lab), and makes dashboards.
     Analyst,
     /// Everything except administering the workspace: jobs, pipelines, compute, models, the AI gateway.
     User,
@@ -54,7 +54,7 @@ impl Role {
             Self::User | Self::Admin => true,
             Self::Viewer => (area.is_empty() && read) || area == "superset-ui",
             Self::Analyst => {
-                matches!(area, "sql" | "queries" | "superset-ui")
+                matches!(area, "sql" | "superset-ui")
                     || (read
                         && matches!(
                             area,

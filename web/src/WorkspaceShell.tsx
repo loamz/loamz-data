@@ -139,8 +139,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "mlflow-view"].includes(route.screen), show: true, group: "ai" },
 
-    // Alerts
-    { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
+    // Alerts: scheduled checks on data, beside jobs and pipelines
+    { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "data" },
   ];
 
   // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.

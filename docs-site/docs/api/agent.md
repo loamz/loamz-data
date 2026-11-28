@@ -33,6 +33,7 @@ Waits up to 20 seconds (or `wait_s`, at most 25) for work. The answer carries a 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `id` | `path` | Yes | `string` |  |
+| `ready` | `query` | No | `boolean` | For a serve run, set true once the local model server is accepting requests. |
 
 ### Responses
 
@@ -76,5 +77,48 @@ Waits up to 20 seconds (or `wait_s`, at most 25) for work. The answer carries a 
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 | `409` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/agent/serve/{run}/next
+
+**Claim one request for this agent's ready serving run.**
+
+Polls for at most 20 seconds. Claimed work is not given out twice.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `wait_s` | `query` | No | `integer` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | A request to score. |
+| `204` | No request is waiting |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/agent/serve/{run}/respond/{id}
+
+**Answer one claimed, unexpired request for this agent's serving run.**
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Response accepted |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `413` | An RFC 9457 problem document. |
 
 ---

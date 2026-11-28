@@ -25,4 +25,3 @@ mod schedules;
 mod serving;
 mod token;
 mod webdav;
-mod work;

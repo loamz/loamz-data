@@ -37,7 +37,6 @@ async fn places_follow_the_role(postgres: bool) {
         "/securables",
         "/schedules",
         "/runs",
-        "/queries",
         "/gateway/usage",
         "/gateway/endpoints",
         "/members",
@@ -62,7 +61,7 @@ async fn places_follow_the_role(postgres: bool) {
     assert_ne!(door.status, 404, "a viewer may open dashboards");
 
     // An analyst: the catalog and SQL, not the engineering places.
-    for path in ["/securables", "/runs", "/queries", "/functions"] {
+    for path in ["/securables", "/runs", "/functions"] {
         assert_eq!(
             status(&s, &base, &cy(), path).await,
             200,

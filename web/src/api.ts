@@ -760,7 +760,6 @@ export interface Alert {
   name: string;
   owner: string;
   sql?: string;
-  query_id?: string | null;
   condition?: AlertCondition;
   cadence_kind: "cron" | "interval";
   cadence: string;

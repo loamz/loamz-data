@@ -14,10 +14,10 @@ The primary sidebar organizes workspace tools into focused, small-caps sections:
 - **BI**:
   - **SQL editor**: Superset SQL Lab inside the console, with multi-tab queries, catalog/schema browser, saved queries, query history, and a compute picker in its toolbar.
   - **Dashboards**: Superset dashboards and charts for the workspace.
-  - **Alerts**: Scheduled SQL condition checks and notifications.
 - **DATA ENGINEERING**:
   - **Jobs**: Definitions and schedules for repeatable workloads with plain-English cron triggers.
   - **Runs**: Flat workspace execution history across all scheduled and ad-hoc jobs.
+  - **Alerts**: Scheduled SQL condition checks and notifications.
 - **AI/ML**:
   - **Experiments**: Workspace experiment tracking list across all catalogs (created with the MLflow client).
   - **Models**: Registered model versions and artifacts.

@@ -119,6 +119,601 @@ Requires EXECUTE and the caller's own rights on every input. Arguments are limit
 
 ---
 
+## `POST` /api/v1/workspaces/{ws}/knowledge/{id}/index
+
+**Queue a knowledge-base index run**
+
+Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | The queued indexing run |
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/knowledge/{id}/search
+
+**Search a knowledge base**
+
+Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Visible results and the search trace id |
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/knowledge/{id}/outline
+
+**List a knowledge base's visible outline**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+| `path` | `query` | No | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Outline nodes whose sources are currently visible |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/knowledge/{id}/section
+
+**Read one section of a knowledge base**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+| `path` | `query` | Yes | `string` |  |
+| `node_id` | `query` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The section |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/pipelines/{id}
+
+**A pipeline's definition**
+
+Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014).
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The pipeline and its definition |
+| `404` | No such pipeline |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/pipelines/{id}
+
+**Replace a pipeline's definition**
+
+Needs MODIFY. The definition is checked against the published limits (50 steps, 200 dependencies, no cycles, five-field cron) and Airflow's file is written again.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Saved |
+| `400` | The definition is not valid |
+| `404` | No such pipeline |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/pipelines/{id}
+
+**Delete a pipeline and erase its Airflow history**
+
+Needs MANAGE or MODIFY. Removes the pipeline definition, deletes its Airflow file, and erases its DAG run history in Airflow.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Deleted |
+| `404` | No such pipeline |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/airflow-ui/session
+
+**Ask for a one-time ticket to open Airflow's own screens (pipelines) in the workspace.**
+
+The caller must be a person in the workspace. Answers `ticket` (works once, for a minute), `expires_ms` and `url`. The console hands the ticket to Airflow's own address (`a-<workspace id>.<base>`), which turns it into the cookie `loamz_af` there (`GET /airflow-ui/exchange`).
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The ticket |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/airflow-ui/session
+
+**End all of the caller's sessions for Airflow's screens here (sign-out).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Ended |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/gateway/v1/chat/completions
+
+**Call a chat model through the AI gateway, as the caller**
+
+OpenAI shape in and out (`stream: true` streams). `model` is the endpoint's name. The caller must be a workspace admin or have been given access to the endpoint; anyone else gets 404. The call is made to MLflow as the person, which holds them to its own roles and traces the call.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/gateway/v1/embeddings
+
+**Embed text through an AI gateway endpoint, as the caller**
+
+`{model: <endpoint name>, input: [...]}`; same access rules as chat.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/v1/models
+
+**The endpoints the caller may use**
+
+`{object: list, data: [{id, provider, model, kind, budget_left_usd}]}`.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/endpoints
+
+**Endpoints (admins: all; members: the ones they may use)**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/gateway/endpoints
+
+**Create an endpoint (workspace admins)**
+
+`{name, description?, kind: chat|embedding, models: [{provider, model, secret, weight?, fallback_order?}]}`. The named provider keys must exist. A refusal leaves nothing behind in MLflow.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/gateway/endpoints/{id}
+
+**Delete an endpoint with its model definitions and access (workspace admins)**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/endpoints/{id}/access
+
+**Who may use an endpoint (workspace admins)**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/gateway/endpoints/{id}/access
+
+**Replace who may use an endpoint (workspace admins)**
+
+`{principals: [{principal: user:<id>|group:<name>, can: use}]}`, at most 200. Synced to MLflow as USE on the endpoint's generated id.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/secrets
+
+**Provider keys by name (workspace admins); never their values**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/gateway/secrets
+
+**Store a provider key (workspace admins)**
+
+`{name, provider, api_key, api_base?}`; the key is write-only and encrypted by MLflow with the passphrase from OpenBao. Answers 503 until `LOAMZ_DATA_GATEWAY_KEK_REF` is set. `api_base` must be https.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/gateway/secrets/{name}
+
+**Change a provider key or its address (workspace admins)**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/gateway/secrets/{name}
+
+**Delete a provider key (workspace admins); 409 while an endpoint uses it**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/usage
+
+**Gateway usage by person, endpoint or day**
+
+Query `by` (person, endpoint, day), `since_ms`, `until_ms` (default the last 30 days). Workspace admins see everyone's; a member sees only their own. Counted once per call from MLflow's traces; cost is estimated from token counts with a price table (0 for a model with no price).
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/traces
+
+**The newest gateway calls**
+
+Query `endpoint`, `person` (admins only), `limit` (up to 200). Admins see everyone's; a member only their own.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/gateway/budgets
+
+**Budgets with what each has spent (workspace admins)**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/gateway/budgets
+
+**Create a budget, or replace it when `id` is given (workspace admins)**
+
+`{id?, scope: workspace|person|endpoint, target (user:<id> or an endpoint id), amount_usd, period: day|week|month, action: alert|reject}`. Spend is what the rollup counted, so it can lag about half a minute; `reject` answers 429 once the window's spend reaches the amount.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/gateway/budgets/{id}
+
+**Delete a budget (workspace admins)**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Done |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/superset-ui/session
+
+**Ask for a one-time ticket to open Superset's own screens (dashboards) in the workspace.**
+
+The caller must be a person in the workspace. Answers `ticket` (works once, for a minute), `expires_ms` and `url`. The console hands the ticket to Superset's own address (`s-<workspace id>.<base>`), which turns it into the cookie `loamz_su` there (`GET /superset-ui/exchange`).
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The ticket |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/superset-ui/session
+
+**End all of the caller's sessions for Superset's screens here (sign-out).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Ended |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/people
 
 **How to show people and service principals of the workspace (a name, and an email for a person).**
@@ -137,6 +732,223 @@ Requires EXECUTE and the caller's own rights on every input. Arguments are limit
 | Status | Description |
 |---|---|
 | `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/mlflow-ui/sync
+
+**Bring MLflow's roles for the caller in step with what the catalog says they may do (native mode; nothing to do otherwise).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Done |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/mlflow-ui/session
+
+**Ask for a one-time ticket to open MLflow's own screens in the workspace.**
+
+The caller must be a person in the workspace (not an editor, a job, a service or an agent). Answers `ticket` (works once, for a minute), `expires_ms` (when the session it opens will end, twelve hours on) and `url`. The console hands the ticket to MLflow's own address (`m-<workspace id>.<base>`, a different origin from the console's, so MLflow's scripts cannot read the console's sign-in), which turns it into the cookie `loamz_ml` there (`GET /mlflow-ui/exchange`). Brings MLflow's roles for the caller in step with the catalog.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The session, and the cookie |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/mlflow-ui/session
+
+**End all of the caller's sessions for MLflow's screens here (sign-out). Fine when there are none.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Ended |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/run-secrets
+
+**The names of the workspace's secrets for jobs (never values). Members.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/run-secrets/{name}
+
+**Save or replace a secret for jobs (body `value`). Workspace admins, in their own session.**
+
+Write-only. A job that names it in `secrets` is handed the value as the environment variable `LOAMZ_SECRET_<NAME>` when it starts, and the machine scrubs the value from the output it reports. The value is in the vault, never in a run's record.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` | A secret's name, lower-case words, digits and underscores. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Saved |
+| `400` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/run-secrets/{name}
+
+**Remove a secret. Workspace admins, in their own session.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `name` | `path` | Yes | `string` | A secret's name, lower-case words, digits and underscores. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Removed |
+| `403` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/git-credentials
+
+**The caller's saved git sign-ins in the workspace (hosts and user names, never tokens), and the hosts that are allowed.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | OK |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/git-credentials/{host}
+
+**Save or replace the caller's token for a git host (body `username`, `token`).**
+
+Only a person's own session can do this, never their editor. The token goes to the vault; the database keeps only where it is.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `host` | `path` | Yes | `string` | A git host the workspace allows, such as `github.com`. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Saved |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/git-credentials/{host}
+
+**Remove the caller's token for a git host.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `host` | `path` | Yes | `string` | A git host the workspace allows, such as `github.com`. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Removed |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/git-credentials/{host}/secret
+
+**The user name and token git needs for a host, for the caller's own editor (`git-credential-loamz`).**
+
+Audited every time. Only the person's editor token (or the person) gets an answer; an agent or a job acting for them does not.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `host` | `path` | Yes | `string` | A git host the workspace allows, such as `github.com`. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The user name and the token |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 
@@ -211,7 +1023,7 @@ Fine when there is none. Clears the cookie.
 
 ## `PUT` /api/v1/workspaces/{ws}/members
 
-**Assign a person, group or service principal as `admin` or `user`, or change their role.**
+**Assign a person, group or service principal a role (`viewer`, `analyst`, `user` or `admin`), or change their role. A viewer sees dashboards only; an analyst adds the catalog and SQL; the other places are closed to them (404).**
 
 ### Parameters
 
@@ -226,7 +1038,7 @@ Fine when there is none. Clears the cookie.
   **Fields:**
 
   - `principal` (`string`):
-  - `role` (`any`):
+  - `role` (`any`): Which places of the workspace the principal may use. viewer: dashboards only, read only. analyst: also the catalog (reading), SQL and saved queries. user: everything but administering the workspace. admin: everything. What they may do to data is still the grants', and what they may start the entitlements'.
 
 ### Responses
 
@@ -727,7 +1539,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
 
 ## `POST` /api/v1/workspaces/{ws}/securables
 
-**Create a catalog, schema, table, volume, view or function. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
+**Create a catalog, schema, table, volume, view, function, serving endpoint or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.**
 
 ### Parameters
 
@@ -742,7 +1554,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
   **Fields:**
 
   - `kind` (`any`):
-  - `definition` (`object`): Required for functions; SQL reads are derived from the statement.
+  - `definition` (`any`): Required for functions and serving endpoints.
   - `parent_id` (`string`):
   - `name` (`string`): Lower case letters, digits and underscores, starting with a letter.
   - `classification` (`any`):
@@ -1857,122 +2669,6 @@ Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input 
 
 ---
 
-## `GET` /api/v1/workspaces/{ws}/queries
-
-**Saved queries, newest change first: your own, or everyone's for a workspace admin.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | The saved queries |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `POST` /api/v1/workspaces/{ws}/queries
-
-**Save a query (a name and the SQL).**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-
-### Request Body
-
-- **Content-Type**: `application/json` (`object`)
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `201` | Saved |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `GET` /api/v1/workspaces/{ws}/queries/{id}
-
-**One saved query.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | The saved query |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `PUT` /api/v1/workspaces/{ws}/queries/{id}
-
-**Change a saved query.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` |  |
-
-### Request Body
-
-- **Content-Type**: `application/json` (`object`)
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | Saved |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `DELETE` /api/v1/workspaces/{ws}/queries/{id}
-
-**Delete a saved query.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-| `id` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Deleted |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
 ## `GET` /api/v1/workspaces/{ws}/schedules
 
 **List schedules owned by the caller, or all schedules for a workspace admin.**
@@ -2400,5 +3096,465 @@ Requires current run-detail access. The address expires after a short time and i
 | `401` | An RFC 9457 problem document. |
 | `403` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/pipelines
+
+**List pipelines in a workspace with their overview status**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Pipelines list |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/pipelines/{id}/runs
+
+**List runs of a pipeline with step details**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Pipeline runs |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/pipelines/{id}/runs
+
+**Trigger a pipeline run**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | Run triggered |
+| `409` | Pipeline is paused |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel
+
+**Cancel a pipeline run**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Run cancelled |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/steps/{step}/retry
+
+**Retry a pipeline step**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Step retried |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/pipelines/{id}/pause
+
+**Pause a pipeline**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Pipeline paused |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/pipelines/{id}/resume
+
+**Resume a pipeline**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Pipeline resumed |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/tables/{id}/quality
+
+**Quality checks that name this table with their latest result and history**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Quality checks and run history |
+| `404` | Not found |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/securables/{id}/lineage
+
+**Lineage graph of a securable**
+
+Returns where a securable comes from and goes to. Nodes the caller may not BROWSE are omitted with their edges.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+| `direction` | `query` | No | `string` |  |
+| `depth` | `query` | No | `integer` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Lineage graph |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/alerts
+
+**Alerts visible to the caller (their own, or shared, or all for workspace admins). What an alert asks and answers (`sql`, `condition`, `last_*`) is left out, and `redacted` is true, unless the caller owns it or may read every table it asks now; `notify` is the owner's alone.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Alerts list |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/alerts
+
+**Create an alert on a query.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `201` | Created |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `403` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/alerts/{id}
+
+**One alert.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The alert |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/alerts/{id}
+
+**Update an alert.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Updated |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `DELETE` /api/v1/workspaces/{ws}/alerts/{id}
+
+**Delete an alert.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Deleted |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/alerts/{id}/check
+
+**Check an alert now. Its owner only (it runs with the owner's data rights).**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Checked |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/alerts/{id}/pause
+
+**Pause an alert.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Paused |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/alerts/{id}/resume
+
+**Resume an alert. Its owner only; an admin may pause or delete.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Resumed |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/alerts/{id}/history
+
+**History of check runs for an alert.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` |  |
+| `id` | `path` | Yes | `string` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Alert check history |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/serving
+
+**List endpoints the caller has SELECT on.**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Visible endpoints and their current state |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/serving/{id}
+
+**Read a serving endpoint definition and current state. Requires SELECT.**
+
+last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable.
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Endpoint id, name, definition and current state (stopped, starting, ready or failed) |
+| `404` | Endpoint not found |
+
+---
+
+## `PUT` /api/v1/workspaces/{ws}/serving/{id}
+
+**Replace a stopped serving endpoint definition. Requires MODIFY.**
+
+Only the owner can change the model reference or environment.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+  **Fields:**
+
+  - `model` (`string`): Catalog, schema and registered model separated by dots.
+  - `version` (`string`):
+  - `alias` (`string`):
+  - `compute` (`string`):
+  - `memory_mb` (`integer`):
+  - `cpu_millis` (`integer`):
+  - `idle_minutes` (`integer`):
+  - `min_instances` (`integer`):
+  - `env` (`object`): Workspace secret names keyed by their LOAMZ_SECRET_ environment names.
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `204` | Definition replaced |
+| `400` | Invalid definition |
+| `404` | Endpoint not found |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/serving/{id}/start
+
+**Start a serving run on workspace compute. Requires MODIFY.**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Endpoint id and current state |
+| `404` | Endpoint or model unavailable to the caller or owner |
+| `409` | Endpoint is stopping or no eligible compute is available |
+| `429` | Active run limit reached |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/serving/{id}/stop
+
+**Cancel the current serving run. Requires MODIFY.**
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | Endpoint id and current state |
+| `404` | Endpoint not found |
+
+---
+
+## `GET` /api/v1/workspaces/{ws}/serving/{id}/logs
+
+**Read the tail of the current serve run's recorded stdout.**
+
+Requires the endpoint owner to retain access to the run's model.
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `tail` | `query` | No | `integer` | Number of lines, capped at 200. Lines are returned oldest first. |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The requested log lines, or an empty list when no stdout is available. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/serving/{id}/invocations
+
+**Score one request through a serving endpoint. Requires EXECUTE.**
+
+Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and waits up to 60 seconds. Each endpoint admits eight calls at once.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `400` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+| `413` | An RFC 9457 problem document. |
+| `429` | An RFC 9457 problem document. |
+| `503` | An RFC 9457 problem document. |
+| `504` | An RFC 9457 problem document. |
+| `default` | The model server's status and JSON body (up to 4 MiB). |
 
 ---

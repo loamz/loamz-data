@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fills Dashboards in the development workspace Main with a taxi dashboard over nyc.main.trips (scripts/sample_data.py makes it), through the real door: ana opens a Dashboards session, and datasets, charts and the dashboard are made with her cookie, so every query runs
+"""Fills Dashboards in the development workspace Main with a taxi dashboard over nyc.main.trips, and SQL Lab with three saved queries (scripts/sample_data.py makes it), through the real door: ana opens a Dashboards session, and datasets, charts and the dashboard are made with her cookie, so every query runs
 as her. Development only; run after scripts/dev.sh is up and scripts/dev-sample.py has run. Safe to run again: what is there is kept.
   scripts/dev-dashboards.py [http://127.0.0.1:8020]"""
 import json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
@@ -96,4 +96,12 @@ if not dash:
     dash = su("POST", "dashboard/", {"dashboard_title": title, "slug": f"taxi-{ws[:8]}", "published": True})["id"]
 for c in charts:
     su("PUT", f"chart/{c}", {"dashboards": [dash]})
-print(f"dashboard '{title}' with {len(charts)} charts in acme / Main: open Dashboards in the console")
+have = {q["label"] for q in su("GET", "saved_query/?q=" + rison("(page_size:100)"))["result"]}
+for label, sql in [
+    ("Trips per hour", "SELECT date_trunc('hour', CAST(pickup_ts AS TIMESTAMP)) AS hour, count(*) AS trips FROM nyc.main.trips GROUP BY 1 ORDER BY 1"),
+    ("Fare by distance", "SELECT round(distance) AS miles, avg(fare) AS avg_fare FROM nyc.main.trips GROUP BY 1 ORDER BY 1"),
+    ("Longest trips", "SELECT * FROM nyc.main.trips ORDER BY distance DESC LIMIT 20"),
+]:
+    if label not in have:
+        su("POST", "saved_query/", {"db_id": database, "catalog": "nyc", "schema": "main", "label": label, "sql": sql})
+print(f"dashboard '{title}' with {len(charts)} charts and 3 saved queries in acme / Main: open Dashboards or the SQL editor in the console")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fills the development workspace Main with a believable day of work, through the real API, so the console can be judged with something in it:
-a second person with access to some of it, the nyc catalog with a volume of files, saved queries, SQL and job runs (one failing), a schedule, and
+a second person with access to some of it, the nyc catalog with a volume of files, SQL and job runs (one failing), a schedule, and
 MLflow experiments, runs, a trace, a model and a prompt. Development only; run it after scripts/dev.sh is up and scripts/e2e-seed.py has run.
   scripts/dev-sample.py [http://127.0.0.1:8020]"""
 import json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -56,15 +56,6 @@ call("PUT", f"{S}/volumes/{uploads}/files/summary.py", ana, raw=b"import duckdb\
 call("PUT", f"{S}/volumes/{uploads}/files/busiest_hours.sql", ana, raw=b"SELECT hour(CAST(pickup_ts AS TIMESTAMP)) AS hour, count(*) AS trips FROM nyc.main.trips GROUP BY 1 ORDER BY trips DESC LIMIT 5;\n")
 call("PUT", f"{S}/volumes/{uploads}/files/broken.py", ana, raw=b"import duckdb\nprint(duckdb.sql('select * from missing_table'))\n")
 
-have = {q["name"] for q in call("GET", f"{S}/queries", ana)[1]["items"]}
-for name, sql in [
-    ("Trips per hour", "SELECT date_trunc('hour', CAST(pickup_ts AS TIMESTAMP)) AS hour, count(*) AS trips FROM nyc.main.trips GROUP BY 1 ORDER BY 1"),
-    ("Fare by distance", "SELECT round(distance) AS miles, avg(fare) AS avg_fare FROM nyc.main.trips GROUP BY 1 ORDER BY 1"),
-    ("Longest trips", "SELECT * FROM nyc.main.trips ORDER BY distance DESC LIMIT 20"),
-]:
-    if name not in have:
-        call("POST", f"{S}/queries", ana, {"name": name, "sql": sql})
-
 call("POST", f"{S}/imports", ana, {"target": "nyc.main.trips_mar10", "volume": uploads, "path": "trips_2025-03-10.csv"})
 time.sleep(8)
 for sql in ["SELECT count(*) FROM nyc.main.trips", "SELECT avg(fare) FROM nyc.main.trips WHERE distance > 5", "SELECT nope FROM nyc.main.trips"]:
@@ -85,4 +76,4 @@ for n, (depth, lr) in enumerate([(3, 0.1), (5, 0.1), (5, 0.05), (8, 0.05)]):
                            "metrics": [{"key": "rmse", "value": round(4.1 - n * 0.35 - step * 0.05, 3), "step": step, "timestamp": int(time.time() * 1000)} for step in range(5)],
                            "tags": [{"key": "mlflow.source.name", "value": "train.py"}]})
     mlf("runs/update", {"run_id": run, "status": "FINISHED", "end_time": int(time.time() * 1000)})
-print(f"sample data in workspace Main ({ws}): second person, nyc.main.uploads with files, queries, runs, a schedule, an experiment with 4 runs")
+print(f"sample data in workspace Main ({ws}): second person, nyc.main.uploads with files, runs, a schedule, an experiment with 4 runs")
