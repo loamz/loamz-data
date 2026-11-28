@@ -950,14 +950,25 @@ export const createServing = (ws: string, parent_id: string, name: string, defin
 export const createFeature = (ws: string, parent_id: string, name: string, definition: FeatureDefinition) => json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "feature_view", parent_id, name, definition }));
 export const materializeFeature = (ws: string, id: string) => json<{ id: string }>(send("POST", `${W(ws)}/features/${enc(id)}/materialize`, {}));
 export const onlineFeatures = (ws: string, views: string[], entities: object[]) => json<{ rows: object[] }>(send("POST", `${W(ws)}/features/online`, { views, entities }));
-// Knowledge bases. These calls use the routes recorded in proposal 0018.
+// Knowledge bases (proposal 0018). A hybrid strategy takes the name of an embedding endpoint of the gateway (`embedding`, once, at the top); a graph
+// strategy takes the name of a chat endpoint (`extractor`).
 export type KnowledgeSource = { kind: "volume"; path: string; globs: string[] } | { kind: "table"; path: string; text_column: string; id_column: string };
-export type KnowledgeStrategy = { kind: "hybrid"; embedding: string; chunk: { size: number; overlap: number } } | { kind: "tree" } | { kind: "graph"; extractor: string };
-export interface KnowledgeDefinition { description: string; sources: KnowledgeSource[]; strategies: KnowledgeStrategy[]; refresh: { mode: "manual" } }
+export type KnowledgeStrategy = { kind: "hybrid"; chunk: { size: number; overlap: number } } | { kind: "tree" } | { kind: "graph"; extractor: string };
+export interface KnowledgeDefinition { description: string; sources: KnowledgeSource[]; strategies: KnowledgeStrategy[]; refresh: { mode: "manual" }; embedding?: string }
 export interface KnowledgeResult { text: string; source: string; path: string; section: string; score: number; strategy: string }
+export type KnowledgeState = "not_indexed" | "indexing" | "ready" | "failed";
+/** What `GET /knowledge/{id}` says: the numbers and state for anyone who may read it, the definition (sources and models) only for those who may modify it. */
+export interface Knowledge {
+  id: string; name: string; description: string; strategies: ("hybrid" | "tree" | "graph")[];
+  state: KnowledgeState; documents: number; chunks: number; indexed_ms: number | null;
+  last_run: { run_id: string; state: string; error: string; at_ms: number } | null;
+  definition?: KnowledgeDefinition;
+}
 export const createKnowledge = (ws: string, parent_id: string, name: string, definition: KnowledgeDefinition) =>
   json<Securable>(send("POST", `${W(ws)}/securables`, { kind: "knowledge_base", parent_id, name, definition }));
-export const knowledgeIndex = (ws: string, id: string) => json<Run>(send("POST", `${W(ws)}/knowledge/${enc(id)}/index`, {}));
+export const knowledge = (ws: string, id: string) => json<Knowledge>(send("GET", `${W(ws)}/knowledge/${enc(id)}`));
+/** `rebuild` indexes every document again from scratch (after the embedding endpoint's model changed). */
+export const knowledgeIndex = (ws: string, id: string, rebuild = false) => json<{ id: string; state: string }>(send("POST", `${W(ws)}/knowledge/${enc(id)}/index`, { rebuild }));
 export const knowledgeSearch = (ws: string, id: string, query: string, strategy: string) =>
   json<{ items: KnowledgeResult[]; trace_id: string }>(send("POST", `${W(ws)}/knowledge/${enc(id)}/search`, { query, strategy, k: 8, filters: {} }));
 export const knowledgeOutline = (ws: string, id: string, path: string) =>

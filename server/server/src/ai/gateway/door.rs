@@ -49,7 +49,7 @@ pub fn forget_synced(workspace: &str) {
         .retain(|k, _| !k.starts_with(&prefix));
 }
 
-async fn ensure_synced(app: &App, c: &WsCtx) -> Result<()> {
+pub(super) async fn ensure_synced(app: &App, c: &WsCtx) -> Result<()> {
     let key = format!("{}:{}", c.workspace.id, c.identity.subject);
     let now = now_ms();
     let fresh = SYNCED
@@ -70,7 +70,7 @@ async fn ensure_synced(app: &App, c: &WsCtx) -> Result<()> {
 }
 
 /// The endpoints the caller may use, as MLflow lists them.
-async fn usable(app: &App, c: &WsCtx) -> Result<Vec<Value>> {
+pub(super) async fn usable(app: &App, c: &WsCtx) -> Result<Vec<Value>> {
     let all = endpoints_of(app, &c.workspace.id).await?;
     if c.standing.is_admin() {
         return Ok(all);
@@ -110,7 +110,7 @@ async fn models(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
 }
 
 /// Before a call: the budgets that cover it (the workspace's, the person's, the endpoint's) must not be used up.
-async fn before_call(app: &App, c: &WsCtx, endpoint_id: &str) -> Result<()> {
+pub(super) async fn before_call(app: &App, c: &WsCtx, endpoint_id: &str) -> Result<()> {
     super::budgets::check(app, c, endpoint_id).await
 }
 

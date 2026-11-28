@@ -1,6 +1,6 @@
 use sqlx::{Any, Executor, Row};
 
-use super::model::{MAX_CHUNKS, VECTOR_SIZE};
+use super::model::MAX_CHUNKS;
 use crate::kernel::error::{Error, Result};
 
 #[derive(Clone, Debug)]
@@ -9,7 +9,7 @@ pub struct IndexTask {
     pub kb_id: String,
     pub output_volume_id: String,
     pub requested_by: String,
-    pub embedding: String,
+    pub rebuild: bool,
     pub worker_id: String,
 }
 
@@ -65,6 +65,41 @@ pub async fn insert_definition<'e, E: Executor<'e, Database = Any>>(
     Ok(())
 }
 
+/// What the vectors of a knowledge base are: how many numbers each has and which model made them (0 and "" before anything was embedded).
+pub async fn vector_info<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+) -> Result<(usize, String)> {
+    let row =
+        sqlx::query("SELECT vector_size, embedding_model FROM kb_defs WHERE securable_id = $1")
+            .bind(id)
+            .fetch_optional(e)
+            .await?
+            .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let size: i64 = row.try_get("vector_size")?;
+    Ok((
+        usize::try_from(size).unwrap_or(0),
+        row.try_get("embedding_model")?,
+    ))
+}
+
+pub async fn set_vector_info<'e, E: Executor<'e, Database = Any>>(
+    e: E,
+    id: &str,
+    size: usize,
+    model: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE kb_defs SET vector_size = $2, embedding_model = $3 WHERE securable_id = $1",
+    )
+    .bind(id)
+    .bind(i64::try_from(size).unwrap_or(i64::MAX))
+    .bind(model)
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
 pub async fn state_hashes(
     e: &mut sqlx::AnyConnection,
     kb_id: &str,
@@ -101,7 +136,7 @@ pub async fn output_folder<'e, E: Executor<'e, Database = Any>>(
 
 pub async fn claim(app: &crate::kernel::state::App, now: i64) -> Result<Option<IndexTask>> {
     let row = sqlx::query(
-        "SELECT i.run_id, i.kb_id, i.output_volume_id, i.requested_by, i.embedding, r.state AS run_state \
+        "SELECT i.run_id, i.kb_id, i.output_volume_id, i.requested_by, i.rebuild, r.state AS run_state \
          FROM kb_index_runs i JOIN runs r ON r.id = i.run_id \
          WHERE ((i.state = 'queued' AND r.state IN ('succeeded', 'failed', 'cancelled', 'timed_out')) \
              OR (i.state = 'processing' AND i.lease_until < $1 AND r.state = 'succeeded')) \
@@ -117,11 +152,15 @@ pub async fn claim(app: &crate::kernel::state::App, now: i64) -> Result<Option<I
     let run_id: String = row.try_get("run_id")?;
     if run_state != "succeeded" {
         sqlx::query(
-            "UPDATE kb_index_runs SET state = 'failed', error = 'the indexing job did not succeed', updated_ms = $2 \
+            "UPDATE kb_index_runs SET state = 'failed', error = $3, updated_ms = $2 \
              WHERE run_id = $1 AND state = 'queued'",
         )
         .bind(&run_id)
         .bind(now)
+        .bind(format!(
+            "the indexing job did not succeed (it {})",
+            run_state.replace('_', " ")
+        ))
         .execute(app.db.pool())
         .await?;
         return Ok(None);
@@ -146,7 +185,7 @@ pub async fn claim(app: &crate::kernel::state::App, now: i64) -> Result<Option<I
             kb_id: row.try_get("kb_id")?,
             output_volume_id: row.try_get("output_volume_id")?,
             requested_by: row.try_get("requested_by")?,
-            embedding: row.try_get("embedding")?,
+            rebuild: row.try_get::<i64, _>("rebuild")? != 0,
             worker_id,
         })),
         Ok(_) => Ok(None),
@@ -358,8 +397,8 @@ pub fn vector_bytes(vector: &[f32]) -> Vec<u8> {
     vector.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-pub fn decode_vector(bytes: &[u8]) -> Option<Vec<f32>> {
-    if bytes.len() != VECTOR_SIZE * std::mem::size_of::<f32>() {
+pub fn decode_vector(bytes: &[u8], size: usize) -> Option<Vec<f32>> {
+    if size == 0 || bytes.len() != size * std::mem::size_of::<f32>() {
         return None;
     }
     let vector: Vec<f32> = bytes

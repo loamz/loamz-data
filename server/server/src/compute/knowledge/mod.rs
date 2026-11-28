@@ -11,6 +11,7 @@
 
 pub mod api;
 pub mod embedder;
+pub mod extractor;
 pub mod model;
 pub mod service;
 mod store;
