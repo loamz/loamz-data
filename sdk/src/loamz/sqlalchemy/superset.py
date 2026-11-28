@@ -32,6 +32,16 @@ class LoamzEngineSpec(BaseEngineSpec):
     }
 
     @classmethod
+    def get_catalog_names(cls, database: Database, inspector: Inspector) -> set[str]:
+        with inspector.engine.connect() as conn:
+            return set(conn.dialect.get_catalog_names(conn))
+
+    @classmethod
+    def get_default_catalog(cls, database: Database) -> str | None:
+        with database.get_inspector() as inspector:
+            return next(iter(sorted(cls.get_catalog_names(database, inspector))), None)
+
+    @classmethod
     def adjust_engine_params(
         cls, uri: URL, connect_args: dict[str, Any], catalog: str | None = None, schema: str | None = None
     ) -> tuple[URL, dict[str, Any]]:
