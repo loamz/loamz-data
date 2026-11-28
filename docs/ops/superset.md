@@ -11,7 +11,9 @@ Apache Superset behind Loamz Data's door (proposal 0019). People use it in the c
 - **Isolation and roles:** one Superset for every workspace, with Superset's own standard roles, never edited: a viewer has `Public` (read only);
   analysts and above have `Gamma` and `sql_lab`, plus `loamz-datasets` (make datasets). A workspace is a database (`loamz-<workspace id>`, made by the
   Data server when someone opens dashboards: a `loamz://` connection) and one role that grants only it (`loamz-data:<workspace id>`). A request with no
-  identity gets nothing. People never add databases.
+  identity gets nothing. **Sharing** is Superset's dashboard viewers (dashboard, Edit, properties, Viewers): a Loamz viewer sees only the dashboards
+  that name them; analysts and above see the workspace's dashboards without a viewer list, and those they edit or are named on. Their grants on the
+  Data server still decide what the charts hold. People never add databases.
 - **Queries as the viewer:** the door also hands Superset the person's five-minute token (`bt_…`), which `DB_CONNECTION_MUTATOR` gives the `loamz://` driver
   (`sdk/src/loamz/sqlalchemy`); each statement goes to the Data server under that person's own rights and row rules. Schemas are shown as `catalog.schema`.
 - **Settings** (Data server): `LOAMZ_DATA_SUPERSET_URL` (Superset's address), `LOAMZ_DATA_SUPERSET_DATA_URL` (where Superset reaches the Data server), `LOAMZ_DATA_SUPERSET_KEY_REF`.

@@ -18,6 +18,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -68,7 +69,7 @@ fn configured(app: &App) -> Result<(&str, &str)> {
     }
 }
 
-/// `person|workspace|seconds|hmac` for the security manager of `deploy/superset`.
+/// `person|workspace|tier|seconds|name|email|hmac` for the security manager of `deploy/superset` (name and email base64url).
 /// The tier Superset gives a person: a viewer reads dashboards, everyone above them can also make them (and ask SQL).
 fn tier(role: Role) -> &'static str {
     if role == Role::Viewer {
@@ -78,10 +79,22 @@ fn tier(role: Role) -> &'static str {
     }
 }
 
-fn identity_header(key: &str, person: &str, workspace: &str, tier: &str) -> Option<String> {
+fn identity_header(
+    key: &str,
+    person: &str,
+    workspace: &str,
+    tier: &str,
+    name: &str,
+    email: &str,
+) -> Option<String> {
     let seconds = now_ms() / 1000;
+    let said = format!(
+        "{person}|{workspace}|{tier}|{seconds}|{}|{}",
+        URL_SAFE_NO_PAD.encode(name),
+        URL_SAFE_NO_PAD.encode(email)
+    );
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;
-    mac.update(format!("{person}|{workspace}|{tier}|{seconds}").as_bytes());
+    mac.update(said.as_bytes());
     let hex = mac
         .finalize()
         .into_bytes()
@@ -91,7 +104,7 @@ fn identity_header(key: &str, person: &str, workspace: &str, tier: &str) -> Opti
             let _ = write!(out, "{b:02x}");
             out
         });
-    Some(format!("{person}|{workspace}|{tier}|{seconds}|{hex}"))
+    Some(format!("{said}|{hex}"))
 }
 
 fn http() -> &'static reqwest::Client {
@@ -113,7 +126,7 @@ async fn as_service(
     body: Option<&Value>,
 ) -> Result<(u16, Value)> {
     let (base, key) = configured(app)?;
-    let identity = identity_header(key, SERVICE, SERVICE_WORKSPACE, "editor")
+    let identity = identity_header(key, SERVICE, SERVICE_WORKSPACE, "editor", "", "")
         .ok_or_else(|| Error::Internal("Superset's key is not usable".into()))?;
     let mut request = http()
         .request(method, format!("{base}{}/{path}", TOOL.prefix))
@@ -129,6 +142,61 @@ async fn as_service(
     let status = reply.status().as_u16();
     let value = reply.json::<Value>().await.unwrap_or(Value::Null);
     Ok((status, value))
+}
+
+/// A person Superset has been told of: the workspace, the principal and the tier they had.
+type Known = (String, String, &'static str);
+
+/// Makes the workspace's people known to Superset, so a dashboard can be shared with someone who has not opened dashboards yet: each is asked
+/// about as themselves, once while this server runs for each role they hold. What fails is tried again next time.
+async fn make_known(app: &App, identity: &Identity, workspace: &str) -> Result<()> {
+    static KNOWN: OnceLock<Mutex<std::collections::HashSet<Known>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Mutex::default);
+    let (base, key) = configured(app)?;
+    let people = workspaces::user_members(app, workspace).await?;
+    let wanted: Vec<(String, &'static str)> = {
+        let seen = known
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        people
+            .into_iter()
+            .map(|(principal, role)| (principal, tier(role)))
+            .filter(|(principal, tier)| {
+                !seen.contains(&(workspace.to_owned(), principal.clone(), *tier))
+            })
+            .take(100)
+            .collect()
+    };
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = wanted
+        .iter()
+        .map(|(principal, _)| principal.clone())
+        .collect();
+    for shown in workspaces::people(app, identity, workspace, &ids).await? {
+        let Some((principal, tier)) = wanted.iter().find(|(p, _)| *p == shown.principal) else {
+            continue;
+        };
+        let person = principal.trim_start_matches("user:");
+        let email = shown.email.unwrap_or_default();
+        let Some(signed) = identity_header(key, person, workspace, tier, &shown.name, &email)
+        else {
+            continue;
+        };
+        let asked = http()
+            .get(format!("{base}{}/api/v1/me/", TOOL.prefix))
+            .header("X-Loamz-Identity", signed)
+            .send()
+            .await;
+        if asked.is_ok_and(|r| r.status().is_success()) {
+            known
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert((workspace.to_owned(), principal.clone(), tier));
+        }
+    }
+    Ok(())
 }
 
 /// The workspace's database in Superset (`loamz-<workspace id>`, a `loamz://` connection to this server for that workspace), made once. People never make
@@ -214,6 +282,12 @@ async fn open(State(app): State<Shared>, c: crate::governance::context::WsCtx) -
     configured(&app)?;
     ui_session::ensure_person(&c)?;
     ensure_workspace(&app, &c.workspace.id).await?;
+    // Who can share needs everyone to be there to pick. Not worth failing the opening for.
+    if c.standing.role() != Role::Viewer
+        && let Err(e) = make_known(&app, &c.identity, &c.workspace.id).await
+    {
+        tracing::warn!(error = %e, "the workspace's people could not be made known to Superset");
+    }
     let opened = ui_session::open_ticket(&app, &c.identity, &c.workspace.id).await?;
     Ok(tool_door::ticket_response(&TOOL, &opened))
 }
@@ -358,8 +432,15 @@ async fn through(
         );
     }
     let token = token_for(app, &identity, &workspace).await?;
-    let signed = identity_header(key, &identity.subject, &workspace, tier(role))
-        .ok_or_else(|| Error::Internal("Superset's key is not usable".into()))?;
+    let signed = identity_header(
+        key,
+        &identity.subject,
+        &workspace,
+        tier(role),
+        &identity.name,
+        &identity.email,
+    )
+    .ok_or_else(|| Error::Internal("Superset's key is not usable".into()))?;
     let host = tool_door::host_of(headers)
         .split(',')
         .next()

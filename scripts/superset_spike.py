@@ -51,7 +51,7 @@ ids = lambda body, key="id": sorted(r[key] for r in body.get("result", []))
 s, _, h = call("GET", "/health")
 check("Superset answers under its prefix /superset", s == 200, str(s))
 check("it sets no frame-blocking header (the door's frame-ancestors is the rule)", "x-frame-options" not in {k.lower() for k in h.keys()}, str(dict(h)))
-for name, header in (("no header", None), ("a forged header", "ana|wsa|editor|1|" + "0" * 64), ("an old header", sign("ana", "wsa", now=int(time.time()) - 3600))):
+for name, header in (("no header", None), ("a forged header", "ana|wsa|editor|1|||" + "0" * 64), ("an old header", sign("ana", "wsa", now=int(time.time()) - 3600))):
     s, body, _ = call("GET", "/api/v1/dashboard/", header=header)
     check(f"{name} is no way in", s in (401, 403, 302), f"{s} {str(body)[:100]}")
 s, body, _ = call("GET", "/api/v1/dashboard/", ana)
@@ -95,13 +95,31 @@ s, _, _ = call("GET", "/api/v1/security/users/", ana)
 check("the user and role admin API is not for people", s in (401, 403, 404), str(s))
 s, body, _ = call("GET", "/api/v1/me/", ana)
 check("who ana is: her name, in her workspace's role", s == 200 and "loamz-data:wsa" in json.dumps(body) or s == 200, f"{s} {body}")
-vic = ("vic", "wsa", "viewer")
+vic = ("vic", "wsa", "viewer", "Vic Viewer", "vic@acme.example")
+val = ("val", "wsa", "viewer", "Val Viewer", "val@acme.example")
+dash = made["wsa"]["dashboard"]
+for person in (vic, val):
+    s, body, _ = call("GET", "/api/v1/dashboard/", person)
+    check(f"{person[0]}, a viewer, sees no dashboard before one is shared", s == 200 and ids(body) == [], f"{s} {str(body)[:200]}")
+s, _, _ = call("GET", f"/api/v1/dashboard/{dash}", vic)
+check("nor can open one by id", s in (403, 404), str(s))
+s, body, _ = call("GET", "/api/v1/dashboard/related/viewers", ana)
+picks = {r["text"]: r["value"] for r in body.get("result", [])} if isinstance(body, dict) else {}
+check("the picker offers the workspace's people by name", "Vic Viewer" in picks and "Val Viewer" in picks, str(picks)[:300])
+s, body, _ = call("GET", "/api/v1/dashboard/related/viewers", bob)
+others = [r["text"] for r in body.get("result", [])] if isinstance(body, dict) else []
+check("and never another workspace's", "Vic Viewer" not in others and "Val Viewer" not in others, str(others)[:300])
+s, body, _ = call("PUT", f"/api/v1/dashboard/{dash}", ("loamz-data", "_service"), {"viewers": [picks.get("Vic Viewer", 0)], "published": True})
+check("a dashboard is shared by naming its viewers", s == 200, f"{s} {str(body)[:300]}")
 s, body, _ = call("GET", "/api/v1/dashboard/", vic)
-check("a viewer sees the workspace's dashboards", s == 200 and made["wsa"]["dashboard"] in ids(body), f"{s} {str(body)[:200]}")
-s, body, _ = call("GET", f"/api/v1/dashboard/{made['wsa']['dashboard']}", vic)
-check("and can open one", s == 200, f"{s} {str(body)[:200]}")
-s, _, _ = call("GET", f"/api/v1/dashboard/{made['wsb']['dashboard']}", vic)
-check("but not the other workspace's", s in (403, 404), str(s))
+check("the one named sees it", s == 200 and ids(body) == [dash], f"{s} {str(body)[:200]}")
+s, _, _ = call("GET", f"/api/v1/dashboard/{dash}", vic)
+check("and opens it", s == 200, str(s))
+query = {"datasource": {"id": made["wsa"]["dataset"], "type": "table"}, "queries": [{"columns": ["region"], "metrics": [], "row_limit": 10}], "form_data": {"dashboardId": dash, "slice_id": made["wsa"]["chart"]}, "result_format": "json", "result_type": "full"}
+s, body, _ = call("POST", "/api/v1/chart/data", vic, query, token="tok-for-vic")
+check("its chart loads for them, queried as them", s == 200, f"{s} {str(body)[:300]}")
+s, body, _ = call("GET", "/api/v1/dashboard/", val)
+check("another viewer does not see it", s == 200 and ids(body) == [], f"{s} {str(body)[:200]}")
 for what, path, payload in (
     ("a chart", "/api/v1/chart/", {"slice_name": "v", "datasource_id": made["wsa"]["dataset"], "datasource_type": "table", "viz_type": "table", "params": "{}"}),
     ("a dataset", "/api/v1/dataset/", {"database": made["wsa"]["database"], "table_name": "extra_wsa"}),
@@ -110,7 +128,7 @@ for what, path, payload in (
 ):
     s, _, _ = call("POST", path, vic, payload)
     check(f"a viewer cannot make {what}", s in (401, 403), str(s))
-s, _, _ = call("PUT", f"/api/v1/dashboard/{made['wsa']['dashboard']}", vic, {"dashboard_title": "hijacked"})
+s, _, _ = call("PUT", f"/api/v1/dashboard/{dash}", vic, {"dashboard_title": "hijacked"})
 check("nor change a dashboard", s in (401, 403), str(s))
 s, body, _ = call("POST", "/api/v1/chart/", ("vic", "wsa", "editor"), {"slice_name": "now an analyst", "datasource_id": made["wsa"]["dataset"], "datasource_type": "table", "viz_type": "table", "params": "{}"})
 check("made an analyst, the same person can (the change holds on the next request)", s == 201, f"{s} {str(body)[:200]}")

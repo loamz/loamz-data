@@ -1,17 +1,21 @@
 """Superset's sign-in and access, from what the Loamz door says (proposal 0019).
 
 Superset runs behind the Data server's door, on a private address. For each request the door puts one header,
-`X-Loamz-Identity: <person>|<workspace>|<tier>|<unix seconds>|<hmac-sha256 hex>`, signed with a key only the door and this process know (the file named by
+`X-Loamz-Identity: <person>|<workspace>|<tier>|<unix seconds>|<name>|<email>|<hmac-sha256 hex>` (name and email base64url), signed with a key only the door and this process know (the file named by
 `LOAMZ_DOOR_KEY_FILE`). This manager accepts that header and nothing else: no password form, no cookie of Superset's own. A person is made on first
 sight with Superset's own standard roles, never edited, so an upgrade keeps them right: a `viewer` has `Public` (read dashboards and charts,
 nothing else); an `editor` (analysts, engineers, admins) has `Gamma` and `sql_lab`, plus `loamz-datasets` (make datasets, which Gamma cannot).
-Which data they reach is one more role, `loamz-data:<workspace>`, that grants only the workspace's own database (`loamz-<workspace>`). Superset's rules then do the isolation: a dataset, chart or dashboard is listed only where the person can
+Which data an editor reaches is one more role, `loamz-data:<workspace>`, that grants only the workspace's own database (`loamz-<workspace>`).
+A viewer has no database role: they see only the dashboards that name them as a viewer (Superset's dashboard viewers), which an editor chooses in
+the dashboard's properties; queries still run on the Data server as the viewer, so their own grants decide what the charts hold. Everyone also has
+`loamz-member:<workspace>` (no permissions), so people pickers list only the people of one workspace. Superset's rules then do the isolation: a dataset, chart or dashboard is listed only where the person can
 reach its database, and SQL Lab runs only against databases they can reach. Databases, datasets and connection settings are made by the Data
 server, never by people (Gamma cannot).
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
@@ -52,17 +56,26 @@ def _key() -> bytes:
     return key
 
 
-def sign(person: str, workspace: str, tier: str = "editor", now: int | None = None) -> str:
+def _text(value: str) -> str:
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+def _plain(value: str) -> str:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)).decode()
+
+
+def sign(person: str, workspace: str, tier: str = "editor", name: str = "", email: str = "", now: int | None = None) -> str:
     stamp = int(time.time()) if now is None else now
-    mac = hmac.new(_key(), f"{person}|{workspace}|{tier}|{stamp}".encode(), hashlib.sha256).hexdigest()
-    return f"{person}|{workspace}|{tier}|{stamp}|{mac}"
+    said = f"{person}|{workspace}|{tier}|{stamp}|{_text(name)}|{_text(email)}"
+    return f"{said}|{hmac.new(_key(), said.encode(), hashlib.sha256).hexdigest()}"
 
 
-def verify(value: str, now: int | None = None) -> tuple[str, str, str] | None:
-    """`(person, workspace, tier)` a header names, or None when it is not the door's, or too old or too new."""
+def verify(value: str, now: int | None = None) -> tuple[str, str, str, str, str] | None:
+    """`(person, workspace, tier, name, email)` a header names, or None when it is not the door's, or too old or too new."""
     try:
-        person, workspace, tier, stamp, mac = value.split("|")
-        good = hmac.new(_key(), f"{person}|{workspace}|{tier}|{stamp}".encode(), hashlib.sha256).hexdigest()
+        person, workspace, tier, stamp, name, email, mac = value.split("|")
+        said = f"{person}|{workspace}|{tier}|{stamp}|{name}|{email}"
+        good = hmac.new(_key(), said.encode(), hashlib.sha256).hexdigest()
         current = int(time.time()) if now is None else now
         if (
             _SAFE.match(person)
@@ -71,7 +84,7 @@ def verify(value: str, now: int | None = None) -> tuple[str, str, str] | None:
             and hmac.compare_digest(mac, good)
             and abs(current - int(stamp)) <= WINDOW_SECONDS
         ):
-            return person, workspace, tier
+            return person, workspace, tier, _plain(name)[:128], _plain(email)[:128]
     except (ValueError, OSError):
         pass
     return None
@@ -105,17 +118,13 @@ class LoamzSecurityManager(SupersetSecurityManager):
 
     # ---- the person and their workspace's role
 
-    def _person(self, person: str, workspace: str, tier: str) -> Any:
+    def _person(self, person: str, workspace: str, tier: str, name: str, email: str) -> Any:
         if workspace == SERVICE_WORKSPACE:
             return self._service(person)
         username = f"{person}@{workspace}"[:64]
         user = self.find_user(username=username)
-        if user is None:
-            self._provision(username, person, workspace, tier)
-            user = self.find_user(username=username)
-        else:
-            self._provision_roles(workspace, tier, username)
-        return user
+        self._provision(username, workspace, tier, name or person, email)
+        return self.find_user(username=username)
 
     def _service(self, person: str) -> Any:
         """The Data server itself, to make a workspace's database: only it can sign for `loamz-data` in the workspace `_service`, and it is Superset's
@@ -145,47 +154,48 @@ class LoamzSecurityManager(SupersetSecurityManager):
             user = self.find_user(username=SERVICE_PERSON)
         return user
 
-    def _provision(self, username: str, person: str, workspace: str, tier: str) -> None:
-        """Makes the person in a session of its own: this runs while a request is being set up, in the middle of Superset's own transaction, and the
-        framework's helpers (`add_user`, `add_role`) commit and fail there ("this transaction is closed")."""
+    def _provision(self, username: str, workspace: str, tier: str, name: str, email: str) -> None:
+        """Keeps the person as the door says they are now: their name, the roles of their tier (a viewer made an analyst changes on the next
+        request), and the entry people pickers show. In a session of its own: this runs while a request is being set up, in the middle of Superset's
+        own transaction, and the framework's helpers (`add_user`, `add_role`) commit and fail there ("this transaction is closed")."""
         from sqlalchemy.exc import IntegrityError
         from sqlalchemy.orm import Session
 
         from superset import db
+        from superset.subjects.models import Subject
+        from superset.subjects.types import SubjectType
         from werkzeug.security import generate_password_hash
 
         with Session(db.engine) as session:
             try:
                 roles = self._roles_of(session, workspace, tier)
-                if session.query(self.user_model).filter_by(username=username).one_or_none() is None:
-                    session.add(
-                        self.user_model(
-                            username=username,
-                            first_name=person[:64],
-                            last_name=workspace[:64],
-                            email=f"{person}.{workspace}@loamz.invalid"[:64],
-                            active=True,
-                            roles=roles,
-                            password=generate_password_hash(secrets.token_urlsafe(32)),
-                        )
+                user = session.query(self.user_model).filter_by(username=username).one_or_none()
+                if user is None:
+                    user = self.user_model(
+                        username=username,
+                        first_name=name[:64],
+                        last_name="",
+                        # Superset wants an address of its own per user; the person's real one is what the picker shows (below).
+                        email=f"{hashlib.sha256(username.encode()).hexdigest()[:32]}@loamz.invalid",
+                        active=True,
+                        roles=roles,
+                        password=generate_password_hash(secrets.token_urlsafe(32)),
                     )
+                    session.add(user)
+                    session.flush()
+                else:
+                    if (user.first_name, user.last_name) != (name[:64], ""):
+                        user.first_name, user.last_name = name[:64], ""
+                    if {r.name for r in user.roles} != {r.name for r in roles}:
+                        user.roles = roles
+                subject = session.query(Subject).filter_by(user_id=user.id).one_or_none()
+                if subject is None:
+                    session.add(Subject(label=name, secondary_label=email or None, extra_search=email or None, active=True, type=SubjectType.USER, user_id=user.id))
+                elif (subject.label, subject.secondary_label) != (name, email or None):
+                    subject.label, subject.secondary_label, subject.extra_search = name, email or None, email or None
                 session.commit()
             except IntegrityError:
                 session.rollback()  # two requests made the same person at once: the other won
-
-    def _provision_roles(self, workspace: str, tier: str, username: str) -> None:
-        """Keeps the person's roles as their tier says now (a viewer made an analyst changes on the next request), and the workspace's role able
-        to reach its database, which the Data server may have made after the person first came."""
-        from sqlalchemy.orm import Session
-
-        from superset import db
-
-        with Session(db.engine) as session:
-            roles = self._roles_of(session, workspace, tier)
-            user = session.query(self.user_model).filter_by(username=username).one_or_none()
-            if user is not None and {r.name for r in user.roles} != {r.name for r in roles}:
-                user.roles = roles
-            session.commit()
 
     def _roles_of(self, session: Any, workspace: str, tier: str) -> list[Any]:
         names = STANDARD_ROLES[tier]
@@ -195,9 +205,12 @@ class LoamzSecurityManager(SupersetSecurityManager):
         missing = [n for n in names if n not in found]
         if missing:
             raise RuntimeError(f"Superset's roles {missing} are missing: run `superset init`")
-        data = self._role(session, f"loamz-data:{workspace}", ())
-        self._grant_database(session, data, workspace)
-        return [*(found[n] for n in names), data]
+        roles = [*(found[n] for n in names), self._role(session, f"loamz-member:{workspace}", ())]
+        if tier != "viewer":
+            data = self._role(session, f"loamz-data:{workspace}", ())
+            self._grant_database(session, data, workspace)
+            roles.append(data)
+        return roles
 
     def _role(self, session: Any, name: str, permissions: tuple[tuple[str, str], ...]) -> Any:
         role = session.query(self.role_model).filter_by(name=name).one_or_none()

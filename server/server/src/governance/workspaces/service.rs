@@ -248,6 +248,20 @@ pub async fn members(app: &App, identity: &Identity, id: &str) -> Result<Vec<Mem
     store::members(app.db.pool(), id).await
 }
 
+/// The people (not groups or service principals) assigned to a workspace, with their role: for what must name them all to another tool. The
+/// caller has already opened the workspace.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn user_members(app: &App, id: &str) -> Result<Vec<(String, Role)>> {
+    Ok(store::members(app.db.pool(), id)
+        .await?
+        .into_iter()
+        .filter(|m| m.principal.starts_with("user:"))
+        .map(|m| (m.principal, m.role))
+        .collect())
+}
+
 /// A person or service as it is shown: a name to read, and an email for a person.
 pub struct Shown {
     pub principal: String,

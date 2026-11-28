@@ -4,6 +4,7 @@ depend on the place (the secret key, the metadata database) come from the enviro
 import os
 
 from loamz_superset.security import LoamzSecurityManager
+from superset.subjects.types import SubjectType
 
 CUSTOM_SECURITY_MANAGER = LoamzSecurityManager
 APP_ICON = "/static/assets/images/superset-logo-horiz.png"
@@ -28,7 +29,7 @@ TALISMAN_ENABLED = False
 FAB_API_SWAGGER_UI = False
 ENABLE_PROXY_FIX = True
 # Synchronous queries only: no Celery, no Redis. Alerts and reports are off (alerts are Loamz's, proposal 0019).
-FEATURE_FLAGS = {"ALERT_REPORTS": False, "ENABLE_TEMPLATE_PROCESSING": False}
+FEATURE_FLAGS = {"ALERT_REPORTS": False, "ENABLE_TEMPLATE_PROCESSING": False, "ENABLE_VIEWERS": True}
 SQLLAB_ASYNC_TIME_LIMIT_SEC = 300
 # Off only for the spike, which uses SQLite files as stand-ins for the workspaces' data.
 PREVENT_UNSAFE_DB_CONNECTIONS = not os.environ.get("LOAMZ_SUPERSET_SPIKE")
@@ -38,6 +39,23 @@ SQL_MAX_ROW = 100000
 PUBLIC_ROLE_LIKE = "Public"
 # `Public` is also what Superset would give a request with no identity: give those a role that has nothing instead (it is never made).
 AUTH_ROLE_PUBLIC = "loamz-anonymous"
+# Sharing a dashboard (Superset's viewers): its properties name the people who may open it, and a viewer needs no database role of Superset's for
+# that, because every query still runs on the Data server as the viewer, under their own grants. People are picked one by one, never roles.
+VIEWER_PROMISCUOUS_MODE = True
+SUBJECTS_RELATED_TYPES = [SubjectType.USER]
+
+
+def _people_of_my_workspace(query):
+    """One Superset serves every workspace: a picker (and any list of users) holds only the people of the asker's own."""
+    from flask import g
+    from flask_appbuilder.security.sqla.models import Role, User
+    from sqlalchemy import false
+
+    mine = [r.name for r in getattr(getattr(g, "user", None), "roles", []) if r.name.startswith("loamz-member:")]
+    return query.filter(User.roles.any(Role.name == mine[0])) if mine else query.filter(false())
+
+
+EXTRA_RELATED_QUERY_FILTERS = {"user": _people_of_my_workspace}
 # Which databases a person may reach is Superset's own check of roles (see loamz_superset.security).
 
 
