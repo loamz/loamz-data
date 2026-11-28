@@ -147,6 +147,7 @@ pub async fn create(app: &App, identity: &Identity, org: &str, name: &str) -> Re
         )));
     }
     store::insert(&mut *uow.tx, &w, &identity.subject).await?;
+    store::provision_system(&mut uow.tx, &w).await?;
     store::put_member(
         &mut *uow.tx,
         &w.id,

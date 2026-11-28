@@ -10,14 +10,16 @@ use serde_json::{Value, json};
 use sqlx::Row;
 
 use super::{
-    embedder::{Embedder, FakeEmbedder, GatewayEmbedder},
+    embedder::GatewayEmbedder,
+    extractor::GatewayExtractor,
     model::{
         Definition, GraphRecord, MAX_CHUNKS, OutlineRecord, OutputRecord, Source, Strategy,
-        object_path, validate,
+        node_id, object_path, validate,
     },
     store::{self, Chunk, IndexTask, Outline},
 };
 use crate::{
+    ai::gateway::call as gateway,
     compute::{
         model::Run,
         model::mount_names,
@@ -31,9 +33,11 @@ use crate::{
         },
         context::WsCtx,
         iam::service as iam,
+        orgs::service as orgs,
+        workspaces::service as workspaces,
     },
     kernel::{
-        auth::Kind as IdentityKind,
+        auth::{Identity, Kind as IdentityKind, OrgRef},
         authz::Privilege,
         error::{Error, Result},
         new_id, now_ms,
@@ -44,7 +48,8 @@ use crate::{
 
 const OUTPUT_FILE_LIMIT: usize = 64 * 1024 * 1024;
 const OUTPUT_TOTAL_LIMIT: usize = 256 * 1024 * 1024;
-const EMBED_BATCH: usize = 64;
+/// A graph strategy asks the model once per chunk; this is the most one run asks about.
+const MAX_GRAPH_CHUNKS: usize = 5000;
 
 #[async_trait]
 pub trait TraceSink: Send + Sync {
@@ -115,6 +120,7 @@ pub async fn create(
         return Err(Error::Invalid("expected a knowledge base".into()));
     }
     validate(&definition).map_err(Error::Invalid)?;
+    check_models(app, ctx, &definition).await?;
     let body = serde_json::to_string(&definition)
         .map_err(|e| Error::Internal(format!("could not save the knowledge definition: {e}")))?;
     let description = definition.description.clone();
@@ -144,8 +150,85 @@ pub async fn create(
     Ok(created)
 }
 
-/// Queues a server-authored indexing script as the person who asked.
-pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
+/// The endpoints a definition names must be there, of the right kind, and the person's to use.
+async fn check_models(app: &App, ctx: &WsCtx, definition: &Definition) -> Result<()> {
+    if let Some(name) = definition.embedding_endpoint() {
+        gateway::require(app, ctx, name, "embedding").await?;
+    }
+    for name in definition.extractors() {
+        gateway::require(app, ctx, name, "chat").await?;
+    }
+    Ok(())
+}
+
+/// The knowledge base as the caller may see it: its state and numbers, and (to those who may change it) the sources it reads.
+///
+/// # Errors
+/// Not allowed (or not there: the same answer).
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+    let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
+    if entry.kind != Kind::KnowledgeBase {
+        return Err(Error::NotFound("not found".into()));
+    }
+    iam::require(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Select,
+        &target,
+    )
+    .await?;
+    let body = store::definition(app.db.pool(), id)
+        .await?
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let definition: Definition = serde_json::from_str(&body)
+        .map_err(|e| Error::Internal(format!("bad stored knowledge definition: {e}")))?;
+    let may_change = iam::may(
+        app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Modify,
+        &target,
+    )
+    .await?;
+    let status = store::status(app.db.pool(), id).await?;
+    let state = match &status.last_run {
+        None => "not_indexed",
+        Some((_, run, _, _)) if run == "queued" || run == "processing" => "indexing",
+        Some((_, run, _, _)) if run == "failed" && status.chunks == 0 => "failed",
+        Some(_) if status.chunks == 0 && status.documents == 0 => "not_indexed",
+        Some(_) => "ready",
+    };
+    let last_run = status.last_run.map(|(run, state, error, at)| {
+        json!({"run_id": run, "state": state, "error": error, "at_ms": at})
+    });
+    let mut shown = json!({
+        "id": entry.id,
+        "name": entry.name,
+        "description": definition.description,
+        "strategies": definition.strategies.iter().map(|s| match s {
+            Strategy::Hybrid { .. } => "hybrid",
+            Strategy::Tree => "tree",
+            Strategy::Graph { .. } => "graph",
+        }).collect::<Vec<_>>(),
+        "state": state,
+        "documents": status.documents,
+        "chunks": status.chunks,
+        "indexed_ms": status.indexed_ms,
+        "last_run": last_run,
+    });
+    if may_change {
+        shown["definition"] = serde_json::to_value(&definition)
+            .map_err(|e| Error::Internal(format!("could not show the definition: {e}")))?;
+    }
+    Ok(shown)
+}
+
+/// Queues a server-authored indexing script as the person who asked. `rebuild` indexes every document again from scratch, which is how an index
+/// goes on after the embedding endpoint's model changed.
+pub async fn index(app: &App, ctx: &WsCtx, id: &str, rebuild: bool) -> Result<Run> {
     let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
     if entry.kind != Kind::KnowledgeBase {
         return Err(Error::NotFound("not found".into()));
@@ -167,6 +250,7 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
         .ok_or_else(|| Error::NotFound("not found".into()))?;
     let definition: Definition = serde_json::from_str(&body)
         .map_err(|e| Error::Internal(format!("bad stored knowledge definition: {e}")))?;
+    check_models(app, ctx, &definition).await?;
 
     let mut resolved = Vec::new();
     let mut input_ids = Vec::new();
@@ -303,7 +387,15 @@ pub async fn index(app: &App, ctx: &WsCtx, id: &str) -> Result<Run> {
         schedule_task_id: None,
         function_call: None,
     };
-    compute::submit_knowledge_job(app, &compute_ctx, job, id, &definition.embedding).await
+    compute::submit_knowledge_job(
+        app,
+        &compute_ctx,
+        job,
+        id,
+        definition.embedding_endpoint().unwrap_or_default(),
+        rebuild,
+    )
+    .await
 }
 
 fn index_script(spec: &Value) -> Result<String> {
@@ -340,7 +432,7 @@ pub async fn search(app: &App, ctx: &WsCtx, id: &str, req: SearchRequest) -> Res
     let items = if strategy == "tree" {
         search_tree(app, ctx, id, &req, &terms).await?
     } else {
-        search_chunks(app, ctx, id, &req, &terms, strategy, &definition.embedding).await?
+        search_chunks(app, ctx, id, &req, &terms, strategy, &definition).await?
     };
     finish_search(
         &NoopTraceSink,
@@ -381,7 +473,7 @@ fn choose_strategy(definition: &Definition, requested: &str) -> Result<&'static 
         "graph" => definition
             .strategies
             .iter()
-            .any(|s| matches!(s, Strategy::Graph)),
+            .any(|s| matches!(s, Strategy::Graph { .. })),
         _ => false,
     };
     match requested {
@@ -410,7 +502,7 @@ async fn search_chunks(
     req: &SearchRequest,
     terms: &[String],
     strategy: &str,
-    embedding: &str,
+    definition: &Definition,
 ) -> Result<Vec<Value>> {
     let mut source_cache = HashMap::new();
     let source_ids = visible_source_ids(app, ctx, kb_id, &mut source_cache).await?;
@@ -442,26 +534,33 @@ async fn search_chunks(
         }
     }
 
-    let query_vector = if strategy == "hybrid" {
-        let embedder: Box<dyn Embedder> = match embedding {
-            "fake" => Box::new(FakeEmbedder),
-            "gateway" => Box::new(GatewayEmbedder),
-            _ => return Err(Error::Internal("bad stored embedding choice".into())),
-        };
-        Some(
-            embedder
-                .embed(std::slice::from_ref(&req.query))
-                .await?
-                .remove(0),
+    // Nothing to compare with: the gateway is not asked.
+    let query_vector = if strategy == "hybrid" && !allowed.is_empty() {
+        let endpoint = definition.embedding_endpoint().ok_or_else(|| {
+            Error::Internal("a hybrid knowledge base names no embedding endpoint".into())
+        })?;
+        let (size, model) = store::vector_info(app.db.pool(), kb_id).await?;
+        let mut embedded = GatewayEmbedder::new(
+            app,
+            ctx,
+            endpoint,
+            "searching this knowledge base needs access to its embedding endpoint: ask a workspace admin".into(),
         )
+        .embed(std::slice::from_ref(&req.query))
+        .await?;
+        let vector = embedded.vectors.remove(0);
+        if vector.len() != size || embedded.model != model {
+            return Err(stale_index(size, vector.len(), &model, &embedded.model));
+        }
+        Some((vector, size))
     } else {
         None
     };
     let mut ranked = Vec::new();
     for chunk in allowed {
         let keyword = term_score(terms, &chunk.tokens);
-        let score = if let Some(query) = &query_vector {
-            let vector = store::decode_vector(&chunk.embedding)
+        let score = if let Some((query, size)) = &query_vector {
+            let vector = store::decode_vector(&chunk.embedding, *size)
                 .ok_or_else(|| Error::Internal("a stored knowledge vector is invalid".into()))?;
             keyword * 0.5 + ((cosine(query, &vector) + 1.0) * 0.5) * 0.5
         } else {
@@ -486,6 +585,14 @@ async fn search_chunks(
             })
         })
         .collect())
+}
+
+/// The endpoint no longer makes the vectors the index holds (another model, or vectors of another size).
+fn stale_index(had: usize, now: usize, was: &str, is: &str) -> Error {
+    Error::Conflict(format!(
+        "the embedding endpoint's model changed since this knowledge base was indexed (it made vectors of {had} numbers with `{was}`, \
+         it now makes {now} with `{is}`): index it again with rebuild"
+    ))
 }
 
 async fn search_tree(
@@ -702,12 +809,60 @@ pub async fn work_forever(app: Shared) {
     }
 }
 
+/// The person who asked for the index, as the gateway sees them: what they may use now, not what they could when they asked.
+async fn requester(app: &App, task: &IndexTask, workspace: &str, org: &str) -> Result<WsCtx> {
+    let gone = || {
+        Error::Unavailable(
+            "the person who asked for this index can no longer be asked on behalf of".into(),
+        )
+    };
+    if orgs::is_erasing(app, org, &format!("user:{}", task.requested_by)).await? {
+        return Err(gone());
+    }
+    let groups = match &app.directory {
+        Some(directory) => directory.groups(&task.requested_by).await?,
+        None => Vec::new(),
+    };
+    let identity = Identity {
+        subject: task.requested_by.clone(),
+        kind: IdentityKind::Person,
+        client: "knowledge-worker".into(),
+        name: task.requested_by.clone(),
+        email: String::new(),
+        groups,
+        orgs: if org.starts_with("personal:") {
+            vec![]
+        } else {
+            vec![OrgRef {
+                id: org.to_owned(),
+                alias: org.to_owned(),
+            }]
+        },
+        roles: vec![],
+        actor: None,
+        scope: None,
+        confined_to: None,
+    };
+    let (workspace, standing) = workspaces::open(app, &identity, workspace)
+        .await
+        .map_err(|_| gone())?;
+    orgs::require_active(app, &workspace.org_id).await?;
+    let sides = orgs::sides(app, &identity, &workspace.org_id).await?;
+    Ok(WsCtx {
+        identity,
+        workspace,
+        standing,
+        sides,
+        params: HashMap::new(),
+    })
+}
+
 async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
     let (folder, workspace) = store::output_folder(app.db.pool(), &task.output_volume_id)
         .await?
         .ok_or_else(|| Error::Unavailable("the indexing output volume is unavailable".into()))?;
-    let kb_workspace: String = sqlx::query_scalar(
-        "SELECT workspace_id FROM securables WHERE id = $1 AND kind = 'knowledge_base'",
+    let (kb_workspace, kb_org): (String, String) = sqlx::query_as(
+        "SELECT workspace_id, org_id FROM securables WHERE id = $1 AND kind = 'knowledge_base'",
     )
     .bind(&task.kb_id)
     .fetch_optional(app.db.pool())
@@ -716,6 +871,7 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
     if workspace != kb_workspace {
         return Err(Error::NotFound("not found".into()));
     }
+    let definition = get_definition(app, &task.kb_id).await?;
     let spec: String = sqlx::query_scalar("SELECT spec FROM runs WHERE id = $1")
         .bind(&task.run_id)
         .fetch_one(app.db.pool())
@@ -725,13 +881,16 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
     let source_ids = run_source_ids(&run_spec);
     let chunks = read_output(app, &folder, &task.run_id, "chunks.jsonl").await?;
     let outline = read_output(app, &folder, &task.run_id, "outline.jsonl").await?;
-    let graph = read_output(app, &folder, &task.run_id, "graph.jsonl").await?;
-    if chunks.len() + outline.len() + graph.len() > OUTPUT_TOTAL_LIMIT {
+    if chunks.len() + outline.len() > OUTPUT_TOTAL_LIMIT {
         return Err(Error::Invalid("the indexing output is too large".into()));
     }
-    let mut output = parse_output(&chunks, &outline, &graph, &source_ids)?;
+    let mut output = parse_output(&chunks, &outline, &source_ids)?;
     let mut conn = app.db.pool().acquire().await?;
-    let existing = store::state_hashes(&mut conn, &task.kb_id).await?;
+    let existing = if task.rebuild {
+        Vec::new()
+    } else {
+        store::state_hashes(&mut conn, &task.kb_id).await?
+    };
     drop(conn);
     let existing: HashMap<(String, String), String> = existing
         .into_iter()
@@ -756,45 +915,77 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
     output
         .outlines
         .retain(|row| changed.contains(&(row.source_id.clone(), row.path.clone())));
-    output.graph.retain(|row| match row {
-        GraphRecord::Node {
-            source_id, path, ..
-        }
-        | GraphRecord::Edge {
-            source_id, path, ..
-        } => changed.contains(&(source_id.clone(), path.clone())),
-    });
 
-    let embedder: Box<dyn Embedder> = match task.embedding.as_str() {
-        "fake" => Box::new(FakeEmbedder),
-        "gateway" => Box::new(GatewayEmbedder),
-        _ => return Err(Error::Internal("bad stored embedding choice".into())),
-    };
-    let mut embeddings = HashMap::new();
-    for batch in output.chunks.chunks(EMBED_BATCH) {
-        let texts = batch
+    // The model's work, as the person who asked, before anything is kept.
+    let person = requester(app, task, &workspace, &kb_org).await?;
+    let (old_size, old_model) = store::vector_info(app.db.pool(), &task.kb_id).await?;
+    let mut vectors = (old_size, old_model.clone());
+    if let Some(endpoint) = definition.embedding_endpoint()
+        && !output.chunks.is_empty()
+    {
+        let texts: Vec<String> = output
+            .chunks
             .iter()
             .map(|row| row.chunk.text.clone())
-            .collect::<Vec<_>>();
-        let vectors = embedder.embed(&texts).await?;
-        if vectors.len() != batch.len() {
-            return Err(Error::Unavailable(
-                "the embedder returned an invalid response".into(),
-            ));
+            .collect();
+        let embedded = GatewayEmbedder::new(
+            app,
+            &person,
+            endpoint,
+            format!(
+                "the embedding endpoint {endpoint} is not available to the person who asked for this index: it was removed, or their access to it was taken away"
+            ),
+        )
+        .embed(&texts)
+        .await?;
+        let size = embedded.vectors.first().map_or(0, Vec::len);
+        let kept = !task.rebuild && old_size != 0;
+        if kept && (size != old_size || embedded.model != old_model) {
+            return Err(stale_index(old_size, size, &old_model, &embedded.model));
         }
-        for (row, vector) in batch.iter().zip(vectors) {
-            if vector.len() != super::model::VECTOR_SIZE || vector.iter().any(|v| !v.is_finite()) {
-                return Err(Error::Unavailable(
-                    "the embedder returned an invalid vector".into(),
-                ));
-            }
-            embeddings.insert(row.chunk.chunk_id.clone(), store::vector_bytes(&vector));
+        for (row, vector) in output.chunks.iter_mut().zip(&embedded.vectors) {
+            row.chunk.embedding = store::vector_bytes(vector);
         }
+        vectors = (size, embedded.model);
     }
-    for row in &mut output.chunks {
-        row.chunk.embedding = embeddings
-            .remove(&row.chunk.chunk_id)
-            .ok_or_else(|| Error::Internal("an embedding was not produced".into()))?;
+    if let Some(endpoint) = definition.extractors().next() {
+        if output.chunks.len() > MAX_GRAPH_CHUNKS {
+            return Err(Error::Invalid(format!(
+                "a graph asks the model once per chunk and this run has {} of them (the limit is {MAX_GRAPH_CHUNKS}): index fewer or smaller sources",
+                output.chunks.len()
+            )));
+        }
+        let extractor = GatewayExtractor::new(
+            app,
+            &person,
+            endpoint,
+            format!(
+                "the graph endpoint {endpoint} is not available to the person who asked for this index: it was removed, or their access to it was taken away"
+            ),
+        );
+        for row in &output.chunks {
+            let found = extractor.extract(&row.chunk.text).await?;
+            for (name, kind) in &found.entities {
+                output.graph.push(GraphRecord::Node {
+                    source_id: row.chunk.source_id.clone(),
+                    path: row.chunk.path.clone(),
+                    chunk_id: row.chunk.chunk_id.clone(),
+                    node_id: node_id(name),
+                    kind: kind.clone(),
+                    name: name.clone(),
+                });
+            }
+            for (src, rel, dst) in &found.relations {
+                output.graph.push(GraphRecord::Edge {
+                    source_id: row.chunk.source_id.clone(),
+                    path: row.chunk.path.clone(),
+                    chunk_id: row.chunk.chunk_id.clone(),
+                    src: node_id(src),
+                    rel: rel.clone(),
+                    dst: node_id(dst),
+                });
+            }
+        }
     }
 
     let (org_id, source_ids) = index_scope(app, &task.kb_id, &source_ids).await?;
@@ -918,6 +1109,9 @@ async fn process_task(app: &App, task: &IndexTask) -> Result<()> {
                 .await?;
             }
         }
+    }
+    if vectors != (old_size, old_model) {
+        store::set_vector_info(&mut *uow.tx, &task.kb_id, vectors.0, &vectors.1).await?;
     }
     sqlx::query(
         "UPDATE kb_index_runs SET state = 'succeeded', worker_id = '', lease_until = 0, error = '', updated_ms = $2 \
@@ -1058,12 +1252,10 @@ async fn read_output(app: &App, folder: &str, run_id: &str, name: &str) -> Resul
 fn parse_output(
     chunks: &[u8],
     outline: &[u8],
-    graph: &[u8],
     source_ids: &HashSet<String>,
 ) -> Result<IndexedOutput> {
     let records: Vec<OutputRecord> = parse_jsonl(chunks)?;
     let outlines: Vec<OutlineRecord> = parse_jsonl(outline)?;
-    let graph: Vec<GraphRecord> = parse_jsonl(graph)?;
     let mut documents = Vec::new();
     let mut document_keys = HashSet::new();
     let mut indexed_chunks = Vec::new();
@@ -1163,48 +1355,11 @@ fn parse_output(
             return Err(Error::Invalid("the indexing output is invalid".into()));
         }
     }
-    for row in &graph {
-        let (source_id, path, chunk_id) = match row {
-            GraphRecord::Node {
-                source_id,
-                path,
-                chunk_id,
-                node_id,
-                kind,
-                name,
-            } => {
-                if node_id.is_empty() || kind.len() > 32 || name.len() > 512 {
-                    return Err(Error::Invalid("the indexing output is invalid".into()));
-                }
-                (source_id, path, chunk_id)
-            }
-            GraphRecord::Edge {
-                source_id,
-                path,
-                chunk_id,
-                src,
-                rel,
-                dst,
-            } => {
-                if src.is_empty() || dst.is_empty() || rel.len() > 64 {
-                    return Err(Error::Invalid("the indexing output is invalid".into()));
-                }
-                (source_id, path, chunk_id)
-            }
-        };
-        if !indexed_chunks.iter().any(|chunk| {
-            &chunk.chunk.source_id == source_id
-                && &chunk.chunk.path == path
-                && &chunk.chunk.chunk_id == chunk_id
-        }) {
-            return Err(Error::Invalid("the indexing output is invalid".into()));
-        }
-    }
     Ok(IndexedOutput {
         documents,
         chunks: indexed_chunks,
         outlines,
-        graph,
+        graph: Vec::new(),
     })
 }
 
@@ -1258,7 +1413,6 @@ mod tests {
         let output = parse_output(
             br#"{"type":"document","source_id":"volume","source_kind":"volume","path":"empty.md","content_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
             b"",
-            b"",
             &HashSet::from(["volume".to_owned()]),
         )
         .unwrap();
@@ -1270,7 +1424,7 @@ mod tests {
     fn output_records_must_match_their_document_hash() {
         let chunks = br#"{"type":"document","source_id":"volume","source_kind":"volume","path":"policy.md","content_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 {"type":"chunk","source_id":"volume","source_kind":"volume","path":"policy.md","chunk_id":"chunk","section":"section","title":"Policy","text":"policy","tokens":["policy"],"content_hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#;
-        assert!(parse_output(chunks, b"", b"", &HashSet::from(["volume".to_owned()])).is_err());
+        assert!(parse_output(chunks, b"", &HashSet::from(["volume".to_owned()])).is_err());
     }
 
     #[tokio::test]

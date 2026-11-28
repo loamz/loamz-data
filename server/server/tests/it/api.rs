@@ -917,7 +917,14 @@ async fn catalog_rules(s: Server) {
         )
     );
 
-    assert_eq!(items(&s.get(&securables(&ws), &ana()).await).len(), 1);
+    let response = s.get(&securables(&ws), &ana()).await;
+    let catalogs = items(&response);
+    let mut names: Vec<_> = catalogs
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["sales", "system"]);
     assert_eq!(
         items(
             &s.get(&format!("{}?parent_id={sc}", securables(&ws)), &ana())
@@ -2392,11 +2399,11 @@ async fn a_task_killed_half_way_is_taken_up_again(s: Server) {
 
     // The lease runs out; another worker finishes it, and the repeat of a step does no harm.
     assert!(run_once(&s.app, t0 + 61_000).await.unwrap());
-    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM securables")
-        .fetch_one(s.app.db.pool())
+    let left: Vec<String> = sqlx::query_scalar("SELECT name FROM securables ORDER BY name")
+        .fetch_all(s.app.db.pool())
         .await
         .unwrap();
-    assert_eq!(left, 1, "only the catalog is left");
+    assert_eq!(left, ["sales", "system"], "both catalogs are left");
     let state: String = sqlx::query_scalar("SELECT state FROM tasks")
         .fetch_one(s.app.db.pool())
         .await

@@ -133,6 +133,7 @@ mod tests {
                 platform: "ptrace".into(),
             },
             rootfs: std::env::var("LOAMZ_ROOTFS").unwrap().into(),
+            serving_rootfs: None,
             work: dir.clone(),
         };
         let binary: PathBuf = std::env::var("LOAMZ_TEST_WORKER_BIN").unwrap().into();

@@ -364,7 +364,7 @@ async fn builtins_and_agent_pairs_use_live_rights(s: Server) {
     let kb = s.post(&make, &owner, json!({
         "kind":"knowledge_base","name":"policies","parent_id":schema,
         "definition":{"description":"", "sources":[{"kind":"volume","path":"tools.main.handbook","globs":["**/*.md"]}],
-            "strategies":[{"kind":"tree"}],"refresh":{"mode":"manual"},"embedding":"fake"}
+            "strategies":[{"kind":"tree"}],"refresh":{"mode":"manual"}}
     })).await;
     assert_eq!(kb.status, 201, "{}", kb.text());
     let kb = kb.json();

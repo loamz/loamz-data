@@ -24,8 +24,29 @@ fn id(ctx: &WsCtx) -> Result<String> {
         .ok_or_else(|| Error::Internal("the route has no id".into()))
 }
 
-async fn index(State(app): State<Shared>, ctx: WsCtx) -> Result<(StatusCode, Json<Value>)> {
-    let run = service::index(&app, &ctx, &id(&ctx)?).await?;
+async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+    Ok(Json(service::get(&app, &ctx, &id(&ctx)?).await?))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct IndexBody {
+    /// Index every document again from scratch (after the embedding endpoint's model changed).
+    #[serde(default)]
+    rebuild: bool,
+}
+
+async fn index(
+    State(app): State<Shared>,
+    ctx: WsCtx,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>)> {
+    let req: IndexBody = if body.is_empty() {
+        IndexBody::default()
+    } else {
+        body_json(&body)?
+    };
+    let run = service::index(&app, &ctx, &id(&ctx)?, req.rebuild).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({"id": run.id, "state": run.state})),
@@ -110,6 +131,7 @@ async fn section(
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
+        .get("/api/v1/workspaces/{ws}/knowledge/{id}", get)
         .post("/api/v1/workspaces/{ws}/knowledge/{id}/index", index)
         .post("/api/v1/workspaces/{ws}/knowledge/{id}/search", search)
         .get("/api/v1/workspaces/{ws}/knowledge/{id}/outline", outline)

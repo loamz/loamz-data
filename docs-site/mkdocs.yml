@@ -46,6 +46,8 @@ nav:
       - SQL Editor: console/sql.md
       - Compute & Runners: console/compute.md
       - MLflow: console/mlflow.md
+      - Serving: console/serving.md
+      - Knowledge: console/knowledge.md
       - Workspace Settings: console/settings.md
   - Connect:
       - Bring Data In: connect/bring-data-in.md
@@ -55,6 +57,7 @@ nav:
       - Python SDK & CLI: connect/python.md
       - Compute & Runners: connect/compute.md
   - Management & Automation:
+      - System Tables: system-tables.md
       - Schedules & Alerts: manage/schedules.md
       - Table Maintenance: manage/maintenance.md
       - Storage Locations & Credentials: manage/storage.md

@@ -28,7 +28,7 @@ use crate::{
     storage::volumes::service as volumes,
 };
 
-fn new_task(org: &str, identity: &Identity, kind: TaskKind, subject: &str) -> Task {
+pub(super) fn new_task(org: &str, identity: &Identity, kind: TaskKind, subject: &str) -> Task {
     let who = Who::of(identity);
     Task {
         id: new_id(),
@@ -92,24 +92,32 @@ pub async fn drop_reserved(
     workspace: &str,
     org: &str,
 ) -> Result<()> {
-    let Some(entry) = catalogs::reserved_catalog(app, org, workspace).await? else {
-        return Ok(());
-    };
-    if entry.state != "active" {
-        return Ok(());
-    }
-    let task = new_task(org, identity, TaskKind::Drop, &entry.id);
+    let entries = [
+        catalogs::reserved_catalog(app, org, workspace).await?,
+        catalogs::system_catalog(app, org, workspace).await?,
+    ];
     let mut uow = Uow::begin(app).await?;
-    catalogs::mark_dropping(&mut uow, org, &entry.id).await?;
-    store::insert(&mut *uow.tx, &task).await?;
-    uow.audit(
-        org,
-        &Who::of(identity),
-        "drop.requested",
-        &format!("catalog {}", entry.id),
-        "ok",
-    )
-    .await?;
+    for entry in entries
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.state == "active")
+    {
+        let task = new_task(org, identity, TaskKind::Drop, &entry.id);
+        catalogs::mark_dropping(&mut uow, org, &entry.id).await?;
+        store::insert(&mut *uow.tx, &task).await?;
+        uow.audit(
+            org,
+            &Who::of(identity),
+            "drop.requested",
+            &format!("catalog {}", entry.id),
+            "ok",
+        )
+        .await?;
+    }
+    sqlx::query("DELETE FROM system_exports WHERE workspace_id = $1")
+        .bind(workspace)
+        .execute(&mut *uow.tx)
+        .await?;
     uow.commit().await
 }
 
@@ -946,12 +954,13 @@ async fn process_alerts(app: &App, now: i64) -> Result<bool> {
     Ok(true)
 }
 
-async fn run(app: &App, task: &Task) -> Result<()> {
+async fn run(app: &App, task: &Task, now: i64) -> Result<()> {
     let org = &task.org_id;
     match TaskKind::parse(&task.kind) {
         Some(TaskKind::Drop) => remove_subtree(app, org, &task.subject).await,
         Some(TaskKind::Erase) => erase(app, task).await,
         Some(TaskKind::ScheduleRun) => run_schedule(app, task).await,
+        Some(TaskKind::SystemExport) => super::system_tables::export(app, task, now).await,
         None => Err(Error::Internal(format!("unknown task kind {}", task.kind))),
     }
 }
@@ -1034,6 +1043,7 @@ async fn erase(app: &App, task: &Task) -> Result<()> {
     let erased_as = tombstone(org, raw_subject);
     let mut uow = Uow::begin(app).await?;
     orgs::can_forget_principal_in(&mut uow.tx, org, &task.subject).await?;
+    super::system_tables::erase(app, &mut uow, org).await?;
     for (run, folder) in run_files {
         erase_run_files(app, run, &folder).await?;
     }
@@ -1124,7 +1134,7 @@ pub async fn run_once(app: &App, now: i64) -> Result<bool> {
         return Ok(fired || alert_fired || recorded || delivered);
     };
     let org = task.org_id.clone();
-    match run(app, &task).await {
+    match run(app, &task, now).await {
         Ok(()) if task.kind == "erase" => {}
         Ok(()) => {
             let what = format!(
@@ -1179,7 +1189,11 @@ pub async fn run_once(app: &App, now: i64) -> Result<bool> {
 /// Runs forever, looking for work every half second. Started once by the server.
 pub async fn work_forever(app: crate::kernel::state::Shared) {
     loop {
-        match run_once(&app, now_ms()).await {
+        let now = now_ms();
+        if let Err(error) = super::system_tables::enqueue(&app, now).await {
+            tracing::error!(%error, "could not schedule a system export");
+        }
+        match run_once(&app, now).await {
             Ok(true) => {}
             Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
             Err(e) => {

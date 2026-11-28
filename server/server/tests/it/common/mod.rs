@@ -36,6 +36,8 @@ use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+pub mod fake_mlflow;
+
 pub const ISSUER: &str = "http://keycloak.test/realms/loamz";
 pub const ACME: &str = "acme";
 pub const RIVAL: &str = "rival";

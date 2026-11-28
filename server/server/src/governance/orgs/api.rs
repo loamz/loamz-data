@@ -152,6 +152,7 @@ async fn set_suspension(
     Path(org): Path<String>,
     body: Bytes,
 ) -> Result<StatusCode> {
+    service::require_platform_admin(&identity)?;
     let req: Suspension = body_json(&body)?;
     service::set_suspended(&app, &identity, &org, req.suspended).await?;
     Ok(StatusCode::NO_CONTENT)
