@@ -19,10 +19,9 @@ The primary sidebar organizes workspace tools into focused, small-caps sections:
   - **Runs**: Flat workspace execution history across all scheduled and ad-hoc jobs.
   - **Alerts**: Scheduled SQL condition checks and notifications.
 - **MODELS** (core ML, the things that are models):
-  - **MLflow**: experiments, runs, registered models, prompts, traces and evaluation, for classic ML and for LLM apps.
+  - **MLflow**: experiments, runs, registered models, prompts, traces and evaluation, for classic ML and for LLM apps. The Playground (chat with an endpoint you may use, load and save prompts) is MLflow's own, in the sidebar of an experiment; create one in a schema of the Catalog first.
   - **Serving**: registered models behind HTTPS endpoints that start on demand.
   - **Features**: the feature store.
-  - **Playground**: MLflow's own Playground, opened in one of your experiments (chat with an endpoint you may use, load and save prompts). It needs an experiment: create one in a schema of the Catalog first. Who may use which endpoint and the budgets are the AI Gateway's.
   - **AI Gateway**: govern access to LLM endpoints (keys, budgets, usage); members see their own usage.
 - **AGENTS** (the wiring around models):
   - **Agents**: the agents of this workspace, their tools, triggers and runs (shown when a Loamz Agents server is connected).
