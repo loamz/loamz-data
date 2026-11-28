@@ -10,7 +10,7 @@ import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRu
 import { filterItems, paginateItems, sortItems } from "./listPatternUtils";
 import { flattenSearchGroups, groupSearchResults } from "./searchUtils";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
-import { hrefOf, parseRoute, PLAYGROUND } from "./route";
+import { hrefOf, parseRoute } from "./route";
 import { relayTarget, siteOf } from "./site";
 import {
   deriveDefaultTableName,
@@ -72,12 +72,6 @@ describe("routes", () => {
     expect(hrefOf(r)).toBe("/mlflow-view/experiments%2F3%2Fruns%2Fabc%3Fx%3D1");
     expect(parseRoute(hrefOf(r), "workspace", WS)).toEqual(r);
     expect(parseRoute("/mlflow-view", "workspace", WS)).toEqual({ screen: "mlflow-view", ws: WS, to: "" });
-  });
-  it("has no page of its own for the Playground: it is a place in MLflow's frame, and the old address is nothing", () => {
-    const r = { screen: "mlflow-view", ws: WS, to: PLAYGROUND } as const;
-    expect(hrefOf(r)).toBe("/mlflow-view/playground");
-    expect(parseRoute("/mlflow-view/playground", "workspace", WS)).toEqual(r);
-    expect(parseRoute("/playground", "workspace", WS)).toEqual({ screen: "files", ws: WS });
   });
   it("reads a workspace site's addresses", () => {
     expect(parseRoute("/", "workspace", WS)).toEqual({ screen: "files", ws: WS });

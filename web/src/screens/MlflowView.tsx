@@ -1,12 +1,12 @@
-import { Activity, Loader2, MessageCircle } from "lucide-react";
+import { Activity, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import * as api from "@/api";
-import { Body, Button, Page, PageEmpty } from "@/design";
+import { Body, Page, PageEmpty } from "@/design";
 import { useLoad } from "@/hooks";
-import { go, hrefOf, PLAYGROUND } from "@/route";
+import { go, hrefOf } from "@/route";
 import { mlflowOrigin } from "@/site";
 import { postFrameTokens, readFrameTokens } from "@/theme";
-import { firstExperiment, getExperiment, resolveCatalogObject } from "./ai/api";
+import { getExperiment, resolveCatalogObject } from "./ai/api";
 
 /** MLflow tells an experiment for building agents (GenAI) from one for training models by a tag; it opens on Traces or on Runs. */
 export type Kind = "genai" | "training";
@@ -46,13 +46,12 @@ function inWorkspace(place: string, ws: string): string {
   return `${place}${place.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(ws)}`;
 }
 
-/** MLflow's own screens (traces, runs, comparison, versions, and its Playground) inside the console. The page is MLflow's, served by the Data
+/** MLflow's own screens (traces, runs, comparison, versions, and the Playground inside an experiment) inside the console. The page is MLflow's, served by the Data
  * server's door at `/mlflow-ui/` to this person's cookie, so everything it shows has been through the same checks as our own pages. Where you are
- * in it is kept in this page's address, so the back button, a reload and a shared link come back to the same place. The place `PLAYGROUND` is
- * MLflow's Playground in an experiment (it has no page of its own): the one you can see, or a note on how to get one. */
+ * in it is kept in this page's address, so the back button, a reload and a shared link come back to the same place. */
 export function MlflowView({ ws, to }: { ws: string; to: string }) {
   // The frame moves itself and says where it is (`said`), which this page's address then follows; an address that is not where the frame said it
-  // is (the sidebar's MLflow or Playground, a link) asks for a frame at that place.
+  // is (the sidebar's MLflow, a link) asks for a frame at that place.
   const [ask, setAsk] = useState({ to, n: 0 });
   const said = useRef(to);
   useEffect(() => {
@@ -61,41 +60,7 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
     setAsk((a) => ({ to, n: a.n + 1 }));
   }, [to]);
   const asked = ask.to;
-  const place = useLoad(async () => {
-    if (asked !== PLAYGROUND) return asked;
-    const id = await firstExperiment(ws);
-    return id ? `experiments/${id}/playground` : null;
-  }, `${ws}:${ask.n}`);
-  if (place.error && !place.data) {
-    return (
-      <Page title="MLflow">
-        <PageEmpty icon={Activity} title="MLflow could not be opened">
-          {place.error.message}
-        </PageEmpty>
-      </Page>
-    );
-  }
-  if (place.data === undefined) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="animate-spin" aria-hidden /> Opening MLflow…
-      </div>
-    );
-  }
-  if (place.data === null) {
-    return (
-      <Page title="Playground">
-        <PageEmpty
-          icon={MessageCircle}
-          title="The Playground works inside an experiment"
-          action={<Button onClick={() => go({ screen: "experiments", ws })}>Open experiments</Button>}
-        >
-          MLflow keeps what you try there (and the prompts you save) with an experiment. Create one in a schema of the Catalog, then open Playground again.
-        </PageEmpty>
-      </Page>
-    );
-  }
-  return <MlflowFrame key={`${ws}:${ask.n}`} ws={ws} first={place.data} said={said} />;
+  return <MlflowFrame key={`${ws}:${ask.n}`} ws={ws} first={asked} said={said} />;
 }
 
 function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { current: string } }) {
