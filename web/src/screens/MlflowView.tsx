@@ -1,7 +1,7 @@
 import { Activity, Loader2, MessageCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import * as api from "@/api";
-import { Body, Page, PageEmpty } from "@/design";
+import { Body, Button, Page, PageEmpty } from "@/design";
 import { useLoad } from "@/hooks";
 import { go, hrefOf, PLAYGROUND } from "@/route";
 import { mlflowOrigin } from "@/site";
@@ -85,7 +85,11 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
   if (place.data === null) {
     return (
       <Page title="Playground">
-        <PageEmpty icon={MessageCircle} title="The Playground works inside an experiment">
+        <PageEmpty
+          icon={MessageCircle}
+          title="The Playground works inside an experiment"
+          action={<Button onClick={() => go({ screen: "experiments", ws })}>Open experiments</Button>}
+        >
           MLflow keeps what you try there (and the prompts you save) with an experiment. Create one in a schema of the Catalog, then open Playground again.
         </PageEmpty>
       </Page>
