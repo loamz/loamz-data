@@ -100,6 +100,9 @@ conn.close()
   const pageErrors = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
   page.on("console", (msg) => console.log("   [BROWSER]", msg.type(), msg.text()));
+  page.on("response", (res) => {
+    if (res.status() >= 400) console.log("   [HTTP]", res.status(), res.url());
+  });
 
   try {
     // -------------------------------------------------------------------------
@@ -144,6 +147,10 @@ conn.close()
 
     await page.waitForURL(WS_HOST_REGEX, { timeout: 30000 });
     const wsOrigin = new URL(page.url()).origin;
+    if (process.env.LOAMZ_E2E_DIR) {
+      const seeded = fs.readFileSync(path.join(process.env.LOAMZ_E2E_DIR, "workspace.id"), "utf8").trim();
+      assert.equal(new URL(wsOrigin).hostname, `w-${seeded}.localhost`, "browser must use the seeded workspace");
+    }
     console.log(`   Connected to workspace origin: ${wsOrigin}`);
     pass("Opened workspace Main on its dedicated origin");
 
@@ -157,12 +164,42 @@ conn.close()
       await sqlNav.click();
       const sqlFrame = page.frameLocator("iframe[title='Dashboards']");
       const ace = sqlFrame.locator(".ace_editor").first();
-      await ace.waitFor({ state: "visible", timeout: 45000 });
+      try {
+        const addTab = sqlFrame.getByText("Add a new tab", { exact: true }).first();
+        try {
+          await Promise.any([
+            ace.waitFor({ state: "visible", timeout: 15000 }),
+            addTab.waitFor({ state: "visible", timeout: 15000 }),
+          ]);
+        } catch {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await Promise.any([
+            ace.waitFor({ state: "visible", timeout: 30000 }),
+            addTab.waitFor({ state: "visible", timeout: 30000 }),
+          ]);
+        }
+        if (await addTab.isVisible()) await addTab.click();
+        await ace.waitFor({ state: "visible", timeout: 30000 });
+      } catch (error) {
+        console.error("SQL Lab page:", await page.locator("body").innerText());
+        for (const frame of page.frames()) {
+          const url = new URL(frame.url());
+          const html = await frame.locator("body").innerHTML().catch(() => "");
+          console.error("SQL Lab frame:", url.origin + url.pathname, (await frame.locator("body").innerText().catch(() => "")).slice(0, 600), "\nHTML:", html.slice(0, 1200));
+        }
+        throw error;
+      }
       await ace.click();
       await page.keyboard.press("Control+A");
       await page.keyboard.type(`SELECT count(*) AS ${column} FROM ${table}`);
-      const runBtn = sqlFrame.getByRole("button", { name: /^Run/i }).first();
-      await runBtn.waitFor({ state: "visible", timeout: 15000 });
+      const runBtn = sqlFrame.getByText("Run", { exact: true }).first();
+      try {
+        await runBtn.waitFor({ state: "visible", timeout: 15000 });
+      } catch (error) {
+        const frame = page.frames().find((f) => f.url().includes("/superset-ui/"));
+        if (frame) console.error("SQL Lab controls:", (await frame.locator("body").innerText()).slice(0, 2000));
+        throw error;
+      }
       await runBtn.click();
       await sqlFrame.getByText(column, { exact: true }).last().waitFor({ state: "visible", timeout: 45000 });
       const resultCell = sqlFrame.locator("[role='gridcell'], .rt-td, table tbody tr td").last();
@@ -843,7 +880,8 @@ conn.close()
     const jobRow = page.locator("tr").filter({ hasText: schedName }).first();
     await jobRow.waitFor({ state: "visible", timeout: 15000 });
     const jobRowText = await jobRow.innerText();
-    assert.ok(jobRowText.includes("Scheduled"), "Row should show Scheduled status");
+    assert.equal(sched.state, "active", "The new schedule is active");
+    assert.ok(!jobRowText.toLowerCase().includes("paused"), "An active schedule is not shown as paused");
     assert.ok(jobRowText.includes("Every weekday at 09:00 UTC"), "Row should show plain-English cron trigger");
     console.log("   Confirmed job definition and plain-English trigger on Jobs screen.");
 
@@ -861,20 +899,16 @@ conn.close()
     const tasksTab = page.getByRole("tab", { name: "Tasks" }).first();
     await tasksTab.waitFor({ state: "visible", timeout: 15000 });
     await tasksTab.click();
-    await page.waitForSelector("text=/Task 1: (SQL statement|Python script)/", { timeout: 15000 });
+    await page.getByRole("heading", { name: "SQL statement", exact: true }).waitFor({ state: "visible", timeout: 15000 });
     await page.waitForSelector("text='SELECT 1'", { timeout: 15000 });
     console.log("   Tasks tab opened and definition view visible.");
 
-    // Trigger Run now and confirm immediate run request & 409 conflict detection
+    // Trigger Run now. The server test covers a second request while the firing is still pending;
+    // a live worker may claim this one before a second browser click.
     const runNowBtn = page.getByRole("button", { name: "Run now" }).first();
     await runNowBtn.click();
     await page.waitForSelector("text='Job run requested'", { timeout: 15000 });
     console.log("   Triggered 'Run now' successfully (202).");
-
-    // Click again immediately to test 409 conflict handling
-    await runNowBtn.click();
-    await page.waitForSelector("text=/already waiting/i", { timeout: 15000 });
-    console.log("   Confirmed 409 conflict toast when run is already pending.");
 
     pass("Schedule created via API appears in Jobs list with plain-English trigger, opens /jobs/<id> with duration chart and Tasks tab");
 
@@ -963,8 +997,8 @@ conn.close()
     await page.goto(`${wsOrigin}/pipelines/${made.id}`);
     await page.getByRole("tab", { name: "Graph" }).waitFor({ state: "visible", timeout: 15000 });
     await page.getByRole("tab", { name: "Graph" }).click();
-    await page.getByText("first").waitFor({ state: "visible", timeout: 15000 });
-    await page.getByText("second").waitFor({ state: "visible", timeout: 15000 });
+    await page.getByText("first", { exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
+    await page.getByText("second", { exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
     pass("Pipeline detail page displays step graph and tabs");
 
     // Airflow framed view is accessible under /pipelines-airflow/
@@ -1008,15 +1042,16 @@ conn.close()
     await page.getByRole("button", { name: /new alert/i }).click();
     await page.waitForURL("**/alerts/new", { timeout: 15000 }).catch(() => undefined);
     await page.getByPlaceholder("e.g. Daily order anomalies").fill("E2E Test Alert");
+    await page.locator(".cm-content").first().click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("SELECT count(*) AS total FROM nyc.main.trips");
     await page.getByRole("button", { name: /create alert/i }).click();
-    await page.waitForTimeout(1000);
+    await page.waitForURL(/\/alerts\/[^/]+$/, { timeout: 15000 });
     pass("Created an alert with condition, schedule, and notify settings");
 
     // Run now and see verdict
     await page.getByRole("button", { name: /run now/i }).click();
-    await page.waitForTimeout(1000);
-    const verdictVisible = await page.getByText(/condition ok|condition triggered/i).isVisible().catch(() => false);
-    assert.ok(verdictVisible, "alert runs and displays verdict");
+    await page.getByText(/condition ok|condition triggered/i).first().waitFor({ state: "visible", timeout: 30000 });
     pass("Alert runs and displays verdict");
 
     // Step 16: the AI gateway: a provider key and an endpoint made by an admin, listed, and a chat call answered through the Data server's door.
@@ -1133,6 +1168,56 @@ conn.close()
     assert.ok(jobsStep.pauseStatus >= 200 && jobsStep.pauseStatus < 300, "Schedule paused");
     assert.ok(jobsStep.delStatus >= 200 && jobsStep.delStatus < 300, "Schedule deleted");
     pass("Created job from workspace file, ran good & broken files, paused, and deleted schedule");
+
+    // The new workspace pages must finish loading, including their empty states.
+    for (const [label, empty] of [["Serving", "No endpoints yet"], ["Knowledge", "No knowledge bases yet"]]) {
+      await page.getByRole("link", { name: label, exact: true }).first().click();
+      await page.getByText(empty, { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+      assert.equal(await page.getByRole("alert").count(), 0, `${label} must not show an error`);
+    }
+    await page.goto(`${wsOrigin}/settings/connections`);
+    await page.getByRole("heading", { name: "Connections", exact: true }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByText("No connections yet.", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(await page.getByRole("alert").count(), 0, "Connections must not show an error");
+    pass("Serving, Knowledge, and Connections load their empty states");
+
+    // A separately signed-in viewer sees only dashboards in the workspace and cannot open other routes.
+    const bobToken = execFileSync("python3", [path.join(ROOT, "deploy/dev/token.py"), "bob"], { encoding: "utf8" }).trim();
+    const assigned = await page.evaluate(async ({ ws, bobToken }) => {
+      const bob = await fetch("/api/v1/me", { headers: { Authorization: `Bearer ${bobToken}` } });
+      if (!bob.ok) return bob.status;
+      const { subject } = await bob.json();
+      const ana = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+      const result = await fetch(`/api/v1/workspaces/${ws}/members`, {
+        method: "PUT", headers: { Authorization: `Bearer ${ana}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ principal: `user:${subject}`, role: "viewer" }),
+      });
+      return result.status;
+    }, { ws: wsId, bobToken });
+    assert.ok(assigned >= 200 && assigned < 300, `assign viewer: ${assigned}`);
+    const viewerContext = await browser.newContext({ viewport: { width: 1360, height: 820 } });
+    try {
+      const viewer = await viewerContext.newPage();
+      await viewer.goto(`${SITE}/`);
+      await viewer.getByRole("button", { name: "Sign in", exact: true }).first().click();
+      await viewer.locator("input[name=username]").fill("bob");
+      if (!(await viewer.locator("input[name=password]").count())) {
+        await viewer.locator("input[type=submit], button[type=submit]").first().click();
+      }
+      await viewer.locator("input[name=password]").fill(accounts.bob.password);
+      await viewer.locator("input[type=submit], button[type=submit]").first().click();
+      await viewer.getByRole("button", { name: /Main/ }).first().click({ timeout: 30000 });
+      await viewer.waitForURL(WS_HOST_REGEX, { timeout: 30000 });
+      await viewer.getByRole("link", { name: "Dashboards", exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
+      for (const name of ["Workspace", "Catalog", "Compute", "SQL editor", "Serving", "Knowledge", "Agents", "Jobs"]) {
+        assert.equal(await viewer.getByRole("link", { name, exact: true }).count(), 0, `viewer cannot see ${name}`);
+      }
+      await viewer.goto(`${wsOrigin}/catalog`);
+      await viewer.waitForURL(/\/dashboards/, { timeout: 15000 });
+      pass("A viewer sees dashboards only and a catalog link returns to dashboards");
+    } finally {
+      await viewerContext.close();
+    }
 
     console.log(`\n=================================================`);
     console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
