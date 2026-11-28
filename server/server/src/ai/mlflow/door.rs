@@ -41,9 +41,9 @@ const TOOL: Tool = Tool {
     on_start: "try{document.documentElement.style.setProperty('--loamz-side',localStorage.getItem(key)==='true'?'#1a1a1a':'#ebedf2');document.documentElement.style.setProperty('--loamz-main',localStorage.getItem(key)==='true'?'#171717':'#f4f5f8')}catch(e){}",
 };
 
-/// The links of `MLflow`'s sidebar that lead to what we do not govern yet (its gateway, settings and docs, and the evaluation and dashboard
-/// features that answer empty). Hidden by a style added to its page, which changes nothing else; as each is governed, its line goes.
-const NOT_YET: [&str; 10] = [
+/// The links of `MLflow`'s sidebar that lead to what we do not govern yet (its gateway administration, settings and docs, and the evaluation and
+/// dashboard features that answer empty; its Playground is served through our gateway door, `ai::gateway::playground`). Hidden by a style added to its page, which changes nothing else; as each is governed, its line goes.
+const NOT_YET: [&str; 9] = [
     "#/gateway",
     "#/settings",
     "mlflow.org",
@@ -53,7 +53,6 @@ const NOT_YET: [&str; 10] = [
     "/judges",
     "/review-queue",
     "/datasets",
-    "/playground",
 ];
 
 /// Parts of its page that are the console's business: which workspace this is (a site of its own) and who is signed in (its sidebar would show

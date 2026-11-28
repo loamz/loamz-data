@@ -1,0 +1,13 @@
+  MLflow (its own roles, workspaces and AI gateway) is up on 45947; the model provider answers on https://localhost:45131
+  workspace Playground: provider key, the chat endpoint 'assistant' (gpt-4o-mini) and the experiment 2; bob is a member with no access to it
+  through the door: ana's endpoint list has 'assistant' (no key name, no maker), bob's is empty and his call is 404 (the provider was not asked)
+  through the door: MLflow's secrets, endpoint, budget, provider and invocation calls are 404 for ana, an admin; nothing was created
+  MLflow's Playground as ana: endpoint picker offered ['assistant']; sidebar Playground link visible: True, AI Gateway link visible: False
+  the page showed 'provider answer #1 to: What is Loamz Data?' (the provider was asked once, with the typed message)
+  every call the page made to the door: GET ajax-api/2.0/mlflow/registered-models/search 200, GET ajax-api/2.0/mlflow/users/current 200, GET ajax-api/3.0/mlflow/assistant/config 404, GET ajax-api/3.0/mlflow/assistant/providers 404, GET ajax-api/3.0/mlflow/gateway/endpoints/list 200, GET ajax-api/3.0/mlflow/gateway/secrets/list 404, GET ajax-api/3.0/mlflow/server-info 200, GET ajax-api/3.0/mlflow/workspaces 200, GET exchange 303, POST ajax-api/2.0/mlflow/runs/search 200, POST gateway/mlflow/v1/chat/completions 200, POST graphql 200
+  counted under ana: usage 1 request, 10 tokens in and 5 out; the call list names ana
+  MLflow's Playground as bob: the endpoint picker offers nothing; the provider was not asked
+  given access, bob's picker offers 'assistant' and the page shows the provider's answer
+  access taken away: the picker is empty again
+  budget used up: the page's next message got 429 and the page says so; the provider was not asked
+PASS

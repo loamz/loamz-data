@@ -5,6 +5,7 @@
 
 use axum::{
     Json,
+    body::Bytes,
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
@@ -19,6 +20,7 @@ use super::{
     store,
 };
 use crate::{
+    ai::gateway::playground,
     governance::context::WsCtx,
     kernel::{authz::Privilege, error::Error, state::Shared},
 };
@@ -315,6 +317,11 @@ async fn answer(
     {
         return Ok(Json(v).into_response());
     }
+    // Its gateway is ours: the Playground's calls go through our own door (access, budgets, usage), and none of its administration is reachable.
+    if playground::about(below) {
+        let call = playground::allowed(method, below).ok_or_else(missing)?;
+        return Ok(playground::serve(app, c, call, &Bytes::copy_from_slice(body)).await?);
+    }
     if let Some(done) = special(app, c, method, below, &query, &json_body, native).await? {
         return Ok(done);
     }
@@ -353,7 +360,7 @@ async fn answer(
     }
     let mut answer = service::handle(app, c, op, gateway.trim_matches('/'), &query, &body).await?;
     if op == Op::ServerInfo {
-        // What the page may offer is told by this answer: its AI Gateway is not governed here, so it is switched off where `MLflow` looks.
+        // What the page may offer is told by this answer: its AI Gateway needs `MLflow`'s own access control (its Playground is served by `ai::gateway::playground`), so without it the gateway is switched off where `MLflow` looks.
         answer["features_enabled"]["gateway"] = json!(false);
     }
     Ok(match answer {

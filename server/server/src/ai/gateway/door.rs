@@ -1,4 +1,4 @@
-//! Where a program or the Playground calls a model as the person (proposal 0015): the OpenAI shape in and out, the endpoint's name as `model`.
+//! Where a program (or MLflow's own Playground, by `playground.rs`) calls a model as the person (proposal 0015): the OpenAI shape in and out, the endpoint's name as `model`.
 //! This checks the caller may use the endpoint (a workspace admin, or given access), brings their roles in MLflow up to date, and forwards the call
 //! to MLflow as them, so MLflow holds them to its own roles, traces the call under their name and applies its budgets. Answers stream through.
 
@@ -115,7 +115,12 @@ pub(super) async fn before_call(app: &App, c: &WsCtx, endpoint_id: &str) -> Resu
 }
 
 /// Forwards one call. A refusal by MLflow of what the person may not use is "not found", as everywhere.
-async fn forward(app: &App, c: &WsCtx, body: &Bytes, embedding: bool) -> Result<Response> {
+pub(super) async fn forward(
+    app: &App,
+    c: &WsCtx,
+    body: &Bytes,
+    embedding: bool,
+) -> Result<Response> {
     if !enabled(app) {
         return Err(not_set_up());
     }
