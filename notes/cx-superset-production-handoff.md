@@ -41,3 +41,28 @@ Native export and two imports restored the title and kept the original dashboard
 ```
 
 The focused SQLAlchemy suite passed all nine tests, including the deadline and terminal timeout cases. Neither browser rendering nor a wall-clock 90-second wait was part of these checks. The final repository gate is `scripts/full-check.sh --quick`.
+
+### SDK output
+
+```text
+.........                                                                [100%]
+9 passed in 0.12s
+```
+
+### Repository quick check
+
+```text
+loamz-data full-check 2026-11-28T10:36:54Z
+tree: task/cx-superset-production db67b355
+mode: quick
+fmt                    exit 0      0s
+clippy                 exit 0    199s
+services               exit 0      0s
+build-tests            exit 0    149s
+test-sqlite            exit 0    138s
+  tests: 442 passed, 0 failed
+test-postgres          exit 0     73s
+  tests: 411 passed, 0 failed
+web                    exit 0      8s
+result: PASS  (full output: /dev/shm/tmp.Yxwk27TWl1)
+```
