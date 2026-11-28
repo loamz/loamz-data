@@ -31,4 +31,23 @@
 SMOKE PASS
 ```
 
-Quick check and remaining limitations are recorded below after the merge.
+## Quick check
+
+```text
+loamz-data full-check 2026-11-28T13:43:50Z
+tree: task/lead-features ef852898
+mode: quick
+fmt                    exit 0      1s
+clippy                 exit 0     34s
+services               exit 0      0s
+test-clean             exit 0      4s
+build-tests            exit 0     79s
+test-sqlite            exit 0    119s
+  tests: 477 passed, 0 failed, 235 ignored (5.31s in completed suites)
+test-postgres          exit 0     55s
+  tests: 218 passed, 0 failed, 0 ignored (51.66s in completed suites)
+web                    exit 0     10s
+result: PASS  (full output: /dev/shm/tmp.vX5GyQp1Zc)
+```
+
+The full-check report covers commit `ef852898`; this handoff commit only records its results. The full smoke mode was not run; the required dedicated feature smoke is recorded above. The SQLite stage included a fresh instrumentation build and took 119 seconds.
