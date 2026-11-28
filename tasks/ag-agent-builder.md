@@ -11,8 +11,26 @@ But the Agents server already has far more than the form uses (`features/directo
 `abilities` (skills, built-in tools, apps), `tool_access` (per tool group: allow or ask), `look` and avatar upload, templates (`/marketplace`), pin, contacts,
 `GET /agents/tools`, `GET /agents/looks`. And Data has what a model field should list: the workspace's gateway endpoints (`/gateway/v1/models`).
 
+## The owner's own reference: `~/personal/raavan-builder` (read it first; it is better than ours)
+Next.js and React Flow, old, but it gets the idea right: **an agent is a visible composition of parts, each with its own settings**, not a form.
+- Landing with **templates** (Simple assistant, Research agent with a safety guardrail and web search, Customer service that classifies then routes, Data enrichment, Planning helper).
+- A **palette** by group (Core: Start, Agent, Classify, End; Action: Tool, Guardrail, Skill, MCP server; Logic: If/else, While; Review: User approval; State: Memory; Note).
+- A **canvas** where you see what the agent is made of and how it flows; click a part and a right-hand **inspector** opens with that part's real knobs
+  (`src/components/PropertyPanel.tsx`): Agent: instructions, include chat history, model, output format, temperature, max tokens, top p, show in chat, continue on error,
+  max iterations. Tool: which tool, **HITL mode**. MCP: server, transport, URL, **tool filter** (enabled tools). Skill. Guardrail: input/output mode, checks, custom prompt.
+  Memory: backend, session TTL, max messages. Approval gate. Router: routing key and routes.
+- **Run chat inside the builder** with sessions, streaming events, and **tool results that open mini-apps** in a side panel (`BuilderChat.tsx`, `PipelineAppPanel.tsx`).
+- Draft badge, rename, copy as JSON, delete; light and dark.
+
+**What this means for us.** Adopt the idea, not the code: our console is Vite with the shared design system and chat components. Be honest about the engine: today
+Loamz Agents runs **one agent with abilities and tool access**; it has no graph runtime (its `/pipelines` are plain step lists), so Classify, If/else and While
+nodes cannot run yet. So build now the **composition view**: the agent in the middle as a card with its parts attached (Model, Instructions, Tools, Skills, MCP
+servers, Knowledge, Memory, Guardrails, Approvals), each opening its inspector with the knobs the Agents server really accepts. A true multi-node canvas
+(routes, loops) is a later step and needs a runtime decision (extend Agents, or an `agent` step in our Airflow pipelines); put that decision, with what you saw in
+raavan, in the handoff. Never draw a node the server cannot run.
+
 ## Step 0 (before any code): compare, then a one-page layout
-Open and screenshot-compare (in `notes/ag-agent-builder-design.md`, no screenshots in git, describe in words): Databricks Agent Bricks and AI Playground, OpenAI
+Open raavan-builder first, then screenshot-compare (in `notes/ag-agent-builder-design.md`, no screenshots in git, describe in words): Databricks Agent Bricks and AI Playground, OpenAI
 GPT/Agent builder, Claude Projects, Microsoft Copilot Studio, Dify. List what each does that matters, then choose. Keep it calm: not every option on screen
 (`docs/…/ui-restraint`: compare first, don't stack controls). The lead approves the layout note before step 2.
 
@@ -32,6 +50,12 @@ GPT/Agent builder, Claude Projects, Microsoft Copilot Studio, Dify. List what ea
 - [ ] Per tool group **Allow / Ask first / Block** (`tool_access`); anything that writes defaults to Ask. A clear sentence on what Ask means.
 - [ ] **Governed skills and MCP servers** from the registries (after `ag-agents-read-registries` merges): pick `catalog.schema.name`, pin version or alias, show the pinned version.
 - [ ] **Knowledge bases** of the workspace as a picker (`knowledge_search`); says which the person may not see (404 = absent, never a "forbidden" label).
+### From raavan: knobs per part (only those the Agents server accepts; list the rest as gaps)
+- [ ] Model parameters (temperature, max tokens, top p), max iterations, output format, include chat history.
+- [ ] Tool filter per connected MCP server (which of its tools the agent may use), Allow / Ask / Block per tool (HITL).
+- [ ] Guardrails on input and output (what is checked, what happens when it trips); Memory (backend, how long, how many messages); Approval gates.
+- [ ] Templates that fill the composition (Research agent, Data analyst on this workspace's tables, Customer service, Knowledge assistant).
+- [ ] Sessions in the test chat (several test conversations kept while you edit), and a tool result that offers an app opens it beside the chat.
 ### Limits and safety
 - [ ] Shown, not hidden: which workspace's data it can read (the one it is in), the budget it spends from, who can use it. Max steps / spend per chat only if the Agents server has it (else list).
 ### Sharing
