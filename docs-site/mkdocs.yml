@@ -46,6 +46,7 @@ nav:
       - SQL Editor: console/sql.md
       - Compute & Runners: console/compute.md
       - MLflow: console/mlflow.md
+      - Knowledge: console/knowledge.md
       - Workspace Settings: console/settings.md
   - Connect:
       - Bring Data In: connect/bring-data-in.md
