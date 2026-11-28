@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     governance::{
-        audit::service::Uow,
+        audit::{model::Who, service as audit, service::Uow},
         catalogs::{
             model::{Draft, Kind, Securable},
             service as catalogs,
@@ -150,6 +150,89 @@ pub(super) async fn skill_for(
     Ok(entry)
 }
 
+fn allow_fields(v: &Value, allowed: &[&str], label: &str) -> Result<()> {
+    let Some(obj) = v.as_object() else {
+        return Err(Error::Invalid(format!("{label} must be a JSON object")));
+    };
+    for k in obj.keys() {
+        if !allowed.contains(&k.as_str()) {
+            return Err(Error::Invalid(format!("unknown field `{k}` in {label}")));
+        }
+    }
+    Ok(())
+}
+
+fn validate_skill_body(op: Op, body: &Value) -> Result<()> {
+    if body.is_null() {
+        return Ok(());
+    }
+    super::mcp_servers::reject_credentials(body)?;
+    match op {
+        Op::SkillCreate => allow_fields(
+            body,
+            &["name", "organization", "description", "icons"],
+            "CreateSkillRequest",
+        ),
+        Op::SkillUpdate => allow_fields(body, &["description", "icons"], "UpdateSkillRequest"),
+        Op::SkillVersionCreate => allow_fields(
+            body,
+            &[
+                "name",
+                "organization",
+                "source_type",
+                "source",
+                "ref",
+                "subpath",
+                "digest",
+                "status",
+            ],
+            "CreateSkillVersionRequest",
+        ),
+        Op::SkillBulkRegister => {
+            allow_fields(
+                body,
+                &["organization", "skills"],
+                "BulkRegisterSkillsRequest",
+            )?;
+            if let Some(items) = body["skills"].as_array() {
+                for item in items {
+                    allow_fields(
+                        item,
+                        &[
+                            "name",
+                            "source_type",
+                            "source",
+                            "ref",
+                            "subpath",
+                            "digest",
+                            "status",
+                        ],
+                        "BulkRegisterSkillRequest",
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        Op::SkillAliasSet => allow_fields(body, &["alias", "version"], "SetSkillAliasRequest"),
+        Op::SkillSetTag | Op::SkillVersionSetTag => {
+            allow_fields(body, &["key", "value"], "SetTagRequest")
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn record_audit(app: &App, ctx: &WsCtx, action: &str, target: String) -> Result<()> {
+    audit::record(
+        app,
+        &ctx.workspace.org_id,
+        &Who::of(&ctx.identity),
+        action,
+        &target,
+        "ok",
+    )
+    .await
+}
+
 pub(super) async fn version_create_multipart(
     app: &App,
     ctx: &WsCtx,
@@ -230,6 +313,14 @@ pub(super) async fn version_create_multipart(
         )
         .await?;
     }
+    let ver = made["version"].as_i64().unwrap_or(1);
+    record_audit(
+        app,
+        ctx,
+        "mlflow.skill.version.create",
+        format!("{given} v{ver}"),
+    )
+    .await?;
     show_name(ctx, &mut made);
     Ok(made)
 }
@@ -242,6 +333,7 @@ pub(super) async fn handle(
     query: &[(String, String)],
     body: &Value,
 ) -> Result<Value> {
+    validate_skill_body(op, body)?;
     match op {
         Op::SkillCreate => create(app, ctx, body).await,
         Op::SkillSearch => search(app, ctx, query).await,
@@ -262,7 +354,6 @@ pub(super) async fn handle(
         }
         Op::SkillUpdate
         | Op::SkillVersionCreate
-        | Op::SkillVersionUpdate
         | Op::SkillVersionDelete
         | Op::SkillAliasSet
         | Op::SkillAliasDelete
@@ -271,10 +362,15 @@ pub(super) async fn handle(
         | Op::SkillVersionSetTag
         | Op::SkillVersionDeleteTag => {
             let given = skill_name_in_path(path)?;
-            skill_for(app, ctx, given, Privilege::Modify).await?;
+            let need = if op == Op::SkillVersionDelete {
+                Privilege::Manage
+            } else {
+                Privilege::Modify
+            };
+            skill_for(app, ctx, given, need).await?;
             let up = upstream_path(ctx, path, given)?;
             let method = match op {
-                Op::SkillUpdate | Op::SkillVersionUpdate => Method::PATCH,
+                Op::SkillUpdate => Method::PATCH,
                 Op::SkillVersionDelete
                 | Op::SkillAliasDelete
                 | Op::SkillDeleteTag
@@ -298,6 +394,45 @@ pub(super) async fn handle(
                 Some(b)
             };
             let mut v = send(app, method, &up, &[], send_body.as_ref()).await?;
+            let (action, target) = match op {
+                Op::SkillUpdate => ("mlflow.skill.update", given.to_owned()),
+                Op::SkillVersionCreate => (
+                    "mlflow.skill.version.create",
+                    format!("{given} v{}", v["version"].as_i64().unwrap_or(1)),
+                ),
+                Op::SkillVersionDelete => {
+                    ("mlflow.skill.version.delete", format!("{given} ({path})"))
+                }
+                Op::SkillAliasSet => (
+                    "mlflow.skill.alias.set",
+                    format!(
+                        "{given}@{} -> v{}",
+                        body["alias"].as_str().unwrap_or(""),
+                        body["version"].as_i64().unwrap_or(0)
+                    ),
+                ),
+                Op::SkillAliasDelete => (
+                    "mlflow.skill.alias.delete",
+                    format!("{given}@{}", path.rsplit('/').next().unwrap_or("")),
+                ),
+                Op::SkillSetTag => (
+                    "mlflow.skill.tag.set",
+                    format!("{given} {}", body["key"].as_str().unwrap_or("")),
+                ),
+                Op::SkillDeleteTag => (
+                    "mlflow.skill.tag.delete",
+                    format!("{given} {}", path.rsplit('/').next().unwrap_or("")),
+                ),
+                Op::SkillVersionSetTag => (
+                    "mlflow.skill.version.tag.set",
+                    format!("{given} {}", body["key"].as_str().unwrap_or("")),
+                ),
+                _ => (
+                    "mlflow.skill.version.tag.delete",
+                    format!("{given} {}", path.rsplit('/').next().unwrap_or("")),
+                ),
+            };
+            record_audit(app, ctx, action, target).await?;
             show_name(ctx, &mut v);
             Ok(v)
         }
@@ -378,6 +513,7 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
                 &ctx.identity.subject,
             )
             .await?;
+            record_audit(app, ctx, "mlflow.skill.create", given.to_owned()).await?;
             show_name(ctx, &mut made);
             Ok(made)
         }
@@ -491,6 +627,13 @@ async fn bulk_register(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
         .await?;
     }
     show_list(ctx, &mut made, "skill_versions");
+    record_audit(
+        app,
+        ctx,
+        "mlflow.skill.bulk_register",
+        format!("{} skill(s)", items.len()),
+    )
+    .await?;
     Ok(made)
 }
 
@@ -577,5 +720,6 @@ async fn delete(app: &App, ctx: &WsCtx, given: &str) -> Result<Value> {
     lineage::forget_securable(&mut uow, &entry.id).await?;
     catalogs::remove_row(&mut uow, org, &entry.id).await?;
     uow.commit().await?;
+    record_audit(app, ctx, "mlflow.skill.delete", given.to_owned()).await?;
     Ok(json!({}))
 }

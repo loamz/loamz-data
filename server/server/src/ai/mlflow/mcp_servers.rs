@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     governance::{
-        audit::service::Uow,
+        audit::{model::Who, service as audit, service::Uow},
         catalogs::{
             model::{Draft, Kind, Securable},
             service as catalogs,
@@ -213,6 +213,163 @@ async fn server_for(app: &App, ctx: &WsCtx, given: &str, need: Privilege) -> Res
     Ok(entry)
 }
 
+fn allow_fields(v: &Value, allowed: &[&str], label: &str) -> Result<()> {
+    let Some(obj) = v.as_object() else {
+        return Err(Error::Invalid(format!("{label} must be a JSON object")));
+    };
+    for k in obj.keys() {
+        if !allowed.contains(&k.as_str()) {
+            return Err(Error::Invalid(format!("unknown field `{k}` in {label}")));
+        }
+    }
+    Ok(())
+}
+
+fn validate_server_json(sj: &Value) -> Result<()> {
+    if sj.get("server").is_some() {
+        return Err(Error::Invalid(
+            "server_json.server envelope is not allowed".into(),
+        ));
+    }
+    allow_fields(
+        sj,
+        &[
+            "name",
+            "version",
+            "title",
+            "description",
+            "icons",
+            "packages",
+            "remotes",
+            "repository",
+            "websiteUrl",
+            "_meta",
+        ],
+        "ServerJSONPayload",
+    )?;
+    if let Some(pkgs) = sj["packages"].as_array() {
+        for pkg in pkgs {
+            allow_fields(
+                pkg,
+                &[
+                    "registryType",
+                    "identifier",
+                    "transport",
+                    "registryBaseUrl",
+                    "version",
+                    "environmentVariables",
+                ],
+                "ServerJSONPackagePayload",
+            )?;
+            if let Some(envs) = pkg["environmentVariables"].as_array() {
+                for env in envs {
+                    allow_fields(
+                        env,
+                        &["name", "description", "isRequired", "isSecret"],
+                        "ServerJSONEnvironmentVariablePayload",
+                    )?;
+                    if !env["isSecret"].is_null() && !env["isSecret"].is_boolean() {
+                        return Err(Error::Invalid("isSecret must be a boolean".into()));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(remotes) = sj["remotes"].as_array() {
+        for r in remotes {
+            allow_fields(r, &["type", "url"], "ServerJSONRemotePayload")?;
+        }
+    }
+    if let Some(repo) = sj.get("repository").filter(|v| !v.is_null()) {
+        allow_fields(
+            repo,
+            &["url", "source", "id", "subfolder"],
+            "ServerJSONRepositoryPayload",
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_mcp_body(op: Op, body: &Value) -> Result<()> {
+    if body.is_null() {
+        return Ok(());
+    }
+    reject_credentials(body)?;
+    reject_fetch(body)?;
+    match op {
+        Op::McpServerCreate => allow_fields(
+            body,
+            &["name", "description", "icons"],
+            "CreateMCPServerRequest",
+        ),
+        Op::McpServerUpdate => allow_fields(
+            body,
+            &["display_name", "description", "icons"],
+            "UpdateMCPServerRequest",
+        ),
+        Op::McpServerVersionCreate => {
+            allow_fields(
+                body,
+                &[
+                    "server_json",
+                    "status",
+                    "source",
+                    "tools",
+                    "connect_options",
+                ],
+                "CreateMCPServerVersionRequest",
+            )?;
+            validate_server_json(&body["server_json"])?;
+            if let Some(tools) = body["tools"].as_array() {
+                for t in tools {
+                    allow_fields(
+                        t,
+                        &[
+                            "name",
+                            "title",
+                            "description",
+                            "inputSchema",
+                            "outputSchema",
+                            "annotations",
+                            "icons",
+                            "execution",
+                        ],
+                        "MCPToolRequestPayload",
+                    )?;
+                }
+            }
+            if let Some(opts) = body["connect_options"].as_object() {
+                for opt in opts.values() {
+                    allow_fields(opt, &["hidden"], "ConnectOptionSettings")?;
+                }
+            }
+            Ok(())
+        }
+        Op::McpServerEndpointCreate | Op::McpServerEndpointUpdate => allow_fields(
+            body,
+            &["server_version", "server_alias", "url", "transport_type"],
+            "MCPAccessEndpointRequest",
+        ),
+        Op::McpServerAliasSet => allow_fields(body, &["alias", "version"], "SetAliasRequest"),
+        Op::McpServerSetTag | Op::McpServerVersionSetTag => {
+            allow_fields(body, &["key", "value"], "SetTagRequest")
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn record_audit(app: &App, ctx: &WsCtx, action: &str, target: String) -> Result<()> {
+    audit::record(
+        app,
+        &ctx.workspace.org_id,
+        &Who::of(&ctx.identity),
+        action,
+        &target,
+        "ok",
+    )
+    .await
+}
+
 pub(super) async fn handle(
     app: &App,
     ctx: &WsCtx,
@@ -221,10 +378,7 @@ pub(super) async fn handle(
     query: &[(String, String)],
     body: &Value,
 ) -> Result<Value> {
-    if !body.is_null() {
-        reject_credentials(body)?;
-        reject_fetch(body)?;
-    }
+    validate_mcp_body(op, body)?;
     match op {
         Op::McpServerCreate => create(app, ctx, body).await,
         Op::McpServerSearch => search(app, ctx, query).await,
@@ -254,7 +408,6 @@ pub(super) async fn handle(
         | Op::McpServerEndpointGet
         | Op::McpServerAliasGet => handle_read(app, ctx, op, path, query).await,
         Op::McpServerUpdate
-        | Op::McpServerVersionUpdate
         | Op::McpServerVersionDelete
         | Op::McpServerEndpointCreate
         | Op::McpServerEndpointUpdate
@@ -314,12 +467,15 @@ async fn handle_write(app: &App, ctx: &WsCtx, op: Op, path: &str, body: &Value) 
             "the built-in Loamz Data MCP server cannot be modified".into(),
         ));
     }
-    server_for(app, ctx, given, Privilege::Modify).await?;
+    let need = if op == Op::McpServerVersionDelete {
+        Privilege::Manage
+    } else {
+        Privilege::Modify
+    };
+    server_for(app, ctx, given, need).await?;
     let up = upstream_path(ctx, given, tail);
     let method = match op {
-        Op::McpServerUpdate | Op::McpServerVersionUpdate | Op::McpServerEndpointUpdate => {
-            Method::PATCH
-        }
+        Op::McpServerUpdate | Op::McpServerEndpointUpdate => Method::PATCH,
         Op::McpServerVersionDelete
         | Op::McpServerEndpointDelete
         | Op::McpServerAliasDelete
@@ -337,6 +493,54 @@ async fn handle_write(app: &App, ctx: &WsCtx, op: Op, path: &str, body: &Value) 
         Some(b)
     };
     let mut v = send(app, method, &up, &[], send_body.as_ref()).await?;
+    let (action, target) = match op {
+        Op::McpServerUpdate => ("mlflow.mcp_server.update", given.to_owned()),
+        Op::McpServerVersionDelete => (
+            "mlflow.mcp_server.version.delete",
+            format!("{given} ({tail})"),
+        ),
+        Op::McpServerEndpointCreate => (
+            "mlflow.mcp_server.endpoint.create",
+            format!("{given} {}", v["id"].as_str().unwrap_or("")),
+        ),
+        Op::McpServerEndpointUpdate => (
+            "mlflow.mcp_server.endpoint.update",
+            format!("{given} ({tail})"),
+        ),
+        Op::McpServerEndpointDelete => (
+            "mlflow.mcp_server.endpoint.delete",
+            format!("{given} ({tail})"),
+        ),
+        Op::McpServerAliasSet => (
+            "mlflow.mcp_server.alias.set",
+            format!(
+                "{given}@{} -> v{}",
+                body["alias"].as_str().unwrap_or(""),
+                body["version"].as_str().unwrap_or("")
+            ),
+        ),
+        Op::McpServerAliasDelete => (
+            "mlflow.mcp_server.alias.delete",
+            format!("{given}@{}", tail.rsplit('/').next().unwrap_or("")),
+        ),
+        Op::McpServerSetTag => (
+            "mlflow.mcp_server.tag.set",
+            format!("{given} {}", body["key"].as_str().unwrap_or("")),
+        ),
+        Op::McpServerDeleteTag => (
+            "mlflow.mcp_server.tag.delete",
+            format!("{given} {}", tail.rsplit('/').next().unwrap_or("")),
+        ),
+        Op::McpServerVersionSetTag => (
+            "mlflow.mcp_server.version.tag.set",
+            format!("{given} {}", body["key"].as_str().unwrap_or("")),
+        ),
+        _ => (
+            "mlflow.mcp_server.version.tag.delete",
+            format!("{given} {}", tail.rsplit('/').next().unwrap_or("")),
+        ),
+    };
+    record_audit(app, ctx, action, target).await?;
     show_field(ctx, &mut v, "name");
     show_field(ctx, &mut v, "server_name");
     Ok(v)
@@ -427,6 +631,14 @@ async fn version_create(
         )
         .await?;
     }
+    let ver = made["version"].as_str().unwrap_or("1.0.0");
+    record_audit(
+        app,
+        ctx,
+        "mlflow.mcp_server.version.create",
+        format!("{given} v{ver}"),
+    )
+    .await?;
     show_field(ctx, &mut made, "name");
     if made["server_json"].is_object() {
         show_field(ctx, &mut made["server_json"], "name");
@@ -493,6 +705,7 @@ async fn create(app: &App, ctx: &WsCtx, body: &Value) -> Result<Value> {
                 &ctx.identity.subject,
             )
             .await?;
+            record_audit(app, ctx, "mlflow.mcp_server.create", given.to_owned()).await?;
             show_field(ctx, &mut made, "name");
             Ok(made)
         }
@@ -628,5 +841,6 @@ async fn delete(app: &App, ctx: &WsCtx, given: &str) -> Result<Value> {
     lineage::forget_securable(&mut uow, &entry.id).await?;
     catalogs::remove_row(&mut uow, org, &entry.id).await?;
     uow.commit().await?;
+    record_audit(app, ctx, "mlflow.mcp_server.delete", given.to_owned()).await?;
     Ok(json!({}))
 }

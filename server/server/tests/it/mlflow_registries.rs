@@ -317,6 +317,7 @@ async fn skills_routes_authz_and_narrowing(s: Server, _fake: Shared) {
             .status,
         200
     );
+    // PATCH version is refused (404): a written skill version is never changed
     assert_eq!(
         s.call(
             "PATCH",
@@ -326,7 +327,18 @@ async fn skills_routes_authz_and_narrowing(s: Server, _fake: Shared) {
         )
         .await
         .status,
-        200
+        404
+    );
+    // unknown fields in skill body are refused (400)
+    assert_eq!(
+        s.post(
+            &base,
+            &ana(),
+            json!({"name": "main.default.bad_extra", "extra": 1})
+        )
+        .await
+        .status,
+        400
     );
     assert_eq!(
         s.post(
@@ -406,6 +418,66 @@ async fn skills_routes_authz_and_narrowing(s: Server, _fake: Shared) {
             .status,
         404
     );
+
+    // job token narrowing (Scope): a job scoped to a volume cannot read the skill
+    let (_, ws_id_for_job, _, sch_id) = (&(), &ws, &(), "");
+    let _ = (ws_id_for_job, sch_id);
+    let vol_id = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({"kind": "volume", "parent_id": s.get(&format!("/api/v1/workspaces/{ws}/securables"), &ana()).await.json()["items"][0]["id"], "name": "jobvol"}),
+        )
+        .await;
+    if vol_id.status == 201 {
+        let vid = vol_id.json()["id"].as_str().unwrap().to_owned();
+        let ct = s
+            .post(
+                &format!("/api/v1/workspaces/{ws}/compute"),
+                &ana(),
+                json!({"name": "w1"}),
+            )
+            .await;
+        let sec = ct.json()["secret"].as_str().unwrap().to_owned();
+        let _ = s
+            .post(
+                &format!("/api/v1/workspaces/{ws}/runs"),
+                &ana(),
+                json!({"script": "print(1)", "reads": [vid], "output": vid, "table_writes": [], "timeout_s": 30}),
+            )
+            .await;
+        let leased = s
+            .send(
+                "POST",
+                "/api/v1/agent/lease?wait_s=0",
+                Some(&sec),
+                axum::body::Body::empty(),
+            )
+            .await;
+        if leased.status == 200 {
+            let job_tok = leased.json()["token"].as_str().unwrap().to_owned();
+            assert_eq!(
+                s.send(
+                    "GET",
+                    &format!("{base}/main.default.helper"),
+                    Some(&job_tok),
+                    axum::body::Body::empty()
+                )
+                .await
+                .status,
+                404
+            );
+        }
+    }
+
+    // audit rows were written for skill mutations
+    let audit_n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit WHERE action IN ('mlflow.skill.create','mlflow.skill.version.create','mlflow.skill.alias.set','mlflow.skill.tag.set','mlflow.skill.bulk_register')",
+    )
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap();
+    assert!(audit_n >= 5, "expected skill audit rows, got {audit_n}");
 
     // delete
     assert_eq!(
@@ -509,16 +581,50 @@ async fn mcp_servers_guards_and_data_mcp(s: Server, _fake: Shared) {
         404
     );
 
+    // Refuses unknown fields and server_json.server envelope
+    assert_eq!(
+        s.post(
+            &base,
+            &ana(),
+            json!({"name": "main.default/bad", "unknown_field": true})
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        s.post(
+            &format!("{base}/main.default/tools_srv/versions"),
+            &ana(),
+            json!({"server_json": {"server": {"name": "main.default/tools_srv", "version": "1.0.0"}}})
+        )
+        .await
+        .status,
+        400
+    );
+
     // versions, endpoints, aliases, tags
     assert_eq!(
         s.post(
             &format!("{base}/main.default/tools_srv/versions"),
             &ana(),
-            json!({"status": "active"})
+            json!({"server_json": {"name": "main.default/tools_srv", "version": "1.0.0"}, "status": "active"})
         )
         .await
         .status,
         200
+    );
+    // PATCH version is refused (404)
+    assert_eq!(
+        s.call(
+            "PATCH",
+            &format!("{base}/main.default/tools_srv/versions/1.0.0"),
+            &ana(),
+            Some(json!({"status": "active"}))
+        )
+        .await
+        .status,
+        404
     );
     assert_eq!(
         s.post(
@@ -559,6 +665,15 @@ async fn mcp_servers_guards_and_data_mcp(s: Server, _fake: Shared) {
         .status,
         200
     );
+    // audit rows were written for MCP server mutations
+    let mcp_audit_n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit WHERE action IN ('mlflow.mcp_server.create','mlflow.mcp_server.version.create','mlflow.mcp_server.endpoint.create','mlflow.mcp_server.alias.set')",
+    )
+    .fetch_one(s.app.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(mcp_audit_n, 4);
+
     assert_eq!(
         s.delete(&format!("{base}/main.default/tools_srv"), &ana())
             .await

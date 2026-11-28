@@ -281,7 +281,6 @@ fn mcp_server_route(method: &str, path: &str) -> Option<Op> {
                 if !ver.is_empty() && !ver.contains('/') {
                     return match method {
                         "GET" => Some(Op::McpServerVersionGet),
-                        "PATCH" => Some(Op::McpServerVersionUpdate),
                         "DELETE" => Some(Op::McpServerVersionDelete),
                         _ => None,
                     };
@@ -381,7 +380,6 @@ fn skill_route(method: &str, path: &str) -> Option<Op> {
                 if !ver.is_empty() && !ver.contains('/') {
                     return match method {
                         "GET" => Some(Op::SkillVersionGet),
-                        "PATCH" => Some(Op::SkillVersionUpdate),
                         "DELETE" => Some(Op::SkillVersionDelete),
                         _ => None,
                     };

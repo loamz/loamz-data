@@ -87,3 +87,25 @@ bob_skills = mlflow.genai.search_skills()
 check(all(not (s.name == "helper" and s.organization == "main.default") for s in bob_skills), "bob does not see skill before grant")
 bob_mcps = mlflow.genai.search_mcp_servers()
 check(all(s.name != "main.default/tools_srv" for s in bob_mcps), "bob does not see MCP server before grant")
+
+# 4. Framed MLflow UI door check (#/skills and #/mcp-registry unhidden + ajax-api reads)
+import http.client  # noqa: E402
+from urllib.parse import urlparse  # noqa: E402
+session = jcall("POST", f"{S}/mlflow-ui/session", ana, {})
+u = urlparse(api)
+host_hdr = f"m-{ws}.localhost"
+conn = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
+conn.request("GET", f"/mlflow-ui/exchange?ticket={session['ticket']}", headers={"Host": host_hdr})
+res = conn.getresponse()
+res.read()
+cookie = "; ".join(v.split(";", 1)[0] for k, v in res.getheaders() if k.lower() == "set-cookie")
+check(res.status in (200, 302, 303) and bool(cookie), "framed UI exchange issues session cookie")
+conn.request("GET", "/mlflow-ui/", headers={"Host": host_hdr, "Cookie": cookie})
+r_html = conn.getresponse()
+html = r_html.read().decode("utf-8", "replace")
+check(r_html.status == 200 and "#/skills" not in html and "#/mcp-registry" not in html, "framed UI serves #/skills and #/mcp-registry unhidden")
+for path, key in [("/mlflow-ui/ajax-api/3.0/mlflow/skills", "skills"), ("/mlflow-ui/ajax-api/3.0/mlflow/mcp-servers", "mcp_servers")]:
+    conn.request("GET", path, headers={"Host": host_hdr, "Cookie": cookie})
+    r_api = conn.getresponse()
+    data = json.loads(r_api.read())
+    check(r_api.status == 200 and key in data and len(data[key]) >= 1, f"framed UI {path} returns {key}")
