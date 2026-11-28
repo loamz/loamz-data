@@ -13,6 +13,7 @@ use crate::{
     },
     kernel::{
         auth::Identity,
+        authz::Side,
         error::{Denied, Error, Result},
         new_id, now_ms,
         state::App,
@@ -247,6 +248,19 @@ pub async fn members(app: &App, identity: &Identity, id: &str) -> Result<Vec<Mem
         return Err(deny(app, identity, &w, "list workspace members").await);
     }
     store::members(app.db.pool(), id).await
+}
+
+/// For each side of a request (the person, and the agent acting for them), whether it is an admin of the workspace: an account admin, or
+/// assigned as its admin. The caller has already opened the workspace.
+///
+/// # Errors
+/// The database could not be read.
+pub async fn admin_sides(app: &App, id: &str, sides: &[Side]) -> Result<Vec<bool>> {
+    let members = store::members(app.db.pool(), id).await?;
+    Ok(sides
+        .iter()
+        .map(|s| s.account_admin || best_role(&members, &s.principals) == Some(Role::Admin))
+        .collect())
 }
 
 /// The people (not groups or service principals) assigned to a workspace, with their role: for what must name them all to another tool. The

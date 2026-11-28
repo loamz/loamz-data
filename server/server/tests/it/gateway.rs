@@ -608,3 +608,80 @@ async fn the_framed_playground_goes_through_our_door(s: Server, fake: Shared) {
     assert_eq!((f.secrets.len(), f.endpoints.len()), (keys, endpoints));
 }
 gateway!(the_framed_playground_goes_through_our_door);
+
+async fn an_agent_acting_for_a_person_uses_only_endpoints_both_were_given(
+    s: Server,
+    _fake: Shared,
+) {
+    let ws = s.acme().await;
+    s.assign(&ws, &[&bob()]).await;
+    setup(&s, &ws).await;
+    let base = format!("/api/v1/workspaces/{ws}/gateway");
+    let id = s.get(&format!("{base}/endpoints"), &ana()).await.json()["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The agents service is a member of the workspace, as for any agent that acts there.
+    let joined = s
+        .put(
+            &format!("/api/v1/workspaces/{ws}/members"),
+            &ana(),
+            json!({"principal": "sp:loamz-agents", "role": "user"}),
+        )
+        .await;
+    assert_eq!(joined.status, 204);
+    let access = |principals: Vec<String>| {
+        let url = format!("{base}/endpoints/{id}/access");
+        let body = json!({"principals": principals.iter().map(|p| json!({"principal": p, "can": "use"})).collect::<Vec<_>>()});
+        (url, body)
+    };
+    let (url, body) = access(vec![bob().id()]);
+    assert_eq!(s.put(&url, &ana(), body).await.status, 200);
+    let chat = json!({"model": "chat", "messages": [{"role": "user", "content": "hello"}]});
+    let bob_agent = bob().via_client("loamz-agents");
+    let ana_agent = ana().via_client("loamz-agents");
+    let call = |who: common::Who| {
+        let (s, base, chat) = (&s, &base, chat.clone());
+        async move {
+            s.post(&format!("{base}/v1/chat/completions"), &who, chat)
+                .await
+                .status
+        }
+    };
+    let listed = |who: common::Who| {
+        let (s, base) = (&s, &base);
+        async move {
+            s.get(&format!("{base}/v1/models"), &who).await.json()["data"]
+                .as_array()
+                .unwrap()
+                .len()
+        }
+    };
+    // Bob may use it himself; the agent acting for him may not, until the admin gives the agents service the endpoint too.
+    assert_eq!(call(bob()).await, 200);
+    assert_eq!(call(bob_agent.clone()).await, 404);
+    assert_eq!(listed(bob_agent.clone()).await, 0);
+    // An admin's agent is held to the same rule: the pair gets what both may do.
+    assert_eq!(call(ana()).await, 200);
+    assert_eq!(call(ana_agent.clone()).await, 404);
+    let (url, body) = access(vec![bob().id(), "sp:loamz-agents".into()]);
+    assert_eq!(s.put(&url, &ana(), body).await.status, 200);
+    assert_eq!(call(bob_agent.clone()).await, 200);
+    assert_eq!(listed(bob_agent.clone()).await, 1);
+    let r = s
+        .post(
+            &format!("{base}/v1/chat/completions"),
+            &ana_agent,
+            chat.clone(),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    // The agent's access alone gives a person nothing: cy is not given the endpoint.
+    s.assign(&ws, &[&cy()]).await;
+    assert_eq!(call(cy().via_client("loamz-agents")).await, 404);
+    // Taking the agent's access away takes it away again.
+    let (url, body) = access(vec![bob().id()]);
+    assert_eq!(s.put(&url, &ana(), body).await.status, 200);
+    assert_eq!(call(bob_agent).await, 404);
+}
+gateway!(an_agent_acting_for_a_person_uses_only_endpoints_both_were_given);

@@ -23,7 +23,7 @@ use crate::{
         gateway_client::{enabled, invoke, not_set_up},
         native,
     },
-    governance::context::WsCtx,
+    governance::{context::WsCtx, orgs::service as orgs, workspaces},
     kernel::{
         error::{Error, Result},
         http::Routes,
@@ -59,7 +59,24 @@ pub(super) async fn ensure_synced(app: &App, c: &WsCtx) -> Result<()> {
         .get(&key)
         .is_some_and(|at| now - at < SYNC_MS);
     if !fresh {
-        native::sync_person(app, c).await?;
+        // `MLflow`'s roles are the person's own, for their browser as much as for an agent: they never take the narrower standing of the pair.
+        if c.identity.actor.is_some() {
+            let mut identity = c.identity.clone();
+            identity.actor = None;
+            let (workspace, standing) =
+                workspaces::service::open(app, &identity, &c.workspace.id).await?;
+            let sides = orgs::sides(app, &identity, &workspace.org_id).await?;
+            let alone = WsCtx {
+                identity,
+                workspace,
+                standing,
+                sides,
+                params: HashMap::new(),
+            };
+            native::sync_person(app, &alone).await?;
+        } else {
+            native::sync_person(app, c).await?;
+        }
         SYNCED
             .get_or_init(Mutex::default)
             .lock()
@@ -72,10 +89,11 @@ pub(super) async fn ensure_synced(app: &App, c: &WsCtx) -> Result<()> {
 /// The endpoints the caller may use, as MLflow lists them.
 pub(super) async fn usable(app: &App, c: &WsCtx) -> Result<Vec<Value>> {
     let all = endpoints_of(app, &c.workspace.id).await?;
-    if c.standing.is_admin() {
-        return Ok(all);
-    }
-    let may = gateway_access::usable_by(app, c).await?;
+    let ids: Vec<String> = all
+        .iter()
+        .filter_map(|e| e["endpoint_id"].as_str().map(str::to_owned))
+        .collect();
+    let may = gateway_access::usable_by_sides(app, c, &ids).await?;
     Ok(all
         .into_iter()
         .filter(|e| {
