@@ -63,19 +63,15 @@ Lane C: model versions, serving in gVisor and its page, feature store (Feast), k
 Agents page against a real Agents server, Agents on Data's gateway and MCP, governed skills and MCP-server registries, agents held to endpoint access.
 Gates: full-check holds the build lock and builds like it tests; browser test 27/27 on merged main; upgrade drill from the last release (SQLite) passes.
 
-### Now
+### Now (the Agents plan is `docs/product/agents-enterprise-plan.md`: governed foundation first, then the builder)
 | Owner | Doing | Where |
 |---|---|---|
-| Antigravity | Agents read the governed skills and MCP servers, pinned (`tasks/ag-agents-read-registries.md`) | `../loamz-agents-registries` only |
-| Codex | nothing in flight (limit reached); first when back: Lane B item 5, SDK and CLI from OpenAPI | new brief, `../loamz-data` server and `sdk/`, never `ai/mlflow` or `loamz-agents` |
-| Lead | reviews, merges, gates; Agents plan phase 3, traces: **Data side only** (`ai/mlflow/otlp.rs`, experiment grants) | `../loamz-data-lead-traces` |
+| Antigravity | Agents read governed skills and MCP servers, pinned (`tasks/ag-agents-read-registries.md`); then P5, the agent builder with Agents and Automations tabs (`tasks/ag-agent-builder.md`) | `../loamz-agents-registries`, then `web/` only |
+| Codex | out until about two hours from 16:30; then P0 secrets and migrations (`tasks/cx-agents-p0.md`) | `../loamz-agents-p0-secrets` |
+| Lead | P0 truth: fake pipelines run, no-op triggers, placeholders, fail-closed resume; then P1 identity for background work | `../loamz-agents-p0` |
 
-### Next, in this order (each gets a brief and one owner when it starts)
-0. Antigravity, right after the registries hand-off: **the agent builder** (`tasks/ag-agent-builder.md`), before any new Lane A item. The first Agents screens were built from the API's four fields, not from how people build agents.
-1. Antigravity, then: Lane A items 4 and 5 (files arrive and work starts; tables you can trust).
-2. Lead, then whoever is free in the Agents repo, **after** the registries merge so the repo has one writer at a time: traces from Agents (OpenTelemetry to Data's collector), then evaluation.
-3. Codex: Lane B items 4 (Git folders, `loamz deploy`), 6 (discovery), 7 (operate it: second instance, metrics, load test).
-4. Not scheduled: Lane A 3, 6, 8; Lane B 3, 8; Lane C 8 (AI in SQL); Agents plan phase 5 (pipeline `agent` step, triggers, service principals, tenant erase).
+### Next, in order
+P1 service principals for automations (lead Data side, Codex Agents side), P2 real triggers and a Data event feed, P3 registry and audit API, P4 traces and evaluation, P5 console beside P0-P2, P6 safety, P7 A2A and MCP 2026-07-28. Lane A items 4 and 5 (Antigravity) wait behind P5.
 
 ### Not done, and needs the owner
 - `loamz-deploy`: 20 uncommitted files, never run on a server. Nothing about deployment is proven until it is.

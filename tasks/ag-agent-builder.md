@@ -1,4 +1,4 @@
-Owner: Antigravity (console only; `web/` and `docs-site/`; start after `ag-agents-read-registries` is handed off, so the Agents repo has one writer)
+Owner: Antigravity (this is P5 of `docs/product/agents-enterprise-plan.md`: the Agents section is **two tabs, Agents and Automations**; an Automation is When (schedule, webhook, Data event, another agent) then Do (run an agent, run a pipeline, call a function); Chat's personal-agent builder is reused for the Agents tab through the shared kit `../loamz-agents-ui`, not rebuilt, and not copied whole; console only; `web/` and `docs-site/`; start after `ag-agents-read-registries` is handed off, so the Agents repo has one writer)
 
 # The agent builder: from a four-field modal to a real one (branch task/ag-agent-builder)
 
