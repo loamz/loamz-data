@@ -33,7 +33,7 @@ BIN=${LOAMZ_BIN_DIR:-target/debug}
 mlpid=""
 afpid=""
 sspid=""
-trap '[ -n "$mlpid" ] && kill -- -"$mlpid" 2>/dev/null; [ -n "$afpid" ] && kill -- -"$afpid" 2>/dev/null; [ -n "$sspid" ] && kill -- -"$sspid" 2>/dev/null; kill 0' EXIT
+trap '[ -n "$mlpid" ] && kill -- -"$mlpid" 2>/dev/null; [ -n "$afpid" ] && kill -- -"$afpid" 2>/dev/null; [ -n "$sspid" ] && kill -- -"$sspid" 2>/dev/null; if declare -F superset_redis_stop >/dev/null; then superset_redis_stop "$PWD/.dev/superset"; fi; kill 0' EXIT
 # The first migration is edited in place while nothing is committed (no backward compatibility), so a database made by an older checkout is
 # refused. When a migration it has already applied changed or is gone, the old development database is set aside (kept, never deleted) and a
 # fresh one is made. A new migration is not a reason: the server applies it to the database it has.

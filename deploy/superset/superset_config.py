@@ -3,6 +3,7 @@ depend on the place (the secret key, the metadata database) come from the enviro
 
 import os
 
+from loamz_superset.cache import rate_identity, redis_url, ui_cache
 from loamz_superset.security import LoamzSecurityManager
 from superset.subjects.types import SubjectType
 
@@ -28,9 +29,29 @@ WTF_CSRF_ENABLED = False
 TALISMAN_ENABLED = False
 FAB_API_SWAGGER_UI = False
 ENABLE_PROXY_FIX = True
-# Synchronous queries only: no Celery, no Redis. Alerts and reports are off (alerts are Loamz's, proposal 0019).
-FEATURE_FLAGS = {"ALERT_REPORTS": False, "ENABLE_TEMPLATE_PROCESSING": False, "ENABLE_VIEWERS": True, "ENABLE_EXTENSIONS": True}
-SQLLAB_ASYNC_TIME_LIMIT_SEC = 300
+# Only temporary UI state is cached. A cache hit must never bypass Loamz's current grant and row-policy checks.
+CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+DATA_CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+RESULTS_BACKEND = None
+FILTER_STATE_CACHE_CONFIG = ui_cache("filters")
+EXPLORE_FORM_DATA_CACHE_CONFIG = ui_cache("explore")
+RATELIMIT_ENABLED = True
+RATELIMIT_STORAGE_URI = redis_url(1)
+RATELIMIT_STORAGE_OPTIONS = {"socket_connect_timeout": 2, "socket_timeout": 2}
+RATELIMIT_KEY_FUNC = rate_identity
+RATELIMIT_APPLICATION = "250 per minute;50 per second"
+RATELIMIT_KEY_PREFIX = "loamz:superset"
+FEATURE_FLAGS = {
+    "ALERT_REPORTS": False,
+    "GLOBAL_ASYNC_QUERIES": False,
+    "CACHE_QUERY_BY_USER": True,
+    "ENABLE_TEMPLATE_PROCESSING": False,
+    "ENABLE_VIEWERS": True,
+    "ENABLE_EXTENSIONS": True,
+}
+# The Loamz driver reports the run ID before these web-layer deadlines.
+SUPERSET_WEBSERVER_TIMEOUT = 105
+SQLLAB_TIMEOUT = 105
 # Off only for the spike, which uses SQLite files as stand-ins for the workspaces' data.
 PREVENT_UNSAFE_DB_CONNECTIONS = not os.environ.get("LOAMZ_SUPERSET_SPIKE")
 ROW_LIMIT = 10000
@@ -69,9 +90,9 @@ def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):  # n
 
     token = getattr(getattr(g, "user", None), "loamz_token", None)
     log = os.environ.get("LOAMZ_SUPERSET_TOKEN_LOG")
-    if log:  # the spike records what the driver would be given
+    if log and os.environ.get("LOAMZ_SUPERSET_SPIKE") == "1":  # synthetic tokens in the local upgrade test
         with open(log, "a", encoding="utf-8") as out:
             out.write(f"{username}|{token}\n")
-    if token and uri.get_backend_name() == "loamz":
-        params.setdefault("connect_args", {})["token"] = token
+    if uri.get_backend_name() == "loamz":
+        params.setdefault("connect_args", {}).update(token=token or "", statement_timeout=90)
     return uri, params

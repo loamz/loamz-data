@@ -50,6 +50,7 @@ stop() {
     for _ in $(seq 1 50); do kill -0 -- "-$p" 2>/dev/null || kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
     kill -9 -- "-$p" 2>/dev/null || kill -9 "$p" 2>/dev/null || true
   done
+  if declare -F superset_redis_stop >/dev/null; then superset_redis_stop "$run/superset"; fi
   [ "${KEEP_RUN:-}" = 1 ] && echo "e2e: run folder kept: $run" || rm -rf "$run"
 }
 trap stop EXIT
