@@ -168,16 +168,23 @@ async fn online(s: &Server, ws: &str) -> String {
 }
 
 async fn lease(s: &Server, secret: &str) -> Value {
-    let leased = s
-        .send(
-            "POST",
-            "/api/v1/agent/lease?wait_s=1",
-            Some(secret),
-            Body::empty(),
-        )
-        .await;
-    assert_eq!(leased.status, 200, "{}", leased.text());
-    leased.json()["run"].clone()
+    // The tool call that queues the run is in flight: the lease long-polls until there is one (204 means "not yet"), up to 20 s.
+    for _ in 0..10 {
+        let leased = s
+            .send(
+                "POST",
+                "/api/v1/agent/lease?wait_s=2",
+                Some(secret),
+                Body::empty(),
+            )
+            .await;
+        if leased.status == 204 {
+            continue;
+        }
+        assert_eq!(leased.status, 200, "{}", leased.text());
+        return leased.json()["run"].clone();
+    }
+    panic!("no run was queued for the agent within 20 s");
 }
 
 async fn complete(s: &Server, secret: &str, run: &Value, payload: Value) {
