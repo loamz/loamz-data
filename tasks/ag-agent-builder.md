@@ -36,6 +36,23 @@ changes / a pipeline fails / another agent says"), build the picking and showing
 Data. Known costs to state, not ignore: background runs have no person's token, so they need a service principal (Agents plan phase 5); chains of agents need
 loop protection and a spend cap; every event-started run is audited and named as started by that subscription.
 
+
+## The owner's reference screens (2026-11-28): Microsoft Copilot Studio and OpenAI's Agents builder. Match their structure; keep our calm look.
+What they do that ours must (describe what you see in `notes/ag-agent-builder-design.md`; no screenshots in git):
+- **A chooser first** (Copilot Studio Home): three cards, *Agent* (answers and takes actions), *Workflow* (multi-step with triggers, actions and AI steps), *App* later. Ours: Agent and Workflow now.
+- **Agent page tabs: Build, Preview, Evaluate, Monitor**, with a **Draft** badge, Save and a **Publish** button (Copilot Studio). Preview is the test chat (shared chat code), Evaluate is the P4 evaluations (MLflow), Monitor is runs, traces, cost and failures. Evaluate and Monitor show "after P4" until they are real, never fake.
+- **Build tab, two ways in** (both screens): *describe it* (a chat with a builder on the left that fills the form on the right: our `POST /agents/draft`) and *Generate agent / Templates* buttons (OpenAI). Name and picture on top, one line "Describe your agent".
+- **Right panel of collapsible parts, each with a one-line explanation and a "+"** (Copilot Studio): Model, Channels (where people can talk to it: Chat, a webhook, a schedule), Skills, Tools, Knowledge, Connected agents (our `ask_agent` contacts), Memory (a switch). Anything added shows as a chip you can remove.
+- **Instructions**: a roomy editor with "Suggest improvements" (an AI pass that proposes a better prompt; the person accepts or not) and Upload. Instructions can be seen as text or edited.
+- **Knowledge picker** (modal): search, drag and drop upload, tabs *Featured* and *Advanced*, source cards. Ours: this workspace's knowledge bases, tables, volumes, public websites; only what the person may see.
+- **Model block** (OpenAI): model, reasoning effort, verbosity, summary, shown as plain selects; only those the Agents server accepts, the rest listed as gaps.
+- **Hosted tools** (OpenAI): MCP servers as cards with a state (*Needs setup*, connected), "Add MCP server", "View all"; built-in tools as switches (web search, tool search, code execution, file access). Ours: Data MCP and registered MCP servers.
+- **An "Agent config" code view** (OpenAI, curl/SDK, live with the form, a copy button): the agent as the REST call that would create it. We have it for free (`POST /api/v1/agents`); it is the as-code path for enterprises.
+- **Save agent definition vs Start session**, and a **Sessions** tab (OpenAI): saving and trying are two actions; sessions are the test conversations kept.
+- **Subagents switch** (OpenAI): "let this agent delegate work": our contacts and `ask_agent`.
+
+**Workflow (Copilot Studio's canvas, later brief, planned with the owner):** a canvas with a **Start node that is the trigger** (Manual, Schedule, Webhook, Data event), an Add palette (Agent, Classify, Extract, Human review, Connector, Function, Variable, If/Else, Loop, Note), a right inspector for the selected node, undo/redo, history, zoom, Draft/Publish, and **Build, Activity, Monitor** tabs. This is how modern tools do workflows, so **our earlier "no canvas" applies to agents only**: for workflows the canvas is an *editor of Data pipelines (Airflow runs them)*, with new step kinds (agent, human approval, notify) and Airflow's branching and mapping for If/Else and Loop. Not part of this brief; do not draw a node a pipeline cannot run.
+
 ## Step 0 (before any code): compare, then a one-page layout
 Open raavan-builder first, then screenshot-compare (in `notes/ag-agent-builder-design.md`, no screenshots in git, describe in words): Databricks Agent Bricks and AI Playground, OpenAI
 GPT/Agent builder, Claude Projects, Microsoft Copilot Studio, Dify. List what each does that matters, then choose. Keep it calm: not every option on screen
