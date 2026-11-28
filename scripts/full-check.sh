@@ -21,7 +21,7 @@ stage() { # name, command...
   local name=$1; shift
   [ $failed = 0 ] || { printf '%-22s %s\n' "$name" "skipped" | tee -a "$report"; return; }
   local t0=$SECONDS
-  "$@" > "$log/$name.log" 2>&1; local code=$?
+  "$@" > "$log/$name.log" 2>&1 9>&-; local code=$?
   printf '%-22s exit %-3s %4ss\n' "$name" "$code" "$((SECONDS - t0))" | tee -a "$report"
   if [ "$code" = 124 ]; then
     echo "  Stage exceeded its runtime budget (shared lock wait excluded)." | tee -a "$report"
@@ -43,6 +43,17 @@ stage() { # name, command...
     awk '!/^\{ "type":/' "$log/$name.log" | tail -5 | tee -a "$report"
   fi
 }
+
+# The machine-wide build lock (scripts/heavy.sh) is taken once for cleaning, building and running the tests, so that nobody else's build
+# lands between our build and our tests (it would force a rebuild and the tests would time out while compiling). Waiting for it is not
+# part of any stage's time; the stages do not pass the lock on to the programs they start.
+hold_heavy() {
+  local lock="$HOME/.cache/loamz/heavy.lock" holder="$HOME/.cache/loamz/heavy.holder"
+  exec 9>"$lock"
+  if ! flock -n 9; then echo "heavy: waiting for: $(cat "$holder" 2>/dev/null || echo 'another command')" >&2; flock 9; fi
+  printf '%s (in %s, since %s, pid %s)\n' "scripts/full-check.sh" "$PWD" "$(date +%H:%M:%S)" "$$" > "$holder"
+}
+release_heavy() { exec 9>&-; }
 
 stage fmt        cargo fmt --check
 stage clippy     scripts/heavy.sh cargo clippy --workspace --all-targets -- -D warnings
@@ -67,12 +78,14 @@ for url, default_port in services:
     except OSError:
         sys.exit(f"nothing answers on {address.hostname}:{port}; start the test services")
 '
-stage test-clean  scripts/heavy.sh timeout --kill-after=5s 120 scripts/test-clean.sh
-stage build-tests scripts/heavy.sh cargo test --workspace --no-run
+[ $failed = 0 ] && hold_heavy
+stage test-clean  timeout --kill-after=5s 120 scripts/test-clean.sh
+stage build-tests nice -n 10 cargo test --workspace --no-run
 timings=(-Z unstable-options --format json --report-time)
-stage test-sqlite scripts/heavy.sh timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace -- "${timings[@]}"
+stage test-sqlite nice -n 10 timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace -- "${timings[@]}"
 # SQLite cases already ran above. Run every opt-in integration case once.
-stage test-postgres scripts/heavy.sh timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace --test it -- "${timings[@]}" --ignored
+stage test-postgres nice -n 10 timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace --test it -- "${timings[@]}" --ignored
+release_heavy
 stage web        timeout --kill-after=5s 120 bash -ec 'cd web && pnpm exec tsc --noEmit && pnpm test'
 if [ $quick = 0 ]; then
   # The smoke runs the debug binaries the tests already built (no slow optimized build); the SQL worker is built once and copied beside them.
