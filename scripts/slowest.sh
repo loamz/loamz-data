@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Lists the slowest integration tests (the test time rule is about visibility: a test over 2 s needs a reason in a comment).
-# It builds into its own folder because it needs an unstable test flag, so it never invalidates the normal build.
-#   scripts/slowest.sh        the slowest ten, SQLite and PostgreSQL
+# Report individual Rust test times without building a second copy of the suite.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 export LOAMZ_TEST_POSTGRES_URL="${LOAMZ_TEST_POSTGRES_URL:-postgres://data:data-dev-only@127.0.0.1:55434/data}"
-RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR="$PWD/target/slowest" scripts/heavy.sh cargo test --workspace --test it -- -Zunstable-options --report-time --include-ignored 2>&1 |
-  grep -E "^test .* <[0-9.]+s>" | sed -E 's/.*<([0-9.]+)s>.*/\1 &/' | sort -rn | head -10 | cut -c1-160
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+scripts/heavy.sh cargo test --workspace --test it --no-run
+code=0
+scripts/heavy.sh timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace --test it -- \
+  -Z unstable-options --format json --report-time --include-ignored >"$log" 2>&1 || code=$?
+python3 scripts/test-timings.py "$log" --slowest 10 --failures
+if [ "$code" != 0 ]; then
+  awk '!/^\{ "type":/' "$log" | tail -10 >&2
+fi
+exit "$code"

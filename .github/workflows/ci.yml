@@ -41,8 +41,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rust tests (SQLite)
         run: cargo test --workspace --locked
-      - name: Server integration tests (PostgreSQL; the same ones, in one binary)
-        run: cargo test --workspace --locked --test it -- --include-ignored
+      - name: Server integration tests (PostgreSQL and opt-ins)
+        run: cargo test --workspace --locked --test it -- --ignored
 
   secrets:
     # Nothing that looks like a key or a token is in the history of this change.

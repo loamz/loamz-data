@@ -29,10 +29,10 @@ async fn ran_on(s: &Server, ws: &str, bearer: &str) -> String {
             "POST",
             &format!("/api/v1/workspaces/{ws}/sql/statements"),
             Some(bearer),
-            axum::body::Body::from(json!({"sql": "SELECT 1"}).to_string()),
+            axum::body::Body::from(json!({"sql": "SELECT 1", "wait_s": 0}).to_string()),
         )
         .await;
-    assert!(r.status < 300, "{}", r.text());
+    assert_eq!(r.status, 202, "{}", r.text());
     r.json()["target_id"].as_str().unwrap().to_owned()
 }
 

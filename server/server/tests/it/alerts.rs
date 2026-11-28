@@ -70,7 +70,7 @@ fn spawn_fake_agent(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            // The agent route waits for the queue notification when there is no work.
             let lease = agent(&s, "POST", "/api/v1/agent/lease", &secret, None).await;
             if lease.status == 200 && lease.json()["run"]["id"].is_string() {
                 let json = lease.json();
