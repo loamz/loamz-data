@@ -114,9 +114,5 @@ if [ -x "$BIN/loamz-runner" ] && [ -f .dev/agent.secret ]; then
     LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" "$BIN/loamz-runner" agent &
 fi
 (cd web && [ -d node_modules ] || pnpm install)
-# The Agents page reaches a Loamz Agents server on this origin at /agents (vite proxies it to AGENTS_URL, default 127.0.0.1:8000); without one it says so.
-# Only when one answers: a closed port on this computer can hang instead of refusing, and the page would wait on it.
-agents_url=${VITE_AGENTS_URL:-}
-[ -z "$agents_url" ] && curl -s --max-time 2 -o /dev/null "${AGENTS_URL:-http://127.0.0.1:8000}/health" 2>/dev/null && agents_url=/agents
-(cd web && VITE_AGENTS_URL=$agents_url pnpm exec vite --host localhost --port 5180 --strictPort) &
+(cd web && pnpm exec vite --host localhost --port 5180 --strictPort) &
 wait
