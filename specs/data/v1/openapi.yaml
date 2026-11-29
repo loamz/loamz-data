@@ -7761,62 +7761,117 @@ paths:
         type: string
       description: A workspace id.
     post:
-      summary: Send an MCP Streamable HTTP request with a Loamz bearer token.
-      description: The legacy initialize handshake creates an MCP session. Subsequent requests send the returned Mcp-Session-Id using the same workspace and caller. The body limit is 128 KiB, with a 64 KiB tool argument limit and 256 KiB result limit. Tool failures are JSON-RPC tool results.
+      tags:
+      - mcp
+      summary: Send an MCP message.
+      operationId: mcp_message
       parameters:
+      - name: ws
+        in: path
+        description: The workspace id.
+        required: true
+        schema:
+          type: string
       - name: Mcp-Session-Id
         in: header
+        description: Use the returned session id on later messages.
+        required: false
         schema:
-          type: string
+          type:
+          - string
+          - 'null'
       - name: MCP-Protocol-Version
         in: header
+        description: The negotiated protocol version.
+        required: false
         schema:
-          type: string
+          type:
+          - string
+          - 'null'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              description: One MCP JSON-RPC message.
+              $ref: '#/components/schemas/McpMessage'
+        required: true
       responses:
         '200':
           description: An MCP JSON-RPC result.
+          headers:
+            Mcp-Session-Id:
+              schema:
+                type: string
+              description: The scoped session id on initialization.
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/McpReply'
             text/event-stream:
               schema:
                 type: string
         '202':
-          description: Notification accepted
+          description: Notification accepted.
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          description: The HTTP Origin or Host is refused
+          description: The HTTP origin or host is refused.
         '404':
-          description: Workspace or session not found
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '413':
-          description: The MCP request body exceeds the limit
+          description: The MCP request exceeds the body limit.
+        '429':
+          description: Too many sessions.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     get:
       summary: Standalone SSE streams are unavailable.
       responses:
         '405':
           description: Use POST to send MCP messages
+      x-internal: true
     delete:
-      summary: Close your MCP session.
+      tags:
+      - mcp
+      summary: Close the MCP session.
+      operationId: mcp_close
       parameters:
+      - name: ws
+        in: path
+        description: The workspace id.
+        required: true
+        schema:
+          type: string
       - name: Mcp-Session-Id
         in: header
+        description: The session to close.
         required: true
         schema:
           type: string
       responses:
         '202':
-          description: Session closed
+          description: Session closed.
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          description: Workspace or session not found
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearer:
@@ -12322,3 +12377,49 @@ components:
         requests:
           type: integer
           format: int64
+    McpError:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+          format: int64
+        data: {}
+        message:
+          type: string
+    McpMessage:
+      type: object
+      description: An MCP request or notification using JSON-RPC 2.0.
+      required:
+      - jsonrpc
+      - method
+      properties:
+        id: {}
+        jsonrpc:
+          type: string
+        method:
+          type: string
+        params:
+          type:
+          - object
+          - 'null'
+          additionalProperties: {}
+          propertyNames:
+            type: string
+    McpReply:
+      type: object
+      description: A JSON-RPC reply. The result depends on the MCP method and the tool.
+      required:
+      - jsonrpc
+      - id
+      properties:
+        error:
+          oneOf:
+          - $ref: '#/components/schemas/McpError'
+          - type: 'null'
+        id: {}
+        jsonrpc:
+          type: string
+        result: {}

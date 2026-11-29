@@ -38,6 +38,7 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(ai::gateway::api::Doc::openapi());
     doc.merge(ai::gateway::endpoints::Doc::openapi());
     doc.merge(ai::gateway::door::Doc::openapi());
+    doc.merge(ai::mcp::api::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
@@ -94,5 +95,7 @@ pub fn refreshed() -> Result<Value, String> {
     ] {
         committed["paths"][path][method]["x-internal"] = Value::Bool(true);
     }
+    // The MCP door does not implement a standalone SSE listener.
+    committed["paths"]["/api/v1/workspaces/{ws}/mcp"]["get"]["x-internal"] = Value::Bool(true);
     Ok(committed)
 }

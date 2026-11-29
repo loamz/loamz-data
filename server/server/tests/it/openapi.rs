@@ -10,7 +10,7 @@ use loamz_data_server::{
 use yaml_serde::Value;
 
 /// How many operations of `specs/data/v1/openapi.yaml` are not yet made from annotations. Lower it when an area moves; it must reach 0.
-const NOT_MOVED_YET: usize = 34;
+const NOT_MOVED_YET: usize = 31;
 
 fn committed() -> Value {
     yaml_serde::from_str(COMMITTED).expect("the committed document is YAML")
@@ -49,6 +49,7 @@ fn every_annotated_operation_is_named_tagged_and_says_what_it_answers() {
                 .any(|(status, r)| {
                     status.starts_with('2')
                         && (status == "204"
+                            || (status == "202" && id == "mcp_close")
                             || r["content"].as_object().is_some_and(|c| !c.is_empty()))
                 });
             assert!(says, "{here} does not say what it answers on success");
