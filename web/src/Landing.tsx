@@ -18,8 +18,8 @@ export function Landing({ notice }: { notice?: string }) {
   return (
     <div className="grid min-h-full grid-rows-[auto_1fr_auto] bg-surface text-foreground">
       <header className="mx-auto flex w-full max-w-6xl items-center gap-4 px-5 py-3">
-        <a href="/" className="mr-auto inline-flex items-center gap-2.5 text-lg font-extrabold text-foreground" aria-label="Loamz Data home">
-          <Mark size={26} /> Loamz Data
+        <a href="/" className="mr-auto inline-flex items-center gap-2.5 text-lg font-extrabold text-foreground" aria-label="Loamz home">
+          <Mark size={26} /> Loamz
         </a>
         <nav aria-label="Main" className="hidden gap-6 text-sm sm:flex">
           <a href="#features" className="text-foreground hover:underline">Features</a>

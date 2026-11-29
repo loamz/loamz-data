@@ -79,7 +79,7 @@ function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () =
     <div className="flex w-full items-center justify-between px-2.5">
       <div className="flex min-w-0 items-center gap-2">
         <Mark size={22} />
-        <span className="truncate text-sm font-semibold tracking-tight text-foreground">Loamz Data</span>
+        <span className="truncate text-sm font-semibold tracking-tight text-foreground">Loamz</span>
       </div>
       <button
         type="button"

@@ -22,7 +22,7 @@ export function AccountShell() {
     <div className="flex h-full flex-col-reverse bg-background text-foreground md:flex-row">
       <nav aria-label="Main" className="flex shrink-0 items-center justify-around gap-1 border-t border-border bg-sidebar px-2 py-1.5 md:w-14 md:flex-col md:justify-start md:border-r md:border-t-0 md:px-0 md:py-3">
         <div className="hidden md:mb-3 md:block">
-          <Link to={{ screen: "home" }} aria-label="Loamz Data home">
+          <Link to={{ screen: "home" }} aria-label="Loamz home">
             <Mark />
           </Link>
         </div>

@@ -101,7 +101,7 @@ function MlflowFrame({ ws, first, said, genai }: { ws: string; first: string; sa
         return;
       }
       if (d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
-      document.title = "MLflow · Loamz Data";
+      document.title = "MLflow · Loamz";
       said.current = d.hash.replace(/^#\/?/, "");
       history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: said.current, genai }));
     };

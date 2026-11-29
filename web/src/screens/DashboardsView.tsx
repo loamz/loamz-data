@@ -51,7 +51,7 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
       if (d?.loamz !== "superset-place" || typeof d.path !== "string") return;
       const nextTo = d.path.replace(/^\/superset-ui\/?/, "");
       reported.current = nextTo;
-      document.title = nextTo.startsWith("sqllab") ? "SQL editor · Loamz Data" : "Dashboards · Loamz Data";
+      document.title = nextTo.startsWith("sqllab") ? "SQL editor · Loamz" : "Dashboards · Loamz";
       const nextHref = hrefOf({ screen: "dashboards", ws, to: nextTo });
       if (nextHref !== `${location.pathname}${location.search}${location.hash}`) {
         history.replaceState(history.state, "", nextHref);
