@@ -13,14 +13,19 @@ import loamz_doors  # noqa: E402
 SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
 
 catalog, schema, table = SPEC["target"].split(".")
-if SPEC["source"].get("fetched"):
-    # The machine downloaded it before this sandbox started.
-    path = "/inputs/fetched/data"
-    if not os.path.isfile(path):
-        sys.exit("the file was not downloaded")
-else:
-    # The source volume is mounted under its own name; folders left over from other runs may also be there, so look for the file.
-    relative = os.path.normpath(SPEC["source"]["path"])
+def source_paths(source):
+    if source.get("fetched"):
+        path = "/inputs/fetched/data"
+        if not os.path.isfile(path):
+            sys.exit("the file was not downloaded")
+        return [path]
+    relative = source.get("paths") or [source["path"]]
+    return [mounted_path(path) for path in relative]
+
+
+def mounted_path(path):
+    # The source volume is mounted under its own name.
+    relative = os.path.normpath(path)
     if relative.startswith(("..", "/")):
         sys.exit("the source file's path is not valid")
     found = [
@@ -30,7 +35,10 @@ else:
     ]
     if len(found) != 1:
         sys.exit(f"the source file was found in {len(found)} places, not one")
-    path = found[0]
+    return found[0]
+
+
+paths = source_paths(SPEC["source"])
 
 catalog_endpoint, storage_endpoint = loamz_doors.start(SPEC["workspace"])
 con = duckdb.connect(
@@ -53,15 +61,18 @@ con.execute(
 
 reader = {"csv": "read_csv", "parquet": "read_parquet"}[SPEC["format"]]
 target = f'lake."{schema}"."{table}"'
-if SPEC["mode"] == "append":
-    con.execute(f"INSERT INTO {target} SELECT * FROM {reader}(?)", [path])
-elif SPEC["mode"] == "replace":
-    # The table keeps its columns: the file's must fit them, and the rows are swapped in one transaction.
-    con.execute("BEGIN")
-    con.execute(f"DELETE FROM {target}")
-    con.execute(f"INSERT INTO {target} SELECT * FROM {reader}(?)", [path])
-    con.execute("COMMIT")
-else:
-    con.execute(f"CREATE TABLE {target} AS SELECT * FROM {reader}(?)", [path])
-rows = con.execute(f"SELECT count(*) FROM {reader}(?)", [path]).fetchone()[0]
+rows = 0
+for index, path in enumerate(paths):
+    mode = SPEC["mode"] if index == 0 else "append"
+    if mode == "append":
+        con.execute(f"INSERT INTO {target} SELECT * FROM {reader}(?)", [path])
+    elif mode == "replace":
+        # Swap the rows in one transaction, keeping the table's columns.
+        con.execute("BEGIN")
+        con.execute(f"DELETE FROM {target}")
+        con.execute(f"INSERT INTO {target} SELECT * FROM {reader}(?)", [path])
+        con.execute("COMMIT")
+    else:
+        con.execute(f"CREATE TABLE {target} AS SELECT * FROM {reader}(?)", [path])
+    rows += con.execute(f"SELECT count(*) FROM {reader}(?)", [path]).fetchone()[0]
 print(json.dumps({"rows": rows, "table": SPEC["target"]}))

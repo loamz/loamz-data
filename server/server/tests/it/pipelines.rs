@@ -628,3 +628,104 @@ async fn a_run_goes_with_typed_parameters_written_as_literals_and_the_saved_defi
     assert_eq!(sql, "SELECT DATE '2026-02-28' AS d, 'o''brien' AS w");
 }
 both!(a_run_goes_with_typed_parameters_written_as_literals_and_the_saved_definition_is_lean);
+
+async fn folder_ingest_claims_only_queued_files_and_maintenance_queues_as_owner(s: Server) {
+    let ws = s.acme().await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "etl").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let volume = s.make(&ws, &ana(), "volume", &schema, "uploads").await;
+    let table = s.table(&ws, &ana(), &schema, "existing", "normal").await;
+    for path in [
+        "incoming/a.csv",
+        "incoming/b.csv",
+        "incoming/c.txt",
+        "other/a.csv",
+    ] {
+        let uploaded = s.upload(&ws, &volume, path, &ana(), b"id\n1\n").await;
+        assert!(
+            matches!(uploaded.status, 200 | 201 | 204),
+            "{}",
+            uploaded.text()
+        );
+    }
+    let made = s.post(
+        &format!("/api/v1/workspaces/{ws}/securables"), &ana(),
+        json!({"kind": "pipeline", "parent_id": schema, "name": "file_ingest",
+            "definition": {"steps": [
+                {"id": "load", "kind": "ingest_files", "volume": volume, "folder": "incoming", "format": "csv", "target": "etl.main.new_rows", "max_files": 2},
+                {"id": "clean", "kind": "maintenance", "table": table, "action": "compact"},
+                {"id": "job", "kind": "job", "file": "etl.main.uploads/script.py", "output": "etl.main.uploads", "arguments": {"day": 4}}
+            ]}}),
+    ).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let ask = |step: &'static str, key: &'static str| {
+        let (s, id) = (&s, &id);
+        async move {
+            call_operator(
+                s,
+                "POST",
+                "/api/v1/airflow/steps",
+                Some(STEP_KEY),
+                json!({"pipeline": id, "step": step, "run_key": key}),
+            )
+            .await
+        }
+    };
+    assert!(ask("load", "one").await.status >= 400);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pipeline_ingest_files")
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    online_target(&s, &ws).await;
+    let first = ask("load", "one").await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(
+        ask("load", "one").await.json()["run_id"],
+        first.json()["run_id"]
+    );
+    let paths: Vec<String> =
+        sqlx::query_scalar("SELECT path FROM pipeline_ingest_files ORDER BY path")
+            .fetch_all(s.app.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(paths, ["incoming/a.csv", "incoming/b.csv"]);
+    assert_eq!(
+        ask("load", "two").await.json()["state"],
+        "succeeded",
+        "no new input"
+    );
+
+    let maintenance = ask("clean", "maint").await;
+    assert_eq!(maintenance.status, 200, "{}", maintenance.text());
+    let spec: String =
+        sqlx::query_scalar("SELECT spec FROM runs WHERE id = $1 AND requested_by = 'ana'")
+            .bind(maintenance.json()["run_id"].as_str().unwrap())
+            .fetch_one(s.app.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&spec).unwrap()["table_writes"][0]["id"],
+        table
+    );
+
+    assert!(
+        s.upload(&ws, &volume, "script.py", &ana(), b"print(1)\n")
+            .await
+            .status
+            < 300
+    );
+    let job = ask("job", "script").await;
+    assert_eq!(job.status, 200, "{}", job.text());
+    let spec: String = sqlx::query_scalar("SELECT spec FROM runs WHERE id = $1")
+        .bind(job.json()["run_id"].as_str().unwrap())
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&spec).unwrap()["job_args"],
+        json!({"day": 4})
+    );
+}
+both!(folder_ingest_claims_only_queued_files_and_maintenance_queues_as_owner);

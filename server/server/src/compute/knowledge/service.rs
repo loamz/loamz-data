@@ -483,6 +483,7 @@ async fn queue_index(
         standing: ctx.standing,
         sides: &ctx.sides,
         schedule_task_id: None,
+        pipeline_run: None,
         function_call: None,
     };
     compute::submit_knowledge_job(

@@ -801,8 +801,8 @@ async fn stage(
     )
     .await
     .map_err(io)?;
-    if spec["function_id"].is_string() {
-        stage_function(&code, spec).await?;
+    if spec["function_id"].is_string() || spec["job_args"].is_object() {
+        stage_arguments(&code, spec).await?;
     }
     if writing || has_egress {
         tokio::fs::write(code.join("loamz_doors.py"), LOAMZ_DOORS)
@@ -823,7 +823,7 @@ async fn stage(
     }
     Ok(Staged {
         mounts,
-        script: if spec["function_id"].is_string() {
+        script: if spec["function_id"].is_string() || spec["job_args"].is_object() {
             "function.py"
         } else {
             "main.py"
@@ -887,10 +887,14 @@ async fn stage_code_dirs(
         .collect())
 }
 
-async fn stage_function(code: &Path, spec: &Value) -> Result<(), String> {
+async fn stage_arguments(code: &Path, spec: &Value) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
-    let args =
-        serde_json::to_vec(&spec["function_args"]).map_err(|_| "invalid function arguments")?;
+    let value = if spec["function_id"].is_string() {
+        &spec["function_args"]
+    } else {
+        &spec["job_args"]
+    };
+    let args = serde_json::to_vec(value).map_err(|_| "invalid job arguments")?;
     tokio::fs::write(code.join("args.json"), args)
         .await
         .map_err(io)?;

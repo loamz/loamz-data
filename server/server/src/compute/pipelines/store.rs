@@ -159,6 +159,73 @@ pub async fn record_run<'e, E: Executor<'e, Database = Any>>(
     Ok(())
 }
 
+pub async fn seen_files(
+    pool: &sqlx::AnyPool,
+    pipeline: &str,
+    step: &str,
+) -> Result<std::collections::HashSet<(String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT path, size FROM pipeline_ingest_files WHERE pipeline_id = $1 AND step = $2",
+    )
+    .bind(pipeline)
+    .bind(step)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect())
+}
+
+/// Record the dispatch and its file claims in the run's transaction.
+pub async fn record_dispatch(
+    conn: &mut sqlx::AnyConnection,
+    dispatch: &crate::compute::service::PipelineRun<'_>,
+    run: &str,
+) -> Result<()> {
+    let locked = sqlx::query("UPDATE pipeline_defs SET updated_ms = updated_ms WHERE securable_id = $1 AND EXISTS (SELECT 1 FROM securables WHERE id = $1 AND state = 'active')")
+        .bind(dispatch.pipeline).execute(&mut *conn).await?;
+    if locked.rows_affected() != 1 {
+        return Err(Error::NotFound("no such pipeline".into()));
+    }
+    if run_of_key(&mut *conn, dispatch.pipeline, dispatch.key)
+        .await?
+        .is_some()
+    {
+        return Err(Error::Conflict(
+            "the pipeline step was already queued".into(),
+        ));
+    }
+    if !dispatch.files.is_empty() {
+        let busy: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pipeline_ingest_files f JOIN runs r ON r.id = f.run_id WHERE f.pipeline_id = $1 AND f.step = $2 AND r.state IN ('queued','running')")
+            .bind(dispatch.pipeline).bind(&dispatch.step.id).fetch_one(&mut *conn).await?;
+        if busy != 0 {
+            return Err(Error::Conflict(
+                "this ingest step already has an active batch".into(),
+            ));
+        }
+    }
+    for (path, size) in &dispatch.files {
+        let result = sqlx::query("INSERT INTO pipeline_ingest_files (pipeline_id, step, path, size, run_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+            .bind(dispatch.pipeline).bind(&dispatch.step.id).bind(path).bind(size).bind(run).execute(&mut *conn).await?;
+        if result.rows_affected() != 1 {
+            return Err(Error::Conflict(
+                "a file was already claimed; retry the step".into(),
+            ));
+        }
+    }
+    record_run(&mut *conn, dispatch.pipeline, dispatch.key, run).await?;
+    if dispatch.step.kind == super::model::StepKind::Check {
+        record_pending_check(
+            &mut *conn,
+            run,
+            dispatch.pipeline,
+            &dispatch.step.id,
+            dispatch.key,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Whether a run is one a step made, and of which pipeline: the only runs the step key may ask about.
 pub async fn pipeline_of_run<'e, E: Executor<'e, Database = Any>>(
     executor: E,

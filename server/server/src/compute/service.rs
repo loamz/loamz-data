@@ -486,7 +486,16 @@ pub struct Ctx<'a> {
     pub standing: Standing,
     pub sides: &'a [Side],
     pub schedule_task_id: Option<&'a str>,
+    pub pipeline_run: Option<PipelineRun<'a>>,
     pub function_call: Option<FunctionCall<'a>>,
+}
+
+/// Trusted dispatch metadata for a pipeline step. It is never supplied by a job client.
+pub struct PipelineRun<'a> {
+    pub pipeline: &'a str,
+    pub step: &'a super::pipelines::model::Step,
+    pub key: &'a str,
+    pub files: Vec<(String, i64)>,
 }
 
 /// A caller-scoped function invocation and the names (not values) to audit.
@@ -539,7 +548,7 @@ pub struct PythonDir {
 /// The most a file that is run may be.
 const MAX_SCRIPT_FILE: usize = 256 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct JobRequest {
     #[serde(default)]
     pub title: String,
@@ -747,7 +756,7 @@ fn new_run(
     id: String,
     kind: &str,
     title: &str,
-    target: &Target,
+    target_id: &str,
     spec: &Value,
 ) -> Run {
     let who = Who::of(ctx.identity);
@@ -758,7 +767,7 @@ fn new_run(
         kind: kind.into(),
         requested_by: who.actor,
         on_behalf_of: who.on_behalf_of,
-        target_id: target.id.clone(),
+        target_id: target_id.to_owned(),
         state: "queued".into(),
         title: cap(title, 200),
         spec: spec.to_string(),
@@ -817,11 +826,12 @@ pub(super) async fn submit_serve(
         standing: caller.standing,
         sides: caller.sides,
         schedule_task_id: None,
+        pipeline_run: None,
         function_call: None,
     };
     let body = serde_json::to_value(spec)
         .map_err(|_| Error::Internal("could not encode serving run".into()))?;
-    let run = new_run(&owner_context, new_id(), "serve", title, &target, &body);
+    let run = new_run(&owner_context, new_id(), "serve", title, &target.id, &body);
     queue(app, caller, &run, "serving.start", None).await
 }
 
@@ -976,6 +986,18 @@ async fn queue(
             .bind(task_id)
             .execute(&mut *uow.tx)
             .await?;
+    }
+    if let Some(pipeline) = &ctx.pipeline_run {
+        if orgs::is_erasing_in(
+            &mut uow.tx,
+            &run.org_id,
+            &format!("user:{}", ctx.identity.subject),
+        )
+        .await?
+        {
+            return Err(Error::Conflict("the pipeline owner is being erased".into()));
+        }
+        super::pipelines::store::record_dispatch(&mut uow.tx, pipeline, &run.id).await?;
     }
     let (audit_action, audit_target) = match &ctx.function_call {
         Some(call) => (
@@ -1322,7 +1344,7 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
     if let Some(call) = &ctx.function_call {
         spec["function_id"] = json!(call.id);
     }
-    let run = new_run(ctx, run_id, "sql", &req.sql, &target, &spec);
+    let run = new_run(ctx, run_id, "sql", &req.sql, &target.id, &spec);
     queue(app, ctx, &run, "sql.submit", None).await?;
     if let Some(key) = key
         && !store::set_idempotency_key(app.db.pool(), &run.id, key).await?
@@ -1760,6 +1782,64 @@ pub async fn submit_import(app: &App, ctx: &Ctx<'_>, req: ImportRequest) -> Resu
     submit_job(app, ctx, job).await
 }
 
+/// A folder step imports all its claimed files in one job, in order.
+pub(super) async fn submit_folder_import(
+    app: &App,
+    ctx: &Ctx<'_>,
+    volume: &str,
+    step: &super::pipelines::model::Step,
+) -> Result<Run> {
+    let dispatch = ctx
+        .pipeline_run
+        .as_ref()
+        .ok_or_else(|| Error::Internal("missing pipeline dispatch".into()))?;
+    if dispatch.files.is_empty() {
+        let mut run = new_run(
+            ctx,
+            new_id(),
+            "job",
+            "No new files to import",
+            "",
+            &json!({}),
+        );
+        run.state = "succeeded".into();
+        run.exit_code = 0;
+        run.started_ms = run.created_ms;
+        run.finished_ms = run.created_ms;
+        queue(app, ctx, &run, "pipeline.ingest_files", None).await?;
+        return Ok(run);
+    }
+    let paths = dispatch
+        .files
+        .iter()
+        .map(|(path, _)| checked_file_path(path))
+        .collect::<Result<Vec<_>>>()?;
+    let names = step
+        .target
+        .split('.')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let exists =
+        match catalogs::resolve(app, &ctx.workspace.id, &ctx.workspace.org_id, &names).await {
+            Ok(_) => true,
+            Err(Error::NotFound(_)) => false,
+            Err(err) => return Err(err),
+        };
+    let spec = json!({
+        "target": step.target, "format": step.format, "mode": if exists { "append" } else { "create" },
+        "workspace": ctx.workspace.id, "source": {"paths": paths},
+    });
+    let job = JobRequest {
+        title: format!("Import files into {}", step.target),
+        script: IMPORT_JOB.replace("__SPEC__", &hex_encode(spec.to_string().as_bytes())),
+        inputs: vec![volume.to_owned()],
+        table_writes: vec![step.target.clone()],
+        timeout_s: Some(600),
+        ..JobRequest::default()
+    };
+    submit_job(app, ctx, job).await
+}
+
 /// The text of a file of a volume, if the person may read the volume. Missing, hidden and refused are one answer.
 async fn read_script_file(app: &App, ctx: &Ctx<'_>, file: &FileRef) -> Result<(String, String)> {
     use futures_util::StreamExt;
@@ -2072,6 +2152,13 @@ async fn submit_job_inner(
         spec["function_args"] = call.arguments.clone();
         spec["function_id"] = json!(call.id);
     }
+    if let Some(arguments) = ctx
+        .pipeline_run
+        .as_ref()
+        .and_then(|p| p.step.arguments.as_ref())
+    {
+        spec["job_args"] = json!(arguments);
+    }
     if let Some(url) = &req.fetch {
         spec["fetch"] = json!({"url": url});
     }
@@ -2081,7 +2168,7 @@ async fn submit_job_inner(
     if let Some(features) = &req.features {
         spec["features"] = json!({"op": features.op, "views": features.views});
     }
-    let mut run = new_run(ctx, new_id(), "job", &title, &target, &spec);
+    let mut run = new_run(ctx, new_id(), "job", &title, &target.id, &spec);
     // A job that commits files holds its thread: the database lets only one be queued or running at a time.
     if !commit.is_null() {
         run.thread_key = format!(

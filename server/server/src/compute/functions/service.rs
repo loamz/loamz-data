@@ -236,6 +236,7 @@ pub async fn submit(
         standing: ctx.standing,
         sides: &ctx.sides,
         schedule_task_id: None,
+        pipeline_run: None,
         function_call: Some(FunctionCall {
             id,
             argument_names: &prepared.argument_names,

@@ -391,6 +391,7 @@ pub async fn create_schedule(
             standing: ctx.standing,
             sides: &ctx.sides,
             schedule_task_id: None,
+            pipeline_run: None,
             function_call: None,
         };
         compute::prepare_maintenance(
@@ -811,6 +812,7 @@ async fn run_schedule(app: &App, task: &Task) -> Result<()> {
         standing,
         sides: &sides,
         schedule_task_id: Some(&task.id),
+        pipeline_run: None,
         function_call: None,
     };
     let definition: serde_json::Value = serde_json::from_str(&schedule.definition)

@@ -313,6 +313,7 @@ fn compute_context(ctx: &WsCtx) -> Ctx<'_> {
         standing: ctx.standing,
         sides: &ctx.sides,
         schedule_task_id: None,
+        pipeline_run: None,
         function_call: None,
     }
 }

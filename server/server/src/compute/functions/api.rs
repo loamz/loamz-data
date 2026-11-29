@@ -47,6 +47,7 @@ async fn call(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Resp
         standing: ctx.standing,
         sides: &ctx.sides,
         schedule_task_id: None,
+        pipeline_run: None,
         function_call: None,
     };
     let run = compute::wait(

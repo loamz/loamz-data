@@ -249,6 +249,29 @@ pub struct Step {
     /// `check`: whether to fail or warn if the condition does not hold (default: fail).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_fail: Option<OnFail>,
+    /// `ingest_files`: volume name or id, folder and file format.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub volume: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_files: Option<usize>,
+    /// `maintenance`: table name or id, action and optional retention in seconds.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub table: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_than: Option<i64>,
+    /// `job`: names of secrets and connections and an optional JSON arguments object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<serde_json::Map<String, serde_json::Value>>,
     /// `ingest`: external connection name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub connection: String,
@@ -266,12 +289,14 @@ fn is_zero(n: &u8) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum StepKind {
     Sql,
     Job,
     Import,
     Ingest,
+    IngestFiles,
+    Maintenance,
     Check,
 }
 
@@ -484,6 +509,21 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
     if step.retries > MAX_RETRIES {
         return Err(format!("a step retries at most {MAX_RETRIES} times"));
     }
+    if step.kind != StepKind::Job
+        && !(step.secrets.is_empty() && step.connections.is_empty() && step.arguments.is_none())
+        || step.kind != StepKind::IngestFiles
+            && !(step.volume.is_empty()
+                && step.folder.is_empty()
+                && step.format.is_empty()
+                && step.max_files.is_none())
+        || step.kind != StepKind::Maintenance
+            && !(step.table.is_empty() && step.action.is_empty() && step.older_than.is_none())
+    {
+        return Err(format!(
+            "step {} contains fields for another step kind",
+            step.id
+        ));
+    }
     match step.kind {
         StepKind::Sql => {
             if step.sql.trim().is_empty() || step.sql.len() > MAX_SQL {
@@ -502,6 +542,17 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
             }
         }
         StepKind::Job => {
+            if step.secrets.len() > 8
+                || step.connections.len() > 8
+                || step.arguments.as_ref().is_some_and(|v| {
+                    serde_json::to_vec(v).map_or(true, |bytes| bytes.len() > 65_536)
+                })
+            {
+                return Err(format!(
+                    "step {}: a job takes up to 8 secrets, 8 connections and 64 KiB of arguments",
+                    step.id
+                ));
+            }
             if split_file(&step.file).is_none() || !step.file.to_ascii_lowercase().ends_with(".py")
             {
                 return Err(format!(
@@ -522,6 +573,40 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
             {
                 return Err(format!(
                     "step {}: a job step has only a file and an output",
+                    step.id
+                ));
+            }
+        }
+        StepKind::IngestFiles => {
+            if step.volume.is_empty()
+                || step.volume.len() > 160
+                || !matches!(step.format.as_str(), "csv" | "parquet")
+                || split_object(&step.target).is_none()
+                || !(1..=10).contains(&step.max_files.unwrap_or(1))
+                || step.folder.len() > 1024
+                || step.folder.contains(['\\', '\0'])
+                || (!step.folder.is_empty()
+                    && step
+                        .folder
+                        .split('/')
+                        .any(|part| matches!(part, "" | "." | "..")))
+            {
+                return Err(format!(
+                    "step {}: ingest files needs a volume, a valid folder, csv or parquet, a target table and 1 to 10 files",
+                    step.id
+                ));
+            }
+        }
+        StepKind::Maintenance => {
+            if step.table.is_empty()
+                || step.table.len() > 160
+                || !matches!(step.action.as_str(), "compact" | "expire")
+                || step
+                    .older_than
+                    .is_some_and(|n| step.action != "expire" || !(1..=31_536_000).contains(&n))
+            {
+                return Err(format!(
+                    "step {}: maintenance needs a table and compact or expire; retention is seconds up to a year",
                     step.id
                 ));
             }
@@ -828,6 +913,16 @@ mod tests {
             mode: String::new(),
             expect: None,
             on_fail: None,
+            volume: String::new(),
+            folder: String::new(),
+            format: String::new(),
+            max_files: None,
+            table: String::new(),
+            action: String::new(),
+            older_than: None,
+            secrets: Vec::new(),
+            connections: Vec::new(),
+            arguments: None,
             connection: String::new(),
             tables: Vec::new(),
             key: None,

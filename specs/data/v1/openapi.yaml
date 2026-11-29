@@ -4674,9 +4674,37 @@ components:
           - function
           - endpoint
           - feature_view
+          - pipeline
         definition:
-          description: Required for functions, serving endpoints and feature views.
+          description: Required for functions, serving endpoints, feature views, and pipelines.
           anyOf:
+            - type: object
+              description: Pipeline definition. Steps execute with the pipeline owner's current rights.
+              required: [steps]
+              properties:
+                schedule: {type: [string, 'null'], description: Five-field UTC cron}
+                notify: {type: object, description: Email or webhook notification on failure}
+                steps:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [id, kind]
+                    properties:
+                      id: {type: string}
+                      kind: {type: string, enum: [sql, job, import, ingest, ingest_files, maintenance, check]}
+                      volume: {type: string, description: Source volume ID or catalog.schema.volume for ingest_files}
+                      folder: {type: string, description: Source folder for ingest_files}
+                      format: {type: string, enum: [csv, parquet]}
+                      target: {type: string, description: Destination as catalog.schema.table}
+                      max_files: {type: integer, minimum: 1, maximum: 10, default: 1}
+                      table: {type: string, description: Table ID or catalog.schema.table for maintenance}
+                      action: {type: string, enum: [compact, expire]}
+                      older_than: {type: integer, minimum: 1, maximum: 31536000, description: Retention in seconds for expire}
+                      secrets: {type: array, items: {type: string}, maxItems: 8}
+                      connections: {type: array, items: {type: string}, maxItems: 8}
+                      arguments: {type: object, description: JSON supplied to the job in /workspace/args.json, additionalProperties: true}
             - $ref: '#/components/schemas/ServingDefinition'
             - $ref: '#/components/schemas/FeatureDefinition'
             - type: object

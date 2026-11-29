@@ -412,20 +412,50 @@ pub async fn dispatch(
         Privilege::Execute,
         &target,
     )
-    .await?;
-    let ctx = compute::Ctx {
+    .await
+    .map_err(hidden_access)?;
+    let mut ctx = compute::Ctx {
         identity: &identity,
         workspace: &workspace,
         standing,
         sides: &sides,
         schedule_task_id: None,
+        pipeline_run: None,
         function_call: None,
     };
-    let run = submit_step(app, &ctx, &place.name, &place.org_id, &step).await?;
-    store::record_run(app.db.pool(), pipeline, run_key, &run.id).await?;
-    if step.kind == StepKind::Check {
-        store::record_pending_check(app.db.pool(), &run.id, pipeline, &step.id, run_key).await?;
-    }
+    let folder = if step.kind == StepKind::IngestFiles {
+        Some(
+            new_files(app, &ctx, pipeline, &step)
+                .await
+                .map_err(hidden_access)?,
+        )
+    } else {
+        None
+    };
+    let (volume, files) = folder.unwrap_or_default();
+    ctx.pipeline_run = Some(compute::PipelineRun {
+        pipeline,
+        step: &step,
+        key: run_key,
+        files,
+    });
+    let result = if step.kind == StepKind::IngestFiles {
+        compute::submit_folder_import(app, &ctx, &volume, &step).await
+    } else {
+        submit_step(app, &ctx, &place.name, &place.org_id, &step).await
+    };
+    let run = match result {
+        Ok(run) => run,
+        Err(err @ Error::Conflict(_)) => {
+            let Some(id) = store::run_of_key(app.db.pool(), pipeline, run_key).await? else {
+                return Err(err);
+            };
+            crate::compute::store::run_by_id(app.db.pool(), &id)
+                .await?
+                .ok_or_else(gone("its run is gone"))?
+        }
+        Err(err) => return Err(hidden_access(err)),
+    };
     Ok(Dispatched {
         run_id: run.id,
         state: run.state,
@@ -522,6 +552,64 @@ pub async fn evaluate_check(app: &App, run_id: &str) -> Result<()> {
     Ok(())
 }
 
+fn hidden_access(error: Error) -> Error {
+    if matches!(error, Error::Denied(_)) {
+        Error::NotFound("no such pipeline step or input".into())
+    } else {
+        error
+    }
+}
+
+async fn resolve_step_object(
+    app: &App,
+    ctx: &compute::Ctx<'_>,
+    name: &str,
+) -> Result<(Securable, crate::kernel::authz::Target)> {
+    let org = &ctx.workspace.org_id;
+    if let Some(parts) = split_object(name) {
+        return catalogs::resolve(app, &ctx.workspace.id, org, &parts).await;
+    }
+    catalogs::target_in(app, &ctx.workspace.id, org, name).await
+}
+
+async fn new_files(
+    app: &App,
+    ctx: &compute::Ctx<'_>,
+    pipeline: &str,
+    step: &Step,
+) -> Result<(String, Vec<(String, i64)>)> {
+    let (volume, target) = resolve_step_object(app, ctx, &step.volume).await?;
+    if volume.kind != Kind::Volume {
+        return Err(Error::NotFound("no such volume".into()));
+    }
+    iam::require(
+        app,
+        ctx.identity,
+        &ctx.workspace.org_id,
+        ctx.sides,
+        Privilege::ReadVolume,
+        &target,
+    )
+    .await?;
+    let seen = store::seen_files(app.db.pool(), pipeline, &step.id).await?;
+    let prefix = if step.folder.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", step.folder)
+    };
+    let suffix = format!(".{}", step.format);
+    let mut files = app.places.list(&volume.folder).await?;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let new = files
+        .into_iter()
+        .filter(|f| f.path.starts_with(&prefix) && f.path.to_ascii_lowercase().ends_with(&suffix))
+        .map(|f| (f.path, i64::try_from(f.size).unwrap_or(i64::MAX)))
+        .filter(|file| !seen.contains(file))
+        .take(step.max_files.unwrap_or(1))
+        .collect();
+    Ok((volume.id, new))
+}
+
 /// Makes the run one step asks for, through the same submission paths as a person's own request.
 async fn submit_step(
     app: &App,
@@ -552,7 +640,8 @@ async fn submit_step(
                 .ok_or_else(|| Error::Invalid("a step names its output wrongly".into()))?;
             let (output, _) = catalogs::resolve(app, &workspace.id, org, &output).await?;
             let request: compute::JobRequest = serde_json::from_value(json!({
-                "title": title, "file": {"volume": volume.id, "path": path}, "output": output.id, "timeout_s": 3600
+                "title": title, "file": {"volume": volume.id, "path": path}, "output": output.id, "timeout_s": 3600,
+                "secrets": step.secrets, "connections": step.connections
             }))
             .map_err(|_| Error::Internal("a pipeline job could not be made".into()))?;
             compute::submit_job(app, ctx, request).await?
@@ -575,6 +664,13 @@ async fn submit_step(
                 target_compute: None,
             };
             compute::submit_import(app, ctx, request).await?
+        }
+        StepKind::Maintenance => {
+            let (table, _) = resolve_step_object(app, ctx, &step.table).await?;
+            compute::submit_maintenance(app, ctx, &table.id, &step.action, step.older_than).await?
+        }
+        StepKind::IngestFiles => {
+            return Err(Error::Internal("folder import was not prepared".into()));
         }
         StepKind::Ingest => {
             let request = crate::compute::connections::model::IngestRequest {
