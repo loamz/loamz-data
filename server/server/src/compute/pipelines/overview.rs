@@ -118,6 +118,19 @@ pub struct PipelineSummaryItem {
     pub next_run_ms: Option<i64>,
 }
 
+/// The counts above the list, over every pipeline the caller can see.
+#[derive(Default, Serialize)]
+pub struct ListSummary {
+    pub total: usize,
+    pub paused: usize,
+    pub starting: usize,
+    /// Pipelines whose newest run is running or queued.
+    pub running: usize,
+    /// Pipelines with at least one failed run in the last 24 hours, and how many such runs.
+    pub failed_pipelines_24h: usize,
+    pub failed_runs_24h: usize,
+}
+
 #[derive(Deserialize)]
 pub struct ListPipelinesParams {
     pub q: Option<String>,
@@ -198,6 +211,9 @@ async fn list_pipelines(
     let mut airflow_runs: HashMap<String, LastRunSummary> = HashMap::new();
     let mut dags_read = false;
     let mut recent: HashMap<String, Vec<String>> = HashMap::new();
+    // Per pipeline: runs that failed in the last 24 hours, for the summary above the list.
+    let mut failed_day: HashMap<String, usize> = HashMap::new();
+    let day_ago_ms = chrono::Utc::now().timestamp_millis() - 24 * 3600 * 1000;
 
     if let Some(airflow_url) = app.airflow_url.as_deref() {
         let base = airflow_url.trim_end_matches('/');
@@ -247,6 +263,13 @@ async fn list_pipelines(
                             if kept.len() < RECENT_RUNS {
                                 kept.push(r["state"].as_str().unwrap_or("queued").to_owned());
                             }
+                            let when = parse_ms(r["start_date"].as_str())
+                                .or_else(|| parse_ms(r["run_after"].as_str()));
+                            if r["state"].as_str() == Some("failed")
+                                && when.is_some_and(|t| t >= day_ago_ms)
+                            {
+                                *failed_day.entry(did.to_owned()).or_default() += 1;
+                            }
                         }
                         if let Some(did) = r["dag_id"].as_str()
                             && !airflow_runs.contains_key(did)
@@ -275,6 +298,29 @@ async fn list_pipelines(
                     }
                 }
             }
+        }
+    }
+
+    // The counts cover every pipeline the caller can see, whatever the filters below.
+    let mut summary = ListSummary::default();
+    for (id, ..) in &visible {
+        let dag = dag_id(id);
+        summary.total += 1;
+        match airflow_dags.get(&dag) {
+            Some((true, _)) => summary.paused += 1,
+            None if dags_read => summary.starting += 1,
+            _ => {}
+        }
+        if airflow_runs
+            .get(&dag)
+            .is_some_and(|r| matches!(r.state.as_str(), "running" | "queued"))
+        {
+            summary.running += 1;
+        }
+        let failed = failed_day.get(&dag).copied().unwrap_or(0);
+        if failed > 0 {
+            summary.failed_pipelines_24h += 1;
+            summary.failed_runs_24h += failed;
         }
     }
 
@@ -340,7 +386,7 @@ async fn list_pipelines(
         items.truncate(limit);
     }
 
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!({ "items": items, "summary": summary })))
 }
 
 #[derive(Clone, Debug, Serialize)]

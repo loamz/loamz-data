@@ -103,6 +103,13 @@ check(status == 202, f"the backfill starts ({status} {answer})")
 until("three backfill runs finish", lambda: len([r for r in runs() if r["trigger"] == "backfill" and r["state"] == "success"]) >= 3, 240)
 check(call("ana", "POST", f"{W}/pipelines/{pid}/backfills", {"from": "2020-01-01T00:00:00Z", "to": "2026-11-28T00:00:00Z"})[0] == 400, "a range of more than 100 runs is refused")
 
+# 3b. the list has its summary and the dots
+listing = call("ana", "GET", f"{W}/pipelines")[1]
+summary = listing["summary"]
+check(summary["total"] >= 1 and {"paused", "starting", "running", "failed_pipelines_24h", "failed_runs_24h"} <= set(summary), f"the list has its summary {summary}")
+mine = next(p for p in listing["items"] if p["id"] == pid)
+check(mine["recent_runs"] and mine["recent_runs"][0] == "success", f"the dots of the newest runs {mine['recent_runs']}")
+
 # 4. a stranger sees nothing of it
 check(call("bob", "GET", f"{W}/pipelines/{pid}")[0] == 404, "bob gets 404 for the pipeline")
 check(call("bob", "POST", f"{W}/pipelines/{pid}/backfills", {"from": "2026-11-25T00:00:00Z", "to": "2026-11-28T00:00:00Z"})[0] == 404, "bob gets 404 for a backfill")
