@@ -1085,6 +1085,8 @@ conn.close()
 
     // The new workspace pages must finish loading, including their empty states.
     for (const [label, empty] of [["Serving", "No endpoints yet"], ["Knowledge", "No knowledge bases yet"]]) {
+      // Knowledge is in Agents' own second sidebar.
+      if (label === "Knowledge") await page.getByRole("link", { name: "Agents", exact: true }).first().click();
       await page.getByRole("link", { name: label, exact: true }).first().click();
       await page.getByText(empty, { exact: true }).waitFor({ state: "visible", timeout: 15000 });
       assert.equal(await page.getByRole("alert").count(), 0, `${label} must not show an error`);

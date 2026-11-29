@@ -15,7 +15,7 @@ export const kindOf = (tags: { key: string; value: string }[] = []): Kind =>
   tags.some((t) => t.key === "mlflow.experimentKind" && t.value === "genai_development") ? "genai" : "training";
 
 /** An experiment of the catalog, opened straight into MLflow's own screens (Runs first), as Databricks does. */
-export function MlflowExperiment({ ws, id }: { ws: string; id: string }) {
+export function MlflowExperiment({ ws, id, first }: { ws: string; id: string; first?: "traces" }) {
   const found = useLoad(async () => {
     const { name } = await resolveCatalogObject(ws, id, "experiment");
     const { experiment } = await getExperiment(ws, name);
@@ -37,7 +37,7 @@ export function MlflowExperiment({ ws, id }: { ws: string; id: string }) {
       </Body>
     );
   }
-  return <MlflowView ws={ws} to={`experiments/${found.data.id}/${FIRST[found.data.kind]}`} />;
+  return <MlflowView ws={ws} to={`experiments/${found.data.id}/${first ?? FIRST[found.data.kind]}`} />;
 }
 
 /** MLflow's router keeps the workspace in the query of the address it shows (inside the `#`): put ours there unless the place already names one. */

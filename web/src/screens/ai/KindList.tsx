@@ -12,7 +12,7 @@ import * as api from "@/api";
 import { ListPattern } from "@/components/ListPattern";
 import { kindIcon, kindLabel } from "@/kinds";
 import { useLoad } from "@/hooks";
-import { go } from "@/route";
+import { go, type Route } from "@/route";
 import { MlflowConnect } from "@/components/MlflowConnect";
 
 export type AIListKind = "experiment" | "model" | "prompt";
@@ -27,10 +27,17 @@ export function KindList({
   ws,
   kind,
   me,
+  title,
+  hint,
+  to,
 }: {
   ws: string;
   kind: AIListKind;
   me?: api.Me;
+  /** Another page over the same list: its name, its first line and where a row goes. */
+  title?: string;
+  hint?: string;
+  to?: (item: api.SearchHit) => Route;
 }) {
   const loadResult = useLoad(() => api.search(ws, { kind }), `${ws}-${kind}`);
   const items = loadResult.data ?? [];
@@ -52,16 +59,17 @@ export function KindList({
 
   return (
     <ListPattern<api.SearchHit>
-      title={plural}
+      title={title ?? plural}
       icon={Icon}
-      contextLine={contextLine}
+      contextLine={hint ?? contextLine}
       items={items}
       loading={loadResult.loading}
       error={loadResult.error}
       getKey={(item) => item.id}
       getName={(item) => item.name}
       getHref={(item) =>
-        kind === "experiment"
+        to ? to(item)
+        : kind === "experiment"
           ? { screen: "mlflow-experiment", ws, id: item.id }
           : kind === "model"
           ? { screen: "mlflow-model", ws, id: item.id }

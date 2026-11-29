@@ -10,10 +10,6 @@ import {
   Page,
   PageEmpty,
   Segmented,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
   Textarea,
   confirmAction,
   toast,
@@ -146,7 +142,7 @@ function AgentAvatar({ agent, looks }: { agent: Agent; looks?: LookCatalog }) {
   );
 }
 
-export function Agents({ ws, id }: { ws: string; id: string | null }) {
+export function Agents({ ws, id, view }: { ws: string; id: string | null; view?: "tools" | "runs" }) {
   const base = agentsUrl;
   const [nonce, setNonce] = useState(0);
   const reload = () => setNonce((n) => n + 1);
@@ -581,6 +577,79 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
 
   const pinnedCount = allAgents.filter((a) => Boolean(a.pinned_at)).length;
 
+  if (view === "tools") {
+    return (
+      <Page title="Tools" subtitle="What agents of this workspace can call.">
+          <div className="flex flex-col gap-4">
+            <div className="rounded-lg border border-border bg-card p-4">
+              <p className="text-sm font-medium">Data MCP server</p>
+              <p className="mt-1 break-all font-mono text-xs text-muted">{mcp}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(mcp).then(
+                      () => toast.success("Address copied"),
+                      () => toast.error("Could not copy address"),
+                    );
+                  }}
+                >
+                  <Copy /> Copy address
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => go({ screen: "mlflow-view", ws, to: "mcp-registry" })}
+                >
+                  Open MCP registry
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => go({ screen: "mlflow-view", ws, to: "skills" })}
+                >
+                  Open Skills registry
+                </Button>
+              </div>
+              <p className="mt-2 text-xs text-muted">
+                Add this address as a streamable HTTP MCP server in Claude, Cursor, or Loamz Agents and sign in as yourself.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold">Callable functions</h2>
+              <State value={tools} empty={<p className="text-sm text-muted">No executable functions are available.</p>}>
+                {(items) => (
+                  <Rows>
+                    {items.map((tool) => (
+                      <Row key={tool.name}>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium">{tool.name}</p>
+                          <p className="text-xs text-muted">{tool.description}</p>
+                          <pre className="mt-1 overflow-x-auto text-xs text-muted">{JSON.stringify(tool.input_schema, null, 2)}</pre>
+                        </div>
+                      </Row>
+                    ))}
+                  </Rows>
+                )}
+              </State>
+            </div>
+          </div>
+      </Page>
+    );
+  }
+  if (view === "runs") {
+    return (
+      <Page title="Runs" subtitle="What your agents did lately.">
+          <div className="flex flex-col gap-2">
+            <State value={runs} empty={<p className="text-sm text-muted">No recent runs available.</p>}>
+              {runRows}
+            </State>
+          </div>
+      </Page>
+    );
+  }
+
   return (
     <Page
       title="Agents"
@@ -599,13 +668,6 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
         </div>
       }
     >
-      <Tabs defaultValue="agents">
-        <TabsList>
-          <TabsTrigger value="agents">Agents</TabsTrigger>
-          <TabsTrigger value="tools">Tools</TabsTrigger>
-          <TabsTrigger value="runs">Runs</TabsTrigger>
-        </TabsList>
-        <TabsContent value="agents" className="mt-4">
           <State
             value={people}
             empty={
@@ -737,72 +799,6 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
               </div>
             )}
           </State>
-        </TabsContent>
-        <TabsContent value="tools" className="mt-4">
-          <div className="flex flex-col gap-4">
-            <div className="rounded-lg border border-border bg-card p-4">
-              <p className="text-sm font-medium">Data MCP server</p>
-              <p className="mt-1 break-all font-mono text-xs text-muted">{mcp}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(mcp).then(
-                      () => toast.success("Address copied"),
-                      () => toast.error("Could not copy address"),
-                    );
-                  }}
-                >
-                  <Copy /> Copy address
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => go({ screen: "mlflow-view", ws, to: "mcp-registry" })}
-                >
-                  Open MCP registry
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => go({ screen: "mlflow-view", ws, to: "skills" })}
-                >
-                  Open Skills registry
-                </Button>
-              </div>
-              <p className="mt-2 text-xs text-muted">
-                Add this address as a streamable HTTP MCP server in Claude, Cursor, or Loamz Agents and sign in as yourself.
-              </p>
-            </div>
-            <div className="flex flex-col gap-2">
-              <h2 className="text-sm font-semibold">Callable functions</h2>
-              <State value={tools} empty={<p className="text-sm text-muted">No executable functions are available.</p>}>
-                {(items) => (
-                  <Rows>
-                    {items.map((tool) => (
-                      <Row key={tool.name}>
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium">{tool.name}</p>
-                          <p className="text-xs text-muted">{tool.description}</p>
-                          <pre className="mt-1 overflow-x-auto text-xs text-muted">{JSON.stringify(tool.input_schema, null, 2)}</pre>
-                        </div>
-                      </Row>
-                    ))}
-                  </Rows>
-                )}
-              </State>
-            </div>
-          </div>
-        </TabsContent>
-        <TabsContent value="runs" className="mt-4">
-          <div className="flex flex-col gap-2">
-            <State value={runs} empty={<p className="text-sm text-muted">No recent runs available.</p>}>
-              {runRows}
-            </State>
-          </div>
-        </TabsContent>
-      </Tabs>
       {dialog}
       {describeDialog}
       {templateDialog}

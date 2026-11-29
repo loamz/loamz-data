@@ -19,7 +19,8 @@ export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "eras
 export const PLAYGROUND = "playground";
 
 export type Route =
-  | { screen: "agents"; ws: string; id: string | null }
+  | { screen: "agents"; ws: string; id: string | null; view?: "tools" | "runs" }
+  | { screen: "agent-traces"; ws: string; id: string | null }
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "runs"; ws: string }
@@ -56,6 +57,8 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
   if (kind === "workspace") {
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
     if (parts[0] === "ai" && parts[1] === "agents") return { screen: "agents", ws, id: parts[2] ?? null };
+    if (parts[0] === "ai" && (parts[1] === "tools" || parts[1] === "runs")) return { screen: "agents", ws, id: null, view: parts[1] };
+    if (parts[0] === "ai" && parts[1] === "traces") return { screen: "agent-traces", ws, id: parts[2] ?? null };
     if (parts[0] === "dashboards") return { screen: "dashboards", ws, to: parts[1] ?? "" };
     if (parts[0] === "pipelines") {
       if (parts[1]) return { screen: "pipeline", ws, id: parts[1] };
@@ -104,7 +107,9 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
 export function hrefOf(r: Route): string {
   switch (r.screen) {
     case "agents":
-      return `/ai/agents${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+      return r.view ? `/ai/${r.view}` : `/ai/agents${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+    case "agent-traces":
+      return `/ai/traces${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "home":
       return "/";
     case "files":

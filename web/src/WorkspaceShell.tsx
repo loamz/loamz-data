@@ -19,7 +19,7 @@ import {
   Settings as Gear,
   type LucideIcon,
 } from "lucide-react";
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useEffect, type ReactNode } from "react";
 import { centralOrigin } from "./site";
 import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, TopBar, Workbench, cn, useSidebarCollapsed } from "@/design";
 import * as api from "./api";
@@ -32,6 +32,7 @@ import { mayOpen, startOf } from "./roles";
 import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { JobRuns } from "./screens/JobRuns";
+import { AgentsArea, inAgents } from "./components/AgentsArea";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
@@ -90,6 +91,16 @@ function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () =
   );
 }
 
+/** Places of Agents get its second sidebar beside them; everything else is the page alone. */
+function Framed({ ws, route, children }: { ws: string; route: Route; children: ReactNode }) {
+  if (!inAgents(route)) return <>{children}</>;
+  return (
+    <AgentsArea ws={ws} route={route}>
+      {children}
+    </AgentsArea>
+  );
+}
+
 /**
  * One workspace, as a website of its own. Everything in it belongs to this workspace, and nothing links back out: not to Home, not to the
  * account console. Signing out is the only way to leave (the switcher on a page jumps to another workspace's own site).
@@ -126,13 +137,12 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
-    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: route.screen === "agents", show: true, group: "agents" },
+    // One place; its own second sidebar holds agents, tools, knowledge, workflows, runs, traces, approvals and prompts.
+    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: inAgents(route), show: true, group: "agents" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
-    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "gateway"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
+    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "mlflow-experiment", "mlflow-model", "gateway"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
-    { to: { screen: "workflows", ws, id: null, tab: "steps", run: null }, label: "Workflows", icon: Waypoints, active: route.screen === "workflows", show: true, group: "agents" },
-    { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
   ];
 
   // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.
@@ -174,7 +184,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             <SidebarGroup label="BI">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
             <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
             <SidebarGroup label="MODELS">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
-            <SidebarGroup label="AGENTS">{shown.filter((p) => p.group === "agents").map(item)}</SidebarGroup>
+            <SidebarGroup>{shown.filter((p) => p.group === "agents").map(item)}</SidebarGroup>
           </Sidebar>
         }
       >
@@ -199,11 +209,18 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               </PageEmpty>
             </Page>
           ) : (
+            <Framed ws={ws} route={route}>
             <div key={route.screen} className="loamz-fade h-full min-h-0">
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
-                {route.screen === "agents" && <Agents ws={ws} id={route.id} />}
+                {route.screen === "agents" && <Agents ws={ws} id={route.id} view={route.view} />}
+                {route.screen === "agent-traces" &&
+                  (route.id ? (
+                    <MlflowExperiment key={route.id} ws={ws} id={route.id} first="traces" />
+                  ) : (
+                    <KindList ws={ws} kind="experiment" me={me} title="Traces" hint="Pick the experiment your agents write their traces to." to={(item) => ({ screen: "agent-traces", ws, id: item.id })} />
+                  ))}
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
@@ -228,6 +245,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "prompts" && <KindList ws={ws} kind="prompt" me={me} />}
               {route.screen === "settings" && <Settings ws={ws} tab={route.tab} me={me} />}
             </div>
+            </Framed>
           )}
         </div>
       </Workbench>
