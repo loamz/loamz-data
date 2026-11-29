@@ -51,9 +51,10 @@
   .workspace-shell main {
     display: flex;
     flex-direction: column;
-    margin: 8px 8px 8px 0;
-    border-radius: 0.75rem;
-    border: 1px solid var(--border);
+    /* Space on the left only (the sidebar's side); the panel runs to the top, right and bottom edges. */
+    margin: 0;
+    border-radius: 0.75rem 0 0 0.75rem;
+    border-left: 1px solid var(--border);
     background: var(--background);
     overflow: hidden;
     transition: border-color var(--duration-fast) ease-out;
@@ -72,8 +73,8 @@
     border-right: none;
   }
   .boxed > .boxed-body {
-    margin: 8px 8px 8px 4px;
-    border-radius: 0.5rem;
+    margin: 0 0 0 4px;
+    border-radius: 0.5rem 0 0 0.5rem;
     background: var(--background);
     overflow: hidden;
   }
