@@ -10,6 +10,7 @@ import {
 import { Button, toast } from "@/design";
 import type { PipelineRun, PipelineRunState, PipelineStep, PipelineStepRun, PipelineStepState } from "@/api";
 import * as api from "@/api";
+import { useLoad } from "@/hooks";
 import { PipelineStatusBadge } from "./PipelineBits";
 import { span } from "@/components/RunBits";
 import { when } from "@/format";
@@ -83,6 +84,17 @@ type HoverTarget = {
   x: number;
   y: number;
 };
+
+/** Why a failed step failed, where one is looking: the step's own run holds the message (and hides it from who may not see its inputs). */
+function StepError({ ws, runId }: { ws: string; runId: string }) {
+  const loaded = useLoad(() => api.run(ws, runId), `${ws}:${runId}`);
+  if (!loaded.data?.error) return null;
+  return (
+    <pre role="alert" className="max-h-40 w-full basis-full overflow-auto whitespace-pre-wrap rounded-md bg-danger/10 p-2 font-mono text-2xs text-danger">
+      {loaded.data.error}
+    </pre>
+  );
+}
 
 export function PipelineRunsTab({
   ws,
@@ -521,7 +533,7 @@ export function PipelineRunsTab({
                           {run.steps.map((s) => (
                             <div
                               key={s.id}
-                              className="flex items-center justify-between rounded-lg border border-border bg-card p-2.5 text-xs"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-2.5 text-xs"
                             >
                               <div className="flex items-center gap-3">
                                 <PipelineStatusBadge state={s.state} />
@@ -556,6 +568,7 @@ export function PipelineRunsTab({
                                   </Button>
                                 )}
                               </div>
+                              {s.state === "failed" && s.loamz_run_id && <StepError ws={ws} runId={s.loamz_run_id} />}
                             </div>
                           ))}
                         </div>

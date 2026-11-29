@@ -5,6 +5,7 @@ import {
   Building2,
   Cpu,
   Sigma,
+  SquareTerminal,
   Database,
   FlaskConical,
   Waypoints,
@@ -117,7 +118,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
 
     // BI
-    { to: { screen: "dashboards", ws, to: "" }, label: "Analytics", icon: LayoutDashboard, active: route.screen === "dashboards", show: true, group: "sql" },
+    // Both are Superset's own screens; SQL Lab is a place of its own here, as Databricks' SQL editor is. A viewer has dashboards only.
+    { to: { screen: "dashboards", ws, to: "sqllab/" }, label: "SQL editor", icon: SquareTerminal, active: route.screen === "dashboards" && route.to.startsWith("sqllab"), show: role !== "viewer", group: "sql" },
+    { to: { screen: "dashboards", ws, to: "" }, label: "Analytics", icon: LayoutDashboard, active: route.screen === "dashboards" && !route.to.startsWith("sqllab"), show: true, group: "sql" },
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
 
     // Data engineering
