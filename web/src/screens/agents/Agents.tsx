@@ -38,6 +38,7 @@ import {
   type LookCatalog,
   type MarketplaceListing,
 } from "@/agents";
+import { AgentDataAccess } from "@/components/AgentDataAccess";
 import { Ask } from "@/components/Ask";
 import { go } from "@/route";
 
@@ -183,6 +184,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
   const [instructions, setInstructions] = useState("");
   const [model, setModel] = useState("");
   const [abilities, setAbilities] = useState<string[]>([]);
+  const [dataCatalogs, setDataCatalogs] = useState<string[]>([]);
   const [look, setLook] = useState<Look | null>(null);
   const [draftMissing, setDraftMissing] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -233,6 +235,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
     setInstructions(prefill?.instructions ?? "");
     setModel("");
     setAbilities(prefill?.abilities ?? []);
+    setDataCatalogs([]);
     setLook(null);
     setDraftMissing(prefill?.missing ?? []);
     setFormError("");
@@ -245,6 +248,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
     setInstructions(agent.instructions ?? "");
     setModel(agent.model ?? "");
     setAbilities(agent.abilities ?? []);
+    setDataCatalogs(agent.data_catalogs ?? []);
     setLook(agent.look ?? null);
     setDraftMissing([]);
     setFormError("");
@@ -306,6 +310,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
           instructions: instructions.trim(),
           model: trimmedModel || null,
           data_workspace: ws,
+          data_catalogs: dataCatalogs,
           ...(abilities.length ? { abilities } : {}),
           ...(look ? { look } : {}),
         });
@@ -315,6 +320,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
           name: name.trim(),
           role: role.trim(),
           instructions: instructions.trim(),
+          data_catalogs: dataCatalogs,
           ...(trimmedModel ? { model: trimmedModel } : editing.model ? { model: null, default_model: true } : {}),
         });
         toast.success("Agent updated", name.trim());
@@ -407,6 +413,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
               {formError}
             </p>
           )}
+          <AgentDataAccess ws={ws} chosen={dataCatalogs} onChange={setDataCatalogs} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setEditing(null)}>
               Cancel
