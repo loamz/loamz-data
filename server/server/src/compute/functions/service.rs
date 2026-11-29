@@ -70,8 +70,32 @@ pub async fn create(
     Ok(created)
 }
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct FunctionTool {
+    pub name: String,
+    pub description: String,
+    pub input_schema: FunctionInputSchema,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct FunctionInputSchema {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    properties: std::collections::BTreeMap<String, FunctionProperty>,
+    required: Vec<String>,
+    #[serde(rename = "additionalProperties")]
+    additional_properties: bool,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct FunctionProperty {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    description: String,
+}
+
 /// Callable functions visible to the caller; hidden and non-executable objects are omitted.
-pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
+pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<FunctionTool>> {
     use crate::{governance::iam::service as iam, kernel::authz::Privilege};
     let mut out = Vec::new();
     let mut after = String::new();
@@ -112,7 +136,7 @@ pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
                 catalogs::target_in(app, &ctx.workspace.id, ctx.org(), &entry.parent_id).await?;
             let (catalog, _) =
                 catalogs::target_in(app, &ctx.workspace.id, ctx.org(), &schema.parent_id).await?;
-            let mut properties = serde_json::Map::new();
+            let mut properties = std::collections::BTreeMap::new();
             let mut required = Vec::new();
             for p in &definition.parameters {
                 let kind = match p.kind {
@@ -123,13 +147,25 @@ pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
                 };
                 properties.insert(
                     p.name.clone(),
-                    json!({"type":kind, "description":p.description}),
+                    FunctionProperty {
+                        kind,
+                        description: p.description.clone(),
+                    },
                 );
                 if p.required {
                     required.push(p.name.clone());
                 }
             }
-            out.push(json!({"name": format!("{}.{}.{}", catalog.name, schema.name, entry.name), "description":definition.description, "input_schema": {"type":"object", "properties":properties, "required":required, "additionalProperties":false}}));
+            out.push(FunctionTool {
+                name: format!("{}.{}.{}", catalog.name, schema.name, entry.name),
+                description: definition.description,
+                input_schema: FunctionInputSchema {
+                    kind: "object",
+                    properties,
+                    required,
+                    additional_properties: false,
+                },
+            });
             if out.len() == 200 {
                 return Ok(out);
             }

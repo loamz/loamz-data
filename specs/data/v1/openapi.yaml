@@ -698,10 +698,13 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/functions:
     get:
+      tags:
+      - functions
       summary: List callable functions
+      operationId: functions_list
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
@@ -711,59 +714,68 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    maxItems: 200
-                    items:
-                      type: object
-                      required:
-                      - name
-                      - description
-                      - input_schema
-                      properties:
-                        name:
-                          type: string
-                        description:
-                          type: string
-                        input_schema:
-                          type: object
+                $ref: '#/components/schemas/FunctionTools'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/functions/{id}/call:
     post:
+      tags:
+      - functions
       summary: Call a function as the caller
       description: Requires EXECUTE and the caller's own rights on every input. Arguments are limited to 64 KiB; at most eight calls per caller may be active.
+      operationId: functions_call
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - arguments
-              properties:
-                arguments:
-                  type: object
-                wait_s:
-                  type: integer
-                  minimum: 0
-                  maximum: 60
+              $ref: '#/components/schemas/Call'
+        required: true
       responses:
         '200':
           description: Finished function run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FunctionCall'
         '202':
           description: Function run is pending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FunctionCall'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/knowledge/{id}:
     get:
       tags:
@@ -10182,3 +10194,90 @@ components:
           type: string
         source_id:
           type: string
+    Call:
+      type: object
+      required:
+      - arguments
+      properties:
+        arguments:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        wait_s:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    FunctionCall:
+      type: object
+      required:
+      - id
+      - state
+      - result
+      - error
+      properties:
+        error:
+          type: string
+        id:
+          type: string
+        result:
+          description: The function's JSON value, or the SQL result object.
+        state:
+          type: string
+    FunctionInputSchema:
+      type: object
+      required:
+      - type
+      - properties
+      - required
+      - additionalProperties
+      properties:
+        additionalProperties:
+          type: boolean
+        properties:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FunctionProperty'
+          propertyNames:
+            type: string
+        required:
+          type: array
+          items:
+            type: string
+        type:
+          type: string
+    FunctionProperty:
+      type: object
+      required:
+      - type
+      - description
+      properties:
+        description:
+          type: string
+        type:
+          type: string
+    FunctionTool:
+      type: object
+      required:
+      - name
+      - description
+      - input_schema
+      properties:
+        description:
+          type: string
+        input_schema:
+          $ref: '#/components/schemas/FunctionInputSchema'
+        name:
+          type: string
+    FunctionTools:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FunctionTool'
