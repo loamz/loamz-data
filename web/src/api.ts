@@ -657,6 +657,7 @@ export interface PipelineRun {
   id: string;
   state: PipelineRunState;
   trigger: PipelineTrigger;
+  params?: Record<string, unknown> | null;
   started_ms: number;
   finished_ms?: number | null;
   duration_ms: number;
