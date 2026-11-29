@@ -95,7 +95,7 @@ fn hide_ungoverned() -> String {
 /// sidebar keeps a divider line once its links (settings, docs) are hidden: an empty block with a top border there is hidden too.
 const NO_VERSION: &str = r"<script>(function(){function go(){document.querySelectorAll('aside span').forEach(function(e){if(!e.children.length&&/^v?\d+\.\d+\.\d+/.test(e.textContent.trim()))e.style.display='none'});document.querySelectorAll('aside div').forEach(function(e){if(e.style.display!=='none'&&!e.innerText.trim()&&!e.querySelector('input')&&parseFloat(getComputedStyle(e).borderTopWidth)>0&&e.getBoundingClientRect().height<40)e.style.display='none'})}new MutationObserver(go).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',go)})();</script>";
 
-/// `MLflow` has two sides, GenAI and model training, with a switch in its sidebar. The console has a place for each, so the one asked for in the
+/// `MLflow` has two sides, `GenAI` and model training, with a switch in its sidebar. The console has a place for each, so the one asked for in the
 /// address is remembered where `MLflow` looks for it (its own links drop it), and the switch is not shown.
 const ONE_SIDE: &str = r"<script>(function(){var m=/[?&]workflowType=(genai|machine_learning)/.exec(location.hash);if(m){try{localStorage.setItem('mlflow.workflowType_v1',JSON.stringify(m[1]))}catch(e){}}function go(){document.querySelectorAll('aside [role=button]').forEach(function(b){if(b.textContent.trim()==='Model training'&&b.parentElement)b.parentElement.style.display='none'})}new MutationObserver(go).observe(document.documentElement,{childList:true,subtree:true});addEventListener('DOMContentLoaded',go)})();</script>";
 
