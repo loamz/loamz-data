@@ -59,6 +59,16 @@ const PipelineDetail = lazy(() => import("./screens/pipelines/PipelineDetail").t
 const AlertsList = lazy(() => import("./screens/alerts/AlertsList").then((m) => ({ default: m.AlertsList })));
 const AlertDetail = lazy(() => import("./screens/alerts/AlertDetail").then((m) => ({ default: m.AlertDetail })));
 
+/** The search at the top of the sidebar: a field with room below it; collapsed, one more icon in the column. */
+function SearchSlot({ ws }: { ws: string }) {
+  const collapsed = useSidebarCollapsed();
+  return (
+    <div className={collapsed ? "-mb-2 -mt-1" : "pb-2"}>
+      <GlobalSearch ws={ws} inSidebar />
+    </div>
+  );
+}
+
 function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () => void }) {
   if (collapsed) {
     return (
@@ -121,11 +131,12 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     icon: LucideIcon;
     active: boolean;
     show: boolean;
-    group: "top" | "sql" | "data" | "ai" | "agents" | "compute" | "admin";
+    group: "top" | "sql" | "ai" | "agents" | "compute" | "admin";
   }[] = [
     // Top
     { to: { screen: "files", ws }, label: "Workspace", icon: FolderTree, active: route.screen === "files", show: true, group: "top" },
     { to: { screen: "catalog", ws, id: null }, label: "Catalog", icon: Database, active: route.screen === "catalog", show: true, group: "top" },
+    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "runs", "run"].includes(route.screen), show: true, group: "top" },
 
     // Compute
     { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
@@ -137,7 +148,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
 
     // Data engineering
-    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     // The Agents app's chat, framed with its own sidebar; there only when its address is configured.
@@ -182,13 +192,10 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               </UserMenu>
             }
           >
-            <div className="pb-2">
-              <GlobalSearch ws={ws} inSidebar />
-            </div>
+            <SearchSlot ws={ws} />
             <SidebarGroup>{shown.filter((p) => p.group === "top").map(item)}</SidebarGroup>
             <SidebarGroup>{shown.filter((p) => p.group === "compute").map(item)}</SidebarGroup>
             <SidebarGroup label="BI">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
-            <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
             <SidebarGroup label="MODELS">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
             <SidebarGroup label="AGENTS">{shown.filter((p) => p.group === "agents").map(item)}</SidebarGroup>
           </Sidebar>

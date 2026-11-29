@@ -152,7 +152,8 @@ function MlflowFrame({ ws, first, said, genai }: { ws: string; first: string; sa
     );
   }
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    // `boxed`: MLflow draws its own second sidebar, so the panel around it has no line or notch of its own.
+    <div className="boxed flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           {state === "opening" ? (

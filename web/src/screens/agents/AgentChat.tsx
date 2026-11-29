@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { signOut, token } from "@/auth";
+import { readFrameTokens } from "@/theme";
 
 /** Where the Agents web app is served. Unset, there is no Chat entry and an agent's own page keeps its small box. */
 export const agentsChatUrl: string | null = ((import.meta.env.VITE_AGENTS_CHAT_URL as string | undefined) ?? "").replace(/\/$/, "") || null;
@@ -13,7 +14,7 @@ export function AgentChat({ ws }: { ws: string }) {
     let ready = false;
     const hand = async () => {
       const access = await token();
-      if (access && ready) frame.current?.contentWindow?.postMessage({ loamz: "agents-token", token: access, workspace: ws, dark: document.documentElement.classList.contains("dark") }, origin);
+      if (access && ready) frame.current?.contentWindow?.postMessage({ loamz: "agents-token", token: access, workspace: ws, dark: document.documentElement.classList.contains("dark"), tokens: readFrameTokens() }, origin);
     };
     const heard = (e: MessageEvent) => {
       if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;

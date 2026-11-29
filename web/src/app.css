@@ -26,12 +26,19 @@
 
 /* The one way a region scrolls: smooth, contained, and the bar never shifts the layout. */
 .scroll-area { overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; scrollbar-gutter: stable; }
-/* Match the Agents sidebar: pure white/black outer shell + framed main page on the right (MLflow style). */
-.workspace-shell {
-  --sidebar-bg: #ffffff;
+/* The three surfaces of the shell, defined once and handed to every framed tool: the first sidebar, the second sidebar (a step off the
+   first, so the two read as two) and the page itself (`--background`). */
+:root {
+  --shell-side: #ffffff;
+  --shell-side2: #e8eaf0;
 }
-:is([data-theme="dark"], .dark) .workspace-shell {
-  --sidebar-bg: #000000;
+:is([data-theme="dark"], .dark) {
+  --shell-side: #000000;
+  --shell-side2: #0a0a0a;
+}
+.workspace-shell {
+  --sidebar-bg: var(--shell-side);
+  --sidebar2-bg: var(--shell-side2);
 }
 .workspace-shell > div {
   background: var(--sidebar-bg);
@@ -67,6 +74,12 @@
      colour and what it opens is a rounded box inside. */
   .workspace-shell main:has(.boxed) {
     background: var(--sidebar-bg);
+    /* The tint of the second sidebar is the edge between the two: no line, no rounded notch. */
+    border-left: none;
+    border-radius: 0;
+  }
+  .boxed {
+    background: var(--sidebar2-bg);
   }
   .boxed > nav,
   .boxed > :first-child > div > div {

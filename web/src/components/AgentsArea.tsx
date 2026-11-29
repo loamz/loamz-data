@@ -64,13 +64,17 @@ export function AgentsArea({ ws, route, children }: { ws: string; route: Route; 
         >
           <div className={cn("-mt-2 hidden h-12 shrink-0 items-center md:flex", collapsed ? "justify-center" : "justify-between pl-3")}>
             {!collapsed && <span className="text-sm font-semibold">Agents</span>}
-            <Button variant="ghost" size="icon-sm" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggle}>
+            <Button variant="ghost" size="icon-sm" className={collapsed ? "size-8" : undefined} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggle}>
               <PanelLeft />
             </Button>
           </div>
-          {groups(ws, route).map((group) => (
-            <div key={group.label} className="flex gap-0.5 md:mb-3 md:flex-col">
-              {!collapsed && <p className="hidden px-3 pb-1 text-2xs font-medium tracking-wide text-muted md:block">{group.label}</p>}
+          {groups(ws, route).map((group, i) => (
+            <div key={group.label} className={cn("flex gap-0.5 md:flex-col", collapsed ? (i > 0 && "md:mt-2") : "md:mb-3")}>
+              {collapsed ? (
+                i > 0 && <hr className="mx-1 mb-1 hidden border-border md:block" />
+              ) : (
+                <p className="hidden px-3 pb-1 text-2xs font-medium tracking-wide text-muted md:block">{group.label}</p>
+              )}
               {group.entries.map((e) => (
                 <SidebarItem key={e.label} icon={e.icon} active={e.active} href={hrefOf(e.to)} onClick={navigate(e.to)}>
                   {e.label}
