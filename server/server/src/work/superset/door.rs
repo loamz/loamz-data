@@ -355,6 +355,20 @@ struct Exchange {
     to: Option<String>,
 }
 
+/// Is this a place the frame may be opened at again (a reload, a shared link)? A page the door passes, on this server. SQL Lab keeps its
+/// choice of database in the address, so it alone may carry a query, of plain names and values only.
+fn reopens(place: &str) -> bool {
+    let (path, query) = place.split_once('?').unwrap_or((place, ""));
+    let plain = query
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_=&.%-".contains(&b));
+    passed(path, &Method::GET)
+        && !path.starts_with('/')
+        && !path.contains("//")
+        && !path.contains('#')
+        && (query.is_empty() || (path == "sqllab/" && plain))
+}
+
 async fn exchange(
     State(app): State<Shared>,
     headers: HeaderMap,
@@ -366,17 +380,12 @@ async fn exchange(
             .filter(|t| !t.is_empty())
             .unwrap_or("superset/welcome/");
     let opening_sql = place.starts_with("loamz/sql?") && !place.contains('#');
-    let place = if opening_sql
-        || passed(place, &Method::GET)
-            && !place.starts_with('/')
-            && !place.contains("//")
-            && !place.contains('?')
-    {
+    let place = if opening_sql || reopens(place) {
         place
     } else {
         "superset/welcome/"
     };
-    let joint = if opening_sql { '&' } else { '?' };
+    let joint = if place.contains('?') { '&' } else { '?' };
     let dark = match q.dark.as_deref() {
         Some("true") => format!("{joint}dark=true"),
         Some("false") => format!("{joint}dark=false"),
@@ -718,4 +727,16 @@ pub fn routes() -> Routes {
         .put("/superset-ui/{*path}", door!(Method::PUT))
         .patch("/superset-ui/{*path}", door!(Method::PATCH))
         .delete("/superset-ui/{*path}", door!(Method::DELETE))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_reload_of_sql_lab_comes_back_to_it() {
+        assert!(super::reopens("sqllab/"));
+        assert!(super::reopens("sqllab/?dbid=1&catalog=nyc"));
+        assert!(!super::reopens("sqllab/?next=//evil.example"));
+        assert!(!super::reopens("dashboard/list/?x=1"));
+        assert!(!super::reopens("//evil.example"));
+    }
 }

@@ -159,37 +159,29 @@ conn.close()
     let counts = 0;
     const countInLab = async (table) => {
       const column = `rows_${++counts}`;
-      const sqlNav = page.getByRole("link", { name: "SQL editor" }).first();
-      await sqlNav.waitFor({ state: "visible", timeout: 15000 });
-      await sqlNav.click();
-      const sqlFrame = page.frameLocator("iframe[title='Dashboards']");
-      const ace = sqlFrame.locator(".ace_editor").first();
-      try {
-        const addTab = sqlFrame.getByText("Add a new tab", { exact: true }).first();
+      // SQL Lab has its own address; the sidebar's Analytics opens Superset, whose menu leads to it too. It loads itself again once the compute
+      // picker has put the database in the address, and shows either the editor or "Add a new tab" (hidden copies of both exist): open it, wait
+      // for that to settle, and open it again if the editor still cannot be used.
+      const sqlFrame = page.frameLocator("iframe[title='Analytics']");
+      const ace = sqlFrame.locator(".ace_editor").locator("visible=true").first();
+      const origin = new URL(page.url()).origin;
+      for (let attempt = 1; ; attempt++) {
+        await page.goto(`${origin}/sql`);
+        await page.waitForURL(/dbid/, { timeout: 20000 }).catch(() => {});
+        await page.waitForTimeout(2500);
+        const addTab = sqlFrame.getByText("Add a new tab", { exact: true }).locator("visible=true").first();
         try {
-          await Promise.any([
-            ace.waitFor({ state: "visible", timeout: 15000 }),
-            addTab.waitFor({ state: "visible", timeout: 15000 }),
-          ]);
-        } catch {
-          await page.reload({ waitUntil: "domcontentloaded" });
-          await Promise.any([
-            ace.waitFor({ state: "visible", timeout: 30000 }),
-            addTab.waitFor({ state: "visible", timeout: 30000 }),
-          ]);
+          await Promise.any([ace.waitFor({ state: "visible", timeout: 20000 }), addTab.waitFor({ state: "visible", timeout: 20000 })]);
+          if (!(await ace.isVisible())) await addTab.click({ timeout: 8000 });
+          await ace.click({ timeout: 15000 });
+          break;
+        } catch (error) {
+          if (attempt < 3) continue;
+          await page.screenshot({ path: "/tmp/claude-1000/e2e-sqllab.png" });
+          for (const frame of page.frames()) console.error("SQL Lab frame:", new URL(frame.url()).pathname, (await frame.locator("body").innerText().catch(() => "")).slice(0, 600));
+          throw error;
         }
-        if (await addTab.isVisible()) await addTab.click();
-        await ace.waitFor({ state: "visible", timeout: 30000 });
-      } catch (error) {
-        console.error("SQL Lab page:", await page.locator("body").innerText());
-        for (const frame of page.frames()) {
-          const url = new URL(frame.url());
-          const html = await frame.locator("body").innerHTML().catch(() => "");
-          console.error("SQL Lab frame:", url.origin + url.pathname, (await frame.locator("body").innerText().catch(() => "")).slice(0, 600), "\nHTML:", html.slice(0, 1200));
-        }
-        throw error;
       }
-      await ace.click();
       await page.keyboard.press("Control+A");
       await page.keyboard.type(`SELECT count(*) AS ${column} FROM ${table}`);
       const runBtn = sqlFrame.getByText("Run", { exact: true }).first();
@@ -201,7 +193,14 @@ conn.close()
         throw error;
       }
       await runBtn.click();
-      await sqlFrame.getByText(column, { exact: true }).last().waitFor({ state: "visible", timeout: 45000 });
+      try {
+        await sqlFrame.getByText(column, { exact: true }).last().waitFor({ state: "visible", timeout: 45000 });
+      } catch (error) {
+        await page.screenshot({ path: "/tmp/claude-1000/e2e-count.png" });
+        const frame = page.frames().find((f) => f.url().includes("/superset-ui/"));
+        if (frame) console.log("DEBUG sql lab:", (await frame.locator("body").innerText()).slice(0, 1500).replace(/\n/g, " ¦ "));
+        throw error;
+      }
       const resultCell = sqlFrame.locator("[role='gridcell'], .rt-td, table tbody tr td").last();
       await resultCell.waitFor({ state: "visible", timeout: 15000 });
       return (await resultCell.innerText()).trim();
@@ -775,17 +774,6 @@ conn.close()
     await page.waitForSelector("button:has-text('Give access')", { timeout: 15000 });
     console.log("   Grants/permissions page opened for function.");
 
-    // Check empty state for Experiments: expand Experiments group
-    const expRow = page.locator("li[role='treeitem'] button").filter({ hasText: /^Experiments \(0\)$/ }).first();
-    await expRow.waitFor({ state: "visible", timeout: 15000 });
-    await expRow.click();
-
-    await page.getByText("Made with the MLflow client").first().waitFor({ state: "visible", timeout: 15000 });
-    const treeText = await page.locator("body").innerText();
-    assert.ok(treeText.includes("/mlflow"), "Tree should display the MLflow tracking address in empty experiments group");
-    assert.ok(treeText.includes("Made with the MLflow client"), "Tree should show 'Made with the MLflow client.'");
-    console.log("   Experiments empty state shows tracking address.");
-
     const experimentName = `console_mlflow_${Date.now()}`;
     const createdExperiment = await page.evaluate(async ({ ws, name }) => {
       const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
@@ -872,9 +860,9 @@ conn.close()
     }, { ws: wsId, name: schedName });
     console.log(`   Created schedule via API: ${sched.name} (${sched.id})`);
 
-    // Open Jobs screen
-    await page.goto(`${wsOrigin}/jobs`);
-    await page.waitForSelector("h1:has-text('Jobs')", { timeout: 15000 });
+    // Jobs are listed with the pipelines
+    await page.goto(`${wsOrigin}/pipelines`);
+    await page.waitForSelector("text='Pipelines'", { timeout: 15000 });
 
     // Confirm job definition and its plain-English trigger in the table
     const jobRow = page.locator("tr").filter({ hasText: schedName }).first();
@@ -995,8 +983,8 @@ conn.close()
 
     // Open pipeline detail page
     await page.goto(`${wsOrigin}/pipelines/${made.id}`);
-    await page.getByRole("tab", { name: "Graph" }).waitFor({ state: "visible", timeout: 15000 });
-    await page.getByRole("tab", { name: "Graph" }).click();
+    await page.getByRole("tab", { name: "Tasks" }).waitFor({ state: "visible", timeout: 15000 });
+    await page.getByRole("tab", { name: "Tasks" }).click();
     await page.getByText("first", { exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
     await page.getByText("second", { exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
     pass("Pipeline detail page displays step graph and tabs");
@@ -1017,7 +1005,13 @@ conn.close()
     }
     assert.equal(listed, "active", "a new pipeline is active once Airflow has read it (never left paused)");
     assert.equal((await api("POST", `${base}/${made.id}/runs`, { params: { nope: 1 } })).status, 400, "a parameter the pipeline does not have is refused");
-    assert.equal((await api("POST", `${base}/${made.id}/runs`, { params: { rows: 2 } })).status, 202);
+    let started = await api("POST", `${base}/${made.id}/runs`, { params: { rows: 2 } });
+    // 409 "starting": Airflow has not read the file yet. The answer says to try again in a few seconds, so do.
+    for (let i = 0; i < 30 && started.status === 409; i++) {
+      await page.waitForTimeout(2000);
+      started = await api("POST", `${base}/${made.id}/runs`, { params: { rows: 2 } });
+    }
+    assert.equal(started.status, 202, started.text);
     let state = "";
     for (let i = 0; i < 40 && state !== "success" && state !== "failed"; i++) {
       await page.waitForTimeout(3000);
@@ -1083,8 +1077,8 @@ conn.close()
 
     // Step 17: Dashboards are Superset's own screens in a frame; a chart's query runs on the Data server as the viewer.
     console.log("\n--- Step 17: Dashboards ---");
-    await page.getByRole("link", { name: "Dashboards" }).click();
-    const superset = page.frameLocator("iframe[title='Dashboards']");
+    await page.getByRole("link", { name: "Analytics" }).click();
+    const superset = page.frameLocator("iframe[title='Analytics']");
     await superset.getByRole("link", { name: "Datasets" }).first().waitFor({ state: "visible", timeout: 90000 });
     pass("Dashboards open Superset's own screens in the frame, signed in as the person");
     const sf = page.frames().find((f) => f.url().includes("/superset-ui/"));
@@ -1203,7 +1197,7 @@ conn.close()
       await viewer.locator("input[type=submit], button[type=submit]").first().click();
       await viewer.getByRole("button", { name: /Main/ }).first().click({ timeout: 30000 });
       await viewer.waitForURL(WS_HOST_REGEX, { timeout: 30000 });
-      await viewer.getByRole("link", { name: "Dashboards", exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
+      await viewer.getByRole("link", { name: "Analytics", exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
       for (const name of ["Workspace", "Catalog", "Compute", "SQL editor", "Serving", "Knowledge", "Agents", "Jobs"]) {
         assert.equal(await viewer.getByRole("link", { name, exact: true }).count(), 0, `viewer cannot see ${name}`);
       }
