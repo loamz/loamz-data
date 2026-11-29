@@ -96,6 +96,43 @@ function formatNotify(notify: api.PipelineDefinition["notify"]): string {
   return notify;
 }
 
+/** A pipeline's labels, in the details panel: add by typing and Enter, remove with the x. */
+function Tags({ tags, canEdit, onChange }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const add = () => {
+    const tag = text.trim().toLowerCase().replace(/\s+/g, "-");
+    setText("");
+    if (tag && !tags.includes(tag)) void onChange([...tags, tag]);
+  };
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
+      {tags.map((t) => (
+        <Badge key={t} tone="neutral">
+          {t}
+          {canEdit && (
+            <button type="button" aria-label={`Remove tag ${t}`} className="cursor-pointer text-muted hover:text-danger" onClick={() => void onChange(tags.filter((x) => x !== t))}>
+              ×
+            </button>
+          )}
+        </Badge>
+      ))}
+      {!tags.length && !canEdit && <span className="text-xs text-muted">None</span>}
+      {canEdit && (
+        <input
+          aria-label="Add a tag"
+          value={text}
+          placeholder="Add…"
+          maxLength={40}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+          onBlur={add}
+          className="w-16 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
+        />
+      )}
+    </span>
+  );
+}
+
 export function PipelineDetail({
   ws,
   id,
@@ -352,6 +389,20 @@ export function PipelineDetail({
         </DetailRow>
         <DetailRow label="Max active">
           {pipeline.definition.max_active_runs ?? 1} concurrent
+        </DetailRow>
+        <DetailRow label="Tags">
+          <Tags
+            tags={pipeline.definition.tags ?? []}
+            canEdit={canEdit}
+            onChange={async (tags) => {
+              try {
+                await api.savePipeline(ws, id, { ...pipeline.definition, tags });
+                pipelineLoad.reload();
+              } catch (e) {
+                toast.error("Could not save the tags", (e as Error).message);
+              }
+            }}
+          />
         </DetailRow>
         <DetailRow label="Notify">
           <span className="text-xs text-muted">{formatNotify(pipeline.definition.notify)}</span>

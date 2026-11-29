@@ -60,6 +60,8 @@ function cleanDefinition(def: PipelineDefinition): PipelineDefinition {
     ...(def.max_active_runs && def.max_active_runs !== 1 ? { max_active_runs: def.max_active_runs } : {}),
     ...(def.params?.length ? { params: def.params } : {}),
     ...(def.notify ? { notify: def.notify } : {}),
+    ...(def.webhook_ref ? { webhook_ref: def.webhook_ref } : {}),
+    ...(def.tags?.length ? { tags: def.tags } : {}),
     steps,
   };
 }

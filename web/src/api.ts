@@ -603,6 +603,9 @@ export interface PipelineDefinition {
   max_active_runs?: number;
   params?: PipelineParam[];
   notify?: string | string[] | null;
+  webhook_ref?: string | null;
+  /** Short labels to group and filter by. */
+  tags?: string[];
   steps: PipelineStep[];
 }
 export const getPipeline = (ws: string, id: string) => json<{ id: string; name: string; owner: string; definition: PipelineDefinition }>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
@@ -647,6 +650,7 @@ export interface PipelineSummary {
   recent_runs?: PipelineRunState[];
   /** Runs that failed in the last 24 hours, however it went since. */
   failed_runs_24h?: number;
+  tags?: string[];
   next_run_ms: number | null;
 }
 

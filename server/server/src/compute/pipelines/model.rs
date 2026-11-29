@@ -36,7 +36,20 @@ pub struct Definition {
     /// Values a run may be given; a SQL step names one as `${name}`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
+    /// Short labels people group and filter pipelines by (`prod`, `team:sales`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub steps: Vec<Step>,
+}
+
+const MAX_TAGS: usize = 10;
+
+/// A tag is short and plain: lower case letters, digits, and `-`, `_`, `.`, `:`.
+fn valid_tag(tag: &str) -> bool {
+    (1..=40).contains(&tag.len())
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.:".contains(&b))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -629,6 +642,11 @@ pub fn validate(definition: &Definition) -> Result<(), String> {
     if definition.description.len() > 500 {
         return Err("the description is too long".into());
     }
+    if definition.tags.len() > MAX_TAGS || !definition.tags.iter().all(|t| valid_tag(t)) {
+        return Err(format!(
+            "at most {MAX_TAGS} tags, each 1 to 40 of a-z, 0-9, - _ . :"
+        ));
+    }
     if definition
         .schedule
         .as_deref()
@@ -816,6 +834,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tags_are_short_and_plain() {
+        for ok in ["prod", "team:sales", "v1.2_x-y"] {
+            assert!(valid_tag(ok), "{ok}");
+        }
+        for bad in ["", "Prod", "a b", "<x>", &"a".repeat(41)] {
+            assert!(!valid_tag(bad), "{bad}");
+        }
+    }
+
     fn pipeline(steps: Vec<Step>) -> Definition {
         Definition {
             description: String::new(),
@@ -824,6 +852,7 @@ mod tests {
             webhook_ref: None,
             max_active_runs: None,
             params: Vec::new(),
+            tags: Vec::new(),
             steps,
         }
     }

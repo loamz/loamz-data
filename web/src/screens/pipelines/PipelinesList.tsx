@@ -11,6 +11,7 @@ import {
   Search,
   Trash2,
   Upload,
+  Star,
   Workflow,
 } from "lucide-react";
 import {
@@ -59,6 +60,7 @@ type UnifiedRow = {
   recentRuns: api.PipelineLastRun[];
   /** Runs that failed in the last 24 hours. */
   failed24: number;
+  tags: string[];
   raw: PipelineSummary | Schedule;
 };
 
@@ -294,7 +296,7 @@ export function PipelinesList({
       return "all";
     }
   });
-  const [stateFilter, setStateFilter] = useState<"all" | "failed" | "mine" | "active" | "paused">(() => {
+  const [stateFilter, setStateFilter] = useState<"all" | "failed" | "mine" | "active" | "paused" | "favorites">(() => {
     try {
       return JSON.parse(sessionStorage.getItem(filterKey) ?? "{}").state ?? "all";
     } catch {
@@ -364,6 +366,7 @@ export function PipelinesList({
         nextRunLabel: nextRunToEnglish(p.next_run_ms, p.paused),
         recentRuns: recent.slice(0, 5),
         failed24: p.failed_runs_24h ?? 0,
+        tags: p.tags ?? [],
         raw: p,
       };
     });
@@ -379,6 +382,7 @@ export function PipelinesList({
       nextRunLabel: s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused",
       recentRuns: [],
       failed24: 0,
+      tags: [],
       raw: s,
     }));
     return [...pRows, ...jRows].sort((a, b) => a.name.localeCompare(b.name));
@@ -395,19 +399,43 @@ export function PipelinesList({
     return { total: rows.length, running, failed };
   }, [rows]);
 
+  // Favourites are this person's own, on this browser: a convenience, nothing anyone else sees.
+  const favKey = `loamz.pipelines.favorites.${ws}`;
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(favKey) ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  });
+  const toggleFavorite = (id: string) =>
+    setFavorites((was) => {
+      const next = was.includes(id) ? was.filter((x) => x !== id) : [...was, id];
+      try {
+        localStorage.setItem(favKey, JSON.stringify(next));
+      } catch {
+        /* a private window keeps them for this visit only */
+      }
+      return next;
+    });
+  const [tag, setTag] = useState("");
+  const allTags = useMemo(() => [...new Set(rows.flatMap((r) => r.tags))].sort(), [rows]);
+
   const filtered = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     return rows.filter((r) => {
       if (typeFilter !== "all" && r.kind !== typeFilter) return false;
+      if (tag && !r.tags.includes(tag)) return false;
+      if (stateFilter === "favorites" && !favorites.includes(r.id)) return false;
       // "Failed" is what an engineer asks in the morning: did anything fail lately, even if a later run went well.
       if (stateFilter === "failed" && r.recentRuns[0]?.state !== "failed" && r.failed24 === 0) return false;
       if (stateFilter === "mine" && !isMine(r.owner, me)) return false;
       if (stateFilter === "active" && r.paused) return false;
       if (stateFilter === "paused" && !r.paused) return false;
       if (!q) return true;
-      return r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q);
+      return r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q) || r.tags.some((t) => t.includes(q));
     });
-  }, [rows, filterText, typeFilter, stateFilter, me]);
+  }, [rows, filterText, typeFilter, stateFilter, me, tag, favorites]);
 
   const isPipelineRecord = (row: UnifiedRow): boolean => "steps" in row.raw;
 
@@ -667,6 +695,7 @@ export function PipelinesList({
                     { value: "active", label: "Active" },
                     { value: "paused", label: "Paused" },
                     { value: "mine", label: "Mine" },
+                    { value: "favorites", label: "Favorites" },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -683,6 +712,9 @@ export function PipelinesList({
               </div>
             </div>
 
+            {allTags.length > 0 && (
+              <Select aria-label="Tag" size="sm" className="w-36" value={tag || "__all"} onValueChange={(v) => setTag(v === "__all" ? "" : v)} options={[{ value: "__all", label: "All tags" }, ...allTags.map((t) => ({ value: t, label: t }))]} />
+            )}
             <span className="text-xs text-muted">
               {filtered.length} {filtered.length === 1 ? "item" : "items"}
             </span>
@@ -729,9 +761,28 @@ export function PipelinesList({
                         className="h-10 cursor-pointer transition-colors hover:bg-card-hover/60"
                       >
                         <td className="py-2 pr-4">
-                          <div className="flex flex-col">
-                            <span className="font-medium text-foreground">{row.name}</span>
-                            <span className="truncate font-mono text-2xs text-muted">{row.path}</span>
+                          <div className="flex items-start gap-2">
+                            <button
+                              type="button"
+                              aria-label={favorites.includes(row.id) ? `Remove ${row.name} from favorites` : `Add ${row.name} to favorites`}
+                              aria-pressed={favorites.includes(row.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleFavorite(row.id);
+                              }}
+                              className={`mt-0.5 cursor-pointer rounded p-0.5 ${favorites.includes(row.id) ? "text-warning" : "text-muted/50 hover:text-foreground"}`}
+                            >
+                              <Star className="size-3.5" fill={favorites.includes(row.id) ? "currentColor" : "none"} />
+                            </button>
+                            <div className="flex min-w-0 flex-col">
+                              <span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+                                {row.name}
+                                {row.tags.map((t) => (
+                                  <Badge key={t} tone="neutral">{t}</Badge>
+                                ))}
+                              </span>
+                              <span className="truncate font-mono text-2xs text-muted">{row.path}</span>
+                            </div>
                           </div>
                         </td>
                         <td className="py-2 pr-4 whitespace-nowrap">

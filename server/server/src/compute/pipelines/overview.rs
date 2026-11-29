@@ -112,6 +112,7 @@ pub struct PipelineSummaryItem {
     pub state: &'static str,
     pub paused: bool,
     pub steps: usize,
+    pub tags: Vec<String>,
     pub last_run: Option<LastRunSummary>,
     /// The states of the newest runs (`success`, `failed`, `running`, `queued`), newest first, for the dots in the list.
     pub recent_runs: Vec<String>,
@@ -166,6 +167,7 @@ async fn list_pipelines(
     .await?;
 
     let mut visible = Vec::new();
+    let mut tags: HashMap<String, Vec<String>> = HashMap::new();
     for row in rows {
         let id: String = row.try_get("id")?;
         let Ok((_, target)) = catalogs::target_in(&app, ws, ctx.org(), &id).await else {
@@ -196,6 +198,9 @@ async fn list_pipelines(
         let schedule = definition.as_ref().and_then(|d| d.schedule.clone());
         let steps = definition.as_ref().map_or(0, |d| d.steps.len());
         let path = format!("{catalog_name}.{schema_name}.{name}");
+        if let Some(d) = &definition {
+            tags.insert(id.clone(), d.tags.clone());
+        }
 
         visible.push((
             id,
@@ -368,6 +373,7 @@ async fn list_pipelines(
             }
         }
 
+        let tags = tags.remove(&id).unwrap_or_default();
         items.push(PipelineSummaryItem {
             id,
             name,
@@ -378,6 +384,7 @@ async fn list_pipelines(
             state,
             paused,
             steps,
+            tags,
             last_run,
             recent_runs: recent.get(&dag).cloned().unwrap_or_default(),
             failed_runs_24h: failed_day.get(&dag).copied().unwrap_or(0),
