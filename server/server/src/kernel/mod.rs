@@ -10,6 +10,7 @@ pub mod editors;
 pub mod error;
 pub mod http;
 pub mod models;
+pub mod openapi;
 pub mod places;
 pub mod rate_limit;
 pub mod secrets;

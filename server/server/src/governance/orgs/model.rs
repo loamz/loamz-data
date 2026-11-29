@@ -12,7 +12,10 @@ pub struct Org {
     pub suspended: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// The limits of an organization; one that is missing means the server's default.
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
 pub struct Entitlements {
     pub max_active_runs: Option<i64>,
     pub max_storage_locations: Option<i64>,

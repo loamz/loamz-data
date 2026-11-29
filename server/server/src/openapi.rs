@@ -1,0 +1,33 @@
+//! The server's `OpenAPI` document, put together from each area's own annotations (`#[utoipa::path]` on its handlers).
+//! `specs/data/v1/openapi.yaml` is what `refresh` makes of the committed text and these annotations; a test holds the two equal.
+
+use utoipa::OpenApi as _;
+use yaml_serde::Value;
+
+use crate::{governance, kernel::openapi::overlay};
+
+/// The hand-written document, as committed. It shrinks as areas move to annotations.
+pub const COMMITTED: &str = include_str!("../../../specs/data/v1/openapi.yaml");
+
+/// Every area's annotations in one document.
+#[must_use]
+pub fn generated() -> utoipa::openapi::OpenApi {
+    let mut doc = governance::orgs::api::Doc::openapi();
+    doc.info = utoipa::openapi::InfoBuilder::new()
+        .title("Loamz Data")
+        .version("1.0.0")
+        .build();
+    doc
+}
+
+/// The committed document with every generated operation over its hand-written one.
+///
+/// # Errors
+/// The committed text is not YAML, or a generated document cannot be written as YAML.
+pub fn refreshed() -> Result<Value, String> {
+    let mut committed: Value = yaml_serde::from_str(COMMITTED).map_err(|e| e.to_string())?;
+    let text = generated().to_yaml().map_err(|e| e.to_string())?;
+    let made: Value = yaml_serde::from_str(&text).map_err(|e| e.to_string())?;
+    overlay(&mut committed, &made);
+    Ok(committed)
+}

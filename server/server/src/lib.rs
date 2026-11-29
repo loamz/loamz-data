@@ -6,6 +6,7 @@ pub mod compute;
 pub mod governance;
 pub mod kernel;
 pub mod metrics;
+pub mod openapi;
 pub mod storage;
 pub mod work;
 
