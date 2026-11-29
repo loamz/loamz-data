@@ -344,7 +344,12 @@ export function PipelinesList({
 
   const rows: UnifiedRow[] = useMemo(() => {
     const pRows: UnifiedRow[] = (pipelinesLoad.data ?? []).map((p) => {
-      const recent = p.recent_runs?.length ? p.recent_runs : p.last_run ? [p.last_run] : [];
+      // The newest state is the last run (it knows when it started); the older ones are only states.
+      const recent: api.PipelineLastRun[] = p.recent_runs?.length
+        ? p.recent_runs.map((state, i) => (i === 0 && p.last_run ? { ...p.last_run, state } : { id: `${p.id}-${i}`, state, started_ms: 0, duration_ms: 0 }))
+        : p.last_run
+          ? [p.last_run]
+          : [];
       return {
         kind: p.steps <= 1 ? "job" : "pipeline",
         id: p.id,
