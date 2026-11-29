@@ -2,9 +2,10 @@
 
 import { agentsFetch } from "./agents";
 
-export type StepKind = "agent" | "approval" | "branch" | "wait" | "set";
+export type StepKind = "agent" | "pipeline" | "approval" | "branch" | "wait" | "set";
 export const STEP_KINDS: { kind: StepKind; label: string; blurb: string }[] = [
   { kind: "agent", label: "Agent", blurb: "An agent does something and answers" },
+  { kind: "pipeline", label: "Pipeline", blurb: "Runs a Data pipeline and waits for it" },
   { kind: "approval", label: "Approval", blurb: "Waits until a person says yes or no" },
   { kind: "branch", label: "Branch", blurb: "Goes one way or the other by a condition" },
   { kind: "wait", label: "Wait", blurb: "Pauses for a while" },
@@ -24,6 +25,9 @@ export type Step = {
   timeout_s?: number;
   agent?: string;
   prompt?: string;
+  /** The Data pipeline's id, and the values it runs with (text may hold {{params.x}} or {{steps.id.result.y}}). */
+  pipeline?: string;
+  params?: Record<string, string | number | boolean | null>;
   approvers?: string[];
   seconds?: number;
   when?: Expr;

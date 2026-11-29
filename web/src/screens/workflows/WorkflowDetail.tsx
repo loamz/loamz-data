@@ -2,6 +2,7 @@ import { MoreHorizontal, Pause, Play, Plus, Rocket, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react";
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Input, Menu, MenuContent, MenuItem, Page, Tabs, TabsList, TabsTrigger, MenuTrigger, confirmAction, toast } from "@/design";
 import { listAgents } from "@/agents";
+import * as api from "@/api";
 import { go, type WorkflowTab } from "@/route";
 import { deleteWorkflow, getWorkflow, publish, renameWorkflow, saveDraft, setStatus, startRun, validateDraft, versions, type Definition, type Workflow } from "@/workflows";
 import { Editor } from "./Editor";
@@ -20,7 +21,9 @@ export function WorkflowDetail({ base, ws, id, tab, run }: { base: string; ws: s
   const [running, setRunning] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const w = flow.data;
-  const names = useMemo(() => Object.fromEntries((agents.data ?? []).map((a) => [a.id, a.name])), [agents.data]);
+  const pipelines = useData(() => api.listPipelines(ws), `${ws}-pipelines`);
+  // What the step cards call things: agents and pipelines by their names, not their ids.
+  const names = useMemo(() => Object.fromEntries([...(agents.data ?? []).map((a) => [a.id, a.name]), ...(pipelines.data ?? []).map((p) => [p.id, p.name])]), [agents.data, pipelines.data]);
   const back = () => go({ screen: "workflows", ws, id: null, tab: "steps", run: null });
   const to = (t: WorkflowTab) => go({ screen: "workflows", ws, id, tab: t, run: null });
 

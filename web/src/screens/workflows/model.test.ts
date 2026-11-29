@@ -48,6 +48,15 @@ describe("words", () => {
   });
 });
 
+describe("a pipeline step", () => {
+  it("starts with an hour to finish and asks for a pipeline", () => {
+    const made = newStep([], "pipeline", null);
+    expect(made.timeout_s).toBe(3600);
+    expect(problems({ name: "w", params: {}, steps: [made] })).toEqual(["Step pipeline: choose a pipeline."]);
+    expect(summary({ ...made, pipeline: "p1" }, { p1: "nightly" })).toBe("nightly");
+  });
+});
+
 describe("problems", () => {
   it("names what the server would refuse", () => {
     expect(problems({ name: "w", params: {}, steps: [] })).toEqual(["Add a first step."]);

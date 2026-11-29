@@ -1,10 +1,10 @@
-import { Bot, GitBranch, Hourglass, Plus, ShieldCheck, Variable, type LucideIcon } from "lucide-react";
+import { Bot, GitBranch, Hourglass, Plus, ShieldCheck, Variable, Workflow as PipelineIcon, type LucideIcon } from "lucide-react";
 import { useMemo } from "react";
 import { cn } from "@/design";
 import { layout, summary } from "@/screens/workflows/model";
 import type { Step, StepKind, StepOutcome } from "@/workflows";
 
-export const kindIcon: Record<StepKind, LucideIcon> = { agent: Bot, approval: ShieldCheck, branch: GitBranch, wait: Hourglass, set: Variable };
+export const kindIcon: Record<StepKind, LucideIcon> = { agent: Bot, pipeline: PipelineIcon, approval: ShieldCheck, branch: GitBranch, wait: Hourglass, set: Variable };
 const W = 200;
 const H = 60;
 const GX = 56;

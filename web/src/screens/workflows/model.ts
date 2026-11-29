@@ -37,6 +37,8 @@ export function summary(s: Step, agents: Record<string, string> = {}): string {
   switch (s.kind) {
     case "agent":
       return `${agents[s.agent ?? ""] ?? (s.agent || "no agent")}${s.prompt ? `: ${s.prompt}` : ""}`;
+    case "pipeline":
+      return agents[s.pipeline ?? ""] ?? (s.pipeline ? "a Data pipeline" : "no pipeline");
     case "approval":
       // A count, not the ids: the names are in the step's panel and in the run view.
       return s.approvers?.length ? `${s.approvers.length} ${s.approvers.length === 1 ? "approver" : "approvers"}` : "no approver";
@@ -67,6 +69,8 @@ export function newStep(steps: Step[], kind: StepKind, after: string | null, age
   const base: Step = { id: freshId(steps, kind), kind, needs: after ? [after] : [] };
   if (kind === "agent") return { ...base, agent, prompt: "" };
   if (kind === "approval") return { ...base, approvers: [] };
+  // A pipeline takes longer than the usual five minutes: an hour unless the person says otherwise.
+  if (kind === "pipeline") return { ...base, pipeline: "", params: {}, timeout_s: 3600 };
   if (kind === "wait") return { ...base, seconds: 60 };
   if (kind === "branch") return { ...base, when: { op: "eq", args: [{ ref: "params.x" }, true] }, then: [], otherwise: [] };
   return { ...base, value: "" };
@@ -129,6 +133,7 @@ export function problems(d: Definition): string[] {
     if (ids.has(s.id)) out.push(`Two steps are called “${s.id}”.`);
     ids.add(s.id);
     if (s.kind === "agent" && !s.agent) out.push(`Step ${s.id}: choose an agent.`);
+    if (s.kind === "pipeline" && !s.pipeline) out.push(`Step ${s.id}: choose a pipeline.`);
     if (s.kind === "approval" && !s.approvers?.length) out.push(`Step ${s.id}: name who may approve.`);
     if (s.kind === "branch" && !(s.then?.length || s.otherwise?.length)) out.push(`Step ${s.id}: say which steps it chooses between.`);
   }

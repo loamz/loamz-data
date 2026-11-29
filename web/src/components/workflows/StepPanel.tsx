@@ -119,6 +119,33 @@ function Pick({ title, hint, options, chosen, onChange }: { title: string; hint?
   );
 }
 
+/** Which pipeline, and what it is run with: the pipeline's own parameters, each a value or a reference to the workflow's. */
+function PipelineFields({ ws, step, set }: { ws: string; step: Step; set: (patch: Partial<Step>) => void }) {
+  const list = useLoad(() => api.listPipelines(ws), ws);
+  const chosen = useLoad(() => (step.pipeline ? api.getPipelineDetail(ws, step.pipeline) : Promise.resolve(null)), `${ws}:${step.pipeline ?? ""}`);
+  const params = chosen.data?.definition.params ?? [];
+  return (
+    <>
+      <Field label="Pipeline" hint={list.data && !list.data.length ? "There is no pipeline you can see: make one under Pipelines." : "It runs as this workflow's run, and needs the right to run it."}>
+        <Select value={step.pipeline ?? ""} onValueChange={(pipeline) => set({ pipeline, params: {} })} options={(list.data ?? []).map((p) => ({ value: p.id, label: p.path }))} placeholder={list.loading ? "Loading…" : "Choose a pipeline"} />
+      </Field>
+      {params.map((p) => (
+        <Field key={p.name} label={p.name} hint={p.default !== undefined ? `Left empty: ${String(p.default)}` : "Required. A value, or {{params.name}}."}>
+          <Input
+            value={String(step.params?.[p.name] ?? "")}
+            onChange={(e) => {
+              const next = { ...step.params };
+              if (e.target.value) next[p.name] = e.target.value;
+              else delete next[p.name];
+              set({ params: next });
+            }}
+          />
+        </Field>
+      ))}
+    </>
+  );
+}
+
 /** The workspace's people and groups to tick, and anyone else added by id. Only the ones chosen see the request. */
 function Approvers({ ws, chosen, onChange }: { ws: string; chosen: string[]; onChange: (approvers: string[]) => void }) {
   const members = useLoad(() => api.members(ws).catch(() => [] as api.Member[]), ws);
@@ -196,6 +223,7 @@ export function StepPanel({
           </Field>
         </>
       )}
+      {step.kind === "pipeline" && <PipelineFields ws={ws} step={step} set={set} />}
       {step.kind === "approval" && (
         <Approvers ws={ws} chosen={step.approvers ?? []} onChange={(approvers) => set({ approvers })} />
       )}
