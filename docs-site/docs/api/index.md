@@ -8,7 +8,6 @@ Loamz Data exposes a versioned REST API at `/api/v1` adhering strictly to RFC 94
 |---|---|---|
 | [Agent](agent.md) | 7 | Endpoints for `agent` |
 | [Airflow](airflow.md) | 2 | Endpoints for `airflow` |
-| [Airflow-Ui](airflow-ui.md) | 7 | Endpoints for `airflow-ui` |
 | [Auth](auth.md) | 1 | Endpoints for `auth` |
 | [Healthz](healthz.md) | 1 | Endpoints for `healthz` |
 | [Ide](ide.md) | 1 | Endpoints for `ide` |

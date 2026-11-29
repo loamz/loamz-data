@@ -4,7 +4,7 @@
 //! structure (ids, order, retries, schedule); what a step runs stays here and is read when the step is dispatched, so nothing a person types
 //! ever reaches Airflow's own parser.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,9 @@ pub const MAX_STEPS: usize = 50;
 pub const MAX_EDGES: usize = 200;
 pub const MAX_SQL: usize = 16 * 1024;
 pub const MAX_RETRIES: u8 = 5;
+pub const MAX_PARAMS: usize = 20;
+pub const MAX_ACTIVE_RUNS: u8 = 16;
+pub const MAX_TEXT_PARAM: usize = 1000;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +30,180 @@ pub struct Definition {
     /// Optional webhook secret reference when a pipeline run fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_ref: Option<String>,
+    /// How many runs of this pipeline may go at the same time (default 1, at most 16); more wait their turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_active_runs: Option<u8>,
+    /// Values a run may be given; a SQL step names one as `${name}`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Param>,
     pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ParamType {
+    String,
+    Number,
+    Boolean,
+    Date,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Param {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: ParamType,
+    /// Used when a run is not given the value; without one the value is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+/// A value is checked against its type: text of 1000 characters at most without control characters, a finite number, a true or false, or a day as
+/// `YYYY-MM-DD` that exists.
+fn check_value(kind: ParamType, value: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    match (kind, value) {
+        (ParamType::String, Value::String(text)) => {
+            if text.chars().count() > MAX_TEXT_PARAM || text.chars().any(char::is_control) {
+                return Err(format!(
+                    "text of at most {MAX_TEXT_PARAM} characters, with no control characters"
+                ));
+            }
+            Ok(())
+        }
+        (ParamType::Number, Value::Number(n)) if n.as_f64().is_some_and(f64::is_finite) => Ok(()),
+        (ParamType::Boolean, Value::Bool(_)) => Ok(()),
+        (ParamType::Date, Value::String(day)) => valid_day(day)
+            .then_some(())
+            .ok_or_else(|| "a day written YYYY-MM-DD".to_owned()),
+        (ParamType::String, _) => Err("text".into()),
+        (ParamType::Number, _) => Err("a number".into()),
+        (ParamType::Boolean, _) => Err("true or false".into()),
+        (ParamType::Date, _) => Err("a day written YYYY-MM-DD".into()),
+    }
+}
+
+fn valid_day(day: &str) -> bool {
+    let b = day.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| day[r].parse::<u32>().ok();
+    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else {
+        return false;
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&d) && y >= 1
+}
+
+/// The values a run goes with: what it was given (checked against each type) and the defaults for the rest.
+///
+/// # Errors
+/// A value the pipeline does not declare, of the wrong type, or missing without a default; the message says which.
+pub fn resolve_params(
+    definition: &Definition,
+    given: &serde_json::Map<String, serde_json::Value>,
+) -> Result<BTreeMap<String, serde_json::Value>, String> {
+    if let Some(unknown) = given
+        .keys()
+        .find(|k| !definition.params.iter().any(|p| &p.name == *k))
+    {
+        return Err(format!("this pipeline has no parameter {unknown}"));
+    }
+    let mut values = BTreeMap::new();
+    for param in &definition.params {
+        let value = given
+            .get(&param.name)
+            .or(param.default.as_ref())
+            .ok_or_else(|| format!("parameter {} needs a value", param.name))?;
+        check_value(param.kind, value)
+            .map_err(|want| format!("parameter {} must be {want}", param.name))?;
+        values.insert(param.name.clone(), value.clone());
+    }
+    Ok(values)
+}
+
+/// A value as the SQL literal of its type: text between quotes with quotes doubled, a number as it is, true or false, a day as a `DATE`. Nothing
+/// a person gives is ever text of the statement itself.
+#[must_use]
+pub fn sql_literal(kind: ParamType, value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match (kind, value) {
+        (ParamType::String, Value::String(text)) => format!("'{}'", text.replace('\'', "''")),
+        (ParamType::Date, Value::String(day)) => format!("DATE '{day}'"),
+        (_, other) => other.to_string(),
+    }
+}
+
+/// Every `${name}` in `sql`, in order. A `${` that does not close or names something that is not a parameter name is an error.
+fn placeholders(sql: &str) -> Result<Vec<&str>, String> {
+    let mut found = Vec::new();
+    let mut rest = sql;
+    while let Some(at) = rest.find("${") {
+        let after = &rest[at + 2..];
+        let end = after
+            .find('}')
+            .ok_or_else(|| "a ${ is not closed".to_owned())?;
+        let name = &after[..end];
+        if !valid_param_name(name) {
+            return Err(format!("${{{name}}} is not a parameter name"));
+        }
+        found.push(name);
+        rest = &after[end + 1..];
+    }
+    Ok(found)
+}
+
+/// The statement with each `${name}` written as the literal of its value.
+///
+/// # Errors
+/// A placeholder that names no declared parameter.
+pub fn substitute(
+    definition: &Definition,
+    sql: &str,
+    values: &BTreeMap<String, serde_json::Value>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let end = after
+            .find('}')
+            .ok_or_else(|| "a ${ is not closed".to_owned())?;
+        let name = &after[..end];
+        let param = definition
+            .params
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| format!("${{{name}}} names no parameter"))?;
+        let value = values
+            .get(name)
+            .ok_or_else(|| format!("parameter {name} has no value"))?;
+        out.push_str(&sql_literal(param.kind, value));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn valid_param_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.len() <= 40
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -35,24 +211,24 @@ pub struct Definition {
 pub struct Step {
     pub id: String,
     pub kind: StepKind,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub retries: u8,
     /// `sql`: the statement. `job`: nothing. `import`: nothing.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sql: String,
     /// `job`: the Python file to run, `catalog.schema.volume/path/to/file.py`. `import`: the file to read, the same way.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub file: String,
     /// `job`: the volume that keeps what it leaves, `catalog.schema.volume`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub output: String,
     /// `import`: the table to make or add to, `catalog.schema.table`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub target: String,
     /// `import`: `create` (default), `append` or `replace`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mode: String,
     /// `check`: condition expected on the result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,6 +245,11 @@ pub struct Step {
     /// `ingest`: key column for `merge` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -473,6 +654,13 @@ pub fn validate(definition: &Definition) -> Result<(), String> {
     if has_cycle(&definition.steps) {
         return Err("the steps depend on each other in a circle".into());
     }
+    if definition
+        .max_active_runs
+        .is_some_and(|n| n == 0 || n > MAX_ACTIVE_RUNS)
+    {
+        return Err(format!("runs at the same time: 1 to {MAX_ACTIVE_RUNS}"));
+    }
+    validate_params(definition)?;
     if let Some(webhook_ref) = &definition.webhook_ref
         && webhook_ref.trim().is_empty()
     {
@@ -489,6 +677,47 @@ pub fn validate(definition: &Definition) -> Result<(), String> {
                 if to.is_empty() || to.iter().any(|e| e.trim().is_empty()) {
                     return Err("email notification needs at least one recipient address".into());
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_params(definition: &Definition) -> Result<(), String> {
+    if definition.params.len() > MAX_PARAMS {
+        return Err(format!("a pipeline has at most {MAX_PARAMS} parameters"));
+    }
+    let mut names = HashSet::new();
+    for param in &definition.params {
+        if !valid_param_name(&param.name) {
+            return Err(format!(
+                "parameter {:?}: letters, digits and _, starting with a letter (40 at most)",
+                param.name
+            ));
+        }
+        if !names.insert(param.name.as_str()) {
+            return Err(format!("two parameters are named {}", param.name));
+        }
+        match &param.default {
+            Some(default) => check_value(param.kind, default)
+                .map_err(|want| format!("the default of {} must be {want}", param.name))?,
+            // Nobody gives a scheduled run its values.
+            None if definition.schedule.is_some() => {
+                return Err(format!(
+                    "parameter {} needs a default: a schedule starts runs with no values",
+                    param.name
+                ));
+            }
+            None => {}
+        }
+    }
+    for step in &definition.steps {
+        for name in placeholders(&step.sql).map_err(|e| format!("step {}: {e}", step.id))? {
+            if !names.contains(name) {
+                return Err(format!(
+                    "step {} uses ${{{name}}}, which is not a parameter of this pipeline",
+                    step.id
+                ));
             }
         }
     }
@@ -539,8 +768,11 @@ pub fn airflow_file(securable_id: &str, definition: &Definition) -> String {
         ),
         "start_date: 2026-01-01T00:00:00+00:00".to_owned(),
         "catchup: false".to_owned(),
-        "max_active_runs: 1".to_owned(),
-        "is_paused_upon_creation: true".to_owned(),
+        format!(
+            "max_active_runs: {}",
+            definition.max_active_runs.unwrap_or(1)
+        ),
+        "is_paused_upon_creation: false".to_owned(),
         "tasks:".to_owned(),
     ];
     for step in &definition.steps {
@@ -590,6 +822,8 @@ mod tests {
             schedule: None,
             notify: None,
             webhook_ref: None,
+            max_active_runs: None,
+            params: Vec::new(),
             steps,
         }
     }
@@ -785,5 +1019,90 @@ mod tests {
                 .count(),
             2
         );
+    }
+    fn with_params(sql: &str) -> Definition {
+        let mut d = pipeline(vec![step("a", &[])]);
+        d.steps[0].sql = sql.into();
+        d.params = vec![
+            Param {
+                name: "day".into(),
+                kind: ParamType::Date,
+                default: None,
+                description: String::new(),
+            },
+            Param {
+                name: "who".into(),
+                kind: ParamType::String,
+                default: Some(serde_json::json!("ana")),
+                description: String::new(),
+            },
+            Param {
+                name: "n".into(),
+                kind: ParamType::Number,
+                default: Some(serde_json::json!(3)),
+                description: String::new(),
+            },
+        ];
+        d
+    }
+
+    #[test]
+    fn parameters_are_typed_defaulted_and_written_as_literals() {
+        let d = with_params("SELECT * FROM a.b.c WHERE d = ${day} AND w = ${who} LIMIT ${n}");
+        assert!(validate(&d).is_ok());
+        let given = serde_json::json!({"day": "2026-02-28", "who": "o'brien"});
+        let values = resolve_params(&d, given.as_object().unwrap()).unwrap();
+        assert_eq!(
+            substitute(&d, &d.steps[0].sql, &values).unwrap(),
+            "SELECT * FROM a.b.c WHERE d = DATE '2026-02-28' AND w = 'o''brien' LIMIT 3"
+        );
+        // a value that is not of its type, one that is missing, one nobody declared
+        for bad in [
+            serde_json::json!({"day": "2026-02-30"}),
+            serde_json::json!({"day": "2026-02-28", "n": "3"}),
+            serde_json::json!({"who": "x"}),
+            serde_json::json!({"day": "2026-02-28", "other": 1}),
+            serde_json::json!({"day": "2026-02-28", "who": "a\nb"}),
+        ] {
+            assert!(
+                resolve_params(&d, bad.as_object().unwrap()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_placeholder_must_name_a_parameter_and_a_schedule_needs_defaults() {
+        assert!(validate(&with_params("SELECT ${nope}")).is_err());
+        assert!(validate(&with_params("SELECT ${n")).is_err());
+        let mut d = with_params("SELECT ${day}");
+        d.schedule = Some("0 2 * * *".into());
+        assert!(
+            validate(&d).unwrap_err().contains("needs a default"),
+            "nobody gives a scheduled run its values"
+        );
+        let mut d = with_params("SELECT 1");
+        d.max_active_runs = Some(0);
+        assert!(validate(&d).is_err());
+        d.max_active_runs = Some(4);
+        assert!(validate(&d).is_ok());
+        assert!(
+            airflow_file("0a1b2c3d-0000-4000-8000-000000000001", &d)
+                .contains("max_active_runs: 4\n")
+        );
+        assert!(
+            airflow_file("0a1b2c3d-0000-4000-8000-000000000001", &d)
+                .contains("is_paused_upon_creation: false")
+        );
+    }
+
+    #[test]
+    fn a_saved_definition_leaves_out_what_is_empty() {
+        let d = pipeline(vec![step("a", &[])]);
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(
+            !text.contains("\"file\"") && !text.contains("\"mode\"") && !text.contains("\"needs\"")
+        );
+        assert!(!text.contains("params") && !text.contains("max_active_runs"));
     }
 }

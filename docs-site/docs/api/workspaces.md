@@ -305,48 +305,6 @@ Needs MANAGE or MODIFY. Removes the pipeline definition, deletes its Airflow fil
 
 ---
 
-## `POST` /api/v1/workspaces/{ws}/airflow-ui/session
-
-**Ask for a one-time ticket to open Airflow's own screens (pipelines) in the workspace.**
-
-The caller must be a person in the workspace. Answers `ticket` (works once, for a minute), `expires_ms` and `url`. The console hands the ticket to Airflow's own address (`a-<workspace id>.<base>`), which turns it into the cookie `loamz_af` there (`GET /airflow-ui/exchange`).
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | The ticket |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `DELETE` /api/v1/workspaces/{ws}/airflow-ui/session
-
-**End all of the caller's sessions for Airflow's screens here (sign-out).**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` | A workspace id. |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Ended |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
 ## `POST` /api/v1/workspaces/{ws}/gateway/v1/chat/completions
 
 **Call a chat model through the AI gateway, as the caller**
@@ -2191,6 +2149,31 @@ WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a f
 
 ---
 
+## `GET` /api/v1/workspaces/{ws}/events
+
+**What happened in the workspace (a run finished or failed, a table was committed, a file arrived), oldest first, for what reacts to it. Only what the caller may see; never the caller's own actions. `latest=true` answers the cursor of now.**
+
+### Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `ws` | `path` | Yes | `string` | A workspace id. |
+| `after` | `query` | No | `string` | The `next` cursor of an earlier answer. |
+| `kinds` | `query` | No | `string` | Comma separated, from run.succeeded, run.failed, table.committed, file.arrived. |
+| `limit` | `query` | No | `integer` |  |
+| `latest` | `query` | No | `boolean` |  |
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `200` | The events and the next cursor |
+| `400` | An RFC 9457 problem document. |
+| `401` | An RFC 9457 problem document. |
+| `404` | An RFC 9457 problem document. |
+
+---
+
 ## `GET` /api/v1/workspaces/{ws}/compute/providers
 
 **The kinds of compute this server can create (a serverless SQL warehouse, a machine of your own) and whether each is available.**
@@ -3307,6 +3290,8 @@ Requires current run-detail access. The address expires after a short time and i
 
 **List pipelines in a workspace with their overview status**
 
+Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).
+
 ### Responses
 
 | Status | Description |
@@ -3331,12 +3316,40 @@ Requires current run-detail access. The address expires after a short time and i
 
 **Trigger a pipeline run**
 
+Needs EXECUTE. The body may give `params` (`{"params": {"day": "2026-11-28"}}`); every parameter without a default must be given, and values are checked against their types (400 says which). Runs started this way have trigger `api`.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
 ### Responses
 
 | Status | Description |
 |---|---|
 | `202` | Run triggered |
-| `409` | Pipeline is paused |
+| `400` | A parameter is missing |
+| `409` | The pipeline is paused, or is starting (Airflow has not read it yet; try again in a few seconds). The `detail` says which. |
+
+---
+
+## `POST` /api/v1/workspaces/{ws}/pipelines/{id}/backfills
+
+**Run a scheduled pipeline for past periods**
+
+Needs EXECUTE. One run for each period the schedule would have run between `from` and `to` (at most 100 runs); the runs show with trigger `backfill`. A pipeline with no schedule has no periods: 409.
+
+### Request Body
+
+- **Content-Type**: `application/json` (`object`)
+
+### Responses
+
+| Status | Description |
+|---|---|
+| `202` | The backfill is started: {id, runs} |
+| `400` | The range or a parameter is not valid |
+| `404` | No such pipeline |
+| `409` | The pipeline has no schedule |
 
 ---
 
@@ -3812,6 +3825,7 @@ Only the owner can change the model reference or environment.
   - `idle_minutes` (`integer`):
   - `min_instances` (`integer`):
   - `env` (`object`): Workspace secret names keyed by their LOAMZ_SECRET_ environment names.
+  - `feature_views` (`array`): Feature views (catalog.schema.name) the model reads. Only the owner changes it; starting needs the owner's SELECT on each and records view to endpoint in lineage.
 
 ### Responses
 

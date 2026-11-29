@@ -13,6 +13,7 @@
 import type { MouseEvent } from "react";
 
 export type SettingsTab = "members" | "principals" | "secrets" | "connections" | "storage" | "entitlements" | "workspace";
+export type WorkflowTab = "steps" | "runs" | "versions" | "approvals";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
 /** The place in MLflow's frame that means "its Playground, in the experiment you used last" (MLflow's Playground belongs to an experiment). */
@@ -32,6 +33,7 @@ export type Route =
   | { screen: "serving"; ws: string; id: string | null }
   | { screen: "features"; ws: string; id: string | null }
   | { screen: "knowledge"; ws: string; id: string | null }
+  | { screen: "workflows"; ws: string; id: string | null; tab: WorkflowTab; run: string | null }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
   | { screen: "mlflow-experiment"; ws: string; id: string }
@@ -83,6 +85,11 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "serving") return { screen: "serving", ws, id: parts[1] ?? null };
     if (parts[0] === "features") return { screen: "features", ws, id: parts[1] ?? null };
     if (parts[0] === "knowledge") return { screen: "knowledge", ws, id: parts[1] ?? null };
+    if (parts[0] === "workflows") {
+      if (parts[1] === "approvals") return { screen: "workflows", ws, id: null, tab: "approvals", run: null };
+      const tab = parts[2] === "runs" || parts[2] === "versions" ? parts[2] : "steps";
+      return { screen: "workflows", ws, id: parts[1] ?? null, tab: parts[1] ? tab : "steps", run: tab === "runs" ? (parts[3] ?? null) : null };
+    }
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "alerts") {
       if (parts[1] === "new") return { screen: "alert-new", ws };
@@ -145,6 +152,12 @@ export function hrefOf(r: Route): string {
       return `/features${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "knowledge":
       return `/knowledge${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+    case "workflows": {
+      if (!r.id) return r.tab === "approvals" ? "/workflows/approvals" : "/workflows";
+      const base = `/workflows/${encodeURIComponent(r.id)}`;
+      if (r.tab === "runs") return r.run ? `${base}/runs/${encodeURIComponent(r.run)}` : `${base}/runs`;
+      return r.tab === "versions" ? `${base}/versions` : base;
+    }
     case "compute":
       return "/compute";
     case "alerts":

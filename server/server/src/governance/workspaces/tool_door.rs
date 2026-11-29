@@ -1,5 +1,5 @@
 //! What every framed tool has in common (proposal 0011, 0013, 0014; `docs/process/integrating-a-tool.md`): its own address next to the
-//! workspace's site (`m-<id>`, `a-<id>`, ...), a one-time ticket that becomes a cookie on that address, the check that the cookie stands for a
+//! workspace's site (`m-<id>`, `s-<id>`), a one-time ticket that becomes a cookie on that address, the check that the cookie stands for a
 //! person of this workspace, the headers that let only the console frame it, and a small script that carries the console's theme, the place in
 //! the tool and the renewal of the session across the origin boundary. A tool's door describes itself with a [`Tool`] and uses these functions;
 //! what a tool passes, hides and asks of the tool itself stays in its own door.

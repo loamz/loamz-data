@@ -278,7 +278,7 @@ async fn a_step_uses_the_owners_rights_as_they_are_now(s: Server) {
         )
         .await;
     assert_eq!(moved.status, 204, "{}", moved.text());
-    let refused = pipelines::dispatch(&s.app, &id, "load", "r1").await;
+    let refused = pipelines::dispatch(&s.app, &id, "load", "r1", &serde_json::Map::new()).await;
     assert!(
         refused.is_err(),
         "ownership of a pipeline gives no right to the data its steps read"
@@ -349,23 +349,6 @@ async fn the_files_are_written_again_and_a_drop_takes_the_file_away(s: Server) {
     );
 }
 both!(the_files_are_written_again_and_a_drop_takes_the_file_away);
-
-#[tokio::test]
-async fn door_hides_assets_and_triggerer_status() {
-    let hide = loamz_data_server::compute::pipelines::door::HIDE;
-    assert!(hide.contains("[data-testid=\"nav-assets-link\"]"));
-    assert!(hide.contains("[data-testid=\"assets-tab\"]"));
-    assert!(hide.contains("a[href*=\"/assets\"]"));
-    assert!(hide.contains("a[aria-label*=\"Assets\" i]"));
-    assert!(hide.contains("[data-testid=\"triggerer-status\"]"));
-    assert!(hide.contains("[data-testid=\"triggerer-health\"]"));
-    assert!(hide.contains("[data-testid=\"triggerer-badge\"]"));
-    assert!(hide.contains("[data-testid=\"health-triggerer\"]"));
-    assert!(hide.contains("[aria-label*=\"triggerer\" i]"));
-    assert!(hide.contains("[title*=\"triggerer\" i]"));
-    assert!(hide.contains(".triggerer-status"));
-    assert!(hide.contains("display:none!important"));
-}
 
 async fn pipeline_delete_endpoint_and_clean_removal(s: Server) {
     let ws = s.acme().await;
@@ -556,3 +539,92 @@ mod pipeline_delete_erases_airflow_history {
         super::pipeline_delete_erases_airflow_history(fresh_db(true).await).await;
     }
 }
+
+async fn a_run_goes_with_typed_parameters_written_as_literals_and_the_saved_definition_is_lean(
+    s: Server,
+) {
+    let ws = s.acme().await;
+    let catalog = s.make(&ws, &ana(), "catalog", "", "etl").await;
+    let schema = s.make(&ws, &ana(), "schema", &catalog, "main").await;
+    let made = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({"kind": "pipeline", "parent_id": schema, "name": "daily", "definition": {
+                "description": "", "schedule": null, "max_active_runs": 2,
+                "params": [{"name": "day", "type": "date"}, {"name": "who", "type": "string", "default": "ana"}],
+                "steps": [{"id": "load", "kind": "sql", "sql": "SELECT ${day} AS d, ${who} AS w"}]
+            }}),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    // What is kept has none of the empty fields a form would send, and the file says how many runs may go at once.
+    let kept = s
+        .get(&format!("/api/v1/workspaces/{ws}/pipelines/{id}"), &ana())
+        .await
+        .json();
+    assert_eq!(
+        kept["definition"]["steps"][0],
+        json!({"id": "load", "kind": "sql", "sql": "SELECT ${day} AS d, ${who} AS w"})
+    );
+    let file = std::fs::read_to_string(
+        s.airflow_dir()
+            .join(format!("p_{}.yaml", id.replace('-', ""))),
+    )
+    .unwrap();
+    assert!(file.contains("max_active_runs: 2") && file.contains("is_paused_upon_creation: false"));
+    // A placeholder that is no parameter, and a scheduled pipeline whose parameter has no default, are refused when made.
+    for bad in [
+        json!({"description": "", "schedule": null, "steps": [{"id": "a", "kind": "sql", "sql": "SELECT ${nope}"}]}),
+        json!({"description": "", "schedule": "0 2 * * *", "params": [{"name": "day", "type": "date"}], "steps": [{"id": "a", "kind": "sql", "sql": "SELECT ${day}"}]}),
+    ] {
+        let r = s
+            .put(
+                &format!("/api/v1/workspaces/{ws}/pipelines/{id}"),
+                &ana(),
+                bad,
+            )
+            .await;
+        assert_eq!(r.status, 400, "{}", r.text());
+    }
+    // The operator's call carries the values the run began with; they are checked again, and written into the statement as literals.
+    online_target(&s, &ws).await;
+    let ask = |params: Value, key: &'static str| {
+        let (s, id) = (&s, id.clone());
+        async move {
+            call_operator(
+                s,
+                "POST",
+                "/api/v1/airflow/steps",
+                Some(STEP_KEY),
+                json!({"pipeline": id, "step": "load", "run_key": key, "params": params}),
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        ask(json!({}), "p0").await.status,
+        400,
+        "the day has no default"
+    );
+    assert_eq!(ask(json!({"day": "2026-13-01"}), "p1").await.status, 400);
+    assert_eq!(
+        ask(json!({"day": "2026-02-28", "x": 1}), "p2").await.status,
+        400
+    );
+    let sent = ask(json!({"day": "2026-02-28", "who": "o'brien"}), "p3").await;
+    assert_eq!(sent.status, 200, "{}", sent.text());
+    let run = sent.json()["run_id"].as_str().unwrap().to_owned();
+    let (spec,): (String,) = sqlx::query_as("SELECT spec FROM runs WHERE id = $1")
+        .bind(&run)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    let sql = serde_json::from_str::<Value>(&spec).unwrap()["sql"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(sql, "SELECT DATE '2026-02-28' AS d, 'o''brien' AS w");
+}
+both!(a_run_goes_with_typed_parameters_written_as_literals_and_the_saved_definition_is_lean);

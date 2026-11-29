@@ -3269,6 +3269,7 @@ pub struct Report {
 
 /// # Errors
 /// Not a valid report, or this is not the target's running run.
+#[allow(clippy::too_many_lines)]
 pub async fn complete(app: &App, target: &Target, id: &str, report: Report) -> Result<()> {
     if !is_final_report(&report.state) {
         return Err(Error::Invalid(

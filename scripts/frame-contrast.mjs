@@ -159,7 +159,6 @@ const checks = [
   { name: "superset-home", path: "/dashboards", frame: "/superset-ui/" },
   { name: "superset-sqllab", path: "/sql", frame: "/superset-ui/" },
   { name: "superset-explore", path: "/dashboards/chart%2Flist%2F", frame: "/superset-ui/" },
-  { name: "airflow-pipelines", path: "/pipelines-airflow", frame: "/airflow-ui/" },
 ];
 
 const browser = await chromium.launch({

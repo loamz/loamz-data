@@ -90,7 +90,13 @@ class LoamzStep(BaseOperator):
         ti = context["ti"]
         # One key for one try of one step of one run: asked again after a lost answer, the server returns the run it made.
         run_key = f"{context['run_id']}:{self.step}:{ti.try_number}"
-        sent = _call("POST", "/api/v1/airflow/steps", {"pipeline": self.pipeline, "step": self.step, "run_key": run_key})
+        # What the run was started with (the pipeline's parameters); the server checks them again against the definition.
+        conf = getattr(context["dag_run"], "conf", None) or {}
+        params = conf.get("params") if isinstance(conf, dict) else None
+        body: dict[str, Any] = {"pipeline": self.pipeline, "step": self.step, "run_key": run_key}
+        if isinstance(params, dict):
+            body["params"] = params
+        sent = _call("POST", "/api/v1/airflow/steps", body)
         run_id = sent["run_id"]
         self.log.info("step %s is run %s on the Data server", self.step, run_id)
         self.defer(trigger=LoamzStepTrigger(run_id, time.time() + _WAIT_LIMIT_SECONDS), method_name="finished")
