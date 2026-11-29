@@ -134,7 +134,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   ];
 
   // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.
-  const shown = places.filter((p) => p.show && mayOpen(role, p.to.screen));
+  // Nothing is listed until the role is known: an unknown role must not look like an admin's, even for a moment.
+  const shown = me ? places.filter((p) => p.show && mayOpen(role, p.to.screen)) : [];
   useEffect(() => {
     if (mine && !mayOpen(role, route.screen)) go(startOf(role, ws));
   }, [mine, role, route.screen, ws]);

@@ -1089,8 +1089,9 @@ conn.close()
       }, { method, apiPath, body });
     const databases = await sup("GET", "/api/v1/database/?q=(columns:!(id,database_name))");
     const databaseId = JSON.parse(databases.text).result[0].id;
-    const supSchemas = await sup("GET", `/api/v1/database/${databaseId}/schemas/`);
-    assert.ok(supSchemas.text.includes("nyc.main"), `the catalog is reflected: ${supSchemas.text}`);
+    // The catalog is chosen in Superset's catalog box; its schemas are listed by their own names.
+    const supSchemas = await sup("GET", `/api/v1/database/${databaseId}/schemas/?q=(catalog:nyc)`);
+    assert.ok(JSON.parse(supSchemas.text).result?.includes("main"), `the catalog is reflected: ${supSchemas.text}`);
     const counted = await sup("POST", "/api/v1/sqllab/execute/", { database_id: databaseId, sql: "SELECT count(*) AS n FROM nyc.main.trips", runAsync: false, client_id: "e2e17" });
     assert.equal(counted.status, 200, counted.text);
     assert.equal(JSON.parse(counted.text).data[0].n, 300, "the statement ran on the Data server and counted the table");
