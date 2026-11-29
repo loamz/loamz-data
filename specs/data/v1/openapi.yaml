@@ -27,15 +27,29 @@ paths:
       - {}
   /metrics:
     get:
+      tags:
+      - metrics
       summary: What the server says about itself for a monitoring system (Prometheus text). Needs the scrape token; without one configured there is no such route.
-      parameters: []
+      operationId: metrics_scrape
       responses:
         '200':
           description: Request counts and times, and the runs waiting and running
+          content:
+            text/plain:
+              schema:
+                type: string
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /readyz:
     get:
       tags:

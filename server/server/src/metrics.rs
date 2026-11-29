@@ -12,12 +12,14 @@ use std::{
     time::Instant,
 };
 
+use crate::kernel::openapi::Problem;
 use axum::{
     extract::{Request, State},
     http::{StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use utoipa::OpenApi;
 
 use crate::{
     compute::service as compute,
@@ -87,6 +89,11 @@ pub async fn count(State(app): State<Shared>, req: Request, next: Next) -> Respo
     reply
 }
 
+#[utoipa::path(
+    get, path = "/metrics", operation_id = "metrics_scrape", tag = "metrics",
+    summary = "What the server says about itself for a monitoring system (Prometheus text). Needs the scrape token; without one configured there is no such route.",
+    responses((status = 200, description = "Request counts and times, and the runs waiting and running", body = String, content_type = "text/plain"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn scrape(State(app): State<Shared>, headers: axum::http::HeaderMap) -> Result<Response> {
     let Some(want) = app.metrics_token.as_deref() else {
         return Err(Error::NotFound("no such route".into()));
@@ -115,3 +122,8 @@ async fn scrape(State(app): State<Shared>, headers: axum::http::HeaderMap) -> Re
 pub fn routes() -> Routes {
     Routes::new().get("/metrics", scrape)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(scrape), components(schemas(Problem)))]
+pub struct Doc;
