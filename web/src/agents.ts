@@ -28,6 +28,12 @@ export async function* ask(base: string, workspace: string, text: string, catalo
 }
 
 // These types follow the Agents public API, not its implementation.
+export type Look = { icon: string; color: string };
+export type LookCatalog = {
+  icons: { id: string; label: string; svg: string }[];
+  colors: { id: string; label: string; tone: string }[];
+};
+export type ToolAccess = Record<string, Record<string, "allow" | "ask">>;
 export type Agent = {
   id: string;
   name: string;
@@ -36,6 +42,12 @@ export type Agent = {
   model?: string | null;
   data_workspace?: string | null;
   allowed_tools?: string[] | null;
+  abilities?: string[];
+  tool_access?: ToolAccess;
+  avatar?: string | null;
+  look?: Look | null;
+  pinned_at?: string | null;
+  working?: boolean;
   last_active?: string | null;
   last_message?: string | null;
   thread_id?: string | null;
@@ -46,6 +58,9 @@ export type AgentIn = {
   instructions: string;
   model?: string | null;
   data_workspace: string;
+  abilities?: string[];
+  tool_access?: ToolAccess;
+  look?: Look | null;
 };
 export type AgentPatch = {
   name?: string;
@@ -53,6 +68,33 @@ export type AgentPatch = {
   instructions?: string;
   model?: string | null;
   default_model?: boolean;
+  abilities?: string[];
+  tool_access?: ToolAccess;
+  look?: Look | null;
+  clear_look?: boolean;
+};
+export type AgentDraft = {
+  name: string;
+  role: string;
+  instructions: string;
+  abilities: string[];
+  missing: string[];
+};
+export type MarketplaceListing = {
+  id: string;
+  kind: string;
+  name: string;
+  tagline: string;
+  description: string;
+  icon: string;
+  category: string;
+  publisher: string;
+  trust: string;
+  agent_name?: string;
+  role?: string;
+  instructions?: string;
+  wants?: string[];
+  provides?: string[];
 };
 export type AgentRun = { run_id: string; status: string; duration_ms?: number | null; started_at?: string | null };
 
@@ -122,3 +164,19 @@ export async function newThread(base: string, agentId?: string): Promise<string>
 
 export const listAgentRuns = async (base: string, thread: string) =>
   (await agentsFetch<{ items: AgentRun[] }>(base, `/api/v1/threads/${encodeURIComponent(thread)}/runs`)).items;
+
+export const draftAgent = (base: string, prompt: string) =>
+  agentsFetch<AgentDraft>(base, "/api/v1/agents/draft", { method: "POST", body: JSON.stringify({ prompt }) });
+
+export const pinAgent = (base: string, id: string) =>
+  agentsFetch<Agent>(base, `/api/v1/agents/${encodeURIComponent(id)}/pin`, { method: "PUT" });
+
+export const unpinAgent = (base: string, id: string) =>
+  agentsFetch<Agent>(base, `/api/v1/agents/${encodeURIComponent(id)}/pin`, { method: "DELETE" });
+
+export const listLooks = (base: string) => agentsFetch<LookCatalog>(base, "/api/v1/agents/looks");
+
+export const listMarketplace = async (base: string, kind?: string) => {
+  const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+  return (await agentsFetch<{ items: MarketplaceListing[] }>(base, `/api/v1/marketplace${qs}`)).items;
+};

@@ -4,8 +4,8 @@ import {
   Eye,
   FlaskConical,
   Folder,
-  FolderTree,
   MessageSquareQuote,
+  Server,
   Table2,
   Sigma,
   Variable,
@@ -15,8 +15,8 @@ import {
 import type { Kind } from "./api";
 
 export const kindIcon: Record<Kind, LucideIcon> = {
-  catalog: Database,
-  schema: FolderTree,
+  catalog: Server,
+  schema: Database,
   table: Table2,
   volume: Folder,
   view: Eye,

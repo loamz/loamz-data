@@ -24,6 +24,7 @@ interface Shared {
 export function TreeRow({
   depth,
   icon: Icon,
+  iconClassName,
   label,
   title,
   active = false,
@@ -34,6 +35,7 @@ export function TreeRow({
 }: {
   depth: number;
   icon?: LucideIcon;
+  iconClassName?: string;
   label: string;
   title?: string;
   active?: boolean;
@@ -47,7 +49,7 @@ export function TreeRow({
     <div
       className={cn(
         "flex h-control-sm items-center rounded-md pr-2 text-sm text-foreground transition-colors",
-        active ? "bg-accent/20" : "hover:bg-card-hover"
+        active ? "bg-card-hover font-medium" : "hover:bg-card-hover"
       )}
       style={{ paddingLeft: 2 + depth * INDENT }}
     >
@@ -75,7 +77,7 @@ export function TreeRow({
       >
         {Icon && (
           <Icon
-            className={cn("icon-free size-4 shrink-0", active ? "text-accent" : "text-muted")}
+            className={cn("icon-free size-4 shrink-0", iconClassName ?? (active ? "text-foreground" : "text-muted"))}
             aria-hidden
           />
         )}
@@ -120,21 +122,28 @@ function Node({ item: s, depth, ...shared }: Shared & { item: Securable; depth: 
       {open &&
         container &&
         (s.kind === "schema" ? (
-          <ul role="group" className="flex flex-col gap-px">
-            {GROUPS.map((g) => {
-              const of = kids.filter((k) => g.kinds.includes(k.kind));
-              return (
-                <Group
-                  key={g.label}
-                  group={g}
-                  label={`${g.label} (${of.length})`}
-                  depth={depth + 1}
-                  items={of}
-                  {...shared}
-                />
-              );
-            })}
-          </ul>
+          kids.length === 0 && byParent[s.id] !== undefined ? (
+            <p className="py-1 text-xs text-muted" style={{ paddingLeft: 22 + (depth + 1) * INDENT }}>
+              Empty schema
+            </p>
+          ) : (
+            <ul role="group" className="flex flex-col gap-px">
+              {GROUPS.map((g) => {
+                const of = kids.filter((k) => g.kinds.includes(k.kind));
+                if (of.length === 0) return null;
+                return (
+                  <Group
+                    key={g.label}
+                    group={g}
+                    label={`${g.label} (${of.length})`}
+                    depth={depth + 1}
+                    items={of}
+                    {...shared}
+                  />
+                );
+              })}
+            </ul>
+          )
         ) : (
           <Tree {...shared} parent={s.id} depth={depth + 1} />
         ))}

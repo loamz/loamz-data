@@ -1,6 +1,6 @@
-import { Copy, Database, RefreshCw, Workflow, MoreHorizontal, Plus, ScrollText, TerminalSquare, Trash2, Upload, UserCog } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Database, RefreshCw, Search, Server, Workflow, MoreHorizontal, Plus, ScrollText, TerminalSquare, Trash2, Upload, UserCog } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Body, Button, DataTable, DetailBlock, DetailRow, Dialog, DialogContent, DialogFooter, Menu, MenuContent, MenuItem, MenuTrigger, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, TreePane, WithRail, Badge, confirmAction, toast, type Column } from "@/design";
+import { Body, Button, DataTable, DetailBlock, DetailRow, Dialog, DialogContent, DialogFooter, Input, Menu, MenuContent, MenuItem, MenuTrigger, ObjectHeader, Page, PageEmpty, Tabs, TabsContent, TabsList, TabsTrigger, TreePane, WithRail, Badge, confirmAction, toast, type Column } from "@/design";
 import * as api from "@/api";
 import { go } from "@/route";
 import { AccessList } from "@/components/AccessList";
@@ -18,8 +18,17 @@ import { Tree, TreeRow } from "@/components/Tree";
 import { describe, shortTarget, when } from "@/format";
 import { useLoad } from "@/hooks";
 import { Principal } from "@/components/Principal";
-import { Named } from "@/components/Named";
 import { canContain, kindIcon, kindLabel } from "@/kinds";
+
+function CatalogItemName({ kind, name }: { kind: api.Securable["kind"]; name: string }) {
+  const Icon = kindIcon[kind];
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <Icon className="size-4 shrink-0 text-muted" aria-hidden />
+      <span className="truncate font-medium text-foreground">{name}</span>
+    </span>
+  );
+}
 import { remember } from "@/recents";
 import { useNames } from "@/names";
 
@@ -84,6 +93,57 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
   const topEmpty = loaded && (children[""] ?? []).length === 0;
 
   const [filter, setFilter] = useState("");
+  const [treeWidth, setTreeWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("loamz.catalog.treeWidth"));
+      return Number.isFinite(saved) && saved >= 180 && saved <= 440 ? saved : 240;
+    } catch {
+      return 240;
+    }
+  });
+  const [treeCollapsed, setTreeCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("loamz.catalog.treeCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleTreeCollapsed = () => {
+    setTreeCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("loamz.catalog.treeCollapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+  const [resizing, setResizing] = useState(false);
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (treeCollapsed) return;
+    e.preventDefault();
+    setResizing(true);
+    const startX = e.clientX;
+    const startW = treeWidth;
+    let latest = startW;
+    const onMove = (ev: PointerEvent) => {
+      latest = Math.min(440, Math.max(180, startW + (ev.clientX - startX)));
+      setTreeWidth(latest);
+    };
+    const onUp = () => {
+      setResizing(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      try {
+        localStorage.setItem("loamz.catalog.treeWidth", String(latest));
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
   const [searchState, setSearchState] = useState<{
     workspace: string;
     query: string;
@@ -177,15 +237,45 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
     </TreePane>
   );
 
-  const catalogColumns: Column<api.Securable>[] = [
-    { key: "name", header: "Name", width: "fill", cell: (c) => <Named kind={c.kind} name={c.name} /> },
-    { key: "owner", header: "Owner", cell: (c) => <Principal id={c.owner} /> },
-    { key: "created", header: "Created", cell: (c) => when(c.created_ms) },
-  ];
+  useEffect(() => {
+    if (id || top.length === 0) return;
+    for (const c of top) {
+      if (!children[c.id]) void load(c.id);
+    }
+  }, [id, top, children, load]);
 
   return (
     <div className="flex h-full min-h-0">
-      <div className={`${id ? "hidden md:block" : "block"} h-full w-full md:w-auto`}>{tree}</div>
+      <div
+        className={`${id ? "hidden md:flex" : "flex"} relative h-full shrink-0 ${
+          resizing ? "" : "transition-[width] duration-200 ease-out"
+        }`}
+        style={{ width: treeCollapsed ? 0 : undefined }}
+      >
+        {!treeCollapsed && (
+          <div className="h-full w-full md:w-[var(--tree-w)] [&>div]:w-full" style={{ ["--tree-w" as string]: `${treeWidth}px` }}>
+            {tree}
+          </div>
+        )}
+        {!treeCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize catalog tree"
+            onPointerDown={startResize}
+            className="hidden md:block absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize transition-colors hover:bg-border-hover"
+          />
+        )}
+        <button
+          type="button"
+          onClick={toggleTreeCollapsed}
+          aria-label={treeCollapsed ? "Expand catalog tree" : "Collapse catalog tree"}
+          title={treeCollapsed ? "Expand catalog tree" : "Collapse catalog tree"}
+          className="hidden md:flex absolute -right-3 top-1/2 z-20 size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-muted shadow-sm transition-colors hover:border-border-hover hover:text-foreground"
+        >
+          {treeCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
+        </button>
+      </div>
       <section className={`${id ? "block" : "hidden md:block"} min-w-0 flex-1`}>
         {!id ? (
           <Body>
@@ -194,11 +284,91 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
               title="Catalogs"
               actions={
                 <Button variant="primary" onClick={() => setCreating(true)}>
-                  <Plus /> New catalog
+                  <Plus className="size-4" /> New catalog
                 </Button>
               }
             />
-            <DataTable columns={catalogColumns} rows={top} rowKey={(c) => c.id} onOpen={(c) => open(c.id)} count={`${top.length} ${top.length === 1 ? "catalog" : "catalogs"}`} empty="Start with a catalog: the top-level home for a team's data." />
+            {topEmpty ? (
+              <PageEmpty
+                icon={Database}
+                title="No catalogs yet"
+                action={
+                  <Button variant="primary" onClick={() => setCreating(true)}>
+                    <Plus className="size-4" /> New catalog
+                  </Button>
+                }
+              >
+                Start with a catalog: the top-level home for a team's data.
+              </PageEmpty>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {top.map((c) => {
+                  const schemas = (children[c.id] ?? []).filter((k) => k.kind === "schema");
+                  const SchemaIcon = kindIcon.schema;
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-card p-5 transition-colors hover:border-border-hover"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => open(c.id)}
+                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                            <Server className="size-4" aria-hidden />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-base font-semibold text-foreground">{c.name}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                              <Principal id={c.owner} />
+                              <span aria-hidden>·</span>
+                              <span>{when(c.created_ms)}</span>
+                            </div>
+                          </div>
+                        </button>
+                        <Button variant="ghost" size="sm" onClick={() => open(c.id)}>
+                          Open <ChevronRight className="size-4" />
+                        </Button>
+                      </div>
+
+                      {c.description && <p className="text-xs text-muted">{c.description}</p>}
+
+                      <div className="border-t border-border pt-3">
+                        <p className="mb-2 text-xs font-medium text-muted">
+                          {children[c.id] ? `${schemas.length} ${schemas.length === 1 ? "schema" : "schemas"}` : "Loading schemas…"}
+                        </p>
+                        {schemas.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {schemas.slice(0, 6).map((s) => (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => open(s.id)}
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-border-hover hover:bg-card-hover"
+                              >
+                                <SchemaIcon className="size-4 text-muted" aria-hidden />
+                                <span>{s.name}</span>
+                              </button>
+                            ))}
+                            {schemas.length > 6 && (
+                              <button
+                                type="button"
+                                onClick={() => open(c.id)}
+                                className="inline-flex cursor-pointer items-center rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"
+                              >
+                                +{schemas.length - 6} more
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </Body>
         ) : selected.error ? (
           <Page title="Not found" onBack={() => open(null)}>
@@ -244,6 +414,8 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
   const [handing, setHanding] = useState(false);
   const [heir, setHeir] = useState("");
   const [childFilter, setChildFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState<string>("all");
+  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
   const [newPipeline, setNewPipeline] = useState(false);
   const [importing, setImporting] = useState(false);
   const trail = useLoad(async () => {
@@ -277,9 +449,19 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
           : null;
   // A table is named in full in SQL: catalog.schema.table.
   const fullName = names.length === 2 ? `${names.join(".")}.${item.name}` : null;
-  const kids = (children ?? []).filter((c) => c.name.includes(childFilter.trim().toLowerCase()));
+  const allKids = children ?? [];
+  const kindCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const k of allKids) counts.set(k.kind, (counts.get(k.kind) ?? 0) + 1);
+    return [...counts.entries()];
+  }, [allKids]);
+  const kids = allKids.filter((c) => {
+    if (kindFilter !== "all" && c.kind !== kindFilter) return false;
+    const q = childFilter.trim().toLowerCase();
+    return !q || c.name.toLowerCase().includes(q);
+  });
   const kidColumns: Column<api.Securable>[] = [
-    { key: "name", header: "Name", width: "fill", cell: (c) => <Named kind={c.kind} name={c.name} /> },
+    { key: "name", header: "Name", width: "fill", cell: (c) => <CatalogItemName kind={c.kind} name={c.name} /> },
     { key: "kind", header: "Type", cell: (c) => kindLabel[c.kind] },
     { key: "owner", header: "Owner", cell: (c) => <Principal id={c.owner} /> },
     { key: "created", header: "Created", cell: (c) => when(c.created_ms) },
@@ -425,9 +607,135 @@ function Detail({ ws, org, item, children, load, onOpen, onNew, onDropped, onCha
         )}
         {isContainer && (
           <TabsContent value="overview">
-            <WithRail rail={details}>
-              <DataTable columns={kidColumns} rows={kids} rowKey={(c) => c.id} onOpen={(c) => onOpen(c.id)} filter={childFilter} onFilter={setChildFilter} count={`${kids.length} ${kids.length === 1 ? "item" : "items"}`} empty="Nothing inside yet." />
-            </WithRail>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border bg-card/60 px-3.5 py-2 text-xs text-muted">
+                <span className="font-medium text-foreground">{kindLabel[item.kind]}</span>
+                <span aria-hidden>·</span>
+                <span className="inline-flex items-center gap-1.5">
+                  Owner <Principal id={item.owner} />
+                </span>
+                <span aria-hidden>·</span>
+                <span>Created {when(item.created_ms)}</span>
+                <span aria-hidden>·</span>
+                <span>Sensitivity: {item.classification}</span>
+                <span aria-hidden>·</span>
+                <span>Stored in {item.placement}</span>
+                {item.description && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="truncate text-foreground">{item.description}</span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative min-w-[12rem] max-w-xs flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+                  <Input
+                    aria-label="Filter items"
+                    placeholder="Filter items…"
+                    className="pl-9"
+                    value={childFilter}
+                    onChange={(e) => setChildFilter(e.target.value)}
+                  />
+                </div>
+                <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("cards")}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      viewMode === "cards" ? "bg-card text-foreground shadow-sm" : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    Cards
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("table")}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      viewMode === "table" ? "bg-card text-foreground shadow-sm" : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    Table
+                  </button>
+                </div>
+              </div>
+
+              {kindCounts.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setKindFilter("all")}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      kindFilter === "all"
+                        ? "border-border-hover bg-card text-foreground"
+                        : "border-border bg-background text-muted hover:text-foreground"
+                    }`}
+                  >
+                    All ({allKids.length})
+                  </button>
+                  {kindCounts.map(([kind, count]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => setKindFilter(kind)}
+                      className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        kindFilter === kind
+                          ? "border-border-hover bg-card text-foreground"
+                          : "border-border bg-background text-muted hover:text-foreground"
+                      }`}
+                    >
+                      {kindLabel[kind as api.Securable["kind"]] ?? kind} ({count})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {viewMode === "table" ? (
+                <DataTable
+                  columns={kidColumns}
+                  rows={kids}
+                  rowKey={(c) => c.id}
+                  onOpen={(c) => onOpen(c.id)}
+                  count={`${kids.length} ${kids.length === 1 ? "item" : "items"}`}
+                  empty="Nothing inside yet."
+                />
+              ) : kids.length === 0 ? (
+                <div className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted">
+                  Nothing inside yet.
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {kids.map((c) => {
+                    const Icon = kindIcon[c.kind];
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onOpen(c.id)}
+                        className="flex cursor-pointer flex-col gap-2.5 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-border-hover"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                              <Icon className="size-4" aria-hidden />
+                            </span>
+                            <span className="truncate text-sm font-semibold text-foreground">{c.name}</span>
+                          </div>
+                          <Badge>{kindLabel[c.kind]}</Badge>
+                        </div>
+                        {c.description && <p className="line-clamp-2 text-xs text-muted">{c.description}</p>}
+                        <div className="flex items-center gap-2 text-xs text-muted">
+                          <Principal id={c.owner} />
+                          <span aria-hidden>·</span>
+                          <span>{when(c.created_ms)}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </TabsContent>
         )}
         {item.kind === "pipeline" && (

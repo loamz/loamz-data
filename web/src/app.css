@@ -26,13 +26,79 @@
 
 /* The one way a region scrolls: smooth, contained, and the bar never shifts the layout. */
 .scroll-area { overflow-y: auto; scroll-behavior: smooth; overscroll-behavior: contain; scrollbar-gutter: stable; }
-/* Match the Agents sidebar: reserve scrollbar space only when the navigation actually scrolls. */
+/* Match the Agents sidebar: pure white/black outer shell + framed main page on the right (MLflow style). */
+.workspace-shell {
+  --sidebar-bg: #ffffff;
+}
+:is([data-theme="dark"], .dark) .workspace-shell {
+  --sidebar-bg: #000000;
+}
+.workspace-shell > div {
+  background: var(--sidebar-bg);
+}
+.workspace-shell nav[aria-label="Main"] {
+  border-right: none;
+  transition: width var(--duration-normal) var(--ease-out-expo);
+}
+.workspace-shell nav[aria-label="Main"] > div:last-child {
+  border-top: none;
+}
+.workspace-shell nav[aria-label="Main"].w-44 {
+  width: 11.5rem;
+}
 .workspace-shell nav[aria-label="Main"] > .scroll-area { scrollbar-gutter: auto; }
+@media (min-width: 768px) {
+  .workspace-shell main {
+    display: flex;
+    flex-direction: column;
+    margin: 8px 8px 8px 0;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border);
+    background: var(--background);
+    overflow: hidden;
+    transition: border-color var(--duration-fast) ease-out;
+  }
+  .workspace-shell main > div {
+    flex: 1 1 0%;
+    min-height: 0;
+  }
+}
+:is([data-theme="dark"], .dark) .workspace-shell iframe {
+  color-scheme: dark;
+  background: var(--background);
+}
+.workspace-shell main ol button.text-accent {
+  color: var(--muted);
+}
+.workspace-shell main ol button.text-accent:hover {
+  color: var(--foreground);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-shell nav[aria-label="Main"],
+  .workspace-shell main {
+    transition: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) { .scroll-area { scroll-behavior: auto; } }
 
 /* The few motion classes the primitives name. */
-@keyframes loamz-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
-@keyframes loamz-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes loamz-in { from { opacity: 0; transform: translateY(4px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes loamz-fade { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 .loamz-pop, .loamz-pop-in, .loamz-dialog { animation: loamz-in var(--duration-normal) var(--ease-out-expo) both; }
-.loamz-fade { animation: loamz-fade var(--duration-fast) ease-out both; }
-@media (prefers-reduced-motion: reduce) { .loamz-pop, .loamz-pop-in, .loamz-dialog, .loamz-fade { animation: none; } }
+.loamz-fade { animation: loamz-fade var(--duration-fast) var(--ease-out-expo) both; }
+.workspace-shell main [role="tabpanel"] { animation: loamz-fade var(--duration-fast) var(--ease-out-expo) both; }
+.workspace-shell nav[aria-label="Main"] button,
+.workspace-shell nav[aria-label="Main"] a,
+.workspace-shell main button,
+.workspace-shell main a {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out-expo);
+}
+@media (prefers-reduced-motion: reduce) {
+  .loamz-pop, .loamz-pop-in, .loamz-dialog, .loamz-fade, .workspace-shell main [role="tabpanel"] { animation: none; }
+  .workspace-shell nav[aria-label="Main"] button,
+  .workspace-shell nav[aria-label="Main"] a,
+  .workspace-shell main button,
+  .workspace-shell main a { transition: none; }
+}
