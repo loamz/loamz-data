@@ -281,7 +281,9 @@ async fn dispatch(caller: &Caller, name: &str, args: Value) -> Result<Value> {
         }
         model::PIPELINE => {
             let args: model::PipelineInput = input(args)?;
-            pipelines::overview::run(app, ctx, &args.id).await
+            let run = pipelines::overview::run(app, ctx, &args.id).await?;
+            serde_json::to_value(run)
+                .map_err(|_| Error::Internal("could not encode the pipeline run".into()))
         }
         _ => function(caller, name, &args).await,
     }

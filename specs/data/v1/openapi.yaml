@@ -971,104 +971,91 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/pipelines/{id}:
     get:
+      tags:
+      - pipelines
       summary: A pipeline's definition
       description: Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014). The answer has `state` (`starting`, `active` or `paused`).
+      operationId: pipelines_get
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
       responses:
         '200':
           description: The pipeline and its definition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipeline'
         '404':
           description: No such pipeline
-          or not visible to the caller: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - pipelines
       summary: Replace a pipeline's definition
       description: Needs MODIFY. The definition is checked against the published limits (50 steps, 200 dependencies, no cycles, five-field cron) and Airflow's file is written again.
+      operationId: pipelines_put
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - steps
-              properties:
-                description:
-                  type: string
-                schedule:
-                  type: string
-                  nullable: true
-                max_active_runs:
-                  type: integer
-                  minimum: 1
-                  maximum: 16
-                  description: Runs of this pipeline at the same time (default 1); more wait their turn.
-                params:
-                  type: array
-                  description: Values a run may be given. A SQL or check step names one as ${name} in its sql; the value is checked against its type and written as a literal of that type, never as text of the statement.
-                  items:
-                    type: object
-                    required:
-                    - name
-                    - type
-                    properties:
-                      name:
-                        type: string
-                        description: Letters, digits and underscores, up to 40.
-                      type:
-                        type: string
-                        enum:
-                        - string
-                        - number
-                        - boolean
-                        - date
-                      default:
-                        description: Used when a run is not given the value; without one the value is required.
-                      description:
-                        type: string
-                steps:
-                  type: array
-                  items:
-                    type: object
+              $ref: '#/components/schemas/PipelineDefinition'
+        required: true
       responses:
         '200':
           description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineUpdated'
         '400':
           description: The definition is not valid
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: No such pipeline
-          or not visible to the caller: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - pipelines
       summary: Delete a pipeline and erase its Airflow history
       description: Needs MANAGE or MODIFY. Removes the pipeline definition, deletes its Airflow file, and erases its DAG run history in Airflow.
+      operationId: pipelines_delete
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
@@ -1077,7 +1064,10 @@ paths:
           description: Deleted
         '404':
           description: No such pipeline
-          or not visible to the caller: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/airflow/steps:
     post:
       summary: Run one step of a pipeline (Airflow's operator only)
@@ -1106,6 +1096,7 @@ paths:
           description: Not the operator's key
         '404':
           description: No such pipeline or step
+      x-internal: true
   /api/v1/airflow/steps/{run_id}:
     get:
       summary: How a step's run is doing (Airflow's operator only)
@@ -1124,6 +1115,7 @@ paths:
           description: Not the operator's key
         '404':
           description: Not a run a step made
+      x-internal: true
   /api/v1/workspaces/{ws}/gateway/v1/chat/completions:
     post:
       summary: Call a chat model through the AI gateway, as the caller
@@ -6228,112 +6220,149 @@ paths:
       x-internal: true
   /api/v1/workspaces/{ws}/pipelines:
     get:
+      tags:
+      - pipelines
       summary: List pipelines in a workspace with their overview status
       description: 'Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `tags` are the definition''s labels (at most 10, each 1 to 40 of a-z, 0-9, `-_.:`); `failed_runs_24h` counts its runs that failed in the last 24 hours; `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).'
+      operationId: pipelines_list_pipelines
       responses:
         '200':
           description: Pipelines list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pipelines'
   /api/v1/workspaces/{ws}/pipelines/{id}/runs:
     get:
+      tags:
+      - pipelines
       summary: List runs of a pipeline with step details
+      operationId: pipelines_list_pipeline_runs
       responses:
         '200':
           description: Pipeline runs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineRuns'
     post:
+      tags:
+      - pipelines
       summary: Trigger a pipeline run
       description: 'Needs EXECUTE. The body may give `params` (`{"params": {"day": "2026-11-28"}}`); every parameter without a default must be given, and values are checked against their types (400 says which). Runs started this way have trigger `api`.'
+      operationId: pipelines_trigger_pipeline
       requestBody:
-        required: false
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                params:
-                  type: object
-                  additionalProperties: true
+              oneOf:
+              - $ref: '#/components/schemas/RunRequest'
+              - type: 'null'
       responses:
         '202':
           description: Run triggered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineTriggered'
         '400':
           description: A parameter is missing
-          unknown or of the wrong type: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: The pipeline is paused, or is starting (Airflow has not read it yet; try again in a few seconds). The `detail` says which.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/pipelines/{id}/backfills:
     post:
+      tags:
+      - pipelines
       summary: Run a scheduled pipeline for past periods
       description: 'Needs EXECUTE. One run for each period the schedule would have run between `from` and `to` (at most 100 runs); the runs show with trigger `backfill`. A pipeline with no schedule has no periods: 409.'
+      operationId: pipelines_backfill_pipeline
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - from
-              - to
-              properties:
-                from:
-                  type: string
-                  format: date-time
-                to:
-                  type: string
-                  format: date-time
-                reprocess:
-                  type: string
-                  enum:
-                  - none
-                  - failed
-                  - completed
-                  description: Which periods that already ran are run again (default none).
-                params:
-                  type: object
-                  additionalProperties: true
-                dry_run:
-                  type: boolean
-                  description: Only count the runs the range would make; nothing starts.
+              $ref: '#/components/schemas/BackfillRequest'
+        required: true
       responses:
         '200':
           description: 'With dry_run: {runs}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Backfill'
         '202':
           description: 'The backfill is started: {id, runs}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Backfill'
         '400':
           description: The range or a parameter is not valid
-          or it would make more than 100 runs: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: No such pipeline
-          or not visible to the caller: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: The pipeline has no schedule
-          is paused or is starting: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel:
     post:
+      tags:
+      - pipelines
       summary: Cancel a pipeline run
+      operationId: pipelines_cancel_pipeline_run
       responses:
         '204':
           description: Run cancelled
   /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/steps/{step}/retry:
     post:
+      tags:
+      - pipelines
       summary: Retry a pipeline step
+      operationId: pipelines_retry_step
       responses:
         '204':
           description: Step retried
   /api/v1/workspaces/{ws}/pipelines/{id}/pause:
     put:
+      tags:
+      - pipelines
       summary: Pause a pipeline
+      operationId: pipelines_pause_pipeline
       responses:
         '204':
           description: Pipeline paused
   /api/v1/workspaces/{ws}/pipelines/{id}/resume:
     put:
+      tags:
+      - pipelines
       summary: Resume a pipeline
+      operationId: pipelines_resume_pipeline
       responses:
         '204':
           description: Pipeline resumed
   /api/v1/workspaces/{ws}/tables/{id}/quality:
     get:
+      tags:
+      - pipelines
       summary: Quality checks that name this table with their latest result and history
+      operationId: pipelines_table_quality
       parameters:
       - name: ws
         in: path
@@ -6348,8 +6377,16 @@ paths:
       responses:
         '200':
           description: Quality checks and run history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableQuality'
         '404':
           description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/securables/{id}/lineage:
     get:
       tags:
@@ -10711,3 +10748,361 @@ components:
       - starting
       - ready
       - failed
+    Backfill:
+      type: object
+      required:
+      - runs
+      properties:
+        id: {}
+        runs:
+          type: integer
+          minimum: 0
+    BackfillRequest:
+      type: object
+      required:
+      - from
+      - to
+      properties:
+        dry_run:
+          type: boolean
+          description: 'Only count the runs the range would make: nothing starts and nothing is audited.'
+        from:
+          type: string
+        params:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        reprocess:
+          type:
+          - string
+          - 'null'
+        to:
+          type: string
+      additionalProperties: false
+    LastRunSummary:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        duration_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        started_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          type: string
+    ListSummary:
+      type: object
+      description: The counts above the list, over every pipeline the caller can see.
+      required:
+      - total
+      - paused
+      - starting
+      - running
+      - failed_pipelines_24h
+      - failed_runs_24h
+      properties:
+        failed_pipelines_24h:
+          type: integer
+          description: Pipelines with at least one failed run in the last 24 hours, and how many such runs.
+          minimum: 0
+        failed_runs_24h:
+          type: integer
+          minimum: 0
+        paused:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          description: Pipelines whose newest run is running or queued.
+          minimum: 0
+        starting:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+    Pipeline:
+      type: object
+      required:
+      - id
+      - name
+      - owner
+      - schedule
+      - state
+      - paused
+      - definition
+      properties:
+        definition:
+          $ref: '#/components/schemas/PipelineDefinition'
+        id:
+          type: string
+        name:
+          type: string
+        owner:
+          type: string
+        paused:
+          type: boolean
+        schedule:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+    PipelineRunItem:
+      type: object
+      required:
+      - id
+      - state
+      - trigger
+      - steps
+      properties:
+        duration_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        finished_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        params:
+          description: The values the run was started with (empty for a scheduled run, which uses the defaults).
+        started_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/StepRunItem'
+        trigger:
+          type: string
+    PipelineRuns:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineRunItem'
+    PipelineSummaryItem:
+      type: object
+      required:
+      - id
+      - name
+      - path
+      - description
+      - owner
+      - state
+      - paused
+      - steps
+      - tags
+      - recent_runs
+      - failed_runs_24h
+      properties:
+        description:
+          type: string
+        failed_runs_24h:
+          type: integer
+          description: How many of its runs failed in the last 24 hours, however it went since.
+          minimum: 0
+        id:
+          type: string
+        last_run:
+          oneOf:
+          - $ref: '#/components/schemas/LastRunSummary'
+          - type: 'null'
+        name:
+          type: string
+        next_run_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        owner:
+          type: string
+        path:
+          type: string
+        paused:
+          type: boolean
+        recent_runs:
+          type: array
+          items:
+            type: string
+          description: The states of the newest runs (`success`, `failed`, `running`, `queued`), newest first, for the dots in the list.
+        schedule:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+          description: '`starting` (Airflow has not read the pipeline''s file yet), `active` or `paused`.'
+        steps:
+          type: integer
+          minimum: 0
+        tags:
+          type: array
+          items:
+            type: string
+    PipelineTriggered:
+      type: object
+      required:
+      - id
+      properties:
+        id:
+          type: string
+    PipelineUpdated:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    Pipelines:
+      type: object
+      required:
+      - items
+      - summary
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineSummaryItem'
+        summary:
+          $ref: '#/components/schemas/ListSummary'
+    QualityCheck:
+      type: object
+      required:
+      - pipeline_id
+      - pipeline_name
+      - step_id
+      - sql
+      - expect
+      - on_fail
+      - latest
+      properties:
+        expect:
+          oneOf:
+          - $ref: '#/components/schemas/PipelineExpectation'
+          - type: 'null'
+        latest:
+          oneOf:
+          - $ref: '#/components/schemas/QualityResult'
+          - type: 'null'
+        on_fail:
+          $ref: '#/components/schemas/PipelineOnFail'
+        pipeline_id:
+          type: string
+        pipeline_name:
+          type: string
+        sql:
+          type: string
+        step_id:
+          type: string
+    QualityHistory:
+      allOf:
+      - $ref: '#/components/schemas/QualityResult'
+      - type: object
+        required:
+        - pipeline_id
+        - pipeline_name
+        - step_id
+        properties:
+          pipeline_id:
+            type: string
+          pipeline_name:
+            type: string
+          step_id:
+            type: string
+    QualityResult:
+      type: object
+      required:
+      - run_key
+      - passed
+      - value
+      - at_ms
+      properties:
+        at_ms:
+          type: integer
+          format: int64
+        passed:
+          type: boolean
+        run_key:
+          type: string
+        value:
+          type: string
+    RunRequest:
+      type: object
+      properties:
+        params:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+      additionalProperties: false
+    StepRunItem:
+      type: object
+      required:
+      - id
+      - state
+      - tries
+      properties:
+        finished_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        id:
+          type: string
+        loamz_run_id:
+          type:
+          - string
+          - 'null'
+        started_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        state:
+          type: string
+        tries:
+          type: integer
+          format: int64
+          minimum: 0
+    TableQuality:
+      type: object
+      required:
+      - table_id
+      - checks
+      - history
+      properties:
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/QualityCheck'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/QualityHistory'
+        table_id:
+          type: string

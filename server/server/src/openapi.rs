@@ -31,6 +31,9 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(compute::functions::api::Doc::openapi());
     doc.merge(compute::features::api::Doc::openapi());
     doc.merge(compute::serving::api::Doc::openapi());
+    doc.merge(compute::pipelines::api::Doc::openapi());
+    doc.merge(compute::pipelines::overview::Doc::openapi());
+    doc.merge(compute::pipelines::quality::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
@@ -78,6 +81,12 @@ pub fn refreshed() -> Result<Value, String> {
         ("/api/v1/agent/serve/{run}/files", "get"),
         ("/api/v1/agent/serve/{run}/files/{path}", "get"),
         ("/api/v1/agent/serve/{run}/respond/{id}", "post"),
+    ] {
+        committed["paths"][path][method]["x-internal"] = Value::Bool(true);
+    }
+    for (path, method) in [
+        ("/api/v1/airflow/steps", "post"),
+        ("/api/v1/airflow/steps/{run_id}", "get"),
     ] {
         committed["paths"][path][method]["x-internal"] = Value::Bool(true);
     }
