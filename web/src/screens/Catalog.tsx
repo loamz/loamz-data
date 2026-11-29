@@ -271,7 +271,7 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
           onClick={toggleTreeCollapsed}
           aria-label={treeCollapsed ? "Expand catalog tree" : "Collapse catalog tree"}
           title={treeCollapsed ? "Expand catalog tree" : "Collapse catalog tree"}
-          className="hidden md:flex absolute -right-3 top-1/2 z-20 size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-muted shadow-sm transition-colors hover:border-border-hover hover:text-foreground"
+          className={`hidden md:flex absolute ${treeCollapsed ? "left-0" : "-right-3"} top-1/2 z-20 size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-muted shadow-sm transition-colors hover:border-border-hover hover:text-foreground`}
         >
           {treeCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
         </button>
