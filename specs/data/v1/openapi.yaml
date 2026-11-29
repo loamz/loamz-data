@@ -2249,6 +2249,12 @@ paths:
       summary: The organization's recent audit entries, newest first. Account admins.
       parameters:
       - *id001
+      - name: object
+        in: query
+        required: false
+        description: Only the entries about this object (its id).
+        schema:
+          type: string
       - name: limit
         in: query
         required: false
@@ -3669,7 +3675,7 @@ paths:
   /api/v1/workspaces/{ws}/pipelines:
     get:
       summary: List pipelines in a workspace with their overview status
-      description: 'Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).'
+      description: 'Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `failed_runs_24h` counts its runs that failed in the last 24 hours; `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).'
       responses:
         '200':
           description: Pipelines list
@@ -3712,7 +3718,9 @@ paths:
                 to: {type: string, format: date-time}
                 reprocess: {type: string, enum: [none, failed, completed], description: 'Which periods that already ran are run again (default none).'}
                 params: {type: object, additionalProperties: true}
+                dry_run: {type: boolean, description: 'Only count the runs the range would make; nothing starts.'}
       responses:
+        '200': {description: 'With dry_run: {runs}'}
         '202': {description: 'The backfill is started: {id, runs}'}
         '400': {description: The range or a parameter is not valid, or it would make more than 100 runs}
         '404': {description: No such pipeline, or not visible to the caller}

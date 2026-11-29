@@ -6,6 +6,7 @@ import { go, type WorkflowTab } from "@/route";
 import { deleteWorkflow, getWorkflow, publish, renameWorkflow, saveDraft, setStatus, startRun, validateDraft, versions, type Definition, type Workflow } from "@/workflows";
 import { Editor } from "./Editor";
 import { RunsTab } from "./RunsTab";
+import { TriggersTab } from "./TriggersTab";
 import { VersionsTab } from "./VersionsTab";
 import { problems, statusText } from "./model";
 import { messageOf, useData } from "./use";
@@ -85,16 +86,20 @@ export function WorkflowDetail({ base, ws, id, tab, run }: { base: string; ws: s
         <TabsList variant="line">
           <TabsTrigger value="steps">Steps</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
+          <TabsTrigger value="triggers">Triggers</TabsTrigger>
           <TabsTrigger value="versions">Versions{w.published_version ? <Badge className="ml-1.5">{w.published_version}</Badge> : null}</TabsTrigger>
         </TabsList>
       </Tabs>
       {tab === "runs" ? (
         <RunsTab base={base} ws={ws} w={w} run={run} definitions={history.data ?? []} names={names} />
+      ) : tab === "triggers" ? (
+        <TriggersTab base={base} w={w} />
       ) : tab === "versions" ? (
         <VersionsTab base={base} ws={ws} w={w} items={history.data ?? []} names={names} />
       ) : (
         <Editor
           key={w.updated_at}
+          ws={ws}
           workflow={w}
           agents={agents.data ?? []}
           names={names}

@@ -322,6 +322,7 @@ Queues a durable task that removes everything the person owns, their files, gran
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `org` | `path` | Yes | `string` | An organization id: the Keycloak organization id, or personal:<subject> for your own space. |
+| `object` | `query` | No | `string` | Only the entries about this object (its id). |
 | `limit` | `query` | No | `integer` |  |
 
 ### Responses

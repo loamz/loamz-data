@@ -119,6 +119,32 @@ export function PipelineDetail({
   const [bfReprocess, setBfReprocess] = useState<"none" | "failed" | "completed">("none");
   const [bfBusy, setBfBusy] = useState(false);
   const [bfError, setBfError] = useState("");
+  const [bfPreview, setBfPreview] = useState<{ runs?: number; problem?: string } | null>(null);
+
+  // How many runs the chosen range would make, asked before anything starts.
+  useEffect(() => {
+    setBfPreview(null);
+    if (!backfillOpen || !bfFrom || !bfTo) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api.previewBackfill(ws, id, { from: new Date(bfFrom).toISOString(), to: new Date(bfTo).toISOString(), reprocess: bfReprocess }).then(
+        (p) => live && setBfPreview({ runs: p.runs }),
+        (e: unknown) => live && setBfPreview({ problem: (e as Error).message }),
+      );
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [backfillOpen, bfFrom, bfTo, bfReprocess, ws, id]);
+
+  /** The last `hours` up to now, in the form a date-and-time field takes (local time). */
+  const lastHours = (hours: number) => {
+    const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const now = new Date();
+    setBfFrom(local(new Date(now.getTime() - hours * 3600000)));
+    setBfTo(local(now));
+  };
 
   const pipelineLoad = useLoad(() => api.getPipelineDetail(ws, id), `${ws}:${id}`);
   const runsLoad = useLoad(() => api.listPipelineRuns(ws, id, { limit: 30 }), `${ws}:${id}:runs`);
@@ -412,7 +438,8 @@ export function PipelineDetail({
         }
       />
 
-      <WithRail rail={rail}>
+      {/* The task editor needs the width: the details panel steps aside there. */}
+      <WithRail rail={tab === "tasks" ? null : rail}>
         <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
           <TabsList variant="line">
             <TabsTrigger value="runs">Runs</TabsTrigger>
@@ -452,7 +479,6 @@ export function PipelineDetail({
               org={org}
               ws={ws}
               id={id}
-              name={pipeline.name}
             />
           </TabsContent>
         </Tabs>
@@ -536,6 +562,11 @@ export function PipelineDetail({
           description="Queue runs for scheduled periods between the start and end dates (up to 100 runs)."
         >
           <form className="mt-4 space-y-3" onSubmit={(e) => void handleBackfillSubmit(e)}>
+            <div className="flex flex-wrap gap-1.5">
+              <Button type="button" variant="secondary" size="sm" onClick={() => lastHours(24)}>Last 24 hours</Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => lastHours(24 * 7)}>Last 7 days</Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => lastHours(24 * 30)}>Last 30 days</Button>
+            </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">From</label>
               <Input
@@ -570,12 +601,17 @@ export function PipelineDetail({
               />
             </div>
             {bfError && <p role="alert" className="text-xs text-danger">{bfError}</p>}
+            {bfPreview && (
+              <p className={`text-xs ${bfPreview.problem ? "text-danger" : "text-foreground"}`} role="status">
+                {bfPreview.problem ?? `This makes ${bfPreview.runs} ${bfPreview.runs === 1 ? "run" : "runs"}.`}
+              </p>
+            )}
             <DialogFooter>
               <Button type="button" variant="secondary" onClick={() => setBackfillOpen(false)}>
                 Cancel
               </Button>
               <Button type="submit" variant="primary" disabled={bfBusy}>
-                <CalendarClock className="size-4" /> {bfBusy ? "Starting…" : "Start backfill"}
+                <CalendarClock className="size-4" /> {bfBusy ? "Starting…" : bfPreview?.runs ? `Start ${bfPreview.runs} ${bfPreview.runs === 1 ? "run" : "runs"}` : "Start backfill"}
               </Button>
             </DialogFooter>
           </form>

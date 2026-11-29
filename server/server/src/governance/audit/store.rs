@@ -77,12 +77,15 @@ pub async fn since<'e, E: Executor<'e, Database = Any>>(
 pub async fn recent<'e, E: Executor<'e, Database = Any>>(
     e: E,
     org: &str,
+    object: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Entry>> {
+    // `object` is an id (checked by the caller: no LIKE wildcards in it); empty matches every entry.
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM audit WHERE org_id = $1 ORDER BY seq DESC LIMIT $2"
+        "SELECT {COLUMNS} FROM audit WHERE org_id = $1 AND target LIKE $2 ORDER BY seq DESC LIMIT $3"
     ))
     .bind(org)
+    .bind(format!("%{}%", object.unwrap_or_default()))
     .bind(limit)
     .fetch_all(e)
     .await?;

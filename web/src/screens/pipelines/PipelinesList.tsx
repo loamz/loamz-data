@@ -57,6 +57,8 @@ type UnifiedRow = {
   owner: string;
   nextRunLabel: string;
   recentRuns: api.PipelineLastRun[];
+  /** Runs that failed in the last 24 hours. */
+  failed24: number;
   raw: PipelineSummary | Schedule;
 };
 
@@ -361,6 +363,7 @@ export function PipelinesList({
         owner: p.owner,
         nextRunLabel: nextRunToEnglish(p.next_run_ms, p.paused),
         recentRuns: recent.slice(0, 5),
+        failed24: p.failed_runs_24h ?? 0,
         raw: p,
       };
     });
@@ -375,6 +378,7 @@ export function PipelinesList({
       owner: s.owner,
       nextRunLabel: s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused",
       recentRuns: [],
+      failed24: 0,
       raw: s,
     }));
     return [...pRows, ...jRows].sort((a, b) => a.name.localeCompare(b.name));
@@ -386,7 +390,7 @@ export function PipelinesList({
     for (const r of rows) {
       const latest = r.recentRuns[0];
       if (latest?.state === "running" || latest?.state === "queued") running += 1;
-      if (latest?.state === "failed") failed += 1;
+      if (latest?.state === "failed" || r.failed24 > 0) failed += 1;
     }
     return { total: rows.length, running, failed };
   }, [rows]);
@@ -395,7 +399,8 @@ export function PipelinesList({
     const q = filterText.trim().toLowerCase();
     return rows.filter((r) => {
       if (typeFilter !== "all" && r.kind !== typeFilter) return false;
-      if (stateFilter === "failed" && r.recentRuns[0]?.state !== "failed") return false;
+      // "Failed" is what an engineer asks in the morning: did anything fail lately, even if a later run went well.
+      if (stateFilter === "failed" && r.recentRuns[0]?.state !== "failed" && r.failed24 === 0) return false;
       if (stateFilter === "mine" && !isMine(r.owner, me)) return false;
       if (stateFilter === "active" && r.paused) return false;
       if (stateFilter === "paused" && !r.paused) return false;
@@ -508,7 +513,7 @@ export function PipelinesList({
                     onClick={() => setStateFilter(stateFilter === "failed" ? "all" : "failed")}
                     className="cursor-pointer font-medium text-danger hover:underline"
                   >
-                    {summary.failed} failed
+                    {summary.failed} failed lately
                   </button>
                 </>
               )}

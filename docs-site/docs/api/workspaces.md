@@ -3290,7 +3290,7 @@ Requires current run-detail access. The address expires after a short time and i
 
 **List pipelines in a workspace with their overview status**
 
-Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).
+Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `failed_runs_24h` counts its runs that failed in the last 24 hours; `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).
 
 ### Responses
 
@@ -3346,6 +3346,7 @@ Needs EXECUTE. One run for each period the schedule would have run between `from
 
 | Status | Description |
 |---|---|
+| `200` | With dry_run: {runs} |
 | `202` | The backfill is started: {id, runs} |
 | `400` | The range or a parameter is not valid |
 | `404` | No such pipeline |

@@ -160,7 +160,8 @@ export const addAdmin = (org: string, principal: string) => none(send("PUT", `/a
 export const removeAdmin = (org: string, principal: string) => none(send("DELETE", `/api/v1/orgs/${enc(org)}/admins/${enc(principal)}`));
 export const workspaces = async (org: string) => (await json<{ items: Workspace[] }>(send("GET", `/api/v1/orgs/${enc(org)}/workspaces`))).items;
 export const createWorkspace = (org: string, name: string) => json<Workspace>(send("POST", `/api/v1/orgs/${enc(org)}/workspaces`, { name }));
-export const audit = async (org: string, limit = 200) => (await json<{ items: AuditEntry[] }>(send("GET", `/api/v1/orgs/${enc(org)}/audit?limit=${limit}`))).items;
+export const audit = async (org: string, limit = 200, object?: string) =>
+  (await json<{ items: AuditEntry[] }>(send("GET", `/api/v1/orgs/${enc(org)}/audit?limit=${limit}${object ? `&object=${enc(object)}` : ""}`))).items;
 export const verify = (org: string) => json<Verdict>(send("GET", `/api/v1/orgs/${enc(org)}/audit/verify`));
 export const erase = (org: string, subject: string) => json<{ task_id: string }>(send("POST", `/api/v1/orgs/${enc(org)}/erase`, { subject }));
 export const task = (org: string, id: string) => json<Task>(send("GET", `/api/v1/orgs/${enc(org)}/tasks/${enc(id)}`));
@@ -643,6 +644,8 @@ export interface PipelineSummary {
   last_run: PipelineLastRun | null;
   /** The states of the newest runs, newest first (the server sends only the states). */
   recent_runs?: PipelineRunState[];
+  /** Runs that failed in the last 24 hours, however it went since. */
+  failed_runs_24h?: number;
   next_run_ms: number | null;
 }
 
@@ -717,6 +720,15 @@ export async function backfillPipeline(
   body: { from: string; to: string; reprocess?: "none" | "failed" | "completed"; params?: Record<string, unknown> },
 ): Promise<{ id: string; runs: number }> {
   return await json<{ id: string; runs: number }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/backfills`, body));
+}
+
+/** How many runs a backfill of this range would make; nothing starts. */
+export async function previewBackfill(
+  ws: string,
+  id: string,
+  body: { from: string; to: string; reprocess?: "none" | "failed" | "completed" },
+): Promise<{ runs: number }> {
+  return await json<{ runs: number }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/backfills`, { ...body, dry_run: true }));
 }
 
 export async function cancelPipelineRun(ws: string, id: string, runId: string): Promise<void> {

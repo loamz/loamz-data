@@ -115,6 +115,8 @@ pub struct PipelineSummaryItem {
     pub last_run: Option<LastRunSummary>,
     /// The states of the newest runs (`success`, `failed`, `running`, `queued`), newest first, for the dots in the list.
     pub recent_runs: Vec<String>,
+    /// How many of its runs failed in the last 24 hours, however it went since.
+    pub failed_runs_24h: usize,
     pub next_run_ms: Option<i64>,
 }
 
@@ -378,6 +380,7 @@ async fn list_pipelines(
             steps,
             last_run,
             recent_runs: recent.get(&dag).cloned().unwrap_or_default(),
+            failed_runs_24h: failed_day.get(&dag).copied().unwrap_or(0),
             next_run_ms,
         });
     }
@@ -1026,6 +1029,9 @@ struct BackfillRequest {
     reprocess: Option<String>,
     #[serde(default)]
     params: serde_json::Map<String, Value>,
+    /// Only count the runs the range would make: nothing starts and nothing is audited.
+    #[serde(default)]
+    dry_run: bool,
 }
 
 /// The most runs one backfill may make.
@@ -1154,6 +1160,9 @@ async fn backfill_pipeline(
         return Err(Error::Invalid(format!(
             "that range has {periods} runs; a backfill makes at most {MAX_BACKFILL_RUNS}"
         )));
+    }
+    if request.dry_run {
+        return Ok((StatusCode::OK, Json(json!({ "runs": periods }))));
     }
     let (status, answer) = answer_of(ask("").await).await?;
     refused_or_starting(status, &answer)?;

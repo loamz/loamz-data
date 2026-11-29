@@ -1,4 +1,8 @@
 import { Trash2 } from "lucide-react";
+import * as api from "@/api";
+import { Principal } from "@/components/Principal";
+import { PrincipalField } from "@/components/PrincipalField";
+import { useLoad } from "@/hooks";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Checkbox, Input, Select, Textarea } from "@/design";
 import { say, waitText, wouldLoop } from "@/screens/workflows/model";
@@ -115,8 +119,30 @@ function Pick({ title, hint, options, chosen, onChange }: { title: string; hint?
   );
 }
 
+/** The workspace's people and groups to tick, and anyone else added by id. Only the ones chosen see the request. */
+function Approvers({ ws, chosen, onChange }: { ws: string; chosen: string[]; onChange: (approvers: string[]) => void }) {
+  const members = useLoad(() => api.members(ws).catch(() => [] as api.Member[]), ws);
+  const [other, setOther] = useState("");
+  const choices = [...new Set([...(members.data ?? []).map((m) => m.principal).filter((p) => !p.startsWith("sp:")), ...chosen])];
+  const toggle = (p: string, on: boolean) => onChange(on ? [...chosen, p] : chosen.filter((c) => c !== p));
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-xs font-medium text-foreground/80">Who may approve</legend>
+      {members.loading && !members.data ? <p className="text-xs text-muted">Loading people…</p> : null}
+      {choices.map((p) => (
+        <Checkbox key={p} label={<Principal id={p} />} checked={chosen.includes(p)} onChange={(e) => toggle(p, e.target.checked)} />
+      ))}
+      <PrincipalField key={chosen.length} size="sm" onChange={setOther} />
+      <Button variant="secondary" size="sm" disabled={!other || chosen.includes(other)} onClick={() => { toggle(other, true); setOther(""); }}>
+        Add
+      </Button>
+    </fieldset>
+  );
+}
+
 /** The form of the selected step, at the right of the graph. Every change goes straight into the draft; nothing is saved until Save. */
 export function StepPanel({
+  ws,
   definition,
   step,
   agents,
@@ -124,6 +150,7 @@ export function StepPanel({
   onRename,
   onRemove,
 }: {
+  ws: string;
   definition: Definition;
   step: Step;
   agents: { id: string; name: string }[];
@@ -170,9 +197,7 @@ export function StepPanel({
         </>
       )}
       {step.kind === "approval" && (
-        <Field label="Who may approve" hint="People as user:name, teams as group:name, separated by commas. Only they see it in Approvals.">
-          <Input value={(step.approvers ?? []).join(", ")} onChange={(e) => set({ approvers: e.target.value.split(",").map((a) => a.trim()).filter(Boolean) })} />
-        </Field>
+        <Approvers ws={ws} chosen={step.approvers ?? []} onChange={(approvers) => set({ approvers })} />
       )}
       {step.kind === "wait" && (
         <div className="flex gap-2">

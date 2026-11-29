@@ -203,7 +203,7 @@ export function WithRail({ children, rail }: { children: ReactNode; rail: ReactN
   return (
     <div className="flex flex-col gap-3 @4xl:flex-row @4xl:items-start">
       <div className="min-w-0 flex-1">{children}</div>
-      <aside className="flex w-full shrink-0 flex-col gap-4 @4xl:w-72">{rail}</aside>
+      {rail ? <aside className="flex w-full shrink-0 flex-col gap-4 @4xl:w-72">{rail}</aside> : null}
     </div>
   );
 }

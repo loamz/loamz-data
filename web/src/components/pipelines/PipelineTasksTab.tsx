@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { Badge, Button, Input, Select, Textarea, toast } from "@/design";
+import { Checkbox, Badge, Button, Input, Select, Textarea, toast } from "@/design";
 import type { PipelineDefinition, PipelineRun, PipelineStep } from "@/api";
 import * as api from "@/api";
 import { computeStepDepths } from "./PipelineGraph";
@@ -62,6 +62,14 @@ function cleanDefinition(def: PipelineDefinition): PipelineDefinition {
     ...(def.notify ? { notify: def.notify } : {}),
     steps,
   };
+}
+
+/** Does `from` already wait, directly or through others, for `on`? */
+function dependsOn(steps: PipelineStep[], from: string, on: string, seen = new Set<string>()): boolean {
+  if (seen.has(from)) return false;
+  seen.add(from);
+  const needs = steps.find((s) => s.id === from)?.needs ?? [];
+  return needs.includes(on) || needs.some((n) => dependsOn(steps, n, on, seen));
 }
 
 export function PipelineTasksTab({
@@ -420,24 +428,29 @@ export function PipelineTasksTab({
                   </>
                 )}
 
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">Depends on (comma-separated)</label>
-                  <Input
-                    aria-label="Step dependencies"
-                    readOnly={!canEdit}
-                    value={(selectedStep.needs ?? []).join(", ")}
-                    onChange={(e) =>
-                      updateStep(selectedStep.id, {
-                        needs: e.target.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs font-medium text-foreground">Runs after</legend>
+                  {draft.steps.length < 2 ? (
+                    <p className="text-xs text-muted">It is the only task.</p>
+                  ) : (
+                    draft.steps
+                      .filter((other) => other.id !== selectedStep.id)
+                      .map((other) => {
+                        const needs = selectedStep.needs ?? [];
+                        const on = needs.includes(other.id);
+                        return (
+                          <Checkbox
+                            key={other.id}
+                            label={other.id}
+                            checked={on}
+                            // A task cannot wait for one that already waits for it.
+                            disabled={!canEdit || (!on && dependsOn(draft.steps, other.id, selectedStep.id))}
+                            onChange={(e) => updateStep(selectedStep.id, { needs: e.target.checked ? [...needs, other.id] : needs.filter((n) => n !== other.id) })}
+                          />
+                        );
                       })
-                    }
-                    placeholder="load"
-                    className="font-mono text-xs"
-                  />
-                </div>
+                  )}
+                </fieldset>
 
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground">Retries</label>

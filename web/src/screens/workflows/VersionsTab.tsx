@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Principal } from "@/components/Principal";
 import { Button, toast } from "@/design";
 import { WorkflowGraph } from "@/components/workflows/WorkflowGraph";
 import { when } from "@/format";
@@ -27,7 +28,7 @@ export function VersionsTab({ base, ws, w, items, names }: { base: string; ws: s
             <tr key={v.version} className={`h-10 cursor-pointer border-t border-border hover:bg-card-hover ${open === v.version ? "bg-card-hover" : ""}`} onClick={() => setOpen(v.version)}>
               <td className="p-2 font-medium tabular-nums">v{v.version}{v.version === w.published_version ? <span className="ml-2 text-xs font-normal text-success">current</span> : null}</td>
               <td className="p-2 text-muted" title={new Date(ms(v.published_at)).toLocaleString()}>{when(ms(v.published_at))}</td>
-              <td className="p-2 text-muted">{v.published_by.replace(/^user:/, "")}</td>
+              <td className="p-2"><Principal id={v.published_by} /></td>
               <td className="p-2 tabular-nums text-muted">{v.definition.steps.length}</td>
               <td className="p-2 text-right"><Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); void run(v); }}>Run this version</Button></td>
             </tr>

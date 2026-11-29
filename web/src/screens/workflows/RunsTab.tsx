@@ -1,4 +1,5 @@
 import { Ban, Check, X } from "lucide-react";
+import { Principal } from "@/components/Principal";
 import { useState } from "react";
 import { Badge, Button, Input, confirmAction, toast } from "@/design";
 import { WorkflowGraph, type Mark } from "@/components/workflows/WorkflowGraph";
@@ -97,7 +98,9 @@ function RunView({ base, ws, w, run, definitions, names }: { base: string; ws: s
               )}
               {waiting.map((p) => (
                 <div key={p.step} className="space-y-2 border-t border-border pt-3">
-                  <p className="text-xs text-muted">Waiting for {p.approvers.map((a) => a.replace(/^(user|group):/, "")).join(", ")}</p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                    Waiting for {p.approvers.map((a) => <Principal key={a} id={a} />)}
+                  </div>
                   <Input placeholder="A note (optional)" value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} />
                   <div className="flex gap-2">
                     <Button variant="secondary" onClick={() => void answer(p.step, false)}><X /> Reject</Button>

@@ -38,7 +38,8 @@ export function summary(s: Step, agents: Record<string, string> = {}): string {
     case "agent":
       return `${agents[s.agent ?? ""] ?? (s.agent || "no agent")}${s.prompt ? `: ${s.prompt}` : ""}`;
     case "approval":
-      return s.approvers?.length ? `by ${s.approvers.map((a) => a.replace(/^(user|group):/, "")).join(", ")}` : "no approver";
+      // A count, not the ids: the names are in the step's panel and in the run view.
+      return s.approvers?.length ? `${s.approvers.length} ${s.approvers.length === 1 ? "approver" : "approvers"}` : "no approver";
     case "branch":
       return say(s.when) || "no condition";
     case "wait":
@@ -135,7 +136,7 @@ export function problems(d: Definition): string[] {
 }
 
 export const runTone: Record<RunStatus, "success" | "danger" | "accent" | "neutral"> = { succeeded: "success", failed: "danger", running: "accent", waiting: "accent", cancelled: "neutral", unknown: "neutral" };
-export const runLabel: Record<RunStatus, string> = { succeeded: "Succeeded", failed: "Failed", running: "Running", waiting: "Waiting", cancelled: "Cancelled", unknown: "Unknown" };
+export const runLabel: Record<RunStatus, string> = { succeeded: "Succeeded", failed: "Failed", running: "Running", waiting: "Waiting for approval", cancelled: "Cancelled", unknown: "Unknown" };
 /** What started a run, in words (the server sends `manual`, `schedule`, …). */
 export const causeLabel = (cause: string) => (cause === "manual" || cause === "" ? "Run by hand" : cause.charAt(0).toUpperCase() + cause.slice(1).replace(/[-_]/g, " "));
 export const isLive = (s: RunStatus) => s === "running" || s === "waiting";

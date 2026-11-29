@@ -223,9 +223,9 @@ pub async fn record(
 
 /// # Errors
 /// The database could not be read.
-pub async fn recent(app: &App, org: &str, limit: i64) -> Result<Vec<Entry>> {
+pub async fn recent(app: &App, org: &str, object: Option<&str>, limit: i64) -> Result<Vec<Entry>> {
     let names = store::names(app.db.pool(), org).await?;
-    let mut entries = store::recent(app.db.pool(), org, limit.clamp(1, 500)).await?;
+    let mut entries = store::recent(app.db.pool(), org, object, limit.clamp(1, 500)).await?;
     for entry in &mut entries {
         entry.actor = display_ref(&entry.actor, &names);
         entry.on_behalf_of = display_ref(&entry.on_behalf_of, &names);

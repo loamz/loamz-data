@@ -75,3 +75,30 @@ export const cancelRun = (base: string, run: string) => agentsFetch<void>(base, 
 export const approvals = async (base: string) => (await agentsFetch<{ items: Approval[] }>(base, "/api/v1/workflow-approvals")).items;
 export const decide = (base: string, run: string, step: string, approved: boolean, comment: string) =>
   agentsFetch<void>(base, `/api/v1/workflow-runs/${encodeURIComponent(run)}/approvals/${encodeURIComponent(step)}`, { method: "POST", body: json({ approved, comment }) });
+
+// Triggers are Loamz Agents' automations whose target is this workflow (`/api/v1/automations`).
+export type When =
+  | { kind: "schedule"; cron: string; interval_seconds?: number; timezone: string }
+  | { kind: "webhook" }
+  | { kind: "data_event"; events: DataEventKind[]; subject: string };
+export type DataEventKind = "run.succeeded" | "run.failed" | "table.committed" | "file.arrived";
+export type Trigger = {
+  id: string;
+  name: string;
+  workflow_id: string;
+  when: When;
+  status: "active" | "paused";
+  max_runs_per_day: number;
+  last_error: string;
+  next_run_at: number | null;
+  last_fired_at: number | null;
+  webhook_secret?: string | null;
+  webhook_path?: string | null;
+};
+const trigger = (id: string) => `/api/v1/automations/${encodeURIComponent(id)}`;
+export const listTriggers = async (base: string, workflow: string) =>
+  (await agentsFetch<{ items: Trigger[] }>(base, "/api/v1/automations")).items.filter((t) => t.workflow_id === workflow);
+export const createTrigger = (base: string, body: { name: string; workflow_id: string; when: When; principal_token: string; max_runs_per_day: number }) =>
+  agentsFetch<Trigger>(base, "/api/v1/automations", { method: "POST", body: json(body) });
+export const setTriggerStatus = (base: string, id: string, status: Trigger["status"]) => agentsFetch<Trigger>(base, trigger(id), { method: "PATCH", body: json({ status }) });
+export const deleteTrigger = (base: string, id: string) => agentsFetch<void>(base, trigger(id), { method: "DELETE" });

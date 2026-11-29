@@ -8,6 +8,7 @@ import { when } from "@/format";
 function describe(action: string, outcome: string): string {
   if (outcome === "denied") return `tried to ${action} (denied)`;
   switch (action) {
+    case "create.pipeline":
     case "create":
     case "pipeline.create":
       return "created the pipeline";
@@ -26,6 +27,10 @@ function describe(action: string, outcome: string): string {
     case "pause":
     case "pipeline.pause":
       return "paused the schedule";
+    case "pipeline.backfill":
+      return "backfilled past runs";
+    case "pipeline.retry":
+      return "retried a step";
     case "resume":
     case "pipeline.resume":
       return "resumed the schedule";
@@ -38,28 +43,26 @@ export function PipelineAuditTab({
   org,
   ws,
   id,
-  name,
 }: {
   org: string;
   ws: string;
   id: string;
-  name: string;
 }) {
-  const trail = useLoad(async () => {
-    if (!org) return [];
-    try {
-      const all = await api.audit(org, 200);
-      return all.filter((e) => e.target.includes(id) || e.target.includes(name));
-    } catch {
-      return [];
-    }
-  }, `${org}:${id}`);
+  const trail = useLoad(async () => (org ? await api.audit(org, 100, id) : []), `${org}:${id}`);
 
   const all = trail.data ?? [];
   const names = useNames(ws, all.map((e) => e.target));
 
   if (trail.loading && !trail.data) {
     return <p className="py-4 text-xs text-muted">Loading audit entries…</p>;
+  }
+
+  if (trail.error) {
+    return (
+      <PageEmpty icon={ScrollText} title="The audit trail is for account admins">
+        Ask an account admin who changed or ran this pipeline.
+      </PageEmpty>
+    );
   }
 
   if (all.length === 0) {

@@ -11,12 +11,14 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** The Steps tab: the draft as a graph, the selected step's form beside it, the workflow's parameters when no step is chosen, and the draft as code. */
 export function Editor({
+  ws,
   workflow,
   agents,
   names,
   onSave,
   onPublish,
 }: {
+  ws: string;
   workflow: Workflow;
   agents: { id: string; name: string }[];
   names: Record<string, string>;
@@ -125,6 +127,7 @@ export function Editor({
           <aside className="rounded-lg border border-border bg-card p-4">
             {step ? (
               <StepPanel
+                ws={ws}
                 definition={draft}
                 step={step}
                 agents={agents}

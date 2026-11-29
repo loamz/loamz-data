@@ -211,13 +211,15 @@ export function PipelineRunsTab({
           className="relative"
           onMouseLeave={() => setHover(null)}
         >
-          <div className="flex justify-end overflow-x-auto pb-2">
+          <div className="overflow-x-auto pb-2">
             <div
-              className="inline-grid items-end gap-x-2"
-              style={{ gridTemplateColumns: `160px repeat(${gridRuns.length}, 22px)` }}
+              className="grid min-w-max items-end gap-x-2"
+              // Names stay at the left; the empty space is between them and the runs, so the newest run is at the right edge.
+              style={{ gridTemplateColumns: `160px minmax(0,1fr) repeat(${gridRuns.length}, 22px)` }}
             >
               {/* Date ticks on top (Databricks style) */}
               <div className="pb-1.5 pr-3 text-2xs font-medium text-muted">Run total duration</div>
+              <div />
               {gridRuns.map((run, idx) => (
                 <div
                   key={`tick-${run.id}`}
@@ -239,8 +241,10 @@ export function PipelineRunsTab({
                 <span className="font-medium text-foreground">Tasks</span>
               </div>
 
+              <div className="h-24 border-b border-border" />
+
               <div
-                className="relative col-span-full col-start-2 grid h-24 items-end gap-x-2 border-b border-border pb-1"
+                className="relative col-span-full col-start-3 grid h-24 items-end gap-x-2 border-b border-border pb-1"
                 style={{ gridTemplateColumns: `repeat(${gridRuns.length}, 22px)` }}
               >
                 {medianPct !== null && (
@@ -279,6 +283,7 @@ export function PipelineRunsTab({
                   <div className="truncate border-b border-border/40 py-1.5 pr-3 font-mono text-xs text-foreground" title={stepId}>
                     {stepId}
                   </div>
+                  <div className="self-stretch border-b border-border/40" />
                   {gridRuns.map((run) => {
                     const stepRun = run.steps?.find((s) => s.id === stepId);
                     const state: PipelineStepState = stepRun?.state ?? "none";
@@ -331,7 +336,7 @@ export function PipelineRunsTab({
                     {hover.step ? hover.step.id : "Pipeline run"}
                   </p>
                   <div className="mt-0.5 flex items-center gap-1.5 font-mono text-2xs text-muted">
-                    <span className="truncate">{shortId(hover.run.id)}</span>
+                    <span className="truncate">Run #{runs.length - runs.findIndex((r) => r.id === hover.run.id)}</span>
                     <button
                       type="button"
                       aria-label="Copy run id"
