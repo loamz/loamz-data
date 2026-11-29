@@ -15,7 +15,7 @@ export const kindOf = (tags: { key: string; value: string }[] = []): Kind =>
   tags.some((t) => t.key === "mlflow.experimentKind" && t.value === "genai_development") ? "genai" : "training";
 
 /** An experiment of the catalog, opened straight into MLflow's own screens (Runs first), as Databricks does. */
-export function MlflowExperiment({ ws, id, first }: { ws: string; id: string; first?: "traces" }) {
+export function MlflowExperiment({ ws, id }: { ws: string; id: string }) {
   const found = useLoad(async () => {
     const { name } = await resolveCatalogObject(ws, id, "experiment");
     const { experiment } = await getExperiment(ws, name);
@@ -37,7 +37,7 @@ export function MlflowExperiment({ ws, id, first }: { ws: string; id: string; fi
       </Body>
     );
   }
-  return <MlflowView ws={ws} to={`experiments/${found.data.id}/${first ?? FIRST[found.data.kind]}`} />;
+  return <MlflowView ws={ws} to={`experiments/${found.data.id}/${FIRST[found.data.kind]}`} genai={found.data.kind === "genai"} />;
 }
 
 /** MLflow's router keeps the workspace in the query of the address it shows (inside the `#`): put ours there unless the place already names one. */
@@ -46,10 +46,17 @@ function inWorkspace(place: string, ws: string): string {
   return `${place}${place.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(ws)}`;
 }
 
+/** MLflow reads which of its two sides to show from the address. */
+function inMode(place: string, genai: boolean): string {
+  const mode = `workflowType=${genai ? "genai" : "machine_learning"}`;
+  if (/[?&]workflowType=/.test(place)) return place.replace(/workflowType=[a-z_]+/, mode);
+  return `${place}${place.includes("?") ? "&" : "?"}${mode}`;
+}
+
 /** MLflow's own screens (traces, runs, comparison, versions, and the Playground inside an experiment) inside the console. The page is MLflow's, served by the Data
  * server's door at `/mlflow-ui/` to this person's cookie, so everything it shows has been through the same checks as our own pages. Where you are
  * in it is kept in this page's address, so the back button, a reload and a shared link come back to the same place. */
-export function MlflowView({ ws, to }: { ws: string; to: string }) {
+export function MlflowView({ ws, to, genai = false }: { ws: string; to: string; genai?: boolean }) {
   // The frame moves itself and says where it is (`said`), which this page's address then follows; an address that is not where the frame said it
   // is (the sidebar's MLflow, a link) asks for a frame at that place.
   const [ask, setAsk] = useState({ to, n: 0 });
@@ -60,10 +67,10 @@ export function MlflowView({ ws, to }: { ws: string; to: string }) {
     setAsk((a) => ({ to, n: a.n + 1 }));
   }, [to]);
   const asked = ask.to;
-  return <MlflowFrame key={`${ws}:${ask.n}`} ws={ws} first={asked} said={said} />;
+  return <MlflowFrame key={`${ws}:${ask.n}`} ws={ws} first={asked} said={said} genai={genai} />;
 }
 
-function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { current: string } }) {
+function MlflowFrame({ ws, first, said, genai }: { ws: string; first: string; said: { current: string }; genai: boolean }) {
   const [state, setState] = useState<"opening" | { src: string } | { error: string }>("opening");
   const frame = useRef<HTMLIFrameElement>(null);
   // The frame is loaded once, where it was asked to be; after that MLflow moves itself and the address follows.
@@ -96,7 +103,7 @@ function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { c
       if (d?.loamz !== "mlflow-place" || typeof d.hash !== "string") return;
       document.title = "MLflow · Loamz Data";
       said.current = d.hash.replace(/^#\/?/, "");
-      history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: said.current }));
+      history.replaceState(history.state, "", hrefOf({ screen: "mlflow-view", ws, to: said.current, genai }));
     };
     window.addEventListener("message", heard);
     let live = true;
@@ -108,7 +115,7 @@ function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { c
         ({ ticket, expires_ms }) => {
           if (!live) return;
           if (firstTime) {
-            setState({ src: `${origin}/mlflow-ui/exchange?ticket=${encodeURIComponent(ticket)}&dark=${dark}#/${inWorkspace(first, ws)}` });
+            setState({ src: `${origin}/mlflow-ui/exchange?ticket=${encodeURIComponent(ticket)}&dark=${dark}#/${inMode(inWorkspace(first, ws), genai)}` });
           } else {
             say({ loamz: "mlflow-ticket", ticket });
           }
@@ -133,7 +140,7 @@ function MlflowFrame({ ws, first, said }: { ws: string; first: string; said: { c
       window.removeEventListener("message", heard);
       watch.disconnect();
     };
-  }, [ws, origin, first, said]);
+  }, [ws, origin, first, said, genai]);
 
   if (state !== "opening" && "error" in state) {
     return (

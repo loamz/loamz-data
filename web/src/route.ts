@@ -20,7 +20,6 @@ export const PLAYGROUND = "playground";
 
 export type Route =
   | { screen: "agents"; ws: string; id: string | null; view?: "tools" | "runs" }
-  | { screen: "agent-traces"; ws: string; id: string | null }
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "runs"; ws: string }
@@ -38,7 +37,7 @@ export type Route =
   | { screen: "mlflow-experiment"; ws: string; id: string }
   | { screen: "mlflow-prompt"; ws: string; id: string }
   | { screen: "mlflow-model"; ws: string; id: string }
-  | { screen: "mlflow-view"; ws: string; to: string }
+  | { screen: "mlflow-view"; ws: string; to: string; genai?: boolean }
   | { screen: "pipelines"; ws: string }
   | { screen: "pipeline"; ws: string; id: string }
   | { screen: "dashboards"; ws: string; to: string }
@@ -58,7 +57,8 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
     if (parts[0] === "ai" && parts[1] === "agents") return { screen: "agents", ws, id: parts[2] ?? null };
     if (parts[0] === "ai" && (parts[1] === "tools" || parts[1] === "runs")) return { screen: "agents", ws, id: null, view: parts[1] };
-    if (parts[0] === "ai" && parts[1] === "traces") return { screen: "agent-traces", ws, id: parts[2] ?? null };
+    // MLflow is two places: its GenAI side belongs to Agents (`/ai/mlflow`), its model training side to Models (`/mlflow-view`).
+    if (parts[0] === "ai" && parts[1] === "mlflow") return { screen: "mlflow-view", ws, to: parts[2] ?? "", genai: true };
     if (parts[0] === "dashboards") return { screen: "dashboards", ws, to: parts[1] ?? "" };
     if (parts[0] === "pipelines") {
       if (parts[1]) return { screen: "pipeline", ws, id: parts[1] };
@@ -108,8 +108,6 @@ export function hrefOf(r: Route): string {
   switch (r.screen) {
     case "agents":
       return r.view ? `/ai/${r.view}` : `/ai/agents${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
-    case "agent-traces":
-      return `/ai/traces${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "home":
       return "/";
     case "files":
@@ -125,7 +123,7 @@ export function hrefOf(r: Route): string {
     case "pipeline":
       return `/pipelines/${encodeURIComponent(r.id)}`;
     case "mlflow-view":
-      return `/mlflow-view/${encodeURIComponent(r.to)}`;
+      return `${r.genai ? "/ai/mlflow" : "/mlflow-view"}/${encodeURIComponent(r.to)}`;
     case "mlflow-prompt":
       return `/mlflow/prompts/${encodeURIComponent(r.id)}`;
     case "mlflow-model":

@@ -831,7 +831,7 @@ conn.close()
     await mlflow.locator("text=console demo >> visible=true").first().waitFor({ state: "visible", timeout: 30000 });
     // MLflow's own sidebar is the console's second sidebar: its links move the frame, and the console's address follows.
     await mlflow.locator("aside a", { hasText: "Traces" }).first().click();
-    await page.waitForURL(/\/mlflow-view\/experiments%2F\d+%2Ftraces/, { timeout: 15000 });
+    await page.waitForURL(/\/(mlflow-view|ai\/mlflow)\/experiments%2F\d+%2Ftraces/, { timeout: 15000 });
 
     pass("MLflow run made through the API opens in MLflow's own screens inside the console, with MLflow's sidebar as the second sidebar");
 

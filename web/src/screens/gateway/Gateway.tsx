@@ -395,7 +395,7 @@ function Traces({ ws }: { ws: string }) {
     { key: "tokens", header: "Tokens", cell: (t) => count(t.input_tokens + t.output_tokens), width: "fit", align: "right" },
     { key: "cost", header: "Cost", cell: (t) => money(t.cost_usd), width: "fit", align: "right" },
     { key: "latency", header: "Took", cell: (t) => `${count(t.latency_ms)} ms`, width: "fit", align: "right" },
-    { key: "trace", header: "", cell: (t) => <a className="text-accent hover:underline" href={`/mlflow-view/${enc(`traces/${t.mlflow_trace_id}`)}`}>Trace</a>, width: "fit", align: "right" },
+    { key: "trace", header: "", cell: (t) => <a className="text-accent hover:underline" href={`/ai/mlflow/${enc(`traces/${t.mlflow_trace_id}`)}`}>Trace</a>, width: "fit", align: "right" },
   ];
   return (
     <Panel about="The last 100 calls." loading={list.loading && !list.data} error={list.error}>

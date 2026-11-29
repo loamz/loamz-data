@@ -68,7 +68,7 @@ export function Registry({ ws, id, prompt }: { ws: string; id: string; prompt: b
         actions={
           <>
             <Badge>{prompt ? "Prompt" : "Model"}</Badge>
-            <Button variant="secondary" size="sm" onClick={() => go({ screen: "mlflow-view", ws, to: `${prompt ? "prompts" : "models"}/${registryName}` })}>
+            <Button variant="secondary" size="sm" onClick={() => go({ screen: "mlflow-view", ws, to: `${prompt ? "prompts" : "models"}/${registryName}`, genai: !!prompt })}>
               <ExternalLink /> Open in MLflow
             </Button>
           </>

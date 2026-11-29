@@ -600,14 +600,14 @@ export function Agents({ ws, id, view }: { ws: string; id: string | null; view?:
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => go({ screen: "mlflow-view", ws, to: "mcp-registry" })}
+                  onClick={() => go({ screen: "mlflow-view", ws, to: "mcp-registry", genai: true })}
                 >
                   Open MCP registry
                 </Button>
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => go({ screen: "mlflow-view", ws, to: "skills" })}
+                  onClick={() => go({ screen: "mlflow-view", ws, to: "skills", genai: true })}
                 >
                   Open Skills registry
                 </Button>

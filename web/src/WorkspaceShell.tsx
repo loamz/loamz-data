@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bell,
   Box,
   BookOpen,
@@ -137,10 +138,11 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
-    // One place; its own second sidebar holds agents, tools, knowledge, workflows, runs, traces, approvals and prompts.
+    // Our own screens, with a second sidebar: agents, tools, knowledge, workflows, runs and approvals.
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: inAgents(route), show: true, group: "agents" },
-    // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
-    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "mlflow-experiment", "mlflow-model", "gateway"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
+    { to: { screen: "mlflow-view", ws, to: "", genai: true }, label: "MLflow GenAI", icon: Activity, active: ["prompts", "mlflow-prompt", "gateway"].includes(route.screen) || (route.screen === "mlflow-view" && !!route.genai), show: true, group: "agents" },
+    // MLflow's own screens, twice: model training here under Models, GenAI (traces, evaluation, prompts, playground) under Agents.
+    { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "mlflow-experiment", "mlflow-model"].includes(route.screen) || (route.screen === "mlflow-view" && !route.genai), show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
   ];
@@ -184,7 +186,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
             <SidebarGroup label="BI">{shown.filter((p) => p.group === "sql").map(item)}</SidebarGroup>
             <SidebarGroup label="DATA ENGINEERING">{shown.filter((p) => p.group === "data").map(item)}</SidebarGroup>
             <SidebarGroup label="MODELS">{shown.filter((p) => p.group === "ai").map(item)}</SidebarGroup>
-            <SidebarGroup>{shown.filter((p) => p.group === "agents").map(item)}</SidebarGroup>
+            <SidebarGroup label="AGENTS">{shown.filter((p) => p.group === "agents").map(item)}</SidebarGroup>
           </Sidebar>
         }
       >
@@ -215,12 +217,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
                 {route.screen === "agents" && <Agents ws={ws} id={route.id} view={route.view} />}
-                {route.screen === "agent-traces" &&
-                  (route.id ? (
-                    <MlflowExperiment key={route.id} ws={ws} id={route.id} first="traces" />
-                  ) : (
-                    <KindList ws={ws} kind="experiment" me={me} title="Traces" hint="Pick the experiment your agents write their traces to." to={(item) => ({ screen: "agent-traces", ws, id: item.id })} />
-                  ))}
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
@@ -228,7 +224,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
-                {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
+                {route.screen === "mlflow-view" && <MlflowView key={route.genai ? "genai" : "training"} ws={ws} to={route.to} genai={route.genai} />}
                 {route.screen === "pipelines" && <PipelinesList ws={ws} me={me} />}
                 {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} viewer={role === "viewer"} />}

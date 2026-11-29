@@ -85,7 +85,7 @@ describe("routes", () => {
     expect(parseRoute("/catalog/<script>", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
     expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
     expect(parseRoute("/ai/tools", "workspace", WS)).toEqual({ screen: "agents", ws: WS, id: null, view: "tools" });
-    expect(hrefOf({ screen: "agent-traces", ws: WS, id: null })).toBe("/ai/traces");
+    expect(parseRoute("/ai/mlflow/experiments", "workspace", WS)).toEqual({ screen: "mlflow-view", ws: WS, to: "experiments", genai: true });
     expect(parseRoute("/settings", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
     expect(parseRoute("/settings/catalogs", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" }); // no such tab any more
     expect(parseRoute("/settings/nonsense", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
@@ -875,8 +875,6 @@ describe("pipeline schedule and status formatting", () => {
 describe("pipeline routes and search integration", () => {
   it("parses pipelines routes correctly", () => {
     expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
-    expect(parseRoute("/ai/tools", "workspace", WS)).toEqual({ screen: "agents", ws: WS, id: null, view: "tools" });
-    expect(hrefOf({ screen: "agent-traces", ws: WS, id: null })).toBe("/ai/traces");
     expect(parseRoute("/pipelines/p-123", "workspace", WS)).toEqual({ screen: "pipeline", ws: WS, id: "p-123" });
   });
 

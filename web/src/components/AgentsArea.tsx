@@ -1,14 +1,14 @@
-import { Activity, BookOpen, Bot, CircleCheck, History, MessageSquareText, Waypoints, Wrench, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { SidebarItem, cn } from "@/design";
+import { BookOpen, Bot, CircleCheck, History, PanelLeft, Waypoints, Wrench, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Button, SidebarItem, cn } from "@/design";
 import { Collapsed } from "@/design/layout/Workbench";
 import { hrefOf, navigate, type Route } from "@/route";
 
 type Entry = { label: string; icon: LucideIcon; to: Route; active: boolean };
 
-/** Does this place belong to Agents? The main sidebar has one entry for all of them. */
+/** Does this place belong to the Agents entry of the main sidebar? Traces, evaluation and prompts are MLflow's own screens, a second entry. */
 export function inAgents(route: Route): boolean {
-  return ["agents", "knowledge", "workflows", "agent-traces", "prompts", "mlflow-prompt"].includes(route.screen);
+  return ["agents", "knowledge", "workflows"].includes(route.screen);
 }
 
 function groups(ws: string, route: Route): { label: string; entries: Entry[] }[] {
@@ -28,30 +28,47 @@ function groups(ws: string, route: Route): { label: string; entries: Entry[] }[]
       label: "OBSERVE",
       entries: [
         { label: "Runs", icon: History, to: { screen: "agents", ws, id: null, view: "runs" }, active: agents?.view === "runs" },
-        { label: "Traces", icon: Activity, to: { screen: "agent-traces", ws, id: null }, active: route.screen === "agent-traces" },
         { label: "Approvals", icon: CircleCheck, to: { screen: "workflows", ws, id: null, tab: "approvals", run: null }, active: approvals },
       ],
-    },
-    {
-      label: "IMPROVE",
-      entries: [{ label: "Prompts", icon: MessageSquareText, to: { screen: "prompts", ws }, active: route.screen === "prompts" || route.screen === "mlflow-prompt" }],
     },
   ];
 }
 
-/** The second sidebar of Agents. Beside MLflow's own screens (which bring a sidebar of theirs) it narrows to icons. */
+const KEY = "loamz.agents.sidebar.collapsed";
+
+/** The second sidebar of Agents. It collapses to icons, as MLflow's does; the choice is remembered in this browser. */
 export function AgentsArea({ ws, route, children }: { ws: string; route: Route; children: ReactNode }) {
-  const narrow = route.screen === "agent-traces" && !!route.id;
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    setCollapsed(!collapsed);
+    try {
+      localStorage.setItem(KEY, collapsed ? "0" : "1");
+    } catch {
+      /* storage blocked: the choice lasts until the page closes */
+    }
+  };
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row">
-      <Collapsed.Provider value={narrow}>
+      <Collapsed.Provider value={collapsed}>
         <nav
           aria-label="Agents"
-          className={cn("flex shrink-0 gap-0.5 overflow-x-auto border-b border-border p-2 md:flex-col md:overflow-y-auto md:border-r md:border-b-0", narrow ? "md:w-14" : "md:w-48")}
+          className={cn("flex shrink-0 gap-0.5 overflow-x-auto border-b border-border p-2 md:flex-col md:overflow-y-auto md:border-r md:border-b-0", collapsed ? "md:w-14" : "md:w-48")}
         >
+          <div className={cn("hidden items-center pb-2 md:flex", collapsed ? "justify-center" : "justify-between pl-3")}>
+            {!collapsed && <span className="text-sm font-semibold">Agents</span>}
+            <Button variant="ghost" size="icon-sm" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggle}>
+              <PanelLeft />
+            </Button>
+          </div>
           {groups(ws, route).map((group) => (
             <div key={group.label} className="flex gap-0.5 md:mb-3 md:flex-col">
-              {!narrow && <p className="hidden px-3 pb-1 text-2xs font-medium tracking-wide text-muted md:block">{group.label}</p>}
+              {!collapsed && <p className="hidden px-3 pb-1 text-2xs font-medium tracking-wide text-muted md:block">{group.label}</p>}
               {group.entries.map((e) => (
                 <SidebarItem key={e.label} icon={e.icon} active={e.active} href={hrefOf(e.to)} onClick={navigate(e.to)}>
                   {e.label}
