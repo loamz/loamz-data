@@ -546,6 +546,18 @@ paths:
               properties:
                 description: {type: string}
                 schedule: {type: string, nullable: true}
+                max_active_runs: {type: integer, minimum: 1, maximum: 16, description: 'Runs of this pipeline at the same time (default 1); more wait their turn.'}
+                params:
+                  type: array
+                  description: 'Values a run may be given. A step names one as ${name} in its sql (or its job file arguments); the value is checked against its type and written as a literal of that type, never as text of the statement.'
+                  items:
+                    type: object
+                    required: [name, type]
+                    properties:
+                      name: {type: string, description: 'Letters, digits and underscores, up to 40.'}
+                      type: {type: string, enum: [string, number, boolean, date]}
+                      default: {description: 'Used when a run is not given the value; without one the value is required.'}
+                      description: {type: string}
                 steps: {type: array, items: {type: object}}
       responses:
         '200': {description: Saved}
@@ -3798,6 +3810,7 @@ paths:
   /api/v1/workspaces/{ws}/pipelines:
     get:
       summary: List pipelines in a workspace with their overview status
+      description: 'Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made.'
       responses:
         '200':
           description: Pipelines list
@@ -3809,11 +3822,42 @@ paths:
           description: Pipeline runs
     post:
       summary: Trigger a pipeline run
+      description: 'Needs EXECUTE. The body may give `params` (`{"params": {"day": "2026-11-28"}}`); every parameter without a default must be given, and values are checked against their types (400 says which). Runs started this way have trigger `api`.'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                params: {type: object, additionalProperties: true}
       responses:
         '202':
           description: Run triggered
+        '400': {description: A parameter is missing, unknown or of the wrong type}
         '409':
-          description: Pipeline is paused
+          description: The pipeline is paused, or is starting (Airflow has not read it yet; try again in a few seconds). The `detail` says which.
+  /api/v1/workspaces/{ws}/pipelines/{id}/backfills:
+    post:
+      summary: Run a scheduled pipeline for past periods
+      description: 'Needs EXECUTE. One run for each period the schedule would have run between `from` and `to` (at most 100 runs); the runs show with trigger `backfill`. A pipeline with no schedule has no periods: 409.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from: {type: string, format: date-time}
+                to: {type: string, format: date-time}
+                reprocess: {type: string, enum: [none, failed, completed], description: 'Which periods that already ran are run again (default none).'}
+                params: {type: object, additionalProperties: true}
+      responses:
+        '202': {description: 'The backfill is started: {id, runs}'}
+        '400': {description: The range or a parameter is not valid, or it would make more than 100 runs}
+        '404': {description: No such pipeline, or not visible to the caller}
+        '409': {description: The pipeline has no schedule, is paused or is starting}
   /api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel:
     post:
       summary: Cancel a pipeline run
