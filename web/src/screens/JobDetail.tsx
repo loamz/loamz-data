@@ -290,7 +290,7 @@ export function JobDetail({
     try {
       await api.deleteSchedule(ws, schedule.id);
       toast.success("Schedule deleted");
-      go({ screen: "jobs", ws });
+      go({ screen: "pipelines", ws });
     } catch (err) {
       toast.error("Could not delete schedule", (err as Error).message);
     }
@@ -306,7 +306,7 @@ export function JobDetail({
 
   if (schedulesLoad.error) {
     return (
-      <Page title="Could not load job" onBack={() => go({ screen: "jobs", ws })}>
+      <Page title="Could not load job" onBack={() => go({ screen: "pipelines", ws })}>
         <PageEmpty icon={Briefcase} title="Could not load job details">
           {schedulesLoad.error.message}
         </PageEmpty>
@@ -316,7 +316,7 @@ export function JobDetail({
 
   if (!schedule) {
     return (
-      <Page title="Job not found" onBack={() => go({ screen: "jobs", ws })}>
+      <Page title="Job not found" onBack={() => go({ screen: "pipelines", ws })}>
         <PageEmpty icon={Briefcase} title="This job doesn't exist, or you cannot see it">
           The schedule definition may have been removed or you do not have permission.
         </PageEmpty>
@@ -407,7 +407,7 @@ export function JobDetail({
   return (
     <Body>
       <ObjectHeader
-        crumbs={[{ label: "Jobs", onClick: () => go({ screen: "jobs", ws }) }]}
+        crumbs={[{ label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) }]}
         icon={Briefcase}
         title={schedule.name}
         actions={

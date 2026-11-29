@@ -4,7 +4,6 @@ import {
   Box,
   BookOpen,
   Building2,
-  Briefcase,
   Cpu,
   Sigma,
   Database,
@@ -16,7 +15,6 @@ import {
   MessageSquareQuote,
   PanelLeft,
   Settings as Gear,
-  TerminalSquare,
   type LucideIcon,
 } from "lucide-react";
 import { Suspense, lazy, useEffect } from "react";
@@ -46,7 +44,6 @@ const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) =>
 const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ default: m.Gateway })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
 const DashboardsView = lazy(() => import("./screens/DashboardsView").then((m) => ({ default: m.DashboardsView })));
-const AirflowView = lazy(() => import("./screens/AirflowView").then((m) => ({ default: m.AirflowView })));
 const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowView })));
 const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
@@ -101,7 +98,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
   const me = who.data;
   const mine = me?.workspaces.find((w) => w.id === ws);
   const role = mine?.role;
-  const inSqlLab = route.screen === "dashboards" && (route.to.startsWith("sqllab") || route.to.startsWith("loamz/sql"));
 
   const places: {
     to: Route;
@@ -118,13 +114,12 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     // Compute
     { to: { screen: "compute", ws }, label: "Compute", icon: Cpu, active: route.screen === "compute", show: true, group: "compute" },
 
-    // SQL
-    { to: { screen: "dashboards", ws, to: "sqllab/" }, label: "SQL editor", icon: TerminalSquare, active: inSqlLab, show: role !== "viewer", group: "sql" },
-    { to: { screen: "dashboards", ws, to: "" }, label: "Dashboards", icon: LayoutDashboard, active: route.screen === "dashboards" && !inSqlLab, show: true, group: "sql" },
+    // BI
+    { to: { screen: "dashboards", ws, to: "" }, label: "Analytics", icon: LayoutDashboard, active: route.screen === "dashboards", show: true, group: "sql" },
+    { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
 
     // Data engineering
-    { to: { screen: "jobs", ws }, label: "Jobs", icon: Briefcase, active: ["jobs", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
-    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "pipelines-airflow"].includes(route.screen), show: true, group: "data" },
+    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "agents" },
@@ -133,9 +128,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
     { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
-
-    // Alerts: scheduled checks on data, beside jobs and pipelines
-    { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "data" },
   ];
 
   // A role opens some places only; the server refuses the rest, and what it would refuse is not shown.
@@ -201,7 +193,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               </PageEmpty>
             </Page>
           ) : (
-            <>
+            <div key={route.screen} className="loamz-fade h-full min-h-0">
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
@@ -213,7 +205,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
-                {route.screen === "pipelines-airflow" && <AirflowView ws={ws} to={route.to} />}
                 {route.screen === "pipelines" && <PipelinesList ws={ws} me={me} />}
                 {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} viewer={role === "viewer"} />}
@@ -223,7 +214,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "alert" && <AlertDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "alert-new" && <AlertDetail ws={ws} me={me} />}
               </Suspense>
-              {route.screen === "jobs" && <Jobs ws={ws} initialTab="jobs" />}
               {route.screen === "runs" && <Jobs ws={ws} initialTab="runs" />}
               {route.screen === "job" && <JobDetail ws={ws} id={route.id} me={me} />}
               {route.screen === "run" && <Run ws={ws} id={route.id} />}
@@ -231,7 +221,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "models" && <KindList ws={ws} kind="model" me={me} />}
               {route.screen === "prompts" && <KindList ws={ws} kind="prompt" me={me} />}
               {route.screen === "settings" && <Settings ws={ws} tab={route.tab} me={me} />}
-            </>
+            </div>
           )}
         </div>
       </Workbench>

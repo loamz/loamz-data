@@ -4,7 +4,6 @@ import {
   Badge,
   Body,
   Button,
-  DataTable,
   Input,
   Menu,
   MenuContent,
@@ -12,17 +11,11 @@ import {
   MenuTrigger,
   ObjectHeader,
   PageEmpty,
-  Segmented,
   Select,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
   Tooltip,
   TooltipProvider,
   confirmAction,
   toast,
-  type Column,
 } from "@/design";
 import * as api from "@/api";
 import { IngestWizard } from "@/components/IngestWizard";
@@ -274,107 +267,6 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     }
   };
 
-  const jobColumns: Column<api.Schedule>[] = [
-    {
-      key: "name",
-      header: "Name",
-      width: "fill",
-      cell: (s) => (
-        <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-accent hover:underline">{s.name}</span>
-          {s.last_error && (
-            <span className="line-clamp-1 text-2xs text-danger">{s.last_error}</span>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "last_run",
-      header: "Last run",
-      cell: (s) => <LastRunDots runs={runsByScheduleId.get(s.id) ?? []} ws={ws} />,
-    },
-    {
-      key: "schedule",
-      header: "Schedule",
-      cell: (s) => (
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-foreground">{cadenceToEnglish(s.cadence_kind, s.cadence)}</span>
-          {s.state !== "active" && <Badge tone="neutral">paused</Badge>}
-        </div>
-      ),
-    },
-    {
-      key: "owner",
-      header: "Run as",
-      cell: (s) => <Principal id={s.owner} />,
-    },
-    {
-      key: "next_run",
-      header: "Next run",
-      cell: (s) => (
-        <span className="text-xs text-muted">
-          {s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused"}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: "",
-      align: "right",
-      cell: (s) => (
-        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <Menu>
-            <MenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label={`Actions for ${s.name}`}>
-                <MoreHorizontal />
-              </Button>
-            </MenuTrigger>
-            <MenuContent align="end">
-              <MenuItem onClick={(e) => void handleRunNow(s, e)}>
-                <Play /> Run now
-              </MenuItem>
-              <MenuItem onClick={() => void handlePauseResume(s)}>
-                {s.state === "active" ? "Pause" : "Resume"}
-              </MenuItem>
-              <MenuItem className="text-danger" onClick={() => void handleDelete(s)}>
-                Delete
-              </MenuItem>
-            </MenuContent>
-          </Menu>
-        </div>
-      ),
-    },
-  ];
-
-  const runColumns: Column<api.Run>[] = [
-    { key: "state", header: "Status", cell: (r) => <StateBadge state={r.state} /> },
-    {
-      key: "title",
-      header: "What ran",
-      width: "fill",
-      cell: (r) => <span className="font-medium text-accent">{r.title}</span>,
-    },
-    {
-      key: "by",
-      header: "By",
-      cell: (r) => (
-        <Principal id={r.requested_by.includes(":") ? r.requested_by : `user:${r.requested_by}`} />
-      ),
-    },
-    {
-      key: "on",
-      header: "Compute",
-      cell: (r) => computesLoad.data?.find((c) => c.id === r.target_id)?.name ?? "removed",
-    },
-    { key: "at", header: "Started", cell: (r) => when(r.created_ms) },
-    {
-      key: "took",
-      header: "Duration",
-      align: "right",
-      cell: (r) => (r.run_ms >= 0 ? span(r.run_ms) : ""),
-    },
-  ];
-
   const showTwoWaysEmpty =
     !schedulesLoad.loading &&
     !schedulesLoad.error &&
@@ -389,37 +281,69 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => setIngesting(true)}>
-              <Upload /> Ingest data
+              <Upload className="size-4" /> Ingest data
             </Button>
             <Button variant="primary" onClick={() => setCreating(true)}>
-              <Plus /> New job
+              <Plus className="size-4" /> New job
             </Button>
           </div>
         }
       />
 
-      <Tabs value={topTab} onValueChange={setTopTab}>
-        <TabsList variant="line">
-          <TabsTrigger value="jobs">Jobs</TabsTrigger>
-          <TabsTrigger value="runs">Runs</TabsTrigger>
-          {pipelinesOffered && <TabsTrigger value="pipelines">Pipelines</TabsTrigger>}
-        </TabsList>
+      <div className="flex items-center gap-5 border-b border-border text-sm">
+        {(
+          [
+            { id: "jobs", label: "Jobs" },
+            { id: "runs", label: "Runs" },
+            ...(pipelinesOffered ? [{ id: "pipelines", label: "Pipelines" }] : []),
+          ] as const
+        ).map((tab) => {
+          const active = topTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setTopTab(tab.id)}
+              className={`-mb-px cursor-pointer border-b-2 pb-2 text-xs font-medium transition-colors ${
+                active
+                  ? "border-foreground text-foreground"
+                  : "border-transparent text-muted hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
 
-        <TabsContent value="jobs" className="mt-4 space-y-4">
+      {topTab === "jobs" && (
+        <div className="loamz-fade mt-2 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Segmented
-                value={jobsTab}
-                onChange={(v) => setJobsTab(v as JobsTabFilter)}
-                label="Filter jobs"
-                options={[
-                  { value: "all", label: "All" },
-                  { value: "mine", label: "Mine" },
-                  { value: "scheduled", label: "Scheduled" },
-                ]}
-              />
+              <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 text-xs">
+                {(
+                  [
+                    { value: "all", label: "All" },
+                    { value: "mine", label: "Mine" },
+                    { value: "scheduled", label: "Scheduled" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setJobsTab(opt.value)}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      jobsTab === opt.value
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
               <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-2.5 top-2 text-muted" aria-hidden />
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
                 <Input
                   value={nameFilter}
                   onChange={(e) => setNameFilter(e.target.value)}
@@ -446,116 +370,224 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button variant="primary" onClick={() => go({ screen: "files", ws })}>
-                    <FileCode /> Start from a file
+                    <FileCode className="size-4" /> Start from a file
                   </Button>
                   <Button variant="secondary" onClick={() => go({ screen: "dashboards", ws, to: "sqllab/" })}>
-                    <TerminalSquare /> Start from SQL
+                    <TerminalSquare className="size-4" /> Start from SQL
                   </Button>
                 </div>
               }
             >
               Run or schedule a Python or SQL file from your Workspace, or schedule a query from the SQL editor.
             </PageEmpty>
+          ) : filteredSchedules.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted">
+              {schedulesLoad.loading ? "Loading…" : "No matching jobs found."}
+            </div>
           ) : (
-            <DataTable
-              columns={jobColumns}
-              rows={filteredSchedules}
-              rowKey={(s) => s.id}
-              onOpen={(s) => go({ screen: "job", ws, id: s.id })}
-              empty={
-                schedulesLoad.loading
-                  ? "Loading…"
-                  : "No matching jobs found."
-              }
-            />
+            <div className="w-full overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-xs font-medium text-muted">
+                    <th className="py-2.5 pr-4 font-medium">Name</th>
+                    <th className="py-2.5 pr-4 font-medium">Last run</th>
+                    <th className="py-2.5 pr-4 font-medium">Schedule</th>
+                    <th className="py-2.5 pr-4 font-medium">Run as</th>
+                    <th className="py-2.5 pr-4 font-medium">Next run</th>
+                    <th className="py-2.5 text-right font-medium" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {filteredSchedules.map((s) => (
+                    <tr
+                      key={s.id}
+                      onClick={() => go({ screen: "job", ws, id: s.id })}
+                      className="cursor-pointer transition-colors hover:bg-card-hover/60"
+                    >
+                      <td className="py-3 pr-4">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-medium text-foreground">{s.name}</span>
+                          {s.last_error && (
+                            <span className="line-clamp-1 text-2xs text-danger">{s.last_error}</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <LastRunDots runs={runsByScheduleId.get(s.id) ?? []} ws={ws} />
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-foreground">{cadenceToEnglish(s.cadence_kind, s.cadence)}</span>
+                          {s.state !== "active" && <Badge tone="neutral">paused</Badge>}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <Principal id={s.owner} />
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                        {s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused"}
+                      </td>
+                      <td className="py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <Menu>
+                          <MenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.name}`}>
+                              <MoreHorizontal className="size-4" />
+                            </Button>
+                          </MenuTrigger>
+                          <MenuContent align="end">
+                            <MenuItem onClick={(e) => void handleRunNow(s, e)}>
+                              <Play className="size-4" /> Run now
+                            </MenuItem>
+                            <MenuItem onClick={() => void handlePauseResume(s)}>
+                              {s.state === "active" ? "Pause" : "Resume"}
+                            </MenuItem>
+                            <MenuItem className="text-danger" onClick={() => void handleDelete(s)}>
+                              Delete
+                            </MenuItem>
+                          </MenuContent>
+                        </Menu>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </TabsContent>
+        </div>
+      )}
 
-        <TabsContent value="runs" className="mt-4 space-y-4">
+      {topTab === "runs" && (
+        <div className="loamz-fade mt-2 space-y-4">
           {!runsLoad.error && <LastDayStripe runs={allRuns} />}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-full sm:w-36">
-              <Select
-                aria-label="Filter by state"
-                value={runStateFilter}
-                onValueChange={(v) => setRunStateFilter(v as api.RunState | "all")}
-                options={[
-                  { value: "all", label: "All states" },
-                  { value: "succeeded", label: "Succeeded" },
-                  { value: "failed", label: "Failed" },
-                  { value: "running", label: "Running" },
-                  { value: "queued", label: "Queued" },
-                  { value: "cancelled", label: "Cancelled" },
-                  { value: "timed_out", label: "Timed out" },
-                ]}
-              />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+                <Input
+                  value={runListFilter}
+                  onChange={(e) => setRunListFilter(e.target.value)}
+                  placeholder="Filter runs…"
+                  className="pl-9 text-xs"
+                />
+              </div>
+              <div className="w-full sm:w-36">
+                <Select
+                  aria-label="Filter by state"
+                  value={runStateFilter}
+                  onValueChange={(v) => setRunStateFilter(v as api.RunState | "all")}
+                  options={[
+                    { value: "all", label: "All states" },
+                    { value: "succeeded", label: "Succeeded" },
+                    { value: "failed", label: "Failed" },
+                    { value: "running", label: "Running" },
+                    { value: "queued", label: "Queued" },
+                    { value: "cancelled", label: "Cancelled" },
+                    { value: "timed_out", label: "Timed out" },
+                  ]}
+                />
+              </div>
+              <div className="w-full sm:w-40">
+                <Select
+                  aria-label="Filter by person"
+                  value={runPersonFilter}
+                  onValueChange={setRunPersonFilter}
+                  options={peopleOptions}
+                />
+              </div>
+              <div className="w-full sm:w-44">
+                <Select
+                  aria-label="Filter by job"
+                  value={runJobFilter}
+                  onValueChange={setRunJobFilter}
+                  options={jobFilterOptions}
+                />
+              </div>
+              <div className="w-full sm:w-36">
+                <Select
+                  aria-label="Filter by time"
+                  value={runTimeFilter}
+                  onValueChange={(v) => setRunTimeFilter(v as RunsTimeFilter)}
+                  options={[
+                    { value: "all", label: "All time" },
+                    { value: "24h", label: "Last 24 hours" },
+                    { value: "7d", label: "Last 7 days" },
+                    { value: "30d", label: "Last 30 days" },
+                  ]}
+                />
+              </div>
             </div>
-            <div className="w-full sm:w-40">
-              <Select
-                aria-label="Filter by person"
-                value={runPersonFilter}
-                onValueChange={setRunPersonFilter}
-                options={peopleOptions}
-              />
-            </div>
-            <div className="w-full sm:w-44">
-              <Select
-                aria-label="Filter by job"
-                value={runJobFilter}
-                onValueChange={setRunJobFilter}
-                options={jobFilterOptions}
-              />
-            </div>
-            <div className="w-full sm:w-36">
-              <Select
-                aria-label="Filter by time"
-                value={runTimeFilter}
-                onValueChange={(v) => setRunTimeFilter(v as RunsTimeFilter)}
-                options={[
-                  { value: "all", label: "All time" },
-                  { value: "24h", label: "Last 24 hours" },
-                  { value: "7d", label: "Last 7 days" },
-                  { value: "30d", label: "Last 30 days" },
-                ]}
-              />
-            </div>
+            <span className="text-xs text-muted">
+              {runsLoad.loading && !runsLoad.data
+                ? "Loading…"
+                : `${flatRuns.length} ${flatRuns.length === 1 ? "run" : "runs"}`}
+            </span>
           </div>
 
           {runsLoad.error ? (
             <PageEmpty icon={Briefcase} title="Could not load runs">
               {runsLoad.error.message}
             </PageEmpty>
+          ) : flatRuns.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted">
+              {runListFilter || runStateFilter !== "all" || runPersonFilter !== "all" || runJobFilter !== "all" || runTimeFilter !== "all"
+                ? "No matching runs."
+                : "No runs yet. A job runs a Python script or SQL statement and saves what it writes."}
+            </div>
           ) : (
-            <DataTable
-              columns={runColumns}
-              rows={flatRuns}
-              rowKey={(r) => r.id}
-              onOpen={(r) => go({ screen: "run", ws, id: r.id })}
-              filter={runListFilter}
-              onFilter={setRunListFilter}
-              count={
-                runsLoad.loading && !runsLoad.data
-                  ? "Loading…"
-                  : `${flatRuns.length} ${flatRuns.length === 1 ? "run" : "runs"}`
-              }
-              empty={
-                runListFilter || runStateFilter !== "all" || runPersonFilter !== "all" || runJobFilter !== "all" || runTimeFilter !== "all"
-                  ? "No matching runs."
-                  : "No runs yet. A job runs a Python script or SQL statement and saves what it writes."
-              }
-            />
+            <div className="w-full overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-xs font-medium text-muted">
+                    <th className="py-2.5 pr-4 font-medium">Status</th>
+                    <th className="py-2.5 pr-4 font-medium">What ran</th>
+                    <th className="py-2.5 pr-4 font-medium">By</th>
+                    <th className="py-2.5 pr-4 font-medium">Compute</th>
+                    <th className="py-2.5 pr-4 font-medium">Started</th>
+                    <th className="py-2.5 text-right font-medium">Duration</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {flatRuns.map((r) => (
+                    <tr
+                      key={r.id}
+                      onClick={() => go({ screen: "run", ws, id: r.id })}
+                      className="cursor-pointer transition-colors hover:bg-card-hover/60"
+                    >
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <StateBadge state={r.state} />
+                      </td>
+                      <td className="py-3 pr-4">
+                        <span className="font-medium text-foreground">{r.title}</span>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <Principal id={r.requested_by.includes(":") ? r.requested_by : `user:${r.requested_by}`} />
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                        {computesLoad.data?.find((c) => c.id === r.target_id)?.name ?? "removed"}
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                        {when(r.created_ms)}
+                      </td>
+                      <td className="py-3 text-right whitespace-nowrap text-xs text-muted">
+                        {r.run_ms >= 0 ? span(r.run_ms) : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </TabsContent>
+        </div>
+      )}
 
-        {pipelinesOffered && (
-          <TabsContent value="pipelines" className="mt-4">
-            <PageEmpty icon={Briefcase} title="Multi-step pipelines live in Workflows">
-              DAG workflows with step dependencies (proposal 0009) will appear here once enabled by the server.
-            </PageEmpty>
-          </TabsContent>
-        )}
-      </Tabs>
+      {pipelinesOffered && topTab === "pipelines" && (
+        <div className="loamz-fade mt-4">
+          <PageEmpty icon={Briefcase} title="Multi-step pipelines live in Workflows">
+            DAG workflows with step dependencies (proposal 0009) will appear here once enabled by the server.
+          </PageEmpty>
+        </div>
+      )}
 
       <NewJob
         ws={ws}

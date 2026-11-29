@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Dialog, DialogContent, DialogFooter, Input, Select, toast } from "@/design";
 import * as api from "@/api";
 import { STARTER } from "@/components/PipelineEditor";
+import { go } from "@/route";
 
 export function PipelineNewDialog({
   ws,
@@ -15,6 +16,7 @@ export function PipelineNewDialog({
   const [name, setName] = useState("");
   const [schema, setSchema] = useState("");
   const [schemaOptions, setSchemaOptions] = useState<{ value: string; label: string }[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -25,27 +27,27 @@ export function PipelineNewDialog({
         if (!live) return;
         const opts: { value: string; label: string }[] = [];
         for (const cat of cats) {
+          if (cat.name === "workspace" || cat.name === "system") continue;
           const scs = await api.list(ws, cat.id);
           if (!live) return;
           for (const sc of scs) {
+            if (sc.kind !== "schema") continue;
             opts.push({
               value: sc.id,
               label: `${cat.name}.${sc.name}`,
             });
           }
         }
-        if (opts.length > 0) {
+        if (live) {
           setSchemaOptions(opts);
-          setSchema(opts[0].value);
-        } else {
-          // Fallback schema if none listed
-          setSchemaOptions([{ value: "schema_main", label: "main" }]);
-          setSchema("schema_main");
+          setSchema(opts[0]?.value ?? "");
+          setLoaded(true);
         }
       } catch {
         if (live) {
-          setSchemaOptions([{ value: "schema_main", label: "main" }]);
-          setSchema("schema_main");
+          setSchemaOptions([]);
+          setSchema("");
+          setLoaded(true);
         }
       }
     })();
@@ -56,7 +58,7 @@ export function PipelineNewDialog({
 
   const handleCreate = async () => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || !schema) return;
     setBusy(true);
 
     try {
@@ -76,8 +78,31 @@ export function PipelineNewDialog({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         title="New pipeline"
-        description="Several steps with dependencies, run by Apache Airflow as you. It starts with starter SQL steps that you can modify."
+        description="Multi-step DAG with dependencies. It starts with editable SQL steps."
       >
+        {loaded && schemaOptions.length === 0 ? (
+          <div className="mt-4 space-y-4">
+            <p className="text-sm text-muted">
+              Create a catalog first. The built-in <span className="font-mono text-foreground">workspace</span> and{" "}
+              <span className="font-mono text-foreground">system</span> catalogs are managed by Loamz.
+            </p>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  onClose();
+                  go({ screen: "catalog", ws, id: null });
+                }}
+              >
+                Open Catalog
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
         <form
           className="mt-4 space-y-4"
           onSubmit={(e) => {
@@ -85,7 +110,7 @@ export function PipelineNewDialog({
             void handleCreate();
           }}
         >
-          {schemaOptions.length > 1 && (
+          {schemaOptions.length > 0 && (
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">Target schema</label>
               <Select
@@ -118,12 +143,13 @@ export function PipelineNewDialog({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || !validName}
+              disabled={busy || !validName || !schema}
             >
               Create
             </Button>
           </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -34,9 +34,6 @@ export const workspaceOrigin = (id: string) => `${location.protocol}//w-${id}.${
 /** Where Superset's own screens (dashboards) are served for a workspace, the same way: `s-<id>`. */
 export const supersetOrigin = (id: string) => `${location.protocol}//s-${id}.${site.base}`;
 
-/** Where Airflow's own screens (pipelines) are served for a workspace, the same way: `a-<id>`. */
-export const airflowOrigin = (id: string) => `${location.protocol}//a-${id}.${site.base}`;
-
 export const mlflowOrigin = (id: string) => `${location.protocol}//m-${id}.${site.base}`;
 
 /** Opens a workspace's own site. */

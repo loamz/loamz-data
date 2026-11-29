@@ -4,7 +4,13 @@ import * as api from "@/api";
 import { Page, PageEmpty } from "@/design";
 import { hrefOf } from "@/route";
 import { supersetOrigin } from "@/site";
-import { postFrameTokens, readFrameTokens } from "@/theme";
+import { readFrameTokens } from "@/theme";
+
+/** Superset's bridge sets `btn-primary` background/border to `--loamz-accent-2` with dark text, so use a calm neutral instead of bright orange. */
+function postSupersetTokens(el: HTMLIFrameElement | null, origin: string) {
+  const tokens = { ...readFrameTokens(), "--loamz-accent-2": "#e2e4ea" };
+  el?.contentWindow?.postMessage({ loamz: "superset-tokens", tokens }, origin);
+}
 
 /** Superset's own screens (dashboards and SQL Lab) inside the console, the way MLflow's are (see MlflowView). The page is Superset's, served by
  * the Data server's door at `/superset-ui/` on its own address to this person's cookie; where you are in it is kept in this page's address, so
@@ -31,7 +37,7 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
     const watch = new MutationObserver(() => {
       if (isDark() === dark) return;
       dark = isDark();
-      say({ loamz: "superset-tokens", tokens: readFrameTokens() });
+      say({ loamz: "superset-tokens", tokens: { ...readFrameTokens(), "--loamz-accent-2": "#e2e4ea" } });
       say({ loamz: "superset-theme", dark });
     });
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
@@ -39,7 +45,7 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
       const d = e.data as { loamz?: string; path?: string } | null;
       if (e.origin !== origin || e.source !== frame.current?.contentWindow) return;
       if (d?.loamz === "superset-ready") {
-        postFrameTokens(frame.current, "superset", origin);
+        postSupersetTokens(frame.current, origin);
         return;
       }
       if (d?.loamz !== "superset-place" || typeof d.path !== "string") return;
@@ -98,7 +104,13 @@ export function DashboardsView({ ws, to, viewer }: { ws: string; to: string; vie
             <Loader2 className="animate-spin" aria-hidden /> Opening dashboards…
           </div>
         ) : (
-          <iframe ref={frame} title="Dashboards" onLoad={() => postFrameTokens(frame.current, "superset", origin)} src={"src" in state ? state.src : undefined} className="absolute inset-0 h-full w-full border-0 bg-background" />
+          <iframe
+            ref={frame}
+            title="Analytics"
+            onLoad={() => postSupersetTokens(frame.current, origin)}
+            src={"src" in state ? state.src : undefined}
+            className="absolute inset-0 h-full w-full border-0 bg-background"
+          />
         )}
       </div>
     </div>

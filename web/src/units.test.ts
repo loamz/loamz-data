@@ -78,7 +78,7 @@ describe("routes", () => {
     expect(parseRoute("/catalog", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
     expect(parseRoute(`/catalog/${id}`, "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id });
     expect(parseRoute("/catalog/<script>", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
-    expect(parseRoute("/jobs", "workspace", WS)).toEqual({ screen: "jobs", ws: WS });
+    expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
     expect(parseRoute("/jobs/job-123", "workspace", WS)).toEqual({ screen: "job", ws: WS, id: "job-123" });
     expect(parseRoute("/settings", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
     expect(parseRoute("/settings/catalogs", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" }); // no such tab any more
@@ -100,7 +100,7 @@ describe("routes", () => {
       [{ screen: "settings", ws: WS, tab: "members" }, "workspace"],
       [{ screen: "settings", ws: WS, tab: "entitlements" }, "workspace"],
       [{ screen: "dashboards", ws: WS, to: "sqllab/" }, "workspace"],
-      [{ screen: "jobs", ws: WS }, "workspace"],
+      [{ screen: "pipelines", ws: WS }, "workspace"],
       [{ screen: "job", ws: WS, id: "job-123" }, "workspace"],
       [{ screen: "compute", ws: WS }, "workspace"],
       [{ screen: "mlflow-experiment", ws: WS, id }, "workspace"],
@@ -953,17 +953,11 @@ describe("pipeline routes and search integration", () => {
   it("parses pipelines routes correctly", () => {
     expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
     expect(parseRoute("/pipelines/p-123", "workspace", WS)).toEqual({ screen: "pipeline", ws: WS, id: "p-123" });
-    expect(parseRoute("/pipelines-airflow/dags/p_123", "workspace", WS)).toEqual({
-      screen: "pipelines-airflow",
-      ws: WS,
-      to: "dags/p_123",
-    });
   });
 
   it("generates hrefs for pipelines routes", () => {
     expect(hrefOf({ screen: "pipelines", ws: WS })).toBe("/pipelines");
     expect(hrefOf({ screen: "pipeline", ws: WS, id: "p-123" })).toBe("/pipelines/p-123");
-    expect(hrefOf({ screen: "pipelines-airflow", ws: WS, to: "dags/p_123" })).toBe("/pipelines-airflow/dags/p_123");
   });
 
   it("formats catalog search hit for pipeline to link to pipeline page", () => {

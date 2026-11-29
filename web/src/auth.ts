@@ -259,7 +259,7 @@ export async function signOut(): Promise<void> {
   if (site.kind === "workspace") {
     // MLflow's screens keep their own cookie for 12 hours: end it here, before this browser is handed to anyone else.
     if (s?.access) {
-      for (const tool of ["mlflow-ui", "airflow-ui", "superset-ui"]) {
+      for (const tool of ["mlflow-ui", "superset-ui"]) {
         await fetch(`/api/v1/workspaces/${site.ws}/${tool}/session`, { method: "DELETE", headers: { Authorization: `Bearer ${s.access}` } }).catch(() => undefined);
       }
     }

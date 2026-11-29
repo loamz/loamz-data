@@ -576,13 +576,17 @@ export const ingestDatabase = (ws: string, body: IngestDatabaseRequest) =>
 /** Opens the person's session for MLflow's own screens (a cookie for `/mlflow-ui/`), before they are framed. */
 export const openMlflowUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/mlflow-ui/session`, {}));
 /** Ends the person's MLflow sessions here (signing out), so the next person at this browser finds nothing open. Never fails the sign-out. */
-/** The same for Airflow's own screens (pipelines): a one-time ticket for its own address. */
-export const openAirflowUi = (ws: string) => json<{ ticket: string; expires_ms: number }>(send("POST", `${W(ws)}/airflow-ui/session`, {}));
-export const closeAirflowUi = (ws: string) => send("DELETE", `${W(ws)}/airflow-ui/session`).then(() => undefined, () => undefined);
+
+export interface PipelineParam {
+  name: string;
+  type: "string" | "number" | "boolean" | "date";
+  default?: unknown;
+  description?: string;
+}
 
 export interface PipelineStep {
   id: string;
-  kind: "sql" | "job" | "import";
+  kind: "sql" | "job" | "import" | "check" | "ingest";
   needs?: string[];
   retries?: number;
   sql?: string;
@@ -594,6 +598,9 @@ export interface PipelineStep {
 export interface PipelineDefinition {
   description?: string;
   schedule?: string | null;
+  max_active_runs?: number;
+  params?: PipelineParam[];
+  notify?: string | string[] | null;
   steps: PipelineStep[];
 }
 export const getPipeline = (ws: string, id: string) => json<{ id: string; name: string; owner: string; definition: PipelineDefinition }>(send("GET", `${W(ws)}/pipelines/${enc(id)}`));
@@ -613,7 +620,8 @@ export const syncMlflowUi = (ws: string) => send("POST", `${W(ws)}/mlflow-ui/syn
 // Pipelines overview and operations (contract 0014 addendum)
 export type PipelineRunState = "queued" | "running" | "success" | "failed";
 export type PipelineStepState = "none" | "queued" | "running" | "success" | "failed" | "upstream_failed" | "skipped";
-export type PipelineTrigger = "manual" | "schedule" | "api";
+export type PipelineTrigger = "manual" | "schedule" | "api" | "backfill";
+export type PipelineLifecycleState = "starting" | "active" | "paused";
 
 export interface PipelineLastRun {
   id: string;
@@ -630,6 +638,7 @@ export interface PipelineSummary {
   owner: string;
   schedule: string | null;
   paused: boolean;
+  state?: PipelineLifecycleState;
   steps: number;
   last_run: PipelineLastRun | null;
   next_run_ms: number | null;
@@ -661,6 +670,7 @@ export interface PipelineDetail {
   owner: string;
   schedule: string | null;
   paused: boolean;
+  state?: PipelineLifecycleState;
   definition: PipelineDefinition;
 }
 
@@ -694,8 +704,16 @@ export async function listPipelineRuns(
   return res.items;
 }
 
-export async function runPipeline(ws: string, id: string): Promise<{ id: string }> {
-  return await json<{ id: string }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs`, {}));
+export async function runPipeline(ws: string, id: string, params?: Record<string, unknown>): Promise<{ id: string }> {
+  return await json<{ id: string }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/runs`, params ? { params } : {}));
+}
+
+export async function backfillPipeline(
+  ws: string,
+  id: string,
+  body: { from: string; to: string; reprocess?: "none" | "failed" | "completed"; params?: Record<string, unknown> },
+): Promise<{ id: string; runs: number }> {
+  return await json<{ id: string; runs: number }>(send("POST", `${W(ws)}/pipelines/${enc(id)}/backfills`, body));
 }
 
 export async function cancelPipelineRun(ws: string, id: string, runId: string): Promise<void> {
