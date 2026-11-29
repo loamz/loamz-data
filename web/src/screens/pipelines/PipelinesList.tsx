@@ -804,7 +804,7 @@ export function PipelinesList({
                                 <span
                                   key={`${r.id ?? "run"}-${idx}`}
                                   title={`${r.state}${r.started_ms ? ` · ${when(r.started_ms)}` : ""}`}
-                                  className={`size-2.5 rounded-full ${recentDotColor(r.state)}`}
+                                  className={`size-3.5 rounded-[3px] ${recentDotColor(r.state)}`}
                                 />
                               ))}
                             </div>
