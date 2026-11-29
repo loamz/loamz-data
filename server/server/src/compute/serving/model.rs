@@ -113,7 +113,8 @@ pub(in crate::compute) struct ServeSpec {
     pub resolved: Option<Resolved>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[schema(as = ServingState)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum State {
     Stopped,

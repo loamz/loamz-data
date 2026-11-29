@@ -6860,10 +6860,17 @@ paths:
         type: string
       description: A workspace id.
     get:
+      tags:
+      - serving
       summary: List endpoints the caller has SELECT on.
+      operationId: serving_list
       responses:
         '200':
           description: Visible endpoints and their current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServingEndpoints'
   /api/v1/workspaces/{ws}/serving/{id}:
     parameters:
     - name: ws
@@ -6879,29 +6886,51 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     get:
+      tags:
+      - serving
       summary: Read a serving endpoint definition and current state. Requires SELECT.
       description: last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable. served_version is the model version the current run loaded (an alias is fixed to one version at the run's first request for files), null until then.
+      operationId: serving_get
       responses:
         '200':
           description: Endpoint id, name, definition and current state (stopped, starting, ready or failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServingEndpoint'
         '404':
           description: Endpoint not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - serving
       summary: Replace a stopped serving endpoint definition. Requires MODIFY.
       description: Only the owner can change the model reference or environment.
+      operationId: serving_put
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ServingDefinition'
+        required: true
       responses:
         '204':
           description: Definition replaced
         '400':
           description: Invalid definition
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: Endpoint not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/serving/{id}/start:
     parameters:
     - name: ws
@@ -6917,16 +6946,35 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     post:
+      tags:
+      - serving
       summary: Start a serving run on workspace compute. Requires MODIFY.
+      operationId: serving_start
       responses:
         '200':
           description: Endpoint id and current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServingPower'
         '404':
           description: Endpoint or model unavailable to the caller or owner
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: Endpoint is stopping or no eligible compute is available
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '429':
           description: Active run limit reached
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/serving/{id}/stop:
     parameters:
     - name: ws
@@ -6942,12 +6990,23 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     post:
+      tags:
+      - serving
       summary: Cancel the current serving run. Requires MODIFY.
+      operationId: serving_stop
       responses:
         '200':
           description: Endpoint id and current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServingPower'
         '404':
           description: Endpoint not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/serving/{id}/logs:
     parameters:
     - name: ws
@@ -6963,33 +7022,32 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     get:
+      tags:
+      - serving
       summary: Read the tail of the current serve run's recorded stdout.
       description: Requires the endpoint owner to retain access to the run's model.
+      operationId: serving_logs
       parameters:
       - name: tail
         in: query
+        description: Number of lines, capped at 200. Lines are returned oldest first.
+        required: false
         schema:
           type: integer
-          minimum: 0
-          default: 200
-        description: Number of lines, capped at 200. Lines are returned oldest first.
+          format: int64
       responses:
         '200':
           description: The requested log lines, or an empty list when no stdout is available.
           content:
             application/json:
               schema:
-                type: object
-                required:
-                - lines
-                properties:
-                  lines:
-                    type: array
-                    maxItems: 200
-                    items:
-                      type: string
+                $ref: '#/components/schemas/ServingLogs'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/serving/{id}/invocations:
     parameters:
     - name: ws
@@ -7005,32 +7063,60 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     post:
+      tags:
+      - serving
       summary: Score one request through a serving endpoint. Requires EXECUTE.
       description: Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and waits up to 60 seconds. Each endpoint admits eight calls at once.
+      operationId: serving_invoke
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
+              $ref: '#/components/schemas/ScoringPayload'
+        required: true
       responses:
-        '400':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-        '413':
-          $ref: '#/components/responses/Problem'
-        '429':
-          $ref: '#/components/responses/Problem'
-        '503':
-          $ref: '#/components/responses/Problem'
-        '504':
-          $ref: '#/components/responses/Problem'
-        default:
-          description: The model server's status and JSON body (up to 4 MiB).
+        '200':
+          description: The model scoring result.
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/ScoringPayload'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: The service is not available.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/agent/serve/{run}/next:
     parameters:
     - name: run
@@ -7077,6 +7163,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/agent/serve/{run}/files:
     parameters:
     - name: run
@@ -7121,6 +7208,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/agent/serve/{run}/files/{path}:
     parameters:
     - name: run
@@ -7150,6 +7238,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/agent/serve/{run}/respond/{id}:
     parameters:
     - name: run
@@ -7198,6 +7287,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '413':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/workspaces/{ws}/mcp:
     parameters:
     - name: ws
@@ -10512,3 +10602,112 @@ components:
             additionalProperties: {}
             propertyNames:
               type: string
+    ScoringPayload:
+      description: The JSON protocol of the model being served (for example, dataframe records or instances).
+    ServingEndpoint:
+      type: object
+      required:
+      - id
+      - name
+      - parent_id
+      - definition
+      - model
+      - version
+      - served_version
+      - compute
+      - state
+      - replicas
+      - error
+      - last_request_ms
+      - requests_24h
+      - errors_24h
+      - p50_ms
+      - p95_ms
+      properties:
+        compute:
+          type:
+          - string
+          - 'null'
+        definition:
+          $ref: '#/components/schemas/ServingDefinition'
+        error:
+          type:
+          - string
+          - 'null'
+        errors_24h:
+          type: integer
+          format: int64
+        id:
+          type: string
+        last_request_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        model:
+          type: string
+        name:
+          type: string
+        p50_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        p95_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        parent_id:
+          type: string
+        replicas:
+          type: integer
+          format: int32
+        requests_24h:
+          type: integer
+          format: int64
+        served_version:
+          type:
+          - string
+          - 'null'
+        state:
+          $ref: '#/components/schemas/ServingState'
+        version:
+          type:
+          - string
+          - 'null'
+    ServingEndpoints:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServingEndpoint'
+    ServingLogs:
+      type: object
+      required:
+      - lines
+      properties:
+        lines:
+          type: array
+          items:
+            type: string
+    ServingPower:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        id:
+          type: string
+        state:
+          $ref: '#/components/schemas/ServingState'
+    ServingState:
+      type: string
+      enum:
+      - stopped
+      - starting
+      - ready
+      - failed

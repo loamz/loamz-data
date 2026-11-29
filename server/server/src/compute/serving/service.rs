@@ -1,7 +1,5 @@
 //! Catalog permissions, endpoint lifecycle and authorization of leased serve runs.
 
-use serde_json::{Value, json};
-
 use super::{
     model::{Definition, Resolved, ServeSpec, State, validate},
     store,
@@ -79,12 +77,45 @@ pub(super) async fn endpoint(
     Ok(entry)
 }
 
-pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ServingEndpoint {
+    id: String,
+    name: String,
+    parent_id: String,
+    definition: Definition,
+    model: String,
+    #[schema(required = true)]
+    version: Option<String>,
+    #[schema(required = true)]
+    served_version: Option<String>,
+    #[schema(required = true)]
+    compute: Option<String>,
+    state: State,
+    replicas: i32,
+    #[schema(required = true)]
+    error: Option<&'static str>,
+    #[schema(required = true)]
+    last_request_ms: Option<i64>,
+    requests_24h: i64,
+    errors_24h: i64,
+    #[schema(required = true)]
+    p50_ms: Option<i64>,
+    #[schema(required = true)]
+    p95_ms: Option<i64>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ServingPower {
+    id: String,
+    state: State,
+}
+
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<ServingEndpoint> {
     let entry = endpoint(app, ctx, id, Privilege::Select).await?;
     status(app, &entry).await
 }
 
-async fn status(app: &App, entry: &Securable) -> Result<Value> {
+async fn status(app: &App, entry: &Securable) -> Result<ServingEndpoint> {
     let def = store::get(app.db.pool(), &entry.id).await?;
     let runtime = store::runtime(app.db.pool(), &entry.id).await?;
     let state = runtime.state();
@@ -99,24 +130,24 @@ async fn status(app: &App, entry: &Securable) -> Result<Value> {
     } else {
         None
     };
-    Ok(json!({
-        "id": entry.id,
-        "name": name,
-        "parent_id": entry.parent_id,
-        "definition": def,
-        "model": def.model,
-        "version": def.version.as_ref().or(def.alias.as_ref()),
-        "served_version": served.as_ref().map(|r| &r.version),
-        "compute": def.compute,
-        "state": state,
-        "replicas": i32::from(state == State::Ready),
-        "error": (state == State::Failed).then_some("the serving run ended before it was stopped"),
-        "last_request_ms": usage.last_request_ms,
-        "requests_24h": usage.requests_24h,
-        "errors_24h": usage.errors_24h,
-        "p50_ms": usage.p50_ms,
-        "p95_ms": usage.p95_ms,
-    }))
+    Ok(ServingEndpoint {
+        id: entry.id.clone(),
+        name,
+        parent_id: entry.parent_id.clone(),
+        model: def.model.clone(),
+        version: def.version.as_ref().or(def.alias.as_ref()).cloned(),
+        served_version: served.map(|r| r.version),
+        compute: def.compute.clone(),
+        definition: def,
+        state,
+        replicas: i32::from(state == State::Ready),
+        error: (state == State::Failed).then_some("the serving run ended before it was stopped"),
+        last_request_ms: usage.last_request_ms,
+        requests_24h: usage.requests_24h,
+        errors_24h: usage.errors_24h,
+        p50_ms: usage.p50_ms,
+        p95_ms: usage.p95_ms,
+    })
 }
 
 pub async fn logs(app: &App, ctx: &WsCtx, id: &str, tail: usize) -> Result<Vec<String>> {
@@ -157,7 +188,7 @@ pub async fn logs(app: &App, ctx: &WsCtx, id: &str, tail: usize) -> Result<Vec<S
     Ok(lines)
 }
 
-pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
+pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<ServingEndpoint>> {
     let mut entries = Vec::new();
     for id in store::ids(app.db.pool(), &ctx.workspace.id).await? {
         let (entry, target) =
@@ -319,7 +350,7 @@ fn compute_context(ctx: &WsCtx) -> Ctx<'_> {
     }
 }
 
-pub async fn start(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn start(app: &App, ctx: &WsCtx, id: &str) -> Result<ServingPower> {
     let entry = endpoint(app, ctx, id, Privilege::Modify).await?;
     let current = store::runtime(app.db.pool(), id).await?;
     if current.active() {
@@ -348,9 +379,12 @@ pub(super) async fn queue_run(app: &App, ctx: &WsCtx, entry: &Securable) -> Resu
     compute::submit_serve(app, &compute_context(ctx), &owner, &spec, &entry.name).await
 }
 
-async fn power_state(app: &App, id: &str) -> Result<Value> {
+async fn power_state(app: &App, id: &str) -> Result<ServingPower> {
     let runtime = store::runtime(app.db.pool(), id).await?;
-    Ok(json!({"id": id, "state": runtime.state()}))
+    Ok(ServingPower {
+        id: id.to_owned(),
+        state: runtime.state(),
+    })
 }
 
 /// Called by the shared run queue inside the same transaction as admission and its audit.
@@ -373,7 +407,7 @@ pub(super) fn decode(run: &Run) -> Result<ServeSpec> {
         .map_err(|_| Error::Internal("invalid serving run specification".into()))
 }
 
-pub async fn stop(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn stop(app: &App, ctx: &WsCtx, id: &str) -> Result<ServingPower> {
     let entry = endpoint(app, ctx, id, Privilege::Modify).await?;
     stop_run(
         app,
