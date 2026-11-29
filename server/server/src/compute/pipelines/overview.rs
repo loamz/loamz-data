@@ -457,12 +457,20 @@ async fn list_pipeline_runs(
         .await
         .map_err(|e| Error::Unavailable(format!("could not reach Airflow: {e}")))?;
 
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+    // A pipeline Airflow has not read yet (it answers 404, or 403 for a Dag nobody may read yet) has no runs: it is starting.
+    if matches!(
+        resp.status(),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN
+    ) {
         return Ok(Json(json!({ "items": [] })));
     }
     if !resp.status().is_success() {
-        return Err(Error::Internal(
-            "Airflow returned an error reading dag runs".into(),
+        tracing::warn!(
+            status = resp.status().as_u16(),
+            "Airflow did not list the runs"
+        );
+        return Err(Error::Unavailable(
+            "Airflow could not list the runs; try again".into(),
         ));
     }
 
@@ -994,13 +1002,13 @@ async fn resume_pipeline(State(app): State<Shared>, ctx: WsCtx) -> Result<Status
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Helper for `pipelines::api::get` to fetch the paused state of a pipeline from Airflow.
-pub async fn is_paused(app: &Shared, ctx: &WsCtx, id: &str) -> Result<bool> {
+/// `starting` (Airflow has not read the pipeline yet), `paused` or `active`, as the list says it. When Airflow cannot be asked, `active`.
+pub async fn state_of(app: &Shared, ctx: &WsCtx, id: &str) -> &'static str {
     let Some(airflow_url) = app.airflow_url.as_deref() else {
-        return Ok(false);
+        return "active";
     };
     let Ok(token) = token::token_for(app, ctx).await else {
-        return Ok(false);
+        return "active";
     };
     let base = airflow_url.trim_end_matches('/');
     let dag = dag_id(id);
@@ -1010,13 +1018,23 @@ pub async fn is_paused(app: &Shared, ctx: &WsCtx, id: &str) -> Result<bool> {
         .header(header::ACCEPT, "application/json")
         .send()
         .await;
-
     match resp {
         Ok(r) if r.status().is_success() => {
-            let body: Value = r.json().await.map_err(|e| Error::Internal(e.to_string()))?;
-            Ok(body["is_paused"].as_bool().unwrap_or(false))
+            let paused = r
+                .json::<Value>()
+                .await
+                .is_ok_and(|body| body["is_paused"].as_bool().unwrap_or(false));
+            if paused { "paused" } else { "active" }
         }
-        _ => Ok(false),
+        Ok(r)
+            if matches!(
+                r.status(),
+                reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN
+            ) =>
+        {
+            "starting"
+        }
+        _ => "active",
     }
 }
 

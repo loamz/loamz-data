@@ -25,13 +25,14 @@ async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
         .get("id")
         .ok_or_else(|| Error::NotFound("not found".into()))?;
     let (entry, definition) = service::get(&app, &ctx, id).await?;
-    let paused = overview::is_paused(&app, &ctx, id).await.unwrap_or(false);
+    let state = overview::state_of(&app, &ctx, id).await;
     Ok(Json(json!({
         "id": entry.id,
         "name": entry.name,
         "owner": entry.owner,
         "schedule": definition.schedule,
-        "paused": paused,
+        "state": state,
+        "paused": state == "paused",
         "definition": definition
     })))
 }

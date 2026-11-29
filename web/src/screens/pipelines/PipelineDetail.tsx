@@ -379,8 +379,7 @@ export function PipelineDetail({
         title={pipeline.name}
         tools={
           <div className="flex items-center gap-1.5">
-            {isStarting && <Badge tone="neutral">Starting…</Badge>}
-            <PipelinePauseBadge paused={pipeline.paused} />
+            {isStarting ? <Badge tone="neutral">Starting…</Badge> : <PipelinePauseBadge paused={pipeline.paused} />}
           </div>
         }
         actions={

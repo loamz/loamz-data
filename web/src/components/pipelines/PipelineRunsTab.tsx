@@ -224,7 +224,8 @@ export function PipelineRunsTab({
                 <div
                   key={`tick-${run.id}`}
                   title={formatDateTime(run.started_ms)}
-                  className="pb-1.5 text-center text-[10px] leading-none text-muted whitespace-nowrap"
+                  // The label ends at its column and may run left of it, so the newest one is never cut off at the edge.
+                  className="flex justify-end pb-1.5 text-[10px] leading-none text-muted whitespace-nowrap"
                 >
                   {dayTicks[idx]}
                 </div>

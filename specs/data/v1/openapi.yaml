@@ -511,7 +511,7 @@ paths:
   /api/v1/workspaces/{ws}/pipelines/{id}:
     get:
       summary: A pipeline's definition
-      description: Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014).
+      description: Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014). The answer has `state` (`starting`, `active` or `paused`).
       parameters:
         - in: path
           name: ws

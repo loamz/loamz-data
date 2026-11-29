@@ -238,7 +238,7 @@ Requires SELECT on the knowledge base. Every result is filtered by current READ_
 
 **A pipeline's definition**
 
-Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014).
+Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014). The answer has `state` (`starting`, `active` or `paused`).
 
 ### Parameters
 
