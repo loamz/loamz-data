@@ -246,23 +246,19 @@ export function LineageGraph({
                     <div className="flex items-center justify-between gap-1">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <Icon
-                          className={`size-3.5 shrink-0 ${
-                            node.isCenter ? "text-accent" : "text-muted group-hover:text-foreground"
+                          className={`size-4 shrink-0 ${
+                            node.isCenter ? "text-foreground" : "text-muted group-hover:text-foreground"
                           }`}
                         />
                         <span
-                          className={`truncate text-xs font-semibold ${
-                            node.isCenter
-                              ? "text-accent"
-                              : "text-foreground group-hover:text-accent"
-                          }`}
+                          className="truncate text-xs font-semibold text-foreground"
                           title={node.path || node.name}
                         >
                           {node.name}
                         </span>
                       </div>
                       {node.isCenter && (
-                        <span className="shrink-0 rounded bg-accent/15 px-1 py-0.5 text-[9px] font-medium text-accent uppercase">
+                        <span className="shrink-0 rounded border border-border bg-card-hover px-1.5 py-0.5 text-[9px] font-medium text-foreground uppercase">
                           Current
                         </span>
                       )}

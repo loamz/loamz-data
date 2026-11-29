@@ -187,12 +187,12 @@ export function QualityTab({
               onClick={() =>
                 setExpandedCheck(isExpanded ? null : `${c.pipeline_id}/${c.step_id}`)
               }
-              className="group flex items-center gap-1.5 text-left text-xs font-medium text-foreground hover:text-accent"
+              className="group flex cursor-pointer items-center gap-1.5 text-left text-xs font-medium text-foreground"
             >
               {isExpanded ? (
-                <ChevronDown className="size-3 text-muted group-hover:text-accent" />
+                <ChevronDown className="size-4 text-muted group-hover:text-foreground" />
               ) : (
-                <ChevronRight className="size-3 text-muted group-hover:text-accent" />
+                <ChevronRight className="size-4 text-muted group-hover:text-foreground" />
               )}
               <span className="font-mono">{c.step_id}</span>
             </button>
@@ -233,12 +233,12 @@ export function QualityTab({
         <button
           type="button"
           onClick={() => go({ screen: "pipeline", ws, id: c.pipeline_id })}
-          className="inline-flex items-center gap-1 truncate text-xs text-accent hover:underline"
+          className="inline-flex cursor-pointer items-center gap-1 truncate text-xs text-foreground hover:underline"
           title={`Open pipeline ${c.pipeline_name}`}
         >
-          <Workflow className="size-3 shrink-0" />
+          <Workflow className="size-4 shrink-0 text-muted" />
           <span className="truncate">{c.pipeline_name}</span>
-          <ExternalLink className="size-2.5 shrink-0 opacity-70" />
+          <ExternalLink className="size-3 shrink-0 opacity-70" />
         </button>
       ),
     },
@@ -298,9 +298,9 @@ export function QualityTab({
         <button
           type="button"
           onClick={() => go({ screen: "pipeline", ws, id: h.pipeline_id })}
-          className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+          className="inline-flex cursor-pointer items-center gap-1 text-xs text-foreground hover:underline"
         >
-          <Workflow className="size-3" />
+          <Workflow className="size-4 text-muted" />
           <span>{h.pipeline_name}</span>
         </button>
       ),
@@ -373,7 +373,7 @@ export function QualityTab({
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <TerminalSquare className="size-4 text-accent" />
+                <TerminalSquare className="size-4 text-muted" />
                 <h4 className="font-mono text-sm font-semibold text-foreground">
                   {check.step_id}
                 </h4>
@@ -397,7 +397,7 @@ export function QualityTab({
                   <button
                     type="button"
                     onClick={() => go({ screen: "pipeline", ws, id: check.pipeline_id })}
-                    className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                    className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground hover:underline"
                   >
                     {check.pipeline_name}
                     <ExternalLink className="size-3" />

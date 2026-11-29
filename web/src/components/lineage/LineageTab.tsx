@@ -87,20 +87,20 @@ export function LineageTab({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex flex-wrap items-center gap-2">
           {/* Direction toggle */}
-          <div className="flex items-center rounded-lg border border-border bg-card p-0.5 text-xs">
+          <div className="flex items-center rounded-lg border border-border bg-background p-0.5 text-xs">
             <button
               type="button"
               onClick={() => {
                 setDirection("both");
                 setSelectedEdge(null);
               }}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 direction === "both"
-                  ? "bg-accent/20 text-accent font-semibold"
+                  ? "bg-card text-foreground shadow-sm"
                   : "text-muted hover:text-foreground"
               }`}
             >
-              <ArrowLeftRight className="size-3" /> Both
+              <ArrowLeftRight className="size-4" /> Both
             </button>
             <button
               type="button"
@@ -108,13 +108,13 @@ export function LineageTab({
                 setDirection("up");
                 setSelectedEdge(null);
               }}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 direction === "up"
-                  ? "bg-accent/20 text-accent font-semibold"
+                  ? "bg-card text-foreground shadow-sm"
                   : "text-muted hover:text-foreground"
               }`}
             >
-              <ArrowLeft className="size-3" /> Upstream
+              <ArrowLeft className="size-4" /> Upstream
             </button>
             <button
               type="button"
@@ -122,20 +122,20 @@ export function LineageTab({
                 setDirection("down");
                 setSelectedEdge(null);
               }}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 direction === "down"
-                  ? "bg-accent/20 text-accent font-semibold"
+                  ? "bg-card text-foreground shadow-sm"
                   : "text-muted hover:text-foreground"
               }`}
             >
-              <ArrowRight className="size-3" /> Downstream
+              <ArrowRight className="size-4" /> Downstream
             </button>
           </div>
 
           {/* Depth selector */}
           <div className="flex items-center gap-1.5 pl-2 text-xs text-muted">
             <span>Depth:</span>
-            <div className="flex items-center rounded-lg border border-border bg-card p-0.5">
+            <div className="flex items-center rounded-lg border border-border bg-background p-0.5">
               {[1, 2, 3].map((d) => (
                 <button
                   key={d}
@@ -144,9 +144,9 @@ export function LineageTab({
                     setDepth(d);
                     setSelectedEdge(null);
                   }}
-                  className={`size-6 rounded-md text-xs font-medium transition-colors ${
+                  className={`size-6 cursor-pointer rounded-md text-xs font-medium transition-colors ${
                     depth === d
-                      ? "bg-accent/20 text-accent font-semibold"
+                      ? "bg-card text-foreground shadow-sm"
                       : "text-muted hover:text-foreground"
                   }`}
                 >

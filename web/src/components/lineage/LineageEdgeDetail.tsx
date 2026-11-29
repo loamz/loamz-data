@@ -30,9 +30,9 @@ export function LineageEdgeDetail({
       <div className="flex items-center justify-between border-b border-border pb-3">
         <div className="flex items-center gap-2">
           {isPipeline ? (
-            <Workflow className="size-4 text-accent" />
+            <Workflow className="size-4 text-muted" />
           ) : (
-            <Play className="size-4 text-accent" />
+            <Play className="size-4 text-muted" />
           )}
           <h4 className="text-sm font-semibold text-foreground">
             Lineage Connection
@@ -55,7 +55,7 @@ export function LineageEdgeDetail({
                 <button
                   type="button"
                   onClick={openVia}
-                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                  className="inline-flex cursor-pointer items-center gap-1 text-foreground hover:underline"
                 >
                   <span>{edge.via.name}</span>
                   <ExternalLink className="size-3" />
