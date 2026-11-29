@@ -270,7 +270,7 @@ async fn dispatch(caller: &Caller, name: &str, args: Value) -> Result<Value> {
         model::SQL => sql(caller, input(args)?).await,
         model::KNOWLEDGE => {
             let args: model::KnowledgeInput = input(args)?;
-            knowledge::service::search(
+            let found = knowledge::service::search(
                 app,
                 ctx,
                 &args.id,
@@ -281,7 +281,9 @@ async fn dispatch(caller: &Caller, name: &str, args: Value) -> Result<Value> {
                     path_prefix: String::new(),
                 },
             )
-            .await
+            .await?;
+            serde_json::to_value(found)
+                .map_err(|_| Error::Internal("could not encode knowledge search".into()))
         }
         model::PIPELINE => {
             let args: model::PipelineInput = input(args)?;

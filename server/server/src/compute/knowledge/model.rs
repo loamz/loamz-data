@@ -321,7 +321,8 @@ pub struct OutlineRecord {
 }
 
 /// A file the index leaves out, kept with the run that left it out.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = UnindexedFile)]
 pub struct LeftOut {
     pub source_id: String,
     pub path: String,

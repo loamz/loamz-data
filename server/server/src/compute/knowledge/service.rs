@@ -5,9 +5,10 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::Row;
+use utoipa::ToSchema;
 
 use super::{
     embedder::GatewayEmbedder,
@@ -200,11 +201,85 @@ fn asker(ctx: &WsCtx) -> Asker<'_> {
     }
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct KnowledgeBase {
+    id: String,
+    name: String,
+    description: String,
+    strategies: Vec<&'static str>,
+    refresh: RefreshStatus,
+    state: &'static str,
+    documents: i64,
+    chunks: i64,
+    #[schema(required = true)]
+    indexed_ms: Option<i64>,
+    #[schema(required = true)]
+    last_run: Option<IndexRun>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    definition: Option<Definition>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct RefreshStatus {
+    mode: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checked_ms: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct IndexRun {
+    run_id: String,
+    state: String,
+    error: String,
+    at_ms: i64,
+    automatic: bool,
+    left_out_count: usize,
+    left_out: Vec<LeftOut>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SearchResult {
+    items: Vec<KnowledgeMatch>,
+    trace_id: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+enum KnowledgeMatch {
+    Passage(Passage),
+    Section(Section),
+}
+
+#[derive(Serialize, ToSchema)]
+struct Passage {
+    text: String,
+    source: String,
+    path: String,
+    section: String,
+    score: f32,
+    strategy: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Section {
+    source: String,
+    path: String,
+    node_id: String,
+    parent_id: String,
+    title: String,
+    level: i64,
+    text: String,
+    score: f32,
+    strategy: String,
+}
+
 /// The knowledge base as the caller may see it: its state and numbers, and (to those who may change it) the sources it reads.
 ///
 /// # Errors
 /// Not allowed (or not there: the same answer).
-pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<KnowledgeBase> {
     let (entry, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
     if entry.kind != Kind::KnowledgeBase {
         return Err(Error::NotFound("not found".into()));
@@ -240,41 +315,46 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
         Some(_) if status.chunks == 0 && status.documents == 0 => "not_indexed",
         Some(_) => "ready",
     };
-    let last_run = status.last_run.map(|run| {
-        json!({
-            "run_id": run.run_id, "state": run.state, "error": run.error, "at_ms": run.at_ms,
-            "automatic": run.auto,
-            "left_out_count": run.left_out.len(),
-            "left_out": run.left_out.iter().take(SHOWN_LEFT_OUT)
-                .map(|file| json!({"path": file.path, "reason": file.reason})).collect::<Vec<_>>(),
-        })
+    let last_run = status.last_run.map(|run| IndexRun {
+        run_id: run.run_id,
+        state: run.state,
+        error: run.error,
+        at_ms: run.at_ms,
+        automatic: run.auto,
+        left_out_count: run.left_out.len(),
+        left_out: run.left_out.into_iter().take(SHOWN_LEFT_OUT).collect(),
     });
-    let mut shown = json!({
-        "id": entry.id,
-        "name": entry.name,
-        "description": definition.description,
-        "strategies": definition.strategies.iter().map(|s| match s {
-            Strategy::Hybrid { .. } => "hybrid",
-            Strategy::Tree => "tree",
-            Strategy::Graph { .. } => "graph",
-        }).collect::<Vec<_>>(),
-        "refresh": {"mode": definition.refresh.mode.as_str()},
-        "state": state,
-        "documents": status.documents,
-        "chunks": status.chunks,
-        "indexed_ms": status.indexed_ms,
-        "last_run": last_run,
-    });
+    let mut refresh = RefreshStatus {
+        mode: definition.refresh.mode.as_str(),
+        checked_ms: None,
+        note: None,
+    };
     if may_change && definition.refresh.mode == RefreshMode::OnChange {
         let (checked_ms, note) = store::check_state(app.db.pool(), id).await?;
-        shown["refresh"]["checked_ms"] = json!((checked_ms > 0).then_some(checked_ms));
-        shown["refresh"]["note"] = json!(note);
+        refresh.checked_ms = Some((checked_ms > 0).then_some(checked_ms));
+        refresh.note = Some(note);
     }
-    if may_change {
-        shown["definition"] = serde_json::to_value(&definition)
-            .map_err(|e| Error::Internal(format!("could not show the definition: {e}")))?;
-    }
-    Ok(shown)
+    Ok(KnowledgeBase {
+        id: entry.id,
+        name: entry.name,
+        description: definition.description.clone(),
+        strategies: definition
+            .strategies
+            .iter()
+            .map(|s| match s {
+                Strategy::Hybrid { .. } => "hybrid",
+                Strategy::Tree => "tree",
+                Strategy::Graph { .. } => "graph",
+            })
+            .collect(),
+        refresh,
+        state,
+        documents: status.documents,
+        chunks: status.chunks,
+        indexed_ms: status.indexed_ms,
+        last_run,
+        definition: may_change.then_some(definition),
+    })
 }
 
 /// A knowledge base the person may index, with its sources found and each of them checked against the person's current rights.
@@ -512,7 +592,7 @@ fn index_script(spec: &Value) -> Result<String> {
 }
 
 /// Searches the indexed data and drops every result the caller cannot currently read.
-pub async fn search(app: &App, ctx: &WsCtx, id: &str, req: SearchRequest) -> Result<Value> {
+pub async fn search(app: &App, ctx: &WsCtx, id: &str, req: SearchRequest) -> Result<SearchResult> {
     if req.query.trim().is_empty()
         || req.query.chars().count() > 4000
         || !(1..=100).contains(&req.k)
@@ -555,11 +635,14 @@ async fn finish_search(
     caller: &str,
     query: &str,
     strategy: &str,
-    items: Vec<Value>,
-) -> Result<Value> {
+    items: Vec<KnowledgeMatch>,
+) -> Result<SearchResult> {
     sink.record_search(ws, kb_id, caller, query, items.len(), strategy)
         .await?;
-    Ok(json!({"items": items, "trace_id": new_id()}))
+    Ok(SearchResult {
+        items,
+        trace_id: new_id(),
+    })
 }
 
 fn choose_strategy(definition: &Definition, requested: &str) -> Result<&'static str> {
@@ -605,7 +688,7 @@ async fn search_chunks(
     terms: &[String],
     strategy: &str,
     definition: &Definition,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<KnowledgeMatch>> {
     let mut source_cache = HashMap::new();
     let source_ids = visible_source_ids(app, ctx, kb_id, &mut source_cache).await?;
     let all = store::chunks(app.db.pool(), kb_id, &source_ids).await?;
@@ -681,9 +764,13 @@ async fn search_chunks(
         .into_iter()
         .take(req.k)
         .map(|(score, chunk)| {
-            json!({
-                "text": chunk.text, "source": chunk.source_id, "path": chunk.path,
-                "section": chunk.section, "score": score, "strategy": strategy
+            KnowledgeMatch::Passage(Passage {
+                text: chunk.text,
+                source: chunk.source_id,
+                path: chunk.path,
+                section: chunk.section,
+                score,
+                strategy: strategy.to_owned(),
             })
         })
         .collect())
@@ -703,7 +790,7 @@ async fn search_tree(
     kb_id: &str,
     req: &SearchRequest,
     terms: &[String],
-) -> Result<Vec<Value>> {
+) -> Result<Vec<KnowledgeMatch>> {
     let mut source_cache = HashMap::new();
     let source_ids = visible_source_ids(app, ctx, kb_id, &mut source_cache).await?;
     let nodes = store::outline(app.db.pool(), kb_id, "", &source_ids).await?;
@@ -732,12 +819,12 @@ async fn search_tree(
     Ok(ranked
         .into_iter()
         .take(req.k)
-        .map(|(score, node)| outline_view(&node, score, "tree"))
+        .map(|(score, node)| KnowledgeMatch::Section(outline_view(node, score, "tree")))
         .collect())
 }
 
 /// The outline visible through the caller's current source grants.
-pub async fn outline(app: &App, ctx: &WsCtx, id: &str, path: &str) -> Result<Vec<Value>> {
+pub async fn outline(app: &App, ctx: &WsCtx, id: &str, path: &str) -> Result<Vec<Section>> {
     knowledge_base(app, ctx, id, Privilege::Select).await?;
     if path.len() > 512 || path.contains("..") || path.contains('\\') {
         return Err(Error::Invalid("path must be a plain relative path".into()));
@@ -748,14 +835,20 @@ pub async fn outline(app: &App, ctx: &WsCtx, id: &str, path: &str) -> Result<Vec
     let mut visible = Vec::new();
     for node in nodes {
         if source_readable(app, ctx, &node.source_id, "any", &mut cache).await? {
-            visible.push(outline_view(&node, 0.0, "tree"));
+            visible.push(outline_view(node, 0.0, "tree"));
         }
     }
     Ok(visible)
 }
 
 /// Reads one section only if the caller still has access to its source.
-pub async fn section(app: &App, ctx: &WsCtx, id: &str, path: &str, node_id: &str) -> Result<Value> {
+pub async fn section(
+    app: &App,
+    ctx: &WsCtx,
+    id: &str,
+    path: &str,
+    node_id: &str,
+) -> Result<Section> {
     knowledge_base(app, ctx, id, Privilege::Select).await?;
     let node = store::section(app.db.pool(), id, path, node_id)
         .await?
@@ -763,7 +856,7 @@ pub async fn section(app: &App, ctx: &WsCtx, id: &str, path: &str, node_id: &str
     if !source_readable(app, ctx, &node.source_id, "any", &mut HashMap::new()).await? {
         return Err(Error::NotFound("not found".into()));
     }
-    Ok(outline_view(&node, 0.0, "tree"))
+    Ok(outline_view(node, 0.0, "tree"))
 }
 
 async fn knowledge_base(
@@ -830,12 +923,18 @@ async fn visible_source_ids(
     Ok(visible)
 }
 
-fn outline_view(node: &Outline, score: f32, strategy: &str) -> Value {
-    json!({
-        "source": node.source_id, "path": node.path, "node_id": node.node_id,
-        "parent_id": node.parent_id, "title": node.title, "level": node.level,
-        "text": node.text, "score": score, "strategy": strategy
-    })
+fn outline_view(node: Outline, score: f32, strategy: &str) -> Section {
+    Section {
+        source: node.source_id,
+        path: node.path,
+        node_id: node.node_id,
+        parent_id: node.parent_id,
+        title: node.title,
+        level: node.level,
+        text: node.text,
+        score,
+        strategy: strategy.to_owned(),
+    }
 }
 
 fn tokens(value: &str) -> Vec<String> {
@@ -1807,7 +1906,19 @@ mod tests {
             "person",
             "policy",
             "hybrid",
-            vec![json!({"text": "first"}), json!({"text": "second"})],
+            ["first", "second"]
+                .into_iter()
+                .map(|text| {
+                    KnowledgeMatch::Passage(Passage {
+                        text: text.into(),
+                        source: "source".into(),
+                        path: "path".into(),
+                        section: String::new(),
+                        score: 1.0,
+                        strategy: "hybrid".into(),
+                    })
+                })
+                .collect(),
         )
         .await
         .unwrap();
@@ -1822,7 +1933,7 @@ mod tests {
                 "hybrid".into()
             )]
         );
-        assert_eq!(response["items"].as_array().unwrap().len(), 2);
-        assert!(response["trace_id"].as_str().is_some());
+        assert_eq!(response.items.len(), 2);
+        assert!(!response.trace_id.is_empty());
     }
 }

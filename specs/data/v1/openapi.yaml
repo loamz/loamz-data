@@ -766,153 +766,197 @@ paths:
           description: Function run is pending
   /api/v1/workspaces/{ws}/knowledge/{id}:
     get:
+      tags:
+      - knowledge
       summary: Read a knowledge base and its index state
       description: Requires SELECT. Returns the description, the strategies, the state (not_indexed, indexing, ready, failed), document and chunk counts, when it was last indexed and its newest run. The full definition, with its sources, is returned only to a caller who may MODIFY the knowledge base. A definition has description, sources, strategies, refresh and embedding. `refresh` has a `mode` of `manual` (indexed when a person asks) or `on_change` (the server looks at the sources every 15 minutes, as the knowledge base's owner with the owner's current rights, and queues an index when a volume's files changed by content hash or a table got a new version; at most two such indexes an hour, and none while one is running). The answer also has `refresh.mode`, and for those who may MODIFY, `refresh.checked_ms` and `refresh.note` (why the last look did not index, empty when all is well). `last_run` has `automatic`, and `left_out_count` and `left_out` (the first 50 files the index did not take, each with its path and a plain reason such as not a kind of file that is read, protected by a password, no text to read, too large, or could not be read). A knowledge base is `ready` with those files named, never silently without them. Markdown, HTML, text, PDF and Word (.docx) files are read. The `embedding` field names a gateway endpoint of kind embedding and is required with (only with) a hybrid strategy; a graph strategy has kind graph and an `extractor` naming a chat endpoint. The endpoints must exist and be usable by the creator.
+      operationId: knowledge_get
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
       responses:
         '200':
           description: Knowledge base metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/knowledge/{id}/index:
     post:
+      tags:
+      - knowledge
       summary: Queue a knowledge-base index run
       description: Requires MODIFY on the knowledge base and current READ_VOLUME or SELECT on each source. The extraction job runs as the caller with only its declared inputs and writes JSONL output; the server embeds and persists it after success.
+      operationId: knowledge_index
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-      responses:
-        '202':
-          description: The queued indexing run
-        '400':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-  /api/v1/workspaces/{ws}/knowledge/{id}/search:
-    post:
-      summary: Search a knowledge base
-      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
-      parameters:
-      - in: path
-        name: ws
-        required: true
-        schema:
-          type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - query
-              properties:
-                query:
-                  type: string
-                  maxLength: 4000
-                strategy:
-                  type: string
-                  enum:
-                  - hybrid
-                  - tree
-                  - graph
-                  - auto
-                  default: auto
-                k:
-                  type: integer
-                  minimum: 1
-                  maximum: 100
-                  default: 8
-                filters:
-                  type: object
-                  properties:
-                    path_prefix:
-                      type: string
-                      maxLength: 512
+              oneOf:
+              - $ref: '#/components/schemas/IndexBody'
+              - type: 'null'
+      responses:
+        '202':
+          description: The queued indexing run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeIndexRun'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/workspaces/{ws}/knowledge/{id}/search:
+    post:
+      tags:
+      - knowledge
+      summary: Search a knowledge base
+      description: Requires SELECT on the knowledge base. Every result is filtered by current READ_VOLUME or SELECT on its source before scoring, ordering and limiting.
+      operationId: knowledge_search
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchBody'
+        required: true
       responses:
         '200':
           description: Visible results and the search trace id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResult'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/knowledge/{id}/outline:
     get:
+      tags:
+      - knowledge
       summary: List a knowledge base's visible outline
+      operationId: knowledge_outline
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
-      - in: query
-        name: path
+      - name: path
+        in: query
         required: false
         schema:
           type: string
       responses:
         '200':
           description: Outline nodes whose sources are currently visible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeOutline'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/knowledge/{id}/section:
     get:
+      tags:
+      - knowledge
       summary: Read one section of a knowledge base
+      operationId: knowledge_section
       parameters:
-      - in: path
-        name: ws
+      - name: ws
+        in: path
         required: true
         schema:
           type: string
-      - in: path
-        name: id
+      - name: id
+        in: path
         required: true
         schema:
           type: string
-      - in: query
-        name: path
+      - name: path
+        in: query
         required: true
         schema:
           type: string
-      - in: query
-        name: node_id
+      - name: node_id
+        in: query
         required: true
         schema:
           type: string
       responses:
         '200':
           description: The section
-          only when its source is currently visible: null
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Section'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/pipelines/{id}:
     get:
       summary: A pipeline's definition
@@ -9910,3 +9954,231 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RunSecret'
+    Filters:
+      type: object
+      properties:
+        path_prefix:
+          type: string
+      additionalProperties: false
+    IndexBody:
+      type: object
+      properties:
+        rebuild:
+          type: boolean
+          description: Index every document again from scratch (after the embedding endpoint's model changed).
+      additionalProperties: false
+    IndexRun:
+      type: object
+      required:
+      - run_id
+      - state
+      - error
+      - at_ms
+      - automatic
+      - left_out_count
+      - left_out
+      properties:
+        at_ms:
+          type: integer
+          format: int64
+        automatic:
+          type: boolean
+        error:
+          type: string
+        left_out:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnindexedFile'
+        left_out_count:
+          type: integer
+          minimum: 0
+        run_id:
+          type: string
+        state:
+          type: string
+    KnowledgeBase:
+      type: object
+      required:
+      - id
+      - name
+      - description
+      - strategies
+      - refresh
+      - state
+      - documents
+      - chunks
+      - indexed_ms
+      - last_run
+      properties:
+        chunks:
+          type: integer
+          format: int64
+        definition:
+          oneOf:
+          - $ref: '#/components/schemas/KnowledgeDefinition'
+          - type: 'null'
+        description:
+          type: string
+        documents:
+          type: integer
+          format: int64
+        id:
+          type: string
+        indexed_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_run:
+          oneOf:
+          - $ref: '#/components/schemas/IndexRun'
+          - type: 'null'
+        name:
+          type: string
+        refresh:
+          $ref: '#/components/schemas/RefreshStatus'
+        state:
+          type: string
+        strategies:
+          type: array
+          items:
+            type: string
+    KnowledgeIndexRun:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+    KnowledgeMatch:
+      oneOf:
+      - $ref: '#/components/schemas/Passage'
+      - $ref: '#/components/schemas/Section'
+    KnowledgeOutline:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Section'
+    Passage:
+      type: object
+      required:
+      - text
+      - source
+      - path
+      - section
+      - score
+      - strategy
+      properties:
+        path:
+          type: string
+        score:
+          type: number
+          format: float
+        section:
+          type: string
+        source:
+          type: string
+        strategy:
+          type: string
+        text:
+          type: string
+    RefreshStatus:
+      type: object
+      required:
+      - mode
+      properties:
+        checked_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        mode:
+          type: string
+        note:
+          type:
+          - string
+          - 'null'
+    SearchBody:
+      type: object
+      required:
+      - query
+      properties:
+        filters:
+          $ref: '#/components/schemas/Filters'
+        k:
+          type: integer
+          minimum: 0
+        query:
+          type: string
+        strategy:
+          type: string
+      additionalProperties: false
+    SearchResult:
+      type: object
+      required:
+      - items
+      - trace_id
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeMatch'
+        trace_id:
+          type: string
+    Section:
+      type: object
+      required:
+      - source
+      - path
+      - node_id
+      - parent_id
+      - title
+      - level
+      - text
+      - score
+      - strategy
+      properties:
+        level:
+          type: integer
+          format: int64
+        node_id:
+          type: string
+        parent_id:
+          type: string
+        path:
+          type: string
+        score:
+          type: number
+          format: float
+        source:
+          type: string
+        strategy:
+          type: string
+        text:
+          type: string
+        title:
+          type: string
+    UnindexedFile:
+      type: object
+      description: A file the index leaves out, kept with the run that left it out.
+      required:
+      - source_id
+      - path
+      - content_hash
+      - reason
+      properties:
+        content_hash:
+          type: string
+        path:
+          type: string
+        reason:
+          type: string
+        source_id:
+          type: string
