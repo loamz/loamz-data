@@ -15,7 +15,10 @@ superset_redis_start() {
   project=${LOAMZ_SUPERSET_PROJECT:-loamz-superset-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}
   printf '%s' "$project" >"$dir/redis.project"
   LOAMZ_SUPERSET_REDIS_ACL=$dir/redis.acl docker compose -f deploy/dev/compose.yml -p "$project" --profile superset \
-    run --rm -d --no-deps --publish 127.0.0.1::6379 superset-redis >"$dir/redis.id" || return
+    up -d --no-deps superset-redis || return
+  # `up`, not `run`: Docker Desktop lists a `run` container on its own, outside its project.
+  LOAMZ_SUPERSET_REDIS_ACL=$dir/redis.acl docker compose -f deploy/dev/compose.yml -p "$project" --profile superset \
+    ps -q superset-redis >"$dir/redis.id" || return
   LOAMZ_SUPERSET_REDIS_PORT=$(docker port "$(cat "$dir/redis.id")" 6379/tcp) || return
   LOAMZ_SUPERSET_REDIS_PORT=${LOAMZ_SUPERSET_REDIS_PORT##*:}
   [[ "$LOAMZ_SUPERSET_REDIS_PORT" =~ ^[0-9]+$ ]] || return 1
@@ -25,7 +28,7 @@ superset_redis_start() {
 superset_redis_stop() {
   local dir=$1
   if [ -s "$dir/redis.id" ]; then
-    docker stop "$(cat "$dir/redis.id")" >/dev/null 2>&1 || true
+    docker rm --force --volumes "$(cat "$dir/redis.id")" >/dev/null 2>&1 || true
   fi
   if [ -s "$dir/redis.project" ]; then
     docker network rm "$(cat "$dir/redis.project")_superset-cache" >/dev/null 2>&1 || true
