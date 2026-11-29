@@ -1,6 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ExternalLink,
   FileCode,
   MoreHorizontal,
   Pause,
@@ -16,6 +15,9 @@ import {
   Badge,
   Body,
   Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
   Input,
   Menu,
   MenuContent,
@@ -23,48 +25,233 @@ import {
   MenuTrigger,
   ObjectHeader,
   PageEmpty,
+  Select,
+  Textarea,
   confirmAction,
   toast,
 } from "@/design";
 import * as api from "@/api";
 import type { PipelineSummary, Schedule } from "@/api";
 import { IngestWizard } from "@/components/IngestWizard";
-import { NewJob } from "@/components/NewJob";
 import { Principal } from "@/components/Principal";
 import { PipelineNewDialog } from "@/components/pipelines/PipelineNewDialog";
-import { nextRunToEnglish, pipelineScheduleToEnglish } from "@/components/pipelines/PipelineBits";
+import {
+  PipelineStatusBadge,
+  nextRunToEnglish,
+  pipelineScheduleToEnglish,
+} from "@/components/pipelines/PipelineBits";
 import { cadenceToEnglish } from "@/cron";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
 
-type UnifiedRow =
-  | {
-      kind: "pipeline";
-      id: string;
-      name: string;
-      subtitle: string;
-      paused: boolean;
-      scheduleLabel: string;
-      owner: string;
-      nextRunLabel: string;
-      raw: PipelineSummary;
-    }
-  | {
-      kind: "job";
-      id: string;
-      name: string;
-      subtitle: string;
-      paused: boolean;
-      scheduleLabel: string;
-      owner: string;
-      nextRunLabel: string;
-      raw: Schedule;
-    };
+type UnifiedRow = {
+  kind: "pipeline" | "job";
+  id: string;
+  name: string;
+  subtitle: string;
+  paused: boolean;
+  starting: boolean;
+  scheduleLabel: string;
+  owner: string;
+  nextRunLabel: string;
+  raw: PipelineSummary | Schedule;
+};
 
 function isMine(owner: string, me?: api.Me | null): boolean {
   if (!me) return false;
   return owner === me.subject || owner === `user:${me.subject}`;
+}
+
+function OneStepJobDialog({
+  ws,
+  onClose,
+  onCreated,
+}: {
+  ws: string;
+  onClose: () => void;
+  onCreated: (id: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [schema, setSchema] = useState("");
+  const [schemaOptions, setSchemaOptions] = useState<{ value: string; label: string }[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [stepKind, setStepKind] = useState<"sql" | "job">("sql");
+  const [sql, setSql] = useState("SELECT 1 AS ok");
+  const [file, setFile] = useState("");
+  const [schedule, setSchedule] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const cats = await api.list(ws, "");
+        if (!live) return;
+        const opts: { value: string; label: string }[] = [];
+        for (const cat of cats) {
+          if (cat.name === "workspace" || cat.name === "system") continue;
+          const scs = await api.list(ws, cat.id);
+          if (!live) return;
+          for (const sc of scs) {
+            if (sc.kind !== "schema") continue;
+            opts.push({ value: sc.id, label: `${cat.name}.${sc.name}` });
+          }
+        }
+        if (live) {
+          setSchemaOptions(opts);
+          setSchema(opts[0]?.value ?? "");
+          setLoaded(true);
+        }
+      } catch {
+        if (live) {
+          setSchemaOptions([]);
+          setSchema("");
+          setLoaded(true);
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [ws]);
+
+  const validName = /^[a-z][a-z0-9_]{0,62}$/.test(name.trim());
+  const validStep = stepKind === "sql" ? sql.trim().length > 0 : file.trim().length > 0;
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validName || !schema || !validStep) return;
+    setBusy(true);
+    try {
+      const def: api.PipelineDefinition = {
+        schedule: schedule.trim() || null,
+        steps: [
+          stepKind === "sql"
+            ? { id: "run", kind: "sql", sql: sql.trim() }
+            : { id: "run", kind: "job", file: file.trim() },
+        ],
+      };
+      const res = await api.createPipeline(ws, schema, name.trim(), def);
+      toast.success("Job created");
+      onCreated(res.id);
+    } catch (err) {
+      toast.error("Could not create job", (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        title="New job"
+        description="Creates a single-step pipeline for a SQL statement or Workspace file."
+      >
+        {loaded && schemaOptions.length === 0 ? (
+          <div className="mt-4 space-y-4">
+            <p className="text-sm text-muted">
+              Create a catalog first. The built-in <span className="font-mono text-foreground">workspace</span> and{" "}
+              <span className="font-mono text-foreground">system</span> catalogs are managed by Loamz.
+            </p>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  onClose();
+                  go({ screen: "catalog", ws, id: null });
+                }}
+              >
+                Open Catalog
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form className="mt-4 space-y-3" onSubmit={(e) => void handleCreate(e)}>
+            {schemaOptions.length > 0 && (
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">Target schema</label>
+                <Select
+                  value={schema}
+                  onValueChange={setSchema}
+                  options={schemaOptions}
+                  aria-label="Target schema"
+                />
+              </div>
+            )}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">Job name</label>
+              <Input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="daily_check"
+                aria-label="Job name"
+              />
+              <p className="text-2xs text-muted">
+                Lowercase letters, numbers, and underscores.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">Step type</label>
+              <Select
+                value={stepKind}
+                onValueChange={(v) => setStepKind(v as "sql" | "job")}
+                aria-label="Step type"
+                options={[
+                  { value: "sql", label: "SQL statement" },
+                  { value: "job", label: "Workspace file (Python / SQL)" },
+                ]}
+              />
+            </div>
+            {stepKind === "sql" ? (
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">SQL</label>
+                <Textarea
+                  rows={3}
+                  value={sql}
+                  onChange={(e) => setSql(e.target.value)}
+                  aria-label="SQL statement"
+                  className="font-mono text-xs"
+                />
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">File path</label>
+                <Input
+                  value={file}
+                  onChange={(e) => setFile(e.target.value)}
+                  placeholder="Home/clean.py"
+                  aria-label="File path"
+                />
+              </div>
+            )}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">Schedule (optional cron)</label>
+              <Input
+                value={schedule}
+                onChange={(e) => setSchedule(e.target.value)}
+                placeholder="0 9 * * * (leave blank for manual)"
+                aria-label="Cron schedule"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy || !validName || !schema || !validStep}>
+                Create
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 export function PipelinesList({
@@ -90,13 +277,21 @@ export function PipelinesList({
     schedulesLoad.reload();
   };
 
+  const anyStarting = (pipelinesLoad.data ?? []).some((p) => p.state === "starting");
+  useEffect(() => {
+    if (!anyStarting) return;
+    const t = setInterval(() => pipelinesLoad.reload(), 3000);
+    return () => clearInterval(t);
+  }, [anyStarting, pipelinesLoad]);
+
   const rows: UnifiedRow[] = useMemo(() => {
     const pRows: UnifiedRow[] = (pipelinesLoad.data ?? []).map((p) => ({
-      kind: "pipeline",
+      kind: p.steps <= 1 ? "job" : "pipeline",
       id: p.id,
       name: p.name,
       subtitle: p.description || p.path,
       paused: p.paused,
+      starting: p.state === "starting",
       scheduleLabel: pipelineScheduleToEnglish(p.schedule, p.paused),
       owner: p.owner,
       nextRunLabel: nextRunToEnglish(p.next_run_ms, p.paused),
@@ -108,6 +303,7 @@ export function PipelinesList({
       name: s.name,
       subtitle: s.last_error || s.description || "",
       paused: s.state !== "active",
+      starting: false,
       scheduleLabel: cadenceToEnglish(s.cadence_kind, s.cadence),
       owner: s.owner,
       nextRunLabel: s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused",
@@ -128,12 +324,14 @@ export function PipelinesList({
     });
   }, [rows, filterText, typeFilter, stateFilter, me]);
 
+  const isPipelineRecord = (row: UnifiedRow): boolean => "steps" in row.raw;
+
   const handleRunNow = async (row: UnifiedRow) => {
     setActionBusyId(`run-${row.kind}-${row.id}`);
     try {
-      if (row.kind === "pipeline") {
+      if (isPipelineRecord(row)) {
         await api.runPipeline(ws, row.id);
-        toast.success("Pipeline run requested", `Started execution for ${row.name}`);
+        toast.success("Run requested", `Started execution for ${row.name}`);
       } else {
         await api.runSchedule(ws, row.id);
         toast.success("Job run requested", row.name);
@@ -141,7 +339,7 @@ export function PipelinesList({
       reloadAll();
     } catch (err: any) {
       if (err?.status === 409 || err?.message?.includes("paused") || err?.message?.includes("409")) {
-        toast.error("Cannot run paused item", "Resume it before triggering a run.");
+        toast.error("Cannot run right now", (err as Error).message || "Resume it before triggering a run.");
       } else {
         toast.error("Could not start run", (err as Error).message);
       }
@@ -153,13 +351,13 @@ export function PipelinesList({
   const handleTogglePause = async (row: UnifiedRow) => {
     setActionBusyId(`pause-${row.kind}-${row.id}`);
     try {
-      if (row.kind === "pipeline") {
+      if (isPipelineRecord(row)) {
         if (row.paused) {
           await api.resumePipeline(ws, row.id);
-          toast.success("Pipeline resumed", row.name);
+          toast.success("Resumed", row.name);
         } else {
           await api.pausePipeline(ws, row.id);
-          toast.success("Pipeline paused", row.name);
+          toast.success("Paused", row.name);
         }
       } else {
         if (row.paused) {
@@ -178,8 +376,8 @@ export function PipelinesList({
     }
   };
 
-  const handleDeleteJob = async (row: UnifiedRow) => {
-    if (row.kind !== "job") return;
+  const handleDeleteLegacyJob = async (row: UnifiedRow) => {
+    if (isPipelineRecord(row)) return;
     const ok = await confirmAction({
       title: "Delete job?",
       description: `Delete "${row.name}"? It will no longer run automatically.`,
@@ -197,7 +395,7 @@ export function PipelinesList({
   };
 
   const openRow = (row: UnifiedRow) => {
-    if (row.kind === "pipeline") {
+    if (isPipelineRecord(row)) {
       go({ screen: "pipeline", ws, id: row.id });
     } else {
       go({ screen: "job", ws, id: row.id });
@@ -265,7 +463,7 @@ export function PipelinesList({
           </span>
           <div className="min-w-0">
             <p className="text-sm font-medium text-foreground">Job</p>
-            <p className="mt-0.5 text-xs text-muted">Run a Python script or SQL statement</p>
+            <p className="mt-0.5 text-xs text-muted">Single-step SQL statement or Workspace file</p>
           </div>
         </button>
       </div>
@@ -294,7 +492,7 @@ export function PipelinesList({
             </div>
           }
         >
-          Create a single-task job or a multi-step DAG pipeline to automate work in this workspace.
+          Create a single-step job or a multi-step DAG pipeline to automate work in this workspace.
         </PageEmpty>
       ) : (
         <div className="space-y-4">
@@ -384,6 +582,7 @@ export function PipelinesList({
                   <tr className="border-b border-border text-xs font-medium text-muted">
                     <th className="py-2.5 pr-4 font-medium">Name</th>
                     <th className="py-2.5 pr-4 font-medium">Type</th>
+                    <th className="py-2.5 pr-4 font-medium">Last run</th>
                     <th className="py-2.5 pr-4 font-medium">Trigger</th>
                     <th className="py-2.5 pr-4 font-medium">Run as</th>
                     <th className="py-2.5 pr-4 font-medium">Next run</th>
@@ -391,77 +590,90 @@ export function PipelinesList({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {filtered.map((row) => (
-                    <tr
-                      key={`${row.kind}-${row.id}`}
-                      onClick={() => openRow(row)}
-                      className="cursor-pointer transition-colors hover:bg-card-hover/60"
-                    >
-                      <td className="py-3 pr-4">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-medium text-foreground">{row.name}</span>
-                          {row.subtitle && (
-                            <span className="line-clamp-1 text-2xs text-muted">{row.subtitle}</span>
+                  {filtered.map((row) => {
+                    const lastRun = isPipelineRecord(row) ? (row.raw as PipelineSummary).last_run : null;
+                    return (
+                      <tr
+                        key={`${row.kind}-${row.id}`}
+                        onClick={() => openRow(row)}
+                        className="cursor-pointer transition-colors hover:bg-card-hover/60"
+                      >
+                        <td className="py-3 pr-4">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-medium text-foreground">{row.name}</span>
+                            {row.subtitle && (
+                              <span className="line-clamp-1 text-2xs text-muted">{row.subtitle}</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          <Badge tone="neutral">{row.kind === "job" ? "Job" : "Pipeline"}</Badge>
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          {row.starting ? (
+                            <Badge tone="neutral">Starting…</Badge>
+                          ) : lastRun ? (
+                            <div className="flex items-center gap-2">
+                              <PipelineStatusBadge state={lastRun.state} />
+                              <span className="text-xs text-muted">{when(lastRun.started_ms)}</span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted">—</span>
                           )}
-                        </div>
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap">
-                        <Badge tone="neutral">{row.kind === "job" ? "Job" : "Pipeline"}</Badge>
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 text-xs text-muted">
-                          <span>{row.scheduleLabel}</span>
-                          {row.paused && <Badge tone="neutral">paused</Badge>}
-                        </div>
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap">
-                        <Principal id={row.owner} />
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
-                        {row.nextRunLabel}
-                      </td>
-                      <td className="py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <Menu>
-                          <MenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Actions for ${row.name}`}
-                              disabled={actionBusyId !== null}
-                            >
-                              <MoreHorizontal className="size-4" />
-                            </Button>
-                          </MenuTrigger>
-                          <MenuContent align="end">
-                            <MenuItem onSelect={() => void handleRunNow(row)}>
-                              <Play className="size-4" /> Run now
-                            </MenuItem>
-                            <MenuItem onSelect={() => void handleTogglePause(row)}>
-                              {row.paused ? (
-                                <>
-                                  <Play className="size-4" /> Resume
-                                </>
-                              ) : (
-                                <>
-                                  <Pause className="size-4" /> Pause
-                                </>
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 text-xs text-muted">
+                            <span>{row.scheduleLabel}</span>
+                            {row.paused && <Badge tone="neutral">paused</Badge>}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          <Principal id={row.owner} />
+                        </td>
+                        <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                          {row.nextRunLabel}
+                        </td>
+                        <td className="py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <Menu>
+                            <MenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Actions for ${row.name}`}
+                                disabled={actionBusyId !== null}
+                              >
+                                <MoreHorizontal className="size-4" />
+                              </Button>
+                            </MenuTrigger>
+                            <MenuContent align="end">
+                              <MenuItem
+                                disabled={row.starting}
+                                onSelect={() => void handleRunNow(row)}
+                              >
+                                <Play className="size-4" /> {row.starting ? "Starting…" : "Run now"}
+                              </MenuItem>
+                              <MenuItem onSelect={() => void handleTogglePause(row)}>
+                                {row.paused ? (
+                                  <>
+                                    <Play className="size-4" /> Resume
+                                  </>
+                                ) : (
+                                  <>
+                                    <Pause className="size-4" /> Pause
+                                  </>
+                                )}
+                              </MenuItem>
+                              {!isPipelineRecord(row) && (
+                                <MenuItem className="text-danger" onSelect={() => void handleDeleteLegacyJob(row)}>
+                                  <Trash2 className="size-4" /> Delete
+                                </MenuItem>
                               )}
-                            </MenuItem>
-                            {row.kind === "pipeline" && (
-                              <MenuItem onSelect={() => go({ screen: "pipelines-airflow", ws, to: "" })}>
-                                <ExternalLink className="size-4" /> Open in Airflow
-                              </MenuItem>
-                            )}
-                            {row.kind === "job" && (
-                              <MenuItem className="text-danger" onSelect={() => void handleDeleteJob(row)}>
-                                <Trash2 className="size-4" /> Delete
-                              </MenuItem>
-                            )}
-                          </MenuContent>
-                        </Menu>
-                      </td>
-                    </tr>
-                  ))}
+                            </MenuContent>
+                          </Menu>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -479,16 +691,16 @@ export function PipelinesList({
           }}
         />
       )}
-      <NewJob
-        ws={ws}
-        open={creatingJob}
-        onOpenChange={setCreatingJob}
-        onStarted={(r) => {
-          toast.success("Job started");
-          reloadAll();
-          go({ screen: "run", ws, id: r.id });
-        }}
-      />
+      {creatingJob && (
+        <OneStepJobDialog
+          ws={ws}
+          onClose={() => setCreatingJob(false)}
+          onCreated={(id) => {
+            setCreatingJob(false);
+            go({ screen: "pipeline", ws, id });
+          }}
+        />
+      )}
       <IngestWizard
         ws={ws}
         open={ingesting}

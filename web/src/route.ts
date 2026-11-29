@@ -37,7 +37,6 @@ export type Route =
   | { screen: "mlflow-view"; ws: string; to: string }
   | { screen: "pipelines"; ws: string }
   | { screen: "pipeline"; ws: string; id: string }
-  | { screen: "pipelines-airflow"; ws: string; to: string }
   | { screen: "dashboards"; ws: string; to: string }
   | { screen: "settings"; ws: string; tab: SettingsTab }
   | { screen: "alerts"; ws: string }
@@ -55,7 +54,6 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
     if (parts[0] === "ai" && parts[1] === "agents") return { screen: "agents", ws, id: parts[2] ?? null };
     if (parts[0] === "dashboards") return { screen: "dashboards", ws, to: parts[1] ?? "" };
-    if (parts[0] === "pipelines-airflow") return { screen: "pipelines-airflow", ws, to: parts.slice(1).join("/") };
     if (parts[0] === "pipelines") {
       if (parts[1]) return { screen: "pipeline", ws, id: parts[1] };
       return { screen: "pipelines", ws };
@@ -116,8 +114,6 @@ export function hrefOf(r: Route): string {
       return "/pipelines";
     case "pipeline":
       return `/pipelines/${encodeURIComponent(r.id)}`;
-    case "pipelines-airflow":
-      return `/pipelines-airflow${r.to ? `/${r.to.split("/").map(encodeURIComponent).join("/")}` : ""}`;
     case "mlflow-view":
       return `/mlflow-view/${encodeURIComponent(r.to)}`;
     case "mlflow-prompt":

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  ExternalLink,
+  CalendarClock,
   LockKeyhole,
   MoreHorizontal,
   Pause,
@@ -14,9 +14,12 @@ import {
   Badge,
   Body,
   Button,
+  DetailBlock,
+  DetailRow,
   Dialog,
   DialogContent,
   DialogFooter,
+  Input,
   Menu,
   MenuContent,
   MenuItem,
@@ -24,10 +27,12 @@ import {
   ObjectHeader,
   Page,
   PageEmpty,
+  Select,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  WithRail,
   confirmAction,
   toast,
 } from "@/design";
@@ -46,6 +51,52 @@ import { PipelineAuditTab } from "@/components/pipelines/PipelineAuditTab";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
 
+function defaultParamValues(params?: api.PipelineParam[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of params ?? []) {
+    if (p.default !== undefined && p.default !== null) {
+      out[p.name] = String(p.default);
+    } else if (p.type === "boolean") {
+      out[p.name] = "false";
+    } else {
+      out[p.name] = "";
+    }
+  }
+  return out;
+}
+
+function parseParamValues(
+  params: api.PipelineParam[],
+  raw: Record<string, string>,
+): { ok: true; values: Record<string, unknown> } | { ok: false; error: string } {
+  const values: Record<string, unknown> = {};
+  for (const p of params) {
+    const s = (raw[p.name] ?? "").trim();
+    if (!s) {
+      if (p.default === undefined) {
+        return { ok: false, error: `Parameter "${p.name}" is required.` };
+      }
+      continue;
+    }
+    if (p.type === "number") {
+      const n = Number(s);
+      if (!Number.isFinite(n)) return { ok: false, error: `"${p.name}" must be a number.` };
+      values[p.name] = n;
+    } else if (p.type === "boolean") {
+      values[p.name] = s === "true";
+    } else {
+      values[p.name] = s;
+    }
+  }
+  return { ok: true, values };
+}
+
+function formatNotify(notify: api.PipelineDefinition["notify"]): string {
+  if (!notify) return "None";
+  if (Array.isArray(notify)) return notify.length ? notify.join(", ") : "None";
+  return notify;
+}
+
 export function PipelineDetail({
   ws,
   id,
@@ -59,6 +110,16 @@ export function PipelineDetail({
   const [handing, setHanding] = useState(false);
   const [heir, setHeir] = useState("");
   const [running, setRunning] = useState(false);
+  const [paramDialogOpen, setParamDialogOpen] = useState(false);
+  const [paramInputs, setParamInputs] = useState<Record<string, string>>({});
+  const [paramError, setParamError] = useState("");
+
+  const [backfillOpen, setBackfillOpen] = useState(false);
+  const [bfFrom, setBfFrom] = useState("");
+  const [bfTo, setBfTo] = useState("");
+  const [bfReprocess, setBfReprocess] = useState<"none" | "failed" | "completed">("none");
+  const [bfBusy, setBfBusy] = useState(false);
+  const [bfError, setBfError] = useState("");
 
   const pipelineLoad = useLoad(() => api.getPipelineDetail(ws, id), `${ws}:${id}`);
   const runsLoad = useLoad(() => api.listPipelineRuns(ws, id, { limit: 30 }), `${ws}:${id}:runs`);
@@ -66,6 +127,14 @@ export function PipelineDetail({
   const pipeline = pipelineLoad.data;
   const runs = runsLoad.data ?? [];
   const org = me?.workspaces.find((w) => w.id === ws)?.org_id ?? "";
+  const isStarting = pipeline?.state === "starting";
+
+  // Poll while the pipeline is still being picked up (`starting`).
+  useEffect(() => {
+    if (!isStarting) return;
+    const t = setInterval(() => pipelineLoad.reload(), 3000);
+    return () => clearInterval(t);
+  }, [isStarting, pipelineLoad]);
 
   const canEdit = Boolean(
     me?.platform_admin ||
@@ -73,25 +142,77 @@ export function PipelineDetail({
     (pipeline && me?.subject && pipeline.owner === me.subject)
   );
 
-  const handleRunNow = async () => {
+  const triggerRun = async (params?: Record<string, unknown>) => {
     if (!pipeline) return;
-    if (pipeline.paused) {
-      toast.error("Pipeline is paused", "Resume the pipeline before triggering a run.");
-      return;
-    }
     setRunning(true);
     try {
-      await api.runPipeline(ws, id);
+      await api.runPipeline(ws, id, params);
       toast.success("Pipeline run requested", `Started execution for ${pipeline.name}`);
+      setParamDialogOpen(false);
       runsLoad.reload();
     } catch (err: any) {
       if (err?.status === 409 || err?.message?.includes("paused") || err?.message?.includes("409")) {
-        toast.error("Pipeline is paused", "Resume the pipeline before triggering a run.");
+        toast.error("Cannot run pipeline", (err as Error).message || "Resume the pipeline before triggering a run.");
       } else {
         toast.error("Could not run pipeline", (err as Error).message);
       }
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleRunClick = () => {
+    if (!pipeline) return;
+    if (pipeline.paused) {
+      toast.error("Pipeline is paused", "Resume the pipeline before triggering a run.");
+      return;
+    }
+    const defs = pipeline.definition.params ?? [];
+    if (defs.length > 0) {
+      setParamInputs(defaultParamValues(defs));
+      setParamError("");
+      setParamDialogOpen(true);
+      return;
+    }
+    void triggerRun();
+  };
+
+  const handleParamSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pipeline) return;
+    const defs = pipeline.definition.params ?? [];
+    const parsed = parseParamValues(defs, paramInputs);
+    if (!parsed.ok) {
+      setParamError(parsed.error);
+      return;
+    }
+    setParamError("");
+    void triggerRun(parsed.values);
+  };
+
+  const handleBackfillSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bfFrom || !bfTo) {
+      setBfError("Choose both start and end times.");
+      return;
+    }
+    setBfBusy(true);
+    setBfError("");
+    try {
+      const fromIso = new Date(bfFrom).toISOString();
+      const toIso = new Date(bfTo).toISOString();
+      const res = await api.backfillPipeline(ws, id, {
+        from: fromIso,
+        to: toIso,
+        reprocess: bfReprocess,
+      });
+      toast.success("Backfill started", `${res.runs} ${res.runs === 1 ? "run" : "runs"} queued`);
+      setBackfillOpen(false);
+      runsLoad.reload();
+    } catch (err) {
+      setBfError((err as Error).message);
+    } finally {
+      setBfBusy(false);
     }
   };
 
@@ -115,7 +236,7 @@ export function PipelineDetail({
     if (!pipeline) return;
     const ok = await confirmAction({
       title: `Drop ${pipeline.name}?`,
-      description: `${pipeline.name} and its configuration will be removed. Airflow files are cleaned up immediately.`,
+      description: `${pipeline.name} and its configuration will be removed.`,
       confirmLabel: "Drop",
       danger: true,
     });
@@ -177,31 +298,78 @@ export function PipelineDetail({
 
   if (pipelineLoad.loading && !pipeline) {
     return (
-      <Page title="Pipeline">
+      <Body>
         <div className="py-24 text-center text-sm text-muted">Loading pipeline…</div>
-      </Page>
+      </Body>
     );
   }
 
   if (!pipeline) return null;
 
-  const dagId = `p_${id.replaceAll("-", "")}`;
+  const rail = (
+    <div className="space-y-6 rounded-xl border border-border bg-card p-4">
+      <DetailBlock title="Pipeline details">
+        <DetailRow label="Schedule">
+          {pipelineScheduleToEnglish(pipeline.schedule, pipeline.paused)}
+        </DetailRow>
+        <DetailRow label="Owner">
+          <Principal id={pipeline.owner} />
+        </DetailRow>
+        <DetailRow label="Max active">
+          {pipeline.definition.max_active_runs ?? 1} concurrent
+        </DetailRow>
+        <DetailRow label="Notify">
+          <span className="text-xs text-muted">{formatNotify(pipeline.definition.notify)}</span>
+        </DetailRow>
+        {pipeline.path && (
+          <DetailRow label="Path">
+            <span className="font-mono text-xs text-muted">{pipeline.path}</span>
+          </DetailRow>
+        )}
+      </DetailBlock>
+
+      {pipeline.definition.description && (
+        <DetailBlock title="Description">
+          <p className="text-xs text-muted">{pipeline.definition.description}</p>
+        </DetailBlock>
+      )}
+    </div>
+  );
 
   return (
-    <Page title={`${pipeline.name} · Pipelines`}>
+    <Body>
       <ObjectHeader
         crumbs={[{ label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) }]}
+        icon={Workflow}
         title={pipeline.name}
-        tools={<PipelinePauseBadge paused={pipeline.paused} />}
+        tools={
+          <div className="flex items-center gap-1.5">
+            {isStarting && <Badge tone="neutral">Starting…</Badge>}
+            <PipelinePauseBadge paused={pipeline.paused} />
+          </div>
+        }
         actions={
           <div className="flex items-center gap-2">
             <Button
               variant="primary"
-              disabled={running}
-              onClick={() => void handleRunNow()}
+              disabled={running || isStarting}
+              onClick={handleRunClick}
             >
-              <Play className="size-4" /> Run now
+              <Play className="size-4" /> {isStarting ? "Starting…" : "Run now"}
             </Button>
+
+            {pipeline.schedule && (
+              <Button
+                variant="secondary"
+                disabled={isStarting || pipeline.paused}
+                onClick={() => {
+                  setBfError("");
+                  setBackfillOpen(true);
+                }}
+              >
+                <CalendarClock className="size-4" /> Backfill
+              </Button>
+            )}
 
             <Button
               variant="secondary"
@@ -209,11 +377,11 @@ export function PipelineDetail({
             >
               {pipeline.paused ? (
                 <>
-                  <Play className="size-4 text-sky-500" /> Resume
+                  <Play className="size-4" /> Resume
                 </>
               ) : (
                 <>
-                  <Pause className="size-4 text-amber-500" /> Pause
+                  <Pause className="size-4" /> Pause
                 </>
               )}
             </Button>
@@ -225,13 +393,6 @@ export function PipelineDetail({
                 </Button>
               </MenuTrigger>
               <MenuContent align="end">
-                <MenuItem
-                  onSelect={() =>
-                    go({ screen: "pipelines-airflow", ws, to: `dags/${dagId}` })
-                  }
-                >
-                  <ExternalLink className="size-4" /> Open in Airflow
-                </MenuItem>
                 <MenuItem onSelect={() => setHanding(true)}>
                   <UserCog className="size-4" /> Change owner…
                 </MenuItem>
@@ -244,29 +405,7 @@ export function PipelineDetail({
         }
       />
 
-      <Body>
-        <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border pb-3 text-xs text-muted">
-          {pipeline.path && (
-            <div>
-              <span className="font-semibold text-foreground">Path:</span>{" "}
-              <span className="font-mono">{pipeline.path}</span>
-            </div>
-          )}
-          <div>
-            <span className="font-semibold text-foreground">Schedule:</span>{" "}
-            {pipelineScheduleToEnglish(pipeline.schedule, pipeline.paused)}
-          </div>
-          <div>
-            <span className="font-semibold text-foreground">Owner:</span>{" "}
-            <Principal id={pipeline.owner} />
-          </div>
-          {pipeline.definition.description && (
-            <div className="w-full text-foreground/80 pt-1">
-              {pipeline.definition.description}
-            </div>
-          )}
-        </div>
-
+      <WithRail rail={rail}>
         <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
           <TabsList variant="line">
             <TabsTrigger value="runs">Runs</TabsTrigger>
@@ -280,6 +419,7 @@ export function PipelineDetail({
             <PipelineRunsTab
               ws={ws}
               pipelineId={id}
+              steps={pipeline.definition.steps}
               runs={runs}
               loading={runsLoad.loading}
               onReload={() => runsLoad.reload()}
@@ -322,7 +462,7 @@ export function PipelineDetail({
             />
           </TabsContent>
         </Tabs>
-      </Body>
+      </WithRail>
 
       <Dialog open={handing} onOpenChange={setHanding}>
         <DialogContent
@@ -346,6 +486,107 @@ export function PipelineDetail({
           </div>
         </DialogContent>
       </Dialog>
-    </Page>
+
+      <Dialog open={paramDialogOpen} onOpenChange={setParamDialogOpen}>
+        <DialogContent
+          title={`Run ${pipeline.name} with parameters`}
+          description="Values are checked against their types before the run starts."
+        >
+          <form className="mt-4 space-y-3" onSubmit={handleParamSubmit}>
+            {(pipeline.definition.params ?? []).map((p) => (
+              <div key={p.name} className="space-y-1">
+                <label className="flex items-center justify-between text-xs font-medium text-foreground">
+                  <span className="font-mono">{p.name}</span>
+                  <span className="text-2xs text-muted">
+                    {p.type}{p.default === undefined ? " · required" : ""}
+                  </span>
+                </label>
+                {p.type === "boolean" ? (
+                  <Select
+                    aria-label={p.name}
+                    value={paramInputs[p.name] ?? "false"}
+                    onValueChange={(v) => setParamInputs((prev) => ({ ...prev, [p.name]: v }))}
+                    options={[
+                      { value: "true", label: "true" },
+                      { value: "false", label: "false" },
+                    ]}
+                  />
+                ) : (
+                  <Input
+                    aria-label={p.name}
+                    type={p.type === "date" ? "date" : p.type === "number" ? "number" : "text"}
+                    value={paramInputs[p.name] ?? ""}
+                    onChange={(e) => setParamInputs((prev) => ({ ...prev, [p.name]: e.target.value }))}
+                    placeholder={p.default !== undefined ? String(p.default) : ""}
+                  />
+                )}
+                {p.description && <p className="text-2xs text-muted">{p.description}</p>}
+              </div>
+            ))}
+            {paramError && <p role="alert" className="text-xs text-danger">{paramError}</p>}
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={() => setParamDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={running}>
+                <Play className="size-4" /> Run
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={backfillOpen} onOpenChange={setBackfillOpen}>
+        <DialogContent
+          title={`Backfill ${pipeline.name}`}
+          description="Queue runs for scheduled periods between the start and end dates (up to 100 runs)."
+        >
+          <form className="mt-4 space-y-3" onSubmit={(e) => void handleBackfillSubmit(e)}>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">From</label>
+              <Input
+                type="datetime-local"
+                aria-label="Backfill from"
+                value={bfFrom}
+                onChange={(e) => setBfFrom(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">To</label>
+              <Input
+                type="datetime-local"
+                aria-label="Backfill to"
+                value={bfTo}
+                onChange={(e) => setBfTo(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">Reprocess existing periods</label>
+              <Select
+                aria-label="Reprocess"
+                value={bfReprocess}
+                onValueChange={(v) => setBfReprocess(v as "none" | "failed" | "completed")}
+                options={[
+                  { value: "none", label: "None (skip already run)" },
+                  { value: "failed", label: "Failed periods only" },
+                  { value: "completed", label: "All completed periods" },
+                ]}
+              />
+            </div>
+            {bfError && <p role="alert" className="text-xs text-danger">{bfError}</p>}
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={() => setBackfillOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={bfBusy}>
+                <CalendarClock className="size-4" /> {bfBusy ? "Starting…" : "Start backfill"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </Body>
   );
 }

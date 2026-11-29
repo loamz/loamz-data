@@ -1,4 +1,4 @@
-import { Play, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as api from "@/api";
 import { Button, Dialog, DialogContent, DialogFooter, Input, toast } from "@/design";
@@ -49,12 +49,9 @@ export function PipelineEditor({ ws, id, canEdit }: { ws: string; id: string; ca
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <Button variant="primary" onClick={() => go({ screen: "pipelines-airflow", ws, to: `dags/p_${id.replaceAll("-", "")}` })}>
-          <Play /> Open in Airflow
-        </Button>
         {canEdit && (
           <Button variant="secondary" onClick={() => void save()} disabled={busy}>
-            <Save /> Save
+            <Save className="size-4" /> Save
           </Button>
         )}
       </div>

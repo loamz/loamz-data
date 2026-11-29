@@ -44,7 +44,6 @@ const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) =>
 const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ default: m.Gateway })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
 const DashboardsView = lazy(() => import("./screens/DashboardsView").then((m) => ({ default: m.DashboardsView })));
-const AirflowView = lazy(() => import("./screens/AirflowView").then((m) => ({ default: m.AirflowView })));
 const MlflowView = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowView })));
 const MlflowExperiment = lazy(() => import("./screens/MlflowView").then((m) => ({ default: m.MlflowExperiment })));
 const MlflowPrompt = lazy(() => import("./screens/ai/Prompt").then((m) => ({ default: m.Prompt })));
@@ -120,7 +119,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
 
     // Data engineering
-    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "pipelines-airflow", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
+    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "agents" },
@@ -206,7 +205,6 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
                 {route.screen === "mlflow-view" && <MlflowView ws={ws} to={route.to} />}
-                {route.screen === "pipelines-airflow" && <AirflowView ws={ws} to={route.to} />}
                 {route.screen === "pipelines" && <PipelinesList ws={ws} me={me} />}
                 {route.screen === "pipeline" && <PipelineDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "dashboards" && <DashboardsView ws={ws} to={route.to} viewer={role === "viewer"} />}

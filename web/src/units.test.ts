@@ -953,17 +953,11 @@ describe("pipeline routes and search integration", () => {
   it("parses pipelines routes correctly", () => {
     expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
     expect(parseRoute("/pipelines/p-123", "workspace", WS)).toEqual({ screen: "pipeline", ws: WS, id: "p-123" });
-    expect(parseRoute("/pipelines-airflow/dags/p_123", "workspace", WS)).toEqual({
-      screen: "pipelines-airflow",
-      ws: WS,
-      to: "dags/p_123",
-    });
   });
 
   it("generates hrefs for pipelines routes", () => {
     expect(hrefOf({ screen: "pipelines", ws: WS })).toBe("/pipelines");
     expect(hrefOf({ screen: "pipeline", ws: WS, id: "p-123" })).toBe("/pipelines/p-123");
-    expect(hrefOf({ screen: "pipelines-airflow", ws: WS, to: "dags/p_123" })).toBe("/pipelines-airflow/dags/p_123");
   });
 
   it("formats catalog search hit for pipeline to link to pipeline page", () => {
