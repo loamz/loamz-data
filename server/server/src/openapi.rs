@@ -4,7 +4,7 @@
 use utoipa::OpenApi as _;
 use yaml_serde::Value;
 
-use crate::{governance, kernel::openapi::overlay};
+use crate::{governance, kernel::openapi::overlay, storage};
 
 /// The hand-written document, as committed. It shrinks as areas move to annotations.
 pub const COMMITTED: &str = include_str!("../../../specs/data/v1/openapi.yaml");
@@ -20,6 +20,7 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(governance::catalogs::api::Doc::openapi());
     doc.merge(governance::lineage::api::Doc::openapi());
     doc.merge(governance::lifecycle::api::Doc::openapi());
+    doc.merge(storage::locations::api::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
