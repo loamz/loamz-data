@@ -1,6 +1,6 @@
 use axum::{Json, body::Bytes, extract::State, http::StatusCode};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use utoipa::{OpenApi, ToSchema};
 
 use super::service;
 use crate::{
@@ -9,6 +9,7 @@ use crate::{
         authz::{Role, Target, metastore},
         error::{Error, Result},
         http::{Routes, json as body_json},
+        openapi::Problem,
         state::Shared,
     },
 };
@@ -28,14 +29,19 @@ async fn resolve(app: &Shared, c: &WsCtx) -> Result<Target> {
     }
 }
 
-#[derive(Deserialize)]
-struct Assign {
+#[derive(Deserialize, ToSchema)]
+struct GrantRole {
     principal: String,
     role: String,
 }
 
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/securables/{id}/grants", operation_id = "iam_assign", tag = "iam", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path, description = "A securable id, or `metastore` where grants are concerned.")), request_body = GrantRole,
+    summary = "Give a principal a role (reader, contributor, owner) here. The USE privileges are placed on the catalog and schema above. Needs MANAGE.",
+    responses((status = 204, description = "Granted"), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn assign(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<StatusCode> {
-    let req: Assign = body_json(&body)?;
+    let req: GrantRole = body_json(&body)?;
     let role = Role::parse(&req.role)
         .ok_or_else(|| Error::Invalid("role must be reader, contributor or owner".into()))?;
     let target = resolve(&app, &c).await?;
@@ -52,6 +58,11 @@ async fn assign(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<Stat
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/securables/{id}/grants/{principal}", operation_id = "iam_revoke", tag = "iam", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path, description = "A securable id, or `metastore` where grants are concerned."), ("principal" = String, Path, description = "user:<id>, group:<path> or sp:<id>, percent-encoded.")),
+    summary = "Take away everything a principal holds directly here. Needs MANAGE.",
+    responses((status = 204, description = "Revoked"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn revoke(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     let principal = c.params.get("principal").cloned().unwrap_or_default();
     let target = resolve(&app, &c).await?;
@@ -59,11 +70,36 @@ async fn revoke(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+struct Grant {
+    principal: String,
+    #[schema(required = true)]
+    role: Option<&'static str>,
+    privileges: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct Grants {
+    items: Vec<Grant>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/securables/{id}/grants", operation_id = "iam_list", tag = "iam", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path, description = "A securable id, or `metastore` where grants are concerned.")),
+    summary = "Who holds what directly here. Needs MANAGE.",
+    responses((status = 200, description = "OK", body = Grants), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn list(State(app): State<Shared>, c: WsCtx) -> Result<Json<Grants>> {
     let target = resolve(&app, &c).await?;
     let held = service::list(&app, &c.identity, c.org(), &c.sides, &target).await?;
-    let items: Vec<Value> = held.into_iter().map(|(principal, privileges)| json!({"principal": principal, "role": Role::of(&privileges).map(Role::as_str), "privileges": privileges})).collect();
-    Ok(Json(json!({"items": items})))
+    let items = held
+        .into_iter()
+        .map(|(principal, privileges)| Grant {
+            principal,
+            role: Role::of(&privileges).map(Role::as_str),
+            privileges,
+        })
+        .collect();
+    Ok(Json(Grants { items }))
 }
 
 #[must_use]
@@ -76,3 +112,8 @@ pub fn routes() -> Routes {
             revoke,
         )
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(assign, list, revoke), components(schemas(Problem)))]
+pub struct Doc;

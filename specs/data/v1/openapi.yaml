@@ -3075,92 +3075,145 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/securables/{id}/grants:
     get:
+      tags:
+      - iam
       summary: Who holds what directly here. Needs MANAGE.
+      operationId: iam_list
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Grants'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - iam
       summary: Give a principal a role (reader, contributor, owner) here. The USE privileges are placed on the catalog and schema above. Needs MANAGE.
+      operationId: iam_assign
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
-      responses:
-        '204':
-          description: Granted
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/GrantRole'
+        required: true
+      responses:
+        '204':
+          description: Granted
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/securables/{id}/grants/{principal}:
     delete:
+      tags:
+      - iam
       summary: Take away everything a principal holds directly here. Needs MANAGE.
+      operationId: iam_revoke
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
       - name: principal
         in: path
+        description: user:<id>, group:<path> or sp:<id>, percent-encoded.
         required: true
         schema:
           type: string
-        description: user:<id>, group:<path> or sp:<id>, percent-encoded.
       responses:
         '204':
           description: Revoked
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/volumes/{id}/files:
     get:
       summary: List the files of a volume. Needs READ VOLUME.
@@ -6561,10 +6614,7 @@ components:
         principal:
           type: string
         role:
-          enum:
-          - reader
-          - contributor
-          - owner
+          type: string
     Erase:
       type: object
       required:
@@ -7155,3 +7205,29 @@ components:
           type: string
         principal:
           type: string
+    Grant:
+      type: object
+      required:
+      - principal
+      - role
+      - privileges
+      properties:
+        principal:
+          type: string
+        privileges:
+          type: array
+          items:
+            type: string
+        role:
+          type:
+          - string
+          - 'null'
+    Grants:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Grant'
