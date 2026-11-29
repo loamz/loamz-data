@@ -13,6 +13,7 @@ pub const COMMITTED: &str = include_str!("../../../specs/data/v1/openapi.yaml");
 #[must_use]
 pub fn generated() -> utoipa::openapi::OpenApi {
     let mut doc = governance::orgs::api::Doc::openapi();
+    doc.merge(governance::audit::api::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")

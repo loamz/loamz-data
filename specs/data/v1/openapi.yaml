@@ -3037,18 +3037,14 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/orgs/{org}/audit:
     get:
+      tags:
+      - audit
       summary: The organization's recent audit entries, newest first. Account admins.
+      operationId: audit_list
       parameters:
       - name: org
         in: path
         required: true
-        schema:
-          type: string
-        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
-      - name: object
-        in: query
-        required: false
-        description: Only the entries about this object (its id).
         schema:
           type: string
       - name: limit
@@ -3056,32 +3052,75 @@ paths:
         required: false
         schema:
           type: integer
+          format: int64
+      - name: object
+        in: query
+        description: Only the entries about this object (its id).
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEntries'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks the permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/orgs/{org}/audit/verify:
     get:
+      tags:
+      - audit
       summary: Walk the organization's whole hash chain. Account admins.
+      operationId: audit_verify
       parameters:
       - name: org
         in: path
         required: true
         schema:
           type: string
-        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
       responses:
         '200':
           description: '`intact`, the entry count, and the first broken entry if any'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditVerdict'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/auth/token:
     post:
       summary: The sign-in token exchange, done by the server for the browser.
@@ -6434,3 +6473,55 @@ components:
         role:
           type: string
           description: '`admin`, `member` or `viewer`.'
+    AuditEntries:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+    AuditEntry:
+      type: object
+      required:
+      - seq
+      - at_ms
+      - actor
+      - on_behalf_of
+      - action
+      - target
+      - outcome
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        at_ms:
+          type: integer
+          format: int64
+        on_behalf_of:
+          type: string
+        outcome:
+          type: string
+        seq:
+          type: integer
+          format: int64
+        target:
+          type: string
+    AuditVerdict:
+      type: object
+      required:
+      - intact
+      - entries
+      properties:
+        entries:
+          type: integer
+          format: int64
+        first_broken:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        intact:
+          type: boolean
