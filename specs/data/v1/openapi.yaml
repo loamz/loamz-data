@@ -4265,7 +4265,10 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/iceberg/v1/config:
     get:
+      tags:
+      - iceberg
       summary: The Iceberg REST catalog's configuration. The warehouse is the name of a catalog.
+      operationId: iceberg_config
       parameters:
       - name: ws
         in: path
@@ -4280,13 +4283,28 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergConfig'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
   /api/v1/workspaces/{ws}/iceberg/v1/{prefix}/namespaces:
     get:
+      tags:
+      - iceberg
       summary: List the schemas of a catalog (Iceberg namespaces).
+      operationId: iceberg_list_namespaces
       parameters:
       - name: ws
         in: path
@@ -4301,12 +4319,27 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Namespaces'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
     post:
+      tags:
+      - iceberg
       summary: Create a schema. Needs CREATE SCHEMA.
+      operationId: iceberg_create_namespace
       parameters:
       - name: ws
         in: path
@@ -4318,16 +4351,37 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewNamespace'
+        required: true
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergNamespace'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
   /api/v1/workspaces/{ws}/iceberg/v1/{prefix}/namespaces/{ns}:
     get:
+      tags:
+      - iceberg
       summary: Whether a schema is there for the caller.
+      operationId: iceberg_get_namespace
       parameters:
       - name: ws
         in: path
@@ -4347,13 +4401,28 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergNamespace'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
   /api/v1/workspaces/{ws}/iceberg/v1/{prefix}/namespaces/{ns}/tables:
     get:
+      tags:
+      - iceberg
       summary: List the tables of a schema.
+      operationId: iceberg_list_tables
       parameters:
       - name: ws
         in: path
@@ -4373,12 +4442,27 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergIdentifiers'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
     post:
+      tags:
+      - iceberg
       summary: Create an Iceberg table, or stage one (stage-create) for a commit that completes it. Needs CREATE TABLE.
+      operationId: iceberg_create_table
       parameters:
       - name: ws
         in: path
@@ -4395,16 +4479,37 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTable'
+        required: true
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergTable'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
   /api/v1/workspaces/{ws}/iceberg/v1/{prefix}/namespaces/{ns}/tables/{t}:
     get:
+      tags:
+      - iceberg
       summary: Load a table, with its metadata and credentials for its folder only (read-only unless the caller has MODIFY). Needs SELECT.
+      operationId: iceberg_load_table
       parameters:
       - name: ws
         in: path
@@ -4429,12 +4534,27 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergTable'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
     post:
+      tags:
+      - iceberg
       summary: Commit a change to a table (or finish creating it). Needs MODIFY. A change made on an older version is a 409.
+      operationId: iceberg_commit_table
       parameters:
       - name: ws
         in: path
@@ -4456,16 +4576,37 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Commit'
+        required: true
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergCommit'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
   /api/v1/workspaces/{ws}/iceberg/v1/{prefix}/transactions/commit:
     post:
+      tags:
+      - iceberg
       summary: Commit one table's change, as Iceberg clients send it.
+      operationId: iceberg_commit_transaction
       parameters:
       - name: ws
         in: path
@@ -4477,32 +4618,70 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transaction'
+        required: true
       responses:
-        '200':
+        '204':
           description: OK
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergError'
   /api/v1/workspaces/{ws}/tables:
     post:
+      tags:
+      - tables
       summary: Create an Iceberg table from a list of columns. Needs CREATE TABLE.
+      operationId: tables_make_table
       parameters:
       - name: ws
         in: path
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MakeTable'
+        required: true
       responses:
-        '200':
+        '201':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableCreated'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/tables/{id}/stats:
     get:
+      tags:
+      - tables
       summary: Per-column counts, nulls and ranges from what the table's files recorded about themselves; no data is read and no compute is used. Needs SELECT.
+      operationId: tables_column_stats
       parameters:
       - name: ws
         in: path
@@ -4517,10 +4696,22 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableProfile'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/tables/{id}/maintenance:
     post:
       summary: Queue table compaction or snapshot expiry. Needs MODIFY and no applicable row or column rules.
@@ -4567,7 +4758,10 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/tables/{id}:
     get:
+      tags:
+      - tables
       summary: A table's columns and snapshots. Needs only that the caller can see it.
+      operationId: tables_describe
       parameters:
       - name: ws
         in: path
@@ -4582,10 +4776,22 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TableDescription'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/compute/targets:
     get:
       summary: The compute attached to this workspace, and whether each is answering.
@@ -8159,3 +8365,383 @@ components:
           type: string
         path:
           type: string
+    Change:
+      type: object
+      required:
+      - identifier
+      properties:
+        identifier:
+          $ref: '#/components/schemas/Identifier'
+        requirements:
+          type: array
+          items: {}
+        updates:
+          type: array
+          items: {}
+    ColumnStat:
+      type: object
+      description: One column of the table, over all its files.
+      required:
+      - id
+      - name
+      - values
+      - nulls
+      - min
+      - max
+      properties:
+        id:
+          type: integer
+          format: int64
+        max:
+          type:
+          - string
+          - 'null'
+        min:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        nulls:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        values:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: '`None` when some file did not record it: unknown, which is not zero.'
+    Commit:
+      type: object
+      properties:
+        requirements:
+          type: array
+          items: {}
+        updates:
+          type: array
+          items: {}
+    CreateTable:
+      type: object
+      required:
+      - name
+      - schema
+      properties:
+        name:
+          type: string
+        partition-spec: {}
+        properties: {}
+        schema: {}
+        stage-create:
+          type: boolean
+        write-order: {}
+    IcebergCommit:
+      type: object
+      required:
+      - metadata-location
+      - metadata
+      properties:
+        metadata:
+          type: object
+          description: The Iceberg v2 metadata object.
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        metadata-location:
+          type: string
+    IcebergConfig:
+      type: object
+      required:
+      - defaults
+      - overrides
+      properties:
+        defaults:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        overrides:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+    IcebergError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          $ref: '#/components/schemas/IcebergErrorDetail'
+    IcebergErrorDetail:
+      type: object
+      required:
+      - message
+      - type
+      - code
+      properties:
+        code:
+          type: integer
+          format: int32
+          minimum: 0
+        message:
+          type: string
+        type:
+          type: string
+    IcebergIdentifiers:
+      type: object
+      required:
+      - identifiers
+      properties:
+        identifiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Identifier'
+    IcebergNamespace:
+      type: object
+      required:
+      - namespace
+      - properties
+      properties:
+        namespace:
+          type: array
+          items:
+            type: string
+        properties:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+    IcebergTable:
+      type: object
+      required:
+      - metadata-location
+      - metadata
+      - config
+      properties:
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        metadata:
+          type: object
+          description: The Iceberg v2 metadata object.
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        metadata-location:
+          type: string
+    Identifier:
+      type: object
+      required:
+      - namespace
+      - name
+      properties:
+        name:
+          type: string
+        namespace:
+          type: array
+          items:
+            type: string
+    MakeTable:
+      type: object
+      required:
+      - parent_id
+      - name
+      - columns
+      properties:
+        classification:
+          type: string
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/NewTableColumn'
+        name:
+          type: string
+        parent_id:
+          type: string
+    Namespaces:
+      type: object
+      required:
+      - namespaces
+      properties:
+        namespaces:
+          type: array
+          items:
+            type: array
+            items:
+              type: string
+    NewNamespace:
+      type: object
+      required:
+      - namespace
+      properties:
+        namespace:
+          type: array
+          items:
+            type: string
+    NewTableColumn:
+      type: object
+      required:
+      - name
+      - type
+      properties:
+        name:
+          type: string
+        required:
+          type: boolean
+        type:
+          type: string
+    TableColumn:
+      type: object
+      description: 'The columns people see: name, type and whether it may be empty, for the current schema.'
+      required:
+      - id
+      - name
+      - type
+      - required
+      properties:
+        id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type:
+          - string
+          - 'null'
+        required:
+          type:
+          - boolean
+          - 'null'
+        type:
+          description: Iceberg's primitive name or its nested type description.
+    TableCreated:
+      type: object
+      required:
+      - id
+      properties:
+        id:
+          type: string
+    TableDescription:
+      type: object
+      required:
+      - format
+      - location
+      - stats
+      - columns
+      - snapshots
+      - current_snapshot
+      - properties
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/TableColumn'
+        current_snapshot:
+          type: string
+        format:
+          type: string
+        location:
+          type: string
+        properties:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        snapshots:
+          type: array
+          items:
+            $ref: '#/components/schemas/TableSnapshot'
+        stats:
+          $ref: '#/components/schemas/TableStatistics'
+    TableProfile:
+      type: object
+      required:
+      - records
+      - data_files
+      - columns
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/ColumnStat'
+        data_files:
+          type: integer
+          minimum: 0
+        records:
+          type: integer
+          format: int64
+    TableSnapshot:
+      type: object
+      required:
+      - id
+      - at_ms
+      - operation
+      - records
+      - files
+      properties:
+        at_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        files:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        operation:
+          type:
+          - string
+          - 'null'
+        records:
+          type:
+          - string
+          - 'null'
+    TableStatistics:
+      type: object
+      required:
+      - records
+      - data_files
+      - size_bytes
+      - at_ms
+      properties:
+        at_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        data_files:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        records:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        size_bytes:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    Transaction:
+      type: object
+      required:
+      - table-changes
+      properties:
+        table-changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Change'

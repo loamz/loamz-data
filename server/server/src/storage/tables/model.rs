@@ -501,8 +501,21 @@ pub fn version_hint(metadata: &str) -> String {
 }
 
 /// The columns people see: name, type and whether it may be empty, for the current schema.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct TableColumn {
+    #[schema(value_type = Option<i64>, required = true)]
+    pub id: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    pub name: Value,
+    /// Iceberg's primitive name or its nested type description.
+    #[serde(rename = "type")]
+    pub kind: Value,
+    #[schema(value_type = Option<bool>, required = true)]
+    pub required: Value,
+}
+
 #[must_use]
-pub fn columns(meta: &Value) -> Vec<Value> {
+pub fn columns(meta: &Value) -> Vec<TableColumn> {
     let current = &meta["current-schema-id"];
     meta["schemas"]
         .as_array()
@@ -512,15 +525,32 @@ pub fn columns(meta: &Value) -> Vec<Value> {
         .and_then(|s| s["fields"].as_array())
         .map(|f| {
             f.iter()
-                .map(|c| json!({"id": c["id"], "name": c["name"], "type": c["type"], "required": c["required"]}))
+                .map(|c| TableColumn {
+                    id: c["id"].clone(),
+                    name: c["name"].clone(),
+                    kind: c["type"].clone(),
+                    required: c["required"].clone(),
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct TableStatistics {
+    #[schema(required = true)]
+    pub records: Option<i64>,
+    #[schema(required = true)]
+    pub data_files: Option<i64>,
+    #[schema(required = true)]
+    pub size_bytes: Option<i64>,
+    #[schema(value_type = Option<i64>, required = true)]
+    pub at_ms: Value,
+}
+
 /// What the current snapshot says about the whole table, with no data read: rows, files, bytes and when it was written.
 #[must_use]
-pub fn table_stats(meta: &Value) -> Value {
+pub fn table_stats(meta: &Value) -> TableStatistics {
     let current = &meta["current-snapshot-id"];
     let snapshot = meta["snapshots"]
         .as_array()
@@ -532,12 +562,12 @@ pub fn table_stats(meta: &Value) -> Value {
             .and_then(|s| s["summary"][key].as_str())
             .and_then(|v| v.parse::<i64>().ok())
     };
-    json!({
-        "records": number("total-records"),
-        "data_files": number("total-data-files"),
-        "size_bytes": number("total-files-size"),
-        "at_ms": snapshot.map(|s| s["timestamp-ms"].clone()),
-    })
+    TableStatistics {
+        records: number("total-records"),
+        data_files: number("total-data-files"),
+        size_bytes: number("total-files-size"),
+        at_ms: snapshot.map_or(Value::Null, |s| s["timestamp-ms"].clone()),
+    }
 }
 
 /// A column bound as it compares: every value of one column decodes to the same kind.
@@ -845,7 +875,7 @@ mod tests {
         let m = json!({"current-snapshot-id": 7, "snapshots": [
             {"snapshot-id": 6, "timestamp-ms": 1, "summary": {"total-records": "1"}},
             {"snapshot-id": 7, "timestamp-ms": 9, "summary": {"total-records": "3", "total-data-files": "1", "total-files-size": "800"}}]});
-        let s = table_stats(&m);
+        let s = serde_json::to_value(table_stats(&m)).unwrap();
         assert_eq!(
             (
                 s["records"].as_i64(),
@@ -856,7 +886,9 @@ mod tests {
             (Some(3), Some(1), Some(800), Some(9))
         );
         assert!(
-            table_stats(&json!({"current-snapshot-id": -1, "snapshots": []}))["records"].is_null()
+            table_stats(&json!({"current-snapshot-id": -1, "snapshots": []}))
+                .records
+                .is_none()
         );
     }
 

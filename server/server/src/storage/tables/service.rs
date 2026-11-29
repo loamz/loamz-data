@@ -670,39 +670,69 @@ async fn commit_new(
     Ok((format!("{location}/{rel}"), meta))
 }
 
-/// What the screens show of a table: its columns and snapshots, without credentials. Needs only that the caller may see it.
-///
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct TableSnapshot {
+    pub id: String,
+    #[schema(value_type = Option<i64>, required = true)]
+    pub at_ms: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    pub operation: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    pub records: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    pub files: Value,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct TableDescription {
+    pub format: &'static str,
+    pub location: String,
+    pub stats: model::TableStatistics,
+    pub columns: Vec<model::TableColumn>,
+    pub snapshots: Vec<TableSnapshot>,
+    pub current_snapshot: String,
+    #[schema(value_type = Option<std::collections::BTreeMap<String, String>>, required = true)]
+    pub properties: Value,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct TableProfile {
+    pub records: i64,
+    pub data_files: usize,
+    pub columns: Vec<manifests::ColumnStat>,
+}
+
 /// # Errors
 /// The table is not there for this caller.
-pub async fn describe(app: &App, ask: &Ask<'_>, id: &str) -> Result<Value> {
+pub async fn describe(app: &App, ask: &Ask<'_>, id: &str) -> Result<TableDescription> {
     let entry = catalogs::get(app, ask.identity, ask.workspace, ask.org, ask.sides, id).await?;
     if entry.kind != Kind::Table {
         return Err(nope());
     }
     let meta = read_metadata(app, &entry.folder, &entry.metadata).await?;
-    let snapshots: Vec<Value> = meta["snapshots"]
+    let snapshots = meta["snapshots"]
         .as_array()
         .into_iter()
         .flatten()
         .rev()
         .take(50)
-        .map(|s| {
-            json!({
-                "id": s["snapshot-id"].to_string(), "at_ms": s["timestamp-ms"],
-                "operation": s["summary"]["operation"], "records": s["summary"]["total-records"],
-                "files": s["summary"]["total-data-files"],
-            })
+        .map(|s| TableSnapshot {
+            id: s["snapshot-id"].to_string(),
+            at_ms: s["timestamp-ms"].clone(),
+            operation: s["summary"]["operation"].clone(),
+            records: s["summary"]["total-records"].clone(),
+            files: s["summary"]["total-data-files"].clone(),
         })
         .collect();
-    Ok(json!({
-        "format": "iceberg",
-        "location": app.places.uri(&entry.folder).await?,
-        "stats": model::table_stats(&meta),
-        "columns": model::columns(&meta),
-        "snapshots": snapshots,
-        "current_snapshot": meta["current-snapshot-id"].to_string(),
-        "properties": meta["properties"],
-    }))
+    Ok(TableDescription {
+        format: "iceberg",
+        location: app.places.uri(&entry.folder).await?,
+        stats: model::table_stats(&meta),
+        columns: model::columns(&meta),
+        snapshots,
+        current_snapshot: meta["current-snapshot-id"].to_string(),
+        properties: meta["properties"].clone(),
+    })
 }
 
 /// Where a table's current metadata is: for a machine that was given credentials to read the table itself.
@@ -726,7 +756,7 @@ pub async fn locate(app: &App, org: &str, id: &str) -> Result<(String, String, S
 ///
 /// # Errors
 /// Not allowed, or the table's metadata cannot be read.
-pub async fn column_stats(app: &App, ask: &Ask<'_>, id: &str) -> Result<Value> {
+pub async fn column_stats(app: &App, ask: &Ask<'_>, id: &str) -> Result<TableProfile> {
     let (entry, target) = catalogs::target_in(app, ask.workspace, ask.org, id).await?;
     if entry.kind != Kind::Table {
         return Err(nope());
@@ -794,12 +824,11 @@ pub async fn column_stats(app: &App, ask: &Ask<'_>, id: &str) -> Result<Value> {
             ))
         })
         .collect();
-    let stats = manifests::combine(&files, &columns);
-    Ok(json!({
-        "records": files.iter().map(|f| f.records).sum::<i64>(),
-        "data_files": files.len(),
-        "columns": stats.iter().map(|c| json!({"id": c.id, "name": c.name, "values": c.values, "nulls": c.nulls, "min": c.min, "max": c.max})).collect::<Vec<_>>(),
-    }))
+    Ok(TableProfile {
+        records: files.iter().map(|f| f.records).sum(),
+        data_files: files.len(),
+        columns: manifests::combine(&files, &columns),
+    })
 }
 
 /// Makes an empty Iceberg table in the workspace's activity catalog. This is never called from a user write route.

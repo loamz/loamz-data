@@ -109,16 +109,10 @@ async fn table_of(app: &App, ctx: &WsCtx, name: &str) -> Result<Source> {
         sides: &ctx.sides,
     };
     let described = tables::describe(app, &ask, &entry.id).await?;
-    let columns = described["columns"]
-        .as_array()
+    let columns = described
+        .columns
         .into_iter()
-        .flatten()
-        .filter_map(|c| {
-            Some((
-                c["name"].as_str()?.to_owned(),
-                c["type"].as_str()?.to_owned(),
-            ))
-        })
+        .filter_map(|c| Some((c.name.as_str()?.to_owned(), c.kind.as_str()?.to_owned())))
         .collect();
     Ok(Source { entry, columns })
 }
