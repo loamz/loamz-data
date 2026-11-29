@@ -6606,10 +6606,17 @@ paths:
         type: string
       description: A workspace id.
     get:
+      tags:
+      - features
       summary: List the feature views the caller has SELECT on.
+      operationId: features_list
       responses:
         '200':
           description: 'Visible views: id, name, definition (the connection name only with MODIFY), last_materialized_ms'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureViews'
   /api/v1/workspaces/{ws}/features/{id}:
     parameters:
     - name: ws
@@ -6625,32 +6632,51 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     get:
+      tags:
+      - features
       summary: Read a feature view and how much its online store holds. Requires SELECT.
       description: store.state is none (not online), ready (entities and written_ms say what it holds) or unreachable.
+      operationId: features_get
       responses:
         '200':
           description: The view
-          its definition and its online store: null
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureView'
         '404':
           description: Not found
-          or the caller may not see it: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - features
       summary: Replace a feature view's definition. Requires MODIFY, and SELECT on the source table.
       description: Values already in the online store are removed when the keys, the connection or online change, so nothing stale is served.
+      operationId: features_put
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/FeatureDefinition'
+        required: true
       responses:
         '204':
           description: Definition replaced
         '400':
           description: Invalid definition
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: Not found
-          or the caller may not see it: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/features/{id}/runs:
     parameters:
     - name: ws
@@ -6666,13 +6692,23 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     get:
+      tags:
+      - features
       summary: The jobs that materialized or read a feature view, newest first. Requires SELECT.
+      operationId: features_history
       responses:
         '200':
           description: run_id, op (materialize or historical), state, times and rows
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeatureRuns'
         '404':
           description: Not found
-          or the caller may not see it: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/features/{id}/materialize:
     parameters:
     - name: ws
@@ -6688,35 +6724,43 @@ paths:
         type: string
       description: A securable id, or `metastore` where grants are concerned.
     post:
+      tags:
+      - features
       summary: Write a view's newest values to its online store. Requires MODIFY on the view, SELECT on its source and USE_CONNECTION.
       description: Queues a job as the caller that Feast runs in a sandbox; it reads the source table and writes the connection's PostgreSQL database through the egress door. Checked again when the job is leased.
+      operationId: features_materialize
       requestBody:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              properties:
-                start_ms:
-                  type: integer
-                  nullable: true
-                end_ms:
-                  type: integer
-                  nullable: true
-                target:
-                  type: string
-                  nullable: true
+              oneOf:
+              - $ref: '#/components/schemas/MaterializeRequest'
+              - type: 'null'
       responses:
         '202':
           description: The run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
           description: The view is not online
-          or its source no longer fits the definition: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: Not found
-          or the caller may not see it: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
           description: The online store cannot be reached
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/features/historical:
     parameters:
     - name: ws
@@ -6726,50 +6770,42 @@ paths:
         type: string
       description: A workspace id.
     post:
+      tags:
+      - features
       summary: Join each row of a table to feature views as they were at the row's time (a point-in-time join).
       description: Queues a job as the caller that Feast runs in a sandbox and that creates the output table. Needs SELECT on the entity table, on every view and on every view's source table, and CREATE TABLE on the output's schema. No value that is later than a row's timestamp ever joins to it.
+      operationId: features_historical
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required:
-              - entity_table
-              - views
-              - output
-              properties:
-                entity_table:
-                  type: string
-                  description: catalog.schema.table
-                timestamp:
-                  type: string
-                  default: event_timestamp
-                  description: The entity table's timestamp column.
-                views:
-                  type: array
-                  minItems: 1
-                  maxItems: 8
-                  items:
-                    type: string
-                output:
-                  type: string
-                  description: The table to create
-                  as catalog.schema.table.: null
-                target:
-                  type: string
-                  nullable: true
+              $ref: '#/components/schemas/HistoricalRequest'
+        required: true
       responses:
         '202':
           description: The run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: A table or view is not found
-          or the caller may not see it: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: The output table exists
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/features/online:
     parameters:
     - name: ws
@@ -6779,42 +6815,42 @@ paths:
         type: string
       description: A workspace id.
     post:
+      tags:
+      - features
       summary: Read the newest values of some entities from views' online stores. Requires SELECT on each view.
       description: Each answered row has the entity keys as given and one `<view>.<feature>` value per feature (null when nothing is stored, or the value is older than the view's ttl). Up to 8 views and 500 entities. 503 when a view has no online store.
+      operationId: features_online
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required:
-              - views
-              - entities
-              properties:
-                views:
-                  type: array
-                  minItems: 1
-                  maxItems: 8
-                  items:
-                    type: string
-                entities:
-                  type: array
-                  minItems: 1
-                  maxItems: 500
-                  items:
-                    type: object
+              $ref: '#/components/schemas/OnlineRequest'
+        required: true
       responses:
         '200':
           description: One row per entity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnlineValues'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: A view is not found
-          or the caller may not see it: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
           description: The view has no online store
-          or it cannot be reached: null
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/serving:
     parameters:
     - name: ws
@@ -10281,3 +10317,198 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FunctionTool'
+    FeatureRun:
+      type: object
+      required:
+      - run_id
+      - op
+      - state
+      - requested_by
+      - created_ms
+      - started_ms
+      - finished_ms
+      - rows
+      properties:
+        created_ms:
+          type: integer
+          format: int64
+        finished_ms:
+          type: integer
+          format: int64
+        op:
+          type: string
+        requested_by:
+          type: string
+        rows:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        run_id:
+          type: string
+        started_ms:
+          type: integer
+          format: int64
+        state:
+          type: string
+    FeatureRuns:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeatureRun'
+    FeatureView:
+      type: object
+      required:
+      - id
+      - name
+      - parent_id
+      - owner
+      - definition
+      - online
+      - can_modify
+      - last_materialized_ms
+      properties:
+        can_modify:
+          type: boolean
+        definition:
+          $ref: '#/components/schemas/FeatureDefinition'
+        id:
+          type: string
+        last_materialized_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type: string
+        online:
+          type: boolean
+        owner:
+          type: string
+        parent_id:
+          type: string
+        store:
+          oneOf:
+          - $ref: '#/components/schemas/OnlineStore'
+          - type: 'null'
+    FeatureViews:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeatureView'
+    HistoricalRequest:
+      type: object
+      required:
+      - entity_table
+      - views
+      - output
+      properties:
+        entity_table:
+          type: string
+          description: 'The table of who and when: one row per training example, with the entities'' key columns and a timestamp.'
+        output:
+          type: string
+          description: The table to make with each row's features as they were at its timestamp.
+        target:
+          type:
+          - string
+          - 'null'
+        timestamp:
+          type: string
+          description: The entity table's timestamp column.
+        views:
+          type: array
+          items:
+            type: string
+    MaterializeRequest:
+      type: object
+      properties:
+        end_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 'Values up to this time; none: now.'
+        start_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: 'Values from this time (epoch milliseconds) on; none: from the start of the data.'
+        target:
+          type:
+          - string
+          - 'null'
+    OnlineRequest:
+      type: object
+      required:
+      - views
+      - entities
+      properties:
+        entities:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+            propertyNames:
+              type: string
+        views:
+          type: array
+          items:
+            type: string
+    OnlineStore:
+      oneOf:
+      - type: object
+        required:
+        - state
+        properties:
+          state:
+            type: string
+            enum:
+            - none
+      - type: object
+        required:
+        - entities
+        - written_ms
+        - state
+        properties:
+          entities:
+            type: integer
+            format: int64
+          state:
+            type: string
+            enum:
+            - ready
+          written_ms:
+            type:
+            - integer
+            - 'null'
+            format: int64
+      - type: object
+        required:
+        - state
+        properties:
+          state:
+            type: string
+            enum:
+            - unreachable
+    OnlineValues:
+      type: object
+      required:
+      - rows
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+            propertyNames:
+              type: string

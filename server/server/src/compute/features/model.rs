@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::governance::catalogs::model::valid_name;
 
@@ -267,18 +267,19 @@ pub fn stored_values_change(old: &Definition, new: &Definition) -> bool {
 
 /// What a feature view says about itself to anyone who may select it: the definition without the connection's name.
 #[must_use]
-pub fn shown(def: &Definition, can_modify: bool) -> Value {
-    let mut v = json!(def);
+pub fn shown(def: &Definition, can_modify: bool) -> Definition {
+    let mut result = def.clone();
     if !can_modify {
-        v["connection"] = Value::Null;
+        result.connection = None;
     }
-    v
+    result
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn def() -> Definition {
         serde_json::from_value(json!({
