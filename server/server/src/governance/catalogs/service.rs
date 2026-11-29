@@ -410,6 +410,10 @@ async fn may_view(
     entry: &Securable,
     target: &Target,
 ) -> Result<bool> {
+    // A request that narrowed itself away from here may not walk down into it either, whatever it was given inside.
+    if crate::kernel::authz::narrowed_away(sides, None, target) {
+        return Ok(false);
+    }
     if iam::visible(sides, grants, target) {
         return Ok(true);
     }

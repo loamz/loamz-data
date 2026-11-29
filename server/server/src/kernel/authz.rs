@@ -352,7 +352,8 @@ fn allowed_for(side: &Side, need: Privilege, target: &Target, grants: &[Grant]) 
 
 /// Whether the request narrowed itself away from this target: it lies in a catalog that was not named, or it is a connection (a way to
 /// data that sits outside every catalog). Nothing, not ownership or being an admin, widens a request again.
-fn narrowed_away(sides: &[Side], need: Option<Privilege>, target: &Target) -> bool {
+#[must_use]
+pub fn narrowed_away(sides: &[Side], need: Option<Privilege>, target: &Target) -> bool {
     sides.iter().any(|side| {
         let Some(only) = &side.only_catalogs else {
             return false;
