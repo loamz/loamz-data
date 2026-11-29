@@ -21,6 +21,7 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(governance::lineage::api::Doc::openapi());
     doc.merge(governance::lifecycle::api::Doc::openapi());
     doc.merge(storage::locations::api::Doc::openapi());
+    doc.merge(storage::volumes::api::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
@@ -39,5 +40,21 @@ pub fn refreshed() -> Result<Value, String> {
     overlay(&mut committed, &made);
     // This is the reverse proxy's authorization callback, outside the SDK surface.
     committed["paths"]["/api/v1/ide/auth"]["get"]["x-internal"] = Value::Bool(true);
+    // WebDAV has its own discovery protocol. SDK clients use the volume routes.
+    for path in [
+        "/api/v1/workspaces/{ws}/dav",
+        "/api/v1/workspaces/{ws}/dav/",
+        "/api/v1/workspaces/{ws}/dav/{path}",
+    ] {
+        for method in ["get", "put", "delete"] {
+            if let Some(op) = committed["paths"][path].get_mut(method) {
+                op["x-internal"] = Value::Bool(true);
+            }
+        }
+    }
+    // File downloads stream bytes as attachments.
+    committed["paths"]["/api/v1/workspaces/{ws}/volumes/{id}/files/{path}"]["get"]["x-internal"] =
+        Value::Bool(true);
+
     Ok(committed)
 }
