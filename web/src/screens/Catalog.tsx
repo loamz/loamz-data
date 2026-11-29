@@ -245,7 +245,7 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
   }, [id, top, children, load]);
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="boxed flex h-full min-h-0">
       <div
         className={`${id ? "hidden md:flex" : "flex"} relative h-full shrink-0 ${
           resizing ? "" : "transition-[width] duration-200 ease-out"
@@ -276,7 +276,7 @@ export function Catalog({ ws, id, me }: { ws: string; id: string | null; me: api
           {treeCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
         </button>
       </div>
-      <section className={`${id ? "block" : "hidden md:block"} min-w-0 flex-1`}>
+      <section className={`${id ? "block" : "hidden md:block"} boxed-body min-w-0 flex-1`}>
         {!id ? (
           <Body>
             <ObjectHeader

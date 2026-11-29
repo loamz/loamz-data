@@ -62,6 +62,21 @@
     flex: 1 1 0%;
     min-height: 0;
   }
+  /* A page with a second sidebar (Agents, Catalog) is a box in a box, as MLflow draws itself: the sidebar sits on the frame's own
+     colour and what it opens is a rounded box inside. */
+  .workspace-shell main:has(.boxed) {
+    background: var(--sidebar-bg);
+  }
+  .boxed > nav,
+  .boxed > :first-child > div > div {
+    border-right: none;
+  }
+  .boxed > .boxed-body {
+    margin: 8px 8px 8px 4px;
+    border-radius: 0.5rem;
+    background: var(--background);
+    overflow: hidden;
+  }
 }
 :is([data-theme="dark"], .dark) .workspace-shell iframe {
   color-scheme: dark;

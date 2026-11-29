@@ -54,7 +54,7 @@ export function AgentsArea({ ws, route, children }: { ws: string; route: Route; 
     }
   };
   return (
-    <div className="flex h-full min-h-0 flex-col md:flex-row">
+    <div className="boxed flex h-full min-h-0 flex-col md:flex-row">
       <Collapsed.Provider value={collapsed}>
         <nav
           aria-label="Agents"
@@ -78,7 +78,7 @@ export function AgentsArea({ ws, route, children }: { ws: string; route: Route; 
           ))}
         </nav>
       </Collapsed.Provider>
-      <div className="min-h-0 min-w-0 flex-1">{children}</div>
+      <div className="boxed-body min-h-0 min-w-0 flex-1">{children}</div>
     </div>
   );
 }
