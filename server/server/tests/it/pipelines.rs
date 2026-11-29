@@ -654,7 +654,7 @@ async fn folder_ingest_claims_only_queued_files_and_maintenance_queues_as_owner(
             "definition": {"steps": [
                 {"id": "load", "kind": "ingest_files", "volume": volume, "folder": "incoming", "format": "csv", "target": "etl.main.new_rows", "max_files": 2},
                 {"id": "clean", "kind": "maintenance", "table": table, "action": "compact"},
-                {"id": "job", "kind": "job", "file": "etl.main.uploads/script.py", "output": "etl.main.uploads", "arguments": {"day": 4}}
+                {"id": "job", "kind": "job", "file": "etl.main.uploads/script.py", "output": "etl.main.uploads", "arguments": {"day": 4}, "inputs": ["etl.main.uploads"], "timeout_s": 120}
             ]}}),
     ).await;
     assert_eq!(made.status, 201, "{}", made.text());
@@ -735,6 +735,10 @@ async fn folder_ingest_claims_only_queued_files_and_maintenance_queues_as_owner(
     assert_eq!(
         serde_json::from_str::<Value>(&spec).unwrap()["job_args"],
         json!({"day": 4})
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&spec).unwrap()["timeout_s"],
+        120
     );
 }
 both!(folder_ingest_claims_only_queued_files_and_maintenance_queues_as_owner);

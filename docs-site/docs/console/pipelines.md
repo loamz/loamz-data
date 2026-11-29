@@ -62,7 +62,7 @@ button and the usual Permissions and Audit tabs.
 - `sql` runs a statement, `check` checks its result, `job` runs a Python file, and `import` loads one file. `ingest` reads an external connection.
 - `ingest_files` takes up new CSV or Parquet files by `volume`, `folder` and `format` into `target` (`catalog.schema.table`). It takes one file by default, or up to ten with `max_files`. The files of one run land together or not at all: the first batch creates a missing table, later ones append. Claims are separate for each pipeline step. A file whose run failed, was cancelled or timed out is taken again by the next try, so a file that cannot be read keeps failing the step until it is fixed or removed.
 - `maintenance` names a `table` and an `action` (`compact` or `expire`). The optional `older_than` value for expiry is in seconds.
-- `job` can name `secrets` and `connections`. Its optional JSON `arguments` are available to the script in `/workspace/args.json`.
+- `job` writes to an `output` volume or to `table_writes`, reads `inputs` (tables and volumes as `catalog.schema.name`) and takes `timeout_s` (up to 3600, the default). It can name `secrets` and `connections`. Its optional JSON `arguments` are available to the script in `/workspace/args.json`.
 - Use `notify` to send email or a webhook when a pipeline run fails.
 - `needs` names the steps that must finish first. At most 50 steps and 200 dependencies; no circles. `retries` is at most 5.
 - `schedule` is a cron of five fields, or `null` to run only when asked. A new pipeline starts paused in Airflow; unpause it to let the schedule run.

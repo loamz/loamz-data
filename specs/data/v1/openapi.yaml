@@ -4534,6 +4534,9 @@ components:
                       table: {type: string, description: Table ID or catalog.schema.table for maintenance}
                       action: {type: string, enum: [compact, expire]}
                       older_than: {type: integer, minimum: 1, maximum: 31536000, description: Retention in seconds for expire}
+                      inputs: {type: array, items: {type: string}, maxItems: 8, description: "Tables and volumes a job reads, as catalog.schema.name"}
+                      table_writes: {type: array, items: {type: string}, maxItems: 8, description: "Tables a job may write, as catalog.schema.table"}
+                      timeout_s: {type: integer, minimum: 1, maximum: 3600, description: "A job's time limit, 3600 by default"}
                       secrets: {type: array, items: {type: string}, maxItems: 8}
                       connections: {type: array, items: {type: string}, maxItems: 8}
                       arguments: {type: object, description: JSON supplied to the job in /workspace/args.json, additionalProperties: true}

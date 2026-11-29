@@ -637,11 +637,26 @@ async fn submit_step(
             let (file, path) = split_file(&step.file)
                 .ok_or_else(|| Error::Invalid("a step names its file wrongly".into()))?;
             let (volume, _) = catalogs::resolve(app, &workspace.id, org, &file).await?;
-            let output = split_object(&step.output)
-                .ok_or_else(|| Error::Invalid("a step names its output wrongly".into()))?;
-            let (output, _) = catalogs::resolve(app, &workspace.id, org, &output).await?;
+            let named = |name: &str| {
+                split_object(name)
+                    .ok_or_else(|| Error::Invalid("a step names an input or output wrongly".into()))
+            };
+            let output = if step.output.is_empty() {
+                String::new()
+            } else {
+                catalogs::resolve(app, &workspace.id, org, &named(&step.output)?)
+                    .await?
+                    .0
+                    .id
+            };
+            let mut inputs = Vec::new();
+            for input in &step.inputs {
+                let (found, _) = catalogs::resolve(app, &workspace.id, org, &named(input)?).await?;
+                inputs.push(found.id);
+            }
             let request: compute::JobRequest = serde_json::from_value(json!({
-                "title": title, "file": {"volume": volume.id, "path": path}, "output": output.id, "timeout_s": 3600,
+                "title": title, "file": {"volume": volume.id, "path": path}, "output": output,
+                "inputs": inputs, "table_writes": step.table_writes, "timeout_s": step.timeout_s.unwrap_or(3600),
                 "secrets": step.secrets, "connections": step.connections
             }))
             .map_err(|_| Error::Internal("a pipeline job could not be made".into()))?;

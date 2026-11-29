@@ -265,6 +265,13 @@ pub struct Step {
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_than: Option<i64>,
+    /// `job`: tables and volumes to read (`catalog.schema.name`), tables it may write, and its time limit in seconds (default 3600).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub table_writes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<i64>,
     /// `job`: names of secrets and connections and an optional JSON arguments object.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,
@@ -510,7 +517,12 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
         return Err(format!("a step retries at most {MAX_RETRIES} times"));
     }
     if step.kind != StepKind::Job
-        && !(step.secrets.is_empty() && step.connections.is_empty() && step.arguments.is_none())
+        && !(step.secrets.is_empty()
+            && step.connections.is_empty()
+            && step.arguments.is_none()
+            && step.inputs.is_empty()
+            && step.table_writes.is_empty()
+            && step.timeout_s.is_none())
         || step.kind != StepKind::IngestFiles
             && !(step.volume.is_empty()
                 && step.folder.is_empty()
@@ -560,9 +572,25 @@ fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<(), String> {
                     step.id
                 ));
             }
-            if split_object(&step.output).is_none() {
+            if (step.output.is_empty() && step.table_writes.is_empty())
+                || (!step.output.is_empty() && split_object(&step.output).is_none())
+            {
                 return Err(format!(
-                    "step {}: name the output volume as catalog.schema.volume",
+                    "step {}: name the output volume as catalog.schema.volume, or the tables it writes",
+                    step.id
+                ));
+            }
+            if step.inputs.len() > 8
+                || step.table_writes.len() > 8
+                || step
+                    .inputs
+                    .iter()
+                    .chain(&step.table_writes)
+                    .any(|name| split_object(name).is_none())
+                || step.timeout_s.is_some_and(|t| !(1..=3600).contains(&t))
+            {
+                return Err(format!(
+                    "step {}: a job takes up to 8 inputs and 8 written tables, named catalog.schema.name, and runs at most 3600 seconds",
                     step.id
                 ));
             }
@@ -923,6 +951,9 @@ mod tests {
             secrets: Vec::new(),
             connections: Vec::new(),
             arguments: None,
+            inputs: Vec::new(),
+            table_writes: Vec::new(),
+            timeout_s: None,
             connection: String::new(),
             tables: Vec::new(),
             key: None,
