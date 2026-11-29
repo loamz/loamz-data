@@ -1,7 +1,7 @@
 # Pipelines v2, the console part (Antigravity, live with the owner; worktree `../loamz-data-ag-ui`, branch `task/ag-ui`)
 Read `CLAUDE.md`, `web/src/design/DESIGN.md`, `tasks/README.md` ("build first, test once"). UI only: never edit `server/`, `specs/`, `deploy/`. Do not fake a feature the API does not have.
 
-Decisions (owner, 2026-11-29): Airflow is the engine and is **hidden**: nothing in the console links to it or frames it; our pages show what it knows, like Databricks Jobs. A **Job is a pipeline with one step** (the server deletes `/schedules`). The Airflow UI door is deleted on the server.
+Decisions (owner, 2026-11-29): Airflow is the engine and is **hidden**: nothing in the console links to it or frames it; our pages show what it knows, like Databricks Jobs. A **new Job is a pipeline with one step** (`kind` sql or job). `/schedules` stays on the server for now (it has file-arrival and webhook triggers pipelines lack): keep listing the old jobs from it, but create nothing new there. The Airflow UI door is deleted on the server (`/airflow-ui/*` answers 404 once the dev server restarts): remove the console's use of it first.
 
 ## A1, now: save your work and catch up
 Commit the current changes in a few slices (pipelines list, alerts under BI, lineage, the rest), then `git merge main`. In `WorkspaceShell.tsx` keep main's side: Playground and AI Gateway are no longer console items (they open from MLflow's sidebar).
@@ -14,8 +14,8 @@ Commit the current changes in a few slices (pipelines list, alerts under BI, lin
 - Create dialog: open on a schema the person can write to; with none, say "create a catalog first" (the `workspace` catalog and `system` are kept by Loamz: creating there answers 409/403).
 - Side panel (Databricks' right rail): schedule, owner, **failure notification** (`notify`: email or webhook reference, already in the definition and sent by the server).
 
-## A3, when the lead's spec commit lands (`specs/data/v1/openapi.yaml`, look for `params`, `max_active_runs`, `backfills`, `starting`)
-Run with parameters (a dialog from `params`), Backfill (from/to), max concurrent runs, the `starting` state (Run disabled with "starting…"), tags if the spec has them. **New job** creates a pipeline with one step; delete the schedules client code and screens that only served `/schedules`.
+## A3, start now (the spec is committed: `specs/data/v1/openapi.yaml`, look for `params`, `max_active_runs`, `backfills`, `starting`; the server follows within the hour)
+Run with parameters (a dialog from `params`), Backfill (from/to), max concurrent runs, the `starting` state (Run disabled with "starting…"), tags if the spec has them. **New job** creates a pipeline with one step (the list still shows old `/schedules` jobs until the lead removes them).
 
 ## A4, later
 Tasks tab: an editor on React Flow (MIT): Add-step palette (sql, check, job, import, ingest), a form per step, edges by drag, saves the same JSON. One canvas, reused later for agent workflows.
