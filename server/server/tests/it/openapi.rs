@@ -10,7 +10,7 @@ use loamz_data_server::{
 use yaml_serde::Value;
 
 /// How many operations of `specs/data/v1/openapi.yaml` are not yet made from annotations. Lower it when an area moves; it must reach 0.
-const NOT_MOVED_YET: usize = 168;
+const NOT_MOVED_YET: usize = 166;
 
 fn committed() -> Value {
     yaml_serde::from_str(COMMITTED).expect("the committed document is YAML")

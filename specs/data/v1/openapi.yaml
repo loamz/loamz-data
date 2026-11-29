@@ -3598,40 +3598,62 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/orgs/{org}/erase:
     post:
+      tags:
+      - lifecycle
       summary: Erase a person's data in this organization. Account admins.
+      description: Queues a durable task that removes everything the person owns, their files, grants, workspace assignments and admin rights, and checks it is gone. The audit trail is kept and uses stable organization-scoped pseudonyms for identities.
+      operationId: lifecycle_erase
       parameters:
       - name: org
         in: path
+        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
         required: true
         schema:
           type: string
-        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
-      responses:
-        '202':
-          description: An erase task was queued
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-      description: Queues a durable task that removes everything the person owns, their files, grants, workspace assignments and admin rights, and checks it is gone. The audit trail is kept and uses stable organization-scoped pseudonyms for identities.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Erase'
+        required: true
+      responses:
+        '202':
+          description: An erase task was queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EraseTask'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/orgs/{org}/tasks/{id}:
     get:
+      tags:
+      - lifecycle
       summary: The state of a drop or erase task. Account admins.
+      operationId: lifecycle_task
       parameters:
       - name: org
         in: path
+        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
         required: true
         schema:
           type: string
-        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
       - name: id
         in: path
         required: true
@@ -3640,12 +3662,28 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/orgs/{org}/audit:
     get:
       tags:
@@ -6501,7 +6539,6 @@ components:
       properties:
         subject:
           type: string
-          description: A typed principal such as user:<id>.
     TokenRequest:
       type: object
       required:
@@ -7732,4 +7769,31 @@ components:
         kind:
           type: string
         name:
+          type: string
+    EraseTask:
+      type: object
+      required:
+      - task_id
+      properties:
+        task_id:
+          type: string
+    Task:
+      type: object
+      required:
+      - id
+      - kind
+      - state
+      - attempts
+      - last_error
+      properties:
+        attempts:
+          type: integer
+          format: int64
+        id:
+          type: string
+        kind:
+          type: string
+        last_error:
+          type: string
+        state:
           type: string
