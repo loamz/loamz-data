@@ -4,7 +4,7 @@
 use utoipa::OpenApi as _;
 use yaml_serde::Value;
 
-use crate::{governance, kernel::openapi::overlay, storage};
+use crate::{compute, governance, kernel::openapi::overlay, storage};
 
 /// The hand-written document, as committed. It shrinks as areas move to annotations.
 pub const COMMITTED: &str = include_str!("../../../specs/data/v1/openapi.yaml");
@@ -23,6 +23,8 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(storage::locations::api::Doc::openapi());
     doc.merge(storage::volumes::api::Doc::openapi());
     doc.merge(storage::tables::api::Doc::openapi());
+    doc.merge(compute::api::Doc::openapi());
+    doc.merge(compute::events::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
@@ -57,5 +59,13 @@ pub fn refreshed() -> Result<Value, String> {
     committed["paths"]["/api/v1/workspaces/{ws}/volumes/{id}/files/{path}"]["get"]["x-internal"] =
         Value::Bool(true);
 
+    // The runner negotiates these endpoints as part of its own protocol.
+    for path in [
+        "/api/v1/agent/lease",
+        "/api/v1/agent/runs/{id}/heartbeat",
+        "/api/v1/agent/runs/{id}/complete",
+    ] {
+        committed["paths"][path]["post"]["x-internal"] = Value::Bool(true);
+    }
     Ok(committed)
 }

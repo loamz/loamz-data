@@ -4045,7 +4045,10 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/compute/targets/{id}/start:
     post:
+      tags:
+      - compute
       summary: Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.
+      operationId: compute_start
       parameters:
       - name: org
         in: path
@@ -4061,18 +4064,41 @@ paths:
         '204':
           description: Done
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
-          $ref: '#/components/responses/Problem'
+          description: The service is not available.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/compute/targets/{id}/stop:
     post:
+      tags:
+      - compute
       summary: Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.
+      operationId: compute_stop
       parameters:
       - name: org
         in: path
@@ -4088,25 +4114,48 @@ paths:
         '204':
           description: Done
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
-          $ref: '#/components/responses/Problem'
+          description: The service is not available.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/catalogs/{catalog}/compute:
     get:
+      tags:
+      - compute
       summary: Which of the workspace's compute may read this catalog. An empty list means any of it.
+      operationId: compute_catalog_policy
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: catalog
         in: path
         required: true
@@ -4115,124 +4164,180 @@ paths:
       responses:
         '200':
           description: The compute ids
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogPolicy'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - compute
       summary: Say which of the workspace's compute may read this catalog (an empty list means any). Needs MANAGE on the catalog.
+      operationId: compute_set_catalog_policy
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: catalog
         in: path
         required: true
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - compute
-              properties:
-                compute:
-                  type: array
-                  items:
-                    type: string
+              $ref: '#/components/schemas/CatalogPolicy'
+        required: true
       responses:
         '204':
           description: Set
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/quota:
     get:
+      tags:
+      - compute
       summary: The workspace's own cap on queued and running runs (null means none besides the organization's).
+      operationId: compute_get_quota
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: The cap
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quota'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - compute
       summary: Set the workspace's cap on queued and running runs, or null to remove it. Account admins.
+      operationId: compute_set_quota
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - max_active_runs
-              properties:
-                max_active_runs:
-                  type: integer
-                  nullable: true
+              $ref: '#/components/schemas/Quota'
+        required: true
       responses:
         '204':
           description: Set
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/events:
     get:
+      tags:
+      - compute
       summary: What happened in the workspace (a run finished or failed, a table was committed, a file arrived), oldest first, for what reacts to it. Only what the caller may see; never the caller's own actions. `latest=true` answers the cursor of now.
+      operationId: compute_feed
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: after
         in: query
+        description: The `next` cursor of an earlier answer.
         required: false
         schema:
           type: string
-        description: The `next` cursor of an earlier answer.
       - name: kinds
         in: query
+        description: Comma separated, from run.succeeded, run.failed, table.committed, file.arrived.
         required: false
         schema:
           type: string
-        description: Comma separated, from run.succeeded, run.failed, table.committed, file.arrived.
       - name: limit
         in: query
         required: false
         schema:
           type: integer
+          format: int64
       - name: latest
         in: query
         required: false
@@ -4241,15 +4346,34 @@ paths:
       responses:
         '200':
           description: The events and the next cursor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEvents'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/compute/providers:
     get:
+      tags:
+      - compute
       summary: The kinds of compute this server can create (a serverless SQL warehouse, a machine of your own) and whether each is available.
+      operationId: compute_providers
       parameters:
       - name: ws
         in: path
@@ -4259,10 +4383,22 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputeProviders'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/iceberg/v1/config:
     get:
       tags:
@@ -4714,7 +4850,10 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/tables/{id}/maintenance:
     post:
+      tags:
+      - compute
       summary: Queue table compaction or snapshot expiry. Needs MODIFY and no applicable row or column rules.
+      operationId: compute_submit_maintenance
       parameters:
       - name: ws
         in: path
@@ -4727,35 +4866,42 @@ paths:
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - action
-              properties:
-                action:
-                  type: string
-                  enum:
-                  - compact
-                  - expire
-                older_than:
-                  type: integer
-                  minimum: 1
-                  maximum: 31536000
-                  description: Snapshot age in seconds; expiry defaults to 604800 seconds.
+              $ref: '#/components/schemas/MaintenanceBody'
+        required: true
       responses:
         '202':
           description: The queued maintenance run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/tables/{id}:
     get:
       tags:
@@ -4794,84 +4940,161 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/compute/targets:
     get:
+      tags:
+      - compute
       summary: The compute attached to this workspace, and whether each is answering.
+      operationId: compute_list_targets
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: The targets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputeTargets'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     post:
+      tags:
+      - compute
       summary: Attach compute to this workspace. Workspace admins.
       description: The answer carries the agent's secret, once. Only a hash of it is kept.
+      operationId: compute_attach
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Target'
+        required: true
       responses:
         '201':
           description: Attached, with its secret
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputeTarget'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/sql/statements:
     post:
+      tags:
+      - compute
       summary: Run a SQL statement and wait a while for its rows.
       description: 'Needs the `sql-access` entitlement and `SELECT` on every table it reads. The statement is parsed first: only one plain query is accepted, and every table must be named `catalog.schema.table`. It comes back finished (200) or still running (202), with the run''s id to ask about. When input access cannot be verified the response has result_access=restricted and omits rows and output.'
+      operationId: compute_statement
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Statement'
+        required: true
       responses:
         '200':
           description: The finished run, with its rows
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '202':
           description: Still running
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '429':
-          $ref: '#/components/responses/Problem'
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/connections:
     get:
       summary: List external database connections in the workspace (admins see details without passwords; members see names and kinds).
@@ -5045,104 +5268,135 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/imports:
     post:
+      tags:
+      - compute
       summary: Bring a file in as a table. A job the server writes runs on the workspace's compute, reads the file (from a volume, or downloaded by the machine from an https address) and writes the table through the catalog. Needs READ on the volume and CREATE TABLE on the schema (MODIFY to append or replace). Answers 202 with the run.
+      operationId: compute_submit_import
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-              - target
-              properties:
-                target:
-                  type: string
-                  description: The table, as catalog.schema.table.
-                volume:
-                  type: string
-                  description: The id of the volume that holds the file. Give volume and path, or url, not both.
-                path:
-                  type: string
-                  description: The file's path inside the volume.
-                url:
-                  type: string
-                  description: An https:// address (port 443, no user name or password) that the compute machine downloads before the run starts. It must resolve to public addresses only, follows at most 3 redirects, and is capped at 2 GiB and 10 minutes. A signed address (a file in a bucket) works; it is never shown back.
-                format:
-                  type: string
-                  enum:
-                  - csv
-                  - parquet
-                  description: Read from the file's extension when left out.
-                mode:
-                  type: string
-                  enum:
-                  - create
-                  - append
-                  - replace
-                  description: create (the default) makes a new table; append adds rows to one that exists; replace swaps its rows for the file's and keeps its columns.
-                target_compute:
-                  type: string
+              $ref: '#/components/schemas/ImportRequest'
+        required: true
       responses:
         '202':
           description: The run that does the import
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/runs:
     post:
+      tags:
+      - compute
       summary: 'Run a job: a Python script with read-only inputs and one output volume.'
       description: Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input and `WRITE VOLUME` on the output.
+      operationId: compute_submit_job
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Job'
+        required: true
       responses:
         '202':
           description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '429':
-          $ref: '#/components/responses/Problem'
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     get:
+      tags:
+      - compute
       summary: 'The workspace''s runs, newest first: your own, or everyone''s for a workspace admin.'
+      operationId: compute_list_runs
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: kind
         in: query
         required: false
@@ -5150,59 +5404,81 @@ paths:
           type: string
       - name: by
         in: query
-        required: false
         description: Only what this person asked for (a workspace admin's narrowing; everyone else is shown their own).
+        required: false
         schema:
           type: string
       - name: target
         in: query
-        required: false
         description: Only runs on this compute.
+        required: false
         schema:
           type: string
       - name: state
         in: query
-        required: false
         description: queued, running, succeeded, failed, cancelled or timed_out.
+        required: false
         schema:
           type: string
       - name: since_ms
         in: query
-        required: false
         description: Only runs asked for at or after this time.
+        required: false
         schema:
           type: integer
+          format: int64
       - name: before_ms
         in: query
-        required: false
         description: 'The page cursor: the created_ms of the oldest run of the page before.'
+        required: false
         schema:
           type: integer
+          format: int64
       - name: limit
         in: query
         required: false
         schema:
           type: integer
+          format: int64
       responses:
         '200':
           description: The runs, without their rows or output
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Runs'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/runs/{id}:
     get:
+      tags:
+      - compute
       summary: One run, with its history and, when authorized, its rows and output.
       description: When input access cannot be verified, result_access is restricted and results, logs, errors and input metadata are omitted. A directly submitted SQL statement remains visible to its submitter. Full details use result_access=available.
+      operationId: compute_get_run
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -5214,22 +5490,33 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RunDetails'
+                $ref: '#/components/schemas/RunView'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/volumes/{id}/threads/{thread}:
     delete:
+      tags:
+      - compute
       summary: Delete a thread's files in a volume (`threads/<thread>/`).
       description: 'Needs WRITE on the volume. In this order: the thread is closed to new saved results and committed outputs, the job that holds it is cancelled, and its files are deleted. It stays closed for ten minutes (409 for new work) and its files are deleted once more then, so nothing a late machine wrote remains.'
+      operationId: compute_delete_thread
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -5244,11 +5531,23 @@ paths:
         '204':
           description: Deleted
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/mlflow/{path}:
     get:
       summary: The MLflow tracking address of a workspace (read calls).
@@ -5400,15 +5699,18 @@ paths:
           description: MLflow is not set up or did not answer
   /api/v1/workspaces/{ws}/runs/{id}/result:
     get:
+      tags:
+      - compute
       summary: Get a short-lived address for a run's complete Arrow result.
       description: Requires current run-detail access. The address expires after a short time and is not included in run views.
+      operationId: compute_get_result
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -5420,40 +5722,32 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required:
-                - url
-                - bytes
-                - format
-                - expires_ms
-                properties:
-                  url:
-                    type: string
-                    format: uri
-                  bytes:
-                    type: integer
-                    format: int64
-                  format:
-                    type: string
-                    enum:
-                    - application/vnd.apache.arrow.stream
-                  expires_ms:
-                    type: integer
-                    format: int64
+                $ref: '#/components/schemas/ResultLink'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/runs/{id}/cancel:
     post:
+      tags:
+      - compute
       summary: 'Stop a run: at once if it has not started, otherwise when its compute next checks in.'
+      operationId: compute_cancel_run
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -5462,22 +5756,41 @@ paths:
       responses:
         '202':
           description: Stopping
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/compute/targets/{id}:
     delete:
+      tags:
+      - compute
       summary: Remove compute. What was waiting or running on it fails. Workspace admins.
+      operationId: compute_detach
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -5487,21 +5800,36 @@ paths:
         '204':
           description: Removed
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/compute/targets/{id}/secret:
     post:
+      tags:
+      - compute
       summary: Give the compute a new secret; the agent using the old one is turned away. Workspace admins.
+      operationId: compute_rotate
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -5510,12 +5838,28 @@ paths:
       responses:
         '200':
           description: The new secret, once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputeTarget'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/agent/lease:
     post:
       summary: An agent asks for its next piece of work.
@@ -5574,6 +5918,7 @@ paths:
           description: Nothing is waiting
         '401':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/agent/runs/{id}/heartbeat:
     post:
       summary: An agent says it is still working on a run, and hears whether it was cancelled.
@@ -5598,6 +5943,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/agent/runs/{id}/complete:
     post:
       summary: An agent says how a run ended, with its rows or output.
@@ -5626,6 +5972,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/workspaces/{ws}/pipelines:
     get:
       summary: List pipelines in a workspace with their overview status
@@ -7012,105 +7359,141 @@ components:
       required:
       - sql
       properties:
-        sql:
-          type: string
-        limit:
-          type: integer
-          description: Rows to return, at most 10000 (default 1000).
-        target:
-          type: string
-        wait_s:
-          type: integer
-          description: Seconds to wait for the answer, at most 60 (default 30).
         export:
           type: boolean
-          description: 'Keep the whole result as an Arrow IPC stream file (up to 1 GiB, for 24 hours) in the storage beside the first table the statement reads. The run''s own result then has the columns and `export: {rows, bytes}`, no rows. Read it with `GET /runs/{id}/result`. A statement that reads no table cannot be exported.'
+          description: Keep the whole result as an Arrow file, read from `/runs/{id}/result`.
+        idempotency_key:
+          type:
+          - string
+          - 'null'
+        limit:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        save:
+          oneOf:
+          - $ref: '#/components/schemas/SaveTo'
+            description: Keep the whole result as a Parquet file in one of the person's volumes.
+          - type: 'null'
+        sql:
+          type: string
+        target:
+          type:
+          - string
+          - 'null'
+        wait_s:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How long to wait for the answer, in seconds, before getting the run back to ask about later.
+          minimum: 0
     Job:
       type: object
-      description: A job has a `script` or a `file`, not both.
       properties:
-        title:
-          type: string
-        script:
-          type: string
+        commit:
+          oneOf:
+          - $ref: '#/components/schemas/SaveTo'
+            description: |-
+              Commit what the script leaves in `/workspace/out` to a person's volume, under `threads/<thread>/runs/<run id>/`, each file with
+              "create only" so nothing is overwritten. Needs `WRITE` on the volume. One such job runs per thread at a time. The run's result
+              lists the files that were committed and the ones that were not.
+          - type: 'null'
+        connections:
+          type: array
+          items:
+            type: string
+          description: Names of external connections this job reaches through the runner's egress door. At most 8.
+        cpu_millis:
+          type:
+          - integer
+          - 'null'
+          format: int64
         file:
-          type: object
-          required:
-          - volume
-          - path
-          properties:
-            volume:
-              type: string
-            path:
-              type: string
-          description: A .py file in a volume (at most 256 KiB), read when the job is submitted as the person it runs for (needs READ on the volume). The volume is also read in place. Missing, hidden and refused are the same answer.
+          oneOf:
+          - $ref: '#/components/schemas/JobFile'
+            description: 'A Python file in a volume to run instead of `script`, read when the job is submitted, as the person it runs for: needs `READ` on the volume. The volume is also read in place, so the file can use its neighbours.'
+          - type: 'null'
         inputs:
           type: array
           items:
             type: string
-          description: Table or volume ids, mounted read-only under /inputs/<name>.
+          description: Tables and volumes the script may read, by id. Each is mounted read-only at `/inputs/<name>`.
+        memory_mb:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        output:
+          type: string
+          description: 'The volume that receives what the script leaves in `/workspace`, under `runs/<run id>/`. Empty: the job leaves no files.'
+        python_path:
+          type: array
+          items:
+            $ref: '#/components/schemas/PythonDirectory'
+          description: |-
+            Folders of volumes the script imports from, in order, at most 8: each is put on `PYTHONPATH` in the sandbox (`/inputs/<name>/<path>`),
+            and only the files under that folder are fetched before it starts. Needs `READ` on each volume.
         reads:
           type: array
           items:
             type: string
-          description: 'Volume ids the script reads in place: nothing is downloaded before it starts. Inside, `import loamz` gives `loamz.path(volume name, file)` (an `s3://` address that Polars, DuckDB and pyarrow read by byte range through the machine''s storage broker, read-only, only these volumes), `loamz.duckdb()`, `loamz.fs()` and `loamz.fetch(volume name, file)` (one file copied to /tmp). Needs READ on each volume.'
-        python_path:
-          type: array
-          maxItems: 8
-          items:
-            type: object
-            required:
-            - volume
-            properties:
-              volume:
-                type: string
-                description: A volume id. Needs READ on it.
-              path:
-                type: string
-                description: A folder inside the volume; empty or left out is the volume's root. No `..`, no empty parts, no backslash.
-          description: Folders of volumes the script imports from (`from common.clean import tidy`), in order. Each is put on `PYTHONPATH` inside the sandbox as `/inputs/<name>/<path>`, before the standard library, and only the files under it are fetched before the script starts (a volume that is also in `inputs` is already there whole). Needs READ on every volume; hidden and refused are the same answer. At most 8 folders, 200 files in all. The run's `spec.python_path` lists `{id, name, path, mounted}` for each.
-        commit:
-          type: object
-          required:
-          - volume
-          - thread
-          properties:
-            volume:
-              type: string
-              description: The id of a volume the person may write.
-            thread:
-              type: string
-              description: Letters, digits, dashes and underscores, up to 64.
-          description: 'Commit what the script leaves in /workspace/out (`loamz.out(name)`) to the volume, under `threads/<thread>/runs/<run id>/`. Each file is created and never overwritten; folders up to 4 deep, plain names, at most 200 files and 1 GiB, links and other non-regular files are refused. Not a transaction: the run''s result lists the files that were committed and the ones that were not, and the run fails if any were not. One such job runs per thread at a time (409 for a second). Needs WRITE on the volume.'
-        output:
+          description: |-
+            Volumes the script may read in place, by id: nothing is downloaded before it starts. It reaches them through `import loamz`
+            (`loamz.path(name, file)` is an `s3://` address Polars, `DuckDB` and pyarrow read by range, on demand). Needs `READ` on each.
+        script:
           type: string
-          description: 'A volume id: what the script leaves in /workspace is saved there under runs/<run id>/. Leave it out when the job only writes tables.'
+        secrets:
+          type: array
+          items:
+            type: string
+          description: Names of the workspace's secrets this job is handed, as environment variables `LOAMZ_SECRET_<NAME>` (see `secrets`). At most 8.
         table_writes:
           type: array
           items:
             type: string
-          description: 'Tables the script may write, as catalog.schema.table: one that exists (needs MODIFY) or one to create (needs CREATE TABLE on its schema). The sandbox has no network; it reaches the catalog''s routes for these tables and storage for their folders through two narrow doors (see proposal 0005). A table with row or column rules cannot be written.'
+          description: |-
+            Tables the script may write, as `catalog.schema.table`: one that exists (needs `MODIFY`) or one to create (needs `CREATE TABLE`
+            on its schema). The sandbox reaches them through two narrow doors; see proposal 0005.
         target:
-          type: string
-        memory_mb:
-          type: integer
-        cpu_millis:
-          type: integer
+          type:
+          - string
+          - 'null'
         timeout_s:
-          type: integer
+          type:
+          - integer
+          - 'null'
+          format: int64
+        title:
+          type: string
     Target:
       type: object
       required:
       - name
       properties:
+        endpoint:
+          type:
+          - string
+          - 'null'
+          description: 'For serverless: the https address of the provider''s endpoint.'
+        kind:
+          type:
+          - string
+          - 'null'
+          description: '`agent` (default) or `serverless`.'
+        max_cpu_millis:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        max_memory_mb:
+          type:
+          - integer
+          - 'null'
+          format: int64
         name:
           type: string
-        max_memory_mb:
-          type: integer
-          description: Default 2048.
-        max_cpu_millis:
-          type: integer
-          description: Default 1000.
     Report:
       type: object
       required:
@@ -8745,3 +9128,333 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Change'
+    CatalogPolicy:
+      type: object
+      required:
+      - compute
+      properties:
+        compute:
+          type: array
+          items:
+            type: string
+    ComputeProvider:
+      type: object
+      description: A kind of compute this server can create for a workspace.
+      required:
+      - id
+      - name
+      - description
+      - available
+      - max_memory_mb
+      - max_cpu_millis
+      - idle_stop_s
+      properties:
+        available:
+          type: boolean
+        description:
+          type: string
+        id:
+          type: string
+        idle_stop_s:
+          type: integer
+          format: int64
+        max_cpu_millis:
+          type: integer
+          format: int64
+        max_memory_mb:
+          type: integer
+          format: int64
+        name:
+          type: string
+    ComputeProviders:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComputeProvider'
+    ComputeTarget:
+      type: object
+      required:
+      - starting
+      - id
+      - name
+      - kind
+      - online
+      - max_memory_mb
+      - max_cpu_millis
+      - last_seen_ms
+      - last_used_ms
+      - stopped_ms
+      - created_ms
+      properties:
+        created_ms:
+          type: integer
+          format: int64
+        id:
+          type: string
+        kind:
+          type: string
+        last_seen_ms:
+          type: integer
+          format: int64
+        last_used_ms:
+          type: integer
+          format: int64
+        max_cpu_millis:
+          type: integer
+          format: int64
+        max_memory_mb:
+          type: integer
+          format: int64
+        name:
+          type: string
+        online:
+          type: boolean
+        secret:
+          type:
+          - string
+          - 'null'
+          description: Returned only when a new machine secret is issued.
+        starting:
+          type: boolean
+        stopped_ms:
+          type: integer
+          format: int64
+    ComputeTargets:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComputeTarget'
+    EventSubject:
+      type: object
+      required:
+      - type
+      - id
+      - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+    ImportRequest:
+      type: object
+      description: |-
+        What a person asks for to bring a file in as a table. The file is a volume's file (`volume` and `path`), or an address that the
+        machine downloads (`url`): exactly one of the two.
+      required:
+      - target
+      properties:
+        format:
+          type: string
+          description: '`csv` or `parquet`; left out, it is read from the file''s extension.'
+        mode:
+          type: string
+          description: |-
+            `create` (the default: a new table), `append` (add rows to a table that exists) or `replace` (swap a table's rows for the
+            file's: the table keeps its columns).
+        path:
+          type: string
+        target:
+          type: string
+          description: The table to make or add to, as `catalog.schema.table`.
+        target_compute:
+          type:
+          - string
+          - 'null'
+        url:
+          type: string
+          description: 'An `https://` address to download instead. A signed address (for a file in a bucket) works: it is never shown back.'
+        volume:
+          type: string
+          description: The volume that holds the file, and the file's path inside it.
+    JobFile:
+      type: object
+      description: A file in a volume.
+      required:
+      - volume
+      - path
+      properties:
+        path:
+          type: string
+        volume:
+          type: string
+    MaintenanceBody:
+      type: object
+      required:
+      - action
+      properties:
+        action:
+          type: string
+        older_than:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    PythonDirectory:
+      type: object
+      description: 'A folder of a volume the script may import from (`from common.clean import tidy`): the empty path is the volume''s root.'
+      required:
+      - volume
+      properties:
+        path:
+          type: string
+        volume:
+          type: string
+    Quota:
+      type: object
+      properties:
+        max_active_runs:
+          type:
+          - integer
+          - 'null'
+          format: int64
+    ResultLink:
+      type: object
+      required:
+      - url
+      - bytes
+      - format
+      - expires_ms
+      properties:
+        bytes:
+          type: integer
+          format: int64
+        expires_ms:
+          type: integer
+          format: int64
+        format:
+          type: string
+        url:
+          type: string
+    RunView:
+      type: object
+      required:
+      - id
+      - kind
+      - state
+      - title
+      - requested_by
+      - on_behalf_of
+      - target_id
+      - created_ms
+      - started_ms
+      - finished_ms
+      - error
+      - exit_code
+      - cancelling
+      - queued_ms
+      - run_ms
+      properties:
+        cancelling:
+          type: boolean
+        created_ms:
+          type: integer
+          format: int64
+        error:
+          type: string
+        exit_code:
+          type: integer
+          format: int64
+        finished_ms:
+          type: integer
+          format: int64
+        id:
+          type: string
+        kind:
+          type: string
+        on_behalf_of:
+          type: string
+        queued_ms:
+          type: integer
+          format: int64
+        requested_by:
+          type: string
+        result: {}
+        result_access:
+          type:
+          - string
+          - 'null'
+        run_ms:
+          type: integer
+          format: int64
+        spec: {}
+        started_ms:
+          type: integer
+          format: int64
+        state:
+          type: string
+        stderr:
+          type:
+          - string
+          - 'null'
+        stdout:
+          type:
+          - string
+          - 'null'
+        target_id:
+          type: string
+        title:
+          type: string
+    Runs:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunView'
+    SaveTo:
+      type: object
+      description: Where a statement's whole result is saved.
+      required:
+      - volume
+      - thread
+      properties:
+        thread:
+          type: string
+          description: 'A conversation or work thread: letters, digits, dashes and underscores, up to 64. Results are grouped by it.'
+        volume:
+          type: string
+          description: The volume's id.
+    WorkspaceEvent:
+      type: object
+      required:
+      - id
+      - ts_ms
+      - kind
+      - subject
+      - detail
+      properties:
+        detail:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        subject:
+          $ref: '#/components/schemas/EventSubject'
+        ts_ms:
+          type: integer
+          format: int64
+    WorkspaceEvents:
+      type: object
+      required:
+      - items
+      - next
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkspaceEvent'
+        next:
+          type: string

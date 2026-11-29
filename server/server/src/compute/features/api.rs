@@ -52,7 +52,7 @@ async fn materialize(
     State(app): State<Shared>,
     ctx: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<crate::compute::api::RunView>)> {
     let req = if body.is_empty() {
         service::MaterializeRequest {
             start_ms: None,
@@ -70,7 +70,7 @@ async fn historical(
     State(app): State<Shared>,
     ctx: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<crate::compute::api::RunView>)> {
     let run = service::historical(&app, &ctx, body_json(&body)?).await?;
     Ok((StatusCode::ACCEPTED, Json(run_view(&run, false))))
 }

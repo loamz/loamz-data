@@ -10,8 +10,9 @@ use axum::{
     extract::{Query, State},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::Serialize;
 use sqlx::Row;
+use utoipa::{OpenApi, ToSchema};
 
 use super::{api::ctx, service};
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
         authz::Privilege,
         error::{Error, Result},
         http::Routes,
+        openapi::Problem,
         state::Shared,
     },
 };
@@ -55,7 +57,39 @@ fn parse_cursor(c: &str) -> Result<(i64, String)> {
     Ok((ms.parse().map_err(|_| bad())?, id.to_owned()))
 }
 
-async fn feed(State(app): State<Shared>, c: WsCtx, Query(p): Query<Params>) -> Result<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+struct WorkspaceEvent {
+    id: String,
+    ts_ms: i64,
+    kind: String,
+    subject: EventSubject,
+    detail: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct EventSubject {
+    #[serde(rename = "type")]
+    kind: String,
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct WorkspaceEvents {
+    items: Vec<WorkspaceEvent>,
+    next: String,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/events", operation_id = "compute_feed", tag = "compute", params(("ws" = String, Path, description = "A workspace id."), ("after" = Option<String>, Query, description = "The `next` cursor of an earlier answer."), ("kinds" = Option<String>, Query, description = "Comma separated, from run.succeeded, run.failed, table.committed, file.arrived."), ("limit" = Option<i64>, Query), ("latest" = Option<bool>, Query)),
+    summary = "What happened in the workspace (a run finished or failed, a table was committed, a file arrived), oldest first, for what reacts to it. Only what the caller may see; never the caller's own actions. `latest=true` answers the cursor of now.",
+    responses((status = 200, description = "The events and the next cursor", body = WorkspaceEvents), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn feed(
+    State(app): State<Shared>,
+    c: WsCtx,
+    Query(p): Query<Params>,
+) -> Result<Json<WorkspaceEvents>> {
     let workspace = c.workspace.id.as_str();
     if p.latest == Some(true) {
         let row = sqlx::query("SELECT created_ms, id FROM workspace_events WHERE workspace_id = $1 ORDER BY created_ms DESC, id DESC LIMIT 1")
@@ -66,7 +100,10 @@ async fn feed(State(app): State<Shared>, c: WsCtx, Query(p): Query<Params>) -> R
             Some(r) => cursor(r.try_get("created_ms")?, &r.try_get::<String, _>("id")?),
             None => cursor(0, ""),
         };
-        return Ok(Json(json!({"items": [], "next": next})));
+        return Ok(Json(WorkspaceEvents {
+            items: vec![],
+            next,
+        }));
     }
     let after = p.after.unwrap_or_default();
     let (after_ms, after_id) = parse_cursor(&after)?;
@@ -117,15 +154,19 @@ async fn feed(State(app): State<Shared>, c: WsCtx, Query(p): Query<Params>) -> R
         if actor == c.identity.subject || !may_see(&app, &c, &subject_type, &subject_id).await {
             continue;
         }
-        items.push(json!({
-            "id": id,
-            "ts_ms": ms,
-            "kind": kind,
-            "subject": {"type": subject_type, "id": subject_id, "name": r.try_get::<String, _>("subject_name")?},
-            "detail": r.try_get::<String, _>("detail")?,
-        }));
+        items.push(WorkspaceEvent {
+            id,
+            ts_ms: ms,
+            kind,
+            subject: EventSubject {
+                kind: subject_type,
+                id: subject_id,
+                name: r.try_get("subject_name")?,
+            },
+            detail: r.try_get("detail")?,
+        });
     }
-    Ok(Json(json!({"items": items, "next": next})))
+    Ok(Json(WorkspaceEvents { items, next }))
 }
 
 /// Whether the caller may see what an event is about. An unknown kind of subject, an object that is gone and an error are all "no".
@@ -162,3 +203,8 @@ async fn may_see(app: &Shared, c: &WsCtx, subject_type: &str, subject_id: &str) 
 pub fn routes() -> Routes {
     Routes::new().get("/api/v1/workspaces/{ws}/events", feed)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(feed), components(schemas(Problem)))]
+pub struct Doc;
