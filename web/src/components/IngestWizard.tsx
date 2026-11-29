@@ -24,6 +24,7 @@ import {
 } from "@/design";
 import { go } from "@/route";
 import { cronToEnglish } from "@/cron";
+import { createScheduledStep, pipelineName } from "@/scheduledStep";
 import {
   deriveDefaultTableName,
   inferFormat,
@@ -45,10 +46,9 @@ export interface IngestWizardProps {
   initialTarget?: string;
   initialMode?: IngestMode;
   onSuccess?: (result: {
-    type: "run" | "schedule";
+    type: "run" | "pipeline";
     id: string;
     run?: api.Run;
-    schedule?: api.Schedule;
   }) => void;
 }
 
@@ -95,7 +95,7 @@ export function IngestWizard({
   // Progress and results
   const [submitting, setSubmitting] = useState(false);
   const [run, setRun] = useState<api.Run | null>(null);
-  const [createdSchedule, setCreatedSchedule] = useState<api.Schedule | null>(null);
+  const [createdPipeline, setCreatedPipeline] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rowCount, setRowCount] = useState<number | null>(null);
   const [targetTableId, setTargetTableId] = useState<string | null>(null);
@@ -104,7 +104,7 @@ export function IngestWizard({
   useEffect(() => {
     if (!open) {
       setRun(null);
-      setCreatedSchedule(null);
+      setCreatedPipeline(null);
       setError(null);
       setRowCount(null);
       setTargetTableId(null);
@@ -128,7 +128,7 @@ export function IngestWizard({
     setCustomCron("0 * * * *");
     setMaxFiles(1);
     setRun(null);
-    setCreatedSchedule(null);
+    setCreatedPipeline(null);
     setError(null);
     setRowCount(null);
     setTargetTableId(null);
@@ -176,6 +176,8 @@ export function IngestWizard({
         ? "0 0 * * *"
         : customCron.trim();
 
+  const defaultName = pipelineName("ingest", parseTargetTable(targetTable)?.table ?? "table");
+
   // Active configuration for validation
   const currentConfig: IngestConfig = {
     sourceType,
@@ -191,9 +193,7 @@ export function IngestWizard({
     mode,
     executionOption,
     scheduleName:
-      executionOption === "schedule"
-        ? scheduleName.trim() || `Ingest into ${targetTable.trim() || "table"}`
-        : undefined,
+      executionOption === "schedule" ? scheduleName.trim() || defaultName : undefined,
     cadence: executionOption === "schedule" ? effectiveCadence : undefined,
     maxFiles: executionOption === "schedule" ? maxFiles : undefined,
   };
@@ -208,7 +208,7 @@ export function IngestWizard({
   const isExecuting = submitting || (run !== null && api.isRunning(run));
   const hasFinishedRun = run !== null && !api.isRunning(run);
   const isRunSuccess = hasFinishedRun && run.state === "succeeded";
-  const hasFinishedSchedule = createdSchedule !== null;
+  const hasFinishedSchedule = createdPipeline !== null;
   const isSuccess = isRunSuccess || hasFinishedSchedule;
 
   // Derive default table name when path or url changes if target is empty
@@ -322,30 +322,24 @@ export function IngestWizard({
         setError((err as Error).message);
       }
     } else {
-      // Option B: Keep ingesting (schedule)
+      // Option B: keep ingesting, as a pipeline of one step on a timetable.
       try {
-        const name =
-          scheduleName.trim() || `Ingest into ${targetTable.trim() || "table"}`;
-        const folder = volumePath.trim();
-        const format = inferFormat(folder);
-        const schedPayload = {
-          name,
-          cadence: effectiveCadence,
-          cron: effectiveCadence,
-          ingest: {
-            volume: chosenVolumeId,
-            folder,
-            format,
-            target: targetTable.trim(),
-            max_files: maxFiles,
-          },
-        };
-
-        const s = await api.createSchedule(ws, schedPayload as any);
-        setCreatedSchedule(s);
+        if (!targetParsed) throw new Error("The target is catalog.schema.table.");
+        const name = scheduleName.trim() || defaultName;
+        const folder = volumePath.trim().replace(/^\/+|\/+$/g, "");
+        const made = await createScheduledStep(ws, `${targetParsed.catalog}.${targetParsed.schema}`, name, effectiveCadence, {
+          id: "load",
+          kind: "ingest_files",
+          volume: chosenVolumeId,
+          folder,
+          format: inferFormat(folder),
+          target: targetTable.trim(),
+          max_files: maxFiles,
+        });
+        setCreatedPipeline({ id: made.id, name });
         setSubmitting(false);
-        onSuccess?.({ type: "schedule", id: s.id, schedule: s });
-        toast.success("Ingest schedule created");
+        onSuccess?.({ type: "pipeline", id: made.id });
+        toast.success("Pipeline created", name);
       } catch (err) {
         setSubmitting(false);
         setError((err as Error).message);
@@ -392,11 +386,11 @@ export function IngestWizard({
               <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" />
               <div className="space-y-1">
                 <h4 className="text-sm font-medium text-foreground">
-                  {hasFinishedSchedule ? "Ingest schedule created" : "Import complete"}
+                  {hasFinishedSchedule ? "Pipeline created" : "Import complete"}
                 </h4>
                 <p className="text-xs text-muted">
                   {hasFinishedSchedule
-                    ? `Schedule "${createdSchedule?.name}" is active. Trigger: ${cronToEnglish(effectiveCadence)}. New files in folder will be ingested automatically.`
+                    ? `Pipeline "${createdPipeline?.name}" runs ${cronToEnglish(effectiveCadence)} and takes in the new files of the folder.`
                     : rowCount !== null
                       ? `Imported ${rowCount.toLocaleString()} ${rowCount === 1 ? "row" : "rows"} into ${targetTable}.`
                       : `Data imported successfully into ${targetTable}.`}
@@ -421,10 +415,10 @@ export function IngestWizard({
                   variant="primary"
                   onClick={() => {
                     onOpenChange(false);
-                    go({ screen: "pipelines", ws });
+                    go({ screen: "pipeline", ws, id: createdPipeline!.id });
                   }}
                 >
-                  <Calendar className="size-4" /> View in Pipelines <ChevronRight className="size-3.5" />
+                  <Calendar className="size-4" /> Open pipeline <ChevronRight className="size-3.5" />
                 </Button>
               )}
               <Button variant="secondary" onClick={() => onOpenChange(false)}>
@@ -673,12 +667,12 @@ export function IngestWizard({
                 <div className="mt-3 space-y-3 rounded-lg border border-border bg-background/50 p-3">
                   <label className="block space-y-1.5">
                     <span className="text-xs font-medium text-foreground">
-                      Schedule name <span className="font-normal text-muted">(optional)</span>
+                      Pipeline name <span className="font-normal text-muted">(optional)</span>
                     </span>
                     <Input
                       value={scheduleName}
                       onChange={(e) => setScheduleName(e.target.value)}
-                      placeholder={`Ingest into ${targetTable || "table"}`}
+                      placeholder={defaultName}
                     />
                   </label>
 
@@ -726,7 +720,7 @@ export function IngestWizard({
                     </label>
                   )}
                   <span className="block text-2xs text-muted">
-                    Each new file in the folder is taken up once (the first creates the table, the rest append).
+                    Each new file in the folder is taken up once (the first batch creates the table, later ones append). A file whose run fails is read again.
                   </span>
                 </div>
               )}
@@ -757,7 +751,7 @@ export function IngestWizard({
                   </>
                 ) : (
                   <>
-                    <Calendar className="size-3.5" /> Create schedule
+                    <Calendar className="size-3.5" /> Create pipeline
                   </>
                 )}
               </Button>

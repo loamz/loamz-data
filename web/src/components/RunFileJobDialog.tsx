@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Dialog, DialogContent, DialogFooter, Input, Segmented, Select, toast } from "@/design";
 import * as api from "@/api";
 import { cronToEnglish } from "@/cron";
+import { createScheduledStep, pipelineName } from "@/scheduledStep";
 
 export interface WorkspaceFileTarget {
   volume: string;
@@ -35,14 +36,9 @@ async function listVolumes(ws: string): Promise<VolumeChoice[]> {
   return out;
 }
 
-function defaultScheduleName(filename: string): string {
-  const base = filename.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_");
-  return base || "file_job";
-}
-
 /**
  * Dialog to run or schedule a workspace `.py` or `.sql` file.
- * Supports choosing an output volume or table, timeout, and optional cron schedule.
+ * Supports choosing an output volume or table, timeout, and optional timetable (a one-step pipeline).
  */
 export function RunFileJobDialog({
   ws,
@@ -51,7 +47,7 @@ export function RunFileJobDialog({
   file,
   initialMode = "run",
   onRunStarted,
-  onScheduleCreated,
+  onScheduled,
 }: {
   ws: string;
   open: boolean;
@@ -59,7 +55,7 @@ export function RunFileJobDialog({
   file: WorkspaceFileTarget | null;
   initialMode?: "run" | "schedule";
   onRunStarted?: (run: api.Run) => void;
-  onScheduleCreated?: (schedule: api.Schedule) => void;
+  onScheduled?: (pipeline: { id: string; name: string }) => void;
 }) {
   const [mode, setMode] = useState<"run" | "schedule">(initialMode);
   const [volumes, setVolumes] = useState<VolumeChoice[] | null>(null);
@@ -77,7 +73,7 @@ export function RunFileJobDialog({
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
-    setScheduleName(file ? defaultScheduleName(file.name) : "");
+    setScheduleName(file ? pipelineName(file.name.replace(/\.[^.]+$/, "")) : "");
     setCron("0 * * * *");
     setOutputTable("");
     setVolumesError(null);
@@ -96,9 +92,18 @@ export function RunFileJobDialog({
 
   if (!file) return null;
 
+  /** The file's own volume as `catalog.schema.volume`; a scheduled step names it so, and the pipeline lives in its schema. */
+  const fileVolume = volumes?.find((v) => v.id === file.volume)?.full;
+  const schedule = async (step: api.PipelineStep) => {
+    const name = scheduleName.trim();
+    const made = await createScheduledStep(ws, fileVolume!.split(".").slice(0, 2).join("."), name, cron.trim(), step);
+    onOpenChange(false);
+    onScheduled?.({ id: made.id, name });
+  };
+
   const canSubmit =
     !busy &&
-    (mode === "run" || (scheduleName.trim().length > 0 && cron.trim().length > 0)) &&
+    (mode === "run" || (/^[a-z][a-z0-9_]{0,62}$/.test(scheduleName.trim()) && cron.trim().length > 0 && !!fileVolume)) &&
     (isSql || (outputKind === "volume" ? outputVolume.trim().length > 0 : outputTable.trim().length > 0));
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -117,13 +122,7 @@ export function RunFileJobDialog({
           onOpenChange(false);
           onRunStarted?.(r);
         } else {
-          const s = await api.createSchedule(ws, {
-            name: scheduleName.trim(),
-            cron: cron.trim(),
-            sql,
-          });
-          onOpenChange(false);
-          onScheduleCreated?.(s);
+          await schedule({ id: "run", kind: "sql", sql });
         }
       } else {
         const jobSpec = {
@@ -137,17 +136,18 @@ export function RunFileJobDialog({
           onOpenChange(false);
           onRunStarted?.(r);
         } else {
-          const s = await api.createSchedule(ws, {
-            name: scheduleName.trim(),
-            cron: cron.trim(),
-            job: jobSpec,
+          const out = volumes?.find((v) => v.id === outputVolume)?.full;
+          await schedule({
+            id: "run",
+            kind: "job",
+            file: `${fileVolume}/${file.path}`,
+            ...(outputKind === "volume" ? { output: out } : { table_writes: [outputTable.trim()] }),
+            timeout_s: Number(timeoutS),
           });
-          onOpenChange(false);
-          onScheduleCreated?.(s);
         }
       }
     } catch (err) {
-      toast.error(mode === "run" ? "Could not start job" : "Could not create schedule", (err as Error).message);
+      toast.error(mode === "run" ? "Could not start job" : "Could not create the pipeline", (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -226,22 +226,19 @@ export function RunFileJobDialog({
             </div>
           )}
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-foreground">Timeout</span>
-            <Select
-              aria-label="Timeout"
-              value={timeoutS}
-              onValueChange={setTimeoutS}
-              options={TIMEOUTS}
-            />
-          </label>
+          {!(isSql && mode === "schedule") && (
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-foreground">Timeout</span>
+              <Select aria-label="Timeout" value={timeoutS} onValueChange={setTimeoutS} options={TIMEOUTS} />
+            </label>
+          )}
 
           {mode === "schedule" && (
             <div className="space-y-3 rounded-md border border-border bg-card/50 p-3">
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-foreground">Schedule name</span>
+                <span className="text-xs font-medium text-foreground">Pipeline name</span>
                 <Input
-                  aria-label="Schedule name"
+                  aria-label="Pipeline name"
                   value={scheduleName}
                   onChange={(e) => setScheduleName(e.target.value)}
                   placeholder="nightly_job"
@@ -267,7 +264,7 @@ export function RunFileJobDialog({
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={!canSubmit}>
-              {busy ? "Submitting…" : mode === "run" ? "Run" : "Create schedule"}
+              {busy ? "Submitting…" : mode === "run" ? "Run" : "Create pipeline"}
             </Button>
           </DialogFooter>
         </form>

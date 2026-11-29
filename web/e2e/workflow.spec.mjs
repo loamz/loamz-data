@@ -836,69 +836,30 @@ conn.close()
     pass("MLflow run made through the API opens in MLflow's own screens inside the console, with MLflow's sidebar as the second sidebar");
 
     // =========================================================================
-    // Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page
+    // Step 10: Scheduled work is a pipeline: a one-step job on a timetable, listed with its trigger in plain words
     // =========================================================================
-    console.log("\n--- Step 10: Scheduled Job Definitions & /jobs/<id> Detail Page ---");
+    console.log("\n--- Step 10: A scheduled one-step pipeline ---");
 
-    const schedName = `nightly_orders_${Date.now()}`;
-    const sched = await page.evaluate(async ({ ws, name }) => {
+    const jobName = `nightly_orders_${Date.now()}`;
+    const job = await page.evaluate(async ({ ws, parent_id, name }) => {
       const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
-      const res = await fetch(`/api/v1/workspaces/${ws}/schedules`, {
+      const res = await fetch(`/api/v1/workspaces/${ws}/securables`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
-        },
-        body: JSON.stringify({
-          name,
-          cron: "0 9 * * 1-5",
-          sql: "SELECT 1",
-        }),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ kind: "pipeline", parent_id, name, definition: { schedule: "0 9 * * 1-5", steps: [{ id: "run", kind: "sql", sql: "SELECT 1" }] } }),
       });
       if (!res.ok) throw new Error(await res.text());
       return res.json();
-    }, { ws: wsId, name: schedName });
-    console.log(`   Created schedule via API: ${sched.name} (${sched.id})`);
+    }, { ws: wsId, parent_id: mainSchema.id, name: jobName });
 
-    // Jobs are listed with the pipelines
     await page.goto(`${wsOrigin}/pipelines`);
-    await page.waitForSelector("text='Pipelines'", { timeout: 15000 });
-
-    // Confirm job definition and its plain-English trigger in the table
-    const jobRow = page.locator("tr").filter({ hasText: schedName }).first();
+    const jobRow = page.locator("tr").filter({ hasText: jobName }).first();
     await jobRow.waitFor({ state: "visible", timeout: 15000 });
-    const jobRowText = await jobRow.innerText();
-    assert.equal(sched.state, "active", "The new schedule is active");
-    assert.ok(!jobRowText.toLowerCase().includes("paused"), "An active schedule is not shown as paused");
-    assert.ok(jobRowText.includes("Every weekday at 09:00 UTC"), "Row should show plain-English cron trigger");
-    console.log("   Confirmed job definition and plain-English trigger on Jobs screen.");
-
-    // Click into /jobs/<id>
+    assert.ok((await jobRow.innerText()).includes("Every weekday at 09:00 UTC"), "Row should show plain-English cron trigger");
     await jobRow.click();
-    await page.waitForURL(new RegExp(`/jobs/${sched.id}`), { timeout: 15000 });
-    await page.waitForSelector(`h1:has-text('${schedName}')`, { timeout: 15000 });
-    console.log("   Opened /jobs/<id> detail page.");
-
-    // Confirm Runs tab duration chart is visible
-    await page.waitForSelector("text='Duration history'", { timeout: 15000 });
-    console.log("   Runs duration chart visible.");
-
-    // Click Tasks tab and confirm code view
-    const tasksTab = page.getByRole("tab", { name: "Tasks" }).first();
-    await tasksTab.waitFor({ state: "visible", timeout: 15000 });
-    await tasksTab.click();
-    await page.getByRole("heading", { name: "SQL statement", exact: true }).waitFor({ state: "visible", timeout: 15000 });
-    await page.waitForSelector("text='SELECT 1'", { timeout: 15000 });
-    console.log("   Tasks tab opened and definition view visible.");
-
-    // Trigger Run now. The server test covers a second request while the firing is still pending;
-    // a live worker may claim this one before a second browser click.
-    const runNowBtn = page.getByRole("button", { name: "Run now" }).first();
-    await runNowBtn.click();
-    await page.waitForSelector("text='Job run requested'", { timeout: 15000 });
-    console.log("   Triggered 'Run now' successfully (202).");
-
-    pass("Schedule created via API appears in Jobs list with plain-English trigger, opens /jobs/<id> with duration chart and Tasks tab");
+    await page.waitForURL(new RegExp(`/pipelines/${job.id}`), { timeout: 15000 });
+    await page.getByRole("tab", { name: "Tasks" }).waitFor({ state: "visible", timeout: 15000 });
+    pass("A scheduled one-step pipeline is listed with its trigger and opens its own page");
 
     // =========================================================================
     // Step 11: Console Shell - Databricks Sidebar, Global Search, and List Page
@@ -1098,66 +1059,29 @@ conn.close()
     assert.equal((await sup("GET", "/api/v1/security/users/")).status, 404, "the user and role administration is not passed");
     pass("A query from Superset runs on the Data server as the viewer and reads governed data");
 
-    // Step 18: Jobs mature — create job from a file, run (succeed & fail), pause, delete.
-    console.log("\n--- Step 18: Jobs from Workspace Files (jobs-mature) ---");
+    // Step 18: A job from a Workspace file: a good file succeeds and a broken one is a failed run.
+    console.log("\n--- Step 18: Jobs from Workspace Files ---");
     const jobsStep = await page.evaluate(async ({ ws }) => {
       const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
       const headers = { "Content-Type": "application/json", Authorization: `Bearer ${tok}` };
-      const placesRes = await fetch(`/api/v1/workspaces/${ws}/workspace-files`, { method: "PUT", headers });
-      const places = await placesRes.json();
+      const places = await (await fetch(`/api/v1/workspaces/${ws}/workspace-files`, { method: "PUT", headers })).json();
       const homeId = places.home.id;
-
-      // Upload good and broken .py files
-      await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/ok_job.py`, {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${tok}` },
-        body: 'print("job_ok")\n',
-      });
-      await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/broken_job.py`, {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${tok}` },
-        body: 'raise RuntimeError("broken_e2e_file")\n',
-      });
-
-      // Create scheduled job from ok_job.py
-      const schedRes = await fetch(`/api/v1/workspaces/${ws}/schedules`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          name: "e2e_file_job",
-          cron: "0 * * * *",
-          job: { title: "ok_job.py", file: { volume: homeId, path: "ok_job.py" }, output: homeId, timeout_s: 60 },
-        }),
-      });
-      const sched = await schedRes.json();
-
-      // Run now (succeed)
-      const runNowRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}/run`, { method: "POST", headers, body: "{}" });
-      // Run broken_job.py (fail)
-      const failRunRes = await fetch(`/api/v1/workspaces/${ws}/runs`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ title: "broken_job.py", file: { volume: homeId, path: "broken_job.py" }, output: homeId, timeout_s: 60 }),
-      });
-      const failRun = await failRunRes.json();
-
-      // Pause & delete schedule
-      const pauseRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}/pause`, { method: "PUT", headers, body: "{}" });
-      const delRes = await fetch(`/api/v1/workspaces/${ws}/schedules/${sched.id}`, { method: "DELETE", headers });
+      const submit = async (name, body) => {
+        await fetch(`/api/v1/workspaces/${ws}/volumes/${homeId}/files/${name}`, { method: "PUT", headers: { Authorization: `Bearer ${tok}` }, body });
+        const res = await fetch(`/api/v1/workspaces/${ws}/runs`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ title: name, file: { volume: homeId, path: name }, output: homeId, timeout_s: 60 }),
+        });
+        return (await res.json()).id;
+      };
       return {
-        schedStatus: schedRes.status,
-        runNowStatus: runNowRes.status,
-        failRunId: failRun.id,
-        pauseStatus: pauseRes.status,
-        delStatus: delRes.status,
+        ok: await submit("ok_job.py", 'print("job_ok")\n'),
+        broken: await submit("broken_job.py", 'raise RuntimeError("broken_e2e_file")\n'),
       };
     }, { ws: wsId });
-    assert.ok(jobsStep.schedStatus === 200 || jobsStep.schedStatus === 201, "Schedule created from workspace file");
-    assert.ok(jobsStep.runNowStatus >= 200 && jobsStep.runNowStatus < 300, "Scheduled file job triggered");
-    assert.ok(jobsStep.failRunId, "Broken file job submitted");
-    assert.ok(jobsStep.pauseStatus >= 200 && jobsStep.pauseStatus < 300, "Schedule paused");
-    assert.ok(jobsStep.delStatus >= 200 && jobsStep.delStatus < 300, "Schedule deleted");
-    pass("Created job from workspace file, ran good & broken files, paused, and deleted schedule");
+    assert.ok(jobsStep.ok && jobsStep.broken, "Both file jobs submitted");
+    pass("Jobs from Workspace files are submitted");
 
     // The new workspace pages must finish loading, including their empty states.
     for (const [label, empty] of [["Serving", "No endpoints yet"], ["Knowledge", "No knowledge bases yet"]]) {

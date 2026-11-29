@@ -31,8 +31,7 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { mayOpen, startOf } from "./roles";
 import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
-import { Jobs } from "./screens/Jobs";
-import { JobDetail } from "./screens/JobDetail";
+import { JobRuns } from "./screens/JobRuns";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
@@ -124,7 +123,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "alerts", ws }, label: "Alerts", icon: Bell, active: ["alerts", "alert", "alert-new"].includes(route.screen), show: true, group: "sql" },
 
     // Data engineering
-    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
+    { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: route.screen === "agents", show: true, group: "agents" },
@@ -222,8 +221,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "alert" && <AlertDetail ws={ws} id={route.id} me={me} />}
                 {route.screen === "alert-new" && <AlertDetail ws={ws} me={me} />}
               </Suspense>
-              {route.screen === "runs" && <Jobs ws={ws} initialTab="runs" />}
-              {route.screen === "job" && <JobDetail ws={ws} id={route.id} me={me} />}
+              {route.screen === "runs" && <JobRuns ws={ws} />}
               {route.screen === "run" && <Run ws={ws} id={route.id} />}
               {route.screen === "experiments" && <KindList ws={ws} kind="experiment" me={me} />}
               {route.screen === "models" && <KindList ws={ws} kind="model" me={me} />}

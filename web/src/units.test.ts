@@ -6,7 +6,7 @@ import { expiryOf } from "./auth";
 import { cadenceToEnglish, cronToEnglish, intervalToEnglish, triggerDescription } from "./cron";
 import { bytes, cellText, describe as say, parseTarget, shortTarget, toCsv, until, when } from "./format";
 import { paginateRuns } from "./pagination";
-import { isImportJob, last5Runs, parseImportJob, runsForSchedule } from "./jobRuns";
+import { isImportJob, parseImportJob } from "./jobRuns";
 import { filterItems, paginateItems, sortItems } from "./listPatternUtils";
 import { flattenSearchGroups, groupSearchResults } from "./searchUtils";
 import { GROUPS, childKinds, getPrivilegeLabel, kindIcon, kindLabel, shortId, validName } from "./kinds";
@@ -14,7 +14,6 @@ import { hrefOf, parseRoute, PLAYGROUND } from "./route";
 import { relayTarget, siteOf } from "./site";
 import {
   deriveDefaultTableName,
-  formatIngestSchedule,
   inferFormat,
   parseTargetTable,
   validateIngestRequest,
@@ -85,7 +84,6 @@ describe("routes", () => {
     expect(parseRoute(`/catalog/${id}`, "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id });
     expect(parseRoute("/catalog/<script>", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
     expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
-    expect(parseRoute("/jobs/job-123", "workspace", WS)).toEqual({ screen: "job", ws: WS, id: "job-123" });
     expect(parseRoute("/settings", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
     expect(parseRoute("/settings/catalogs", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" }); // no such tab any more
     expect(parseRoute("/settings/nonsense", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
@@ -107,7 +105,6 @@ describe("routes", () => {
       [{ screen: "settings", ws: WS, tab: "entitlements" }, "workspace"],
       [{ screen: "dashboards", ws: WS, to: "sqllab/" }, "workspace"],
       [{ screen: "pipelines", ws: WS }, "workspace"],
-      [{ screen: "job", ws: WS, id: "job-123" }, "workspace"],
       [{ screen: "compute", ws: WS }, "workspace"],
       [{ screen: "mlflow-experiment", ws: WS, id }, "workspace"],
       [{ screen: "mlflow-prompt", ws: WS, id }, "workspace"],
@@ -466,7 +463,7 @@ describe("pagination for runs table", () => {
   });
 });
 
-describe("job runs and schedules", () => {
+describe("job runs", () => {
   const dummyRun = (overrides: Partial<import("./api").Run>): import("./api").Run => ({
     id: "run-1",
     kind: "job",
@@ -483,56 +480,7 @@ describe("job runs and schedules", () => {
     cancelling: false,
     queued_ms: 10,
     run_ms: 990,
-    launched: "scheduler",
-    schedule_id: "sched-1",
     ...overrides,
-  });
-
-  it("filters runs for a schedule by schedule_id", () => {
-    const runs = [
-      dummyRun({ id: "r1", schedule_id: "sched-1" }),
-      dummyRun({ id: "r2", schedule_id: "sched-2" }),
-      dummyRun({ id: "r3", schedule_id: "sched-1" }),
-      dummyRun({ id: "r4", schedule_id: null }),
-      dummyRun({ id: "r5", schedule_id: undefined }),
-    ];
-
-    const sched1Runs = runsForSchedule(runs, "sched-1");
-    expect(sched1Runs.map((r) => r.id)).toEqual(["r1", "r3"]);
-
-    const sched2Runs = runsForSchedule(runs, "sched-2");
-    expect(sched2Runs.map((r) => r.id)).toEqual(["r2"]);
-
-    const emptyRuns = runsForSchedule(runs, "sched-missing");
-    expect(emptyRuns).toEqual([]);
-  });
-
-  it("extracts the last 5 runs from a schedule's runs", () => {
-    const runs = [
-      dummyRun({ id: "r1", schedule_id: "sched-1" }),
-      dummyRun({ id: "r2", schedule_id: "sched-1" }),
-      dummyRun({ id: "r3", schedule_id: "sched-1" }),
-      dummyRun({ id: "r4", schedule_id: "sched-1" }),
-      dummyRun({ id: "r5", schedule_id: "sched-1" }),
-      dummyRun({ id: "r6", schedule_id: "sched-1" }),
-      dummyRun({ id: "r7", schedule_id: "sched-1" }),
-    ];
-
-    const last5 = last5Runs(runs);
-    expect(last5.length).toBe(5);
-    expect(last5.map((r) => r.id)).toEqual(["r1", "r2", "r3", "r4", "r5"]);
-
-    const shortList = [dummyRun({ id: "r1" }), dummyRun({ id: "r2" })];
-    expect(last5Runs(shortList).length).toBe(2);
-    expect(last5Runs([]).length).toBe(0);
-  });
-
-  it("maps launched field correctly", () => {
-    const scheduled = dummyRun({ launched: "scheduler" });
-    const manual = dummyRun({ launched: "manual" });
-
-    expect(scheduled.launched).toBe("scheduler");
-    expect(manual.launched).toBe("manual");
   });
 
   it("detects and parses server-written import jobs", () => {
@@ -676,27 +624,21 @@ describe("Console Shell: ListPattern & GlobalSearch utilities", () => {
     expect(page2.endItem).toBe(125);
   });
 
-  it("groups search results across catalogs and schedules with kind precedence", () => {
+  it("groups search results by kind precedence", () => {
     const catalogHits = [
       { id: "h1", kind: "table" as const, parent_id: "s1", name: "trips", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.trips" },
       { id: "h2", kind: "experiment" as const, parent_id: "s1", name: "churn_exp", description: null, tags: [], owner: "ana", classification: "", placement: "", consistency: "", created_ms: 1, path: "nyc.main.churn_exp" },
     ];
-    const schedules = [
-      { id: "s1", name: "Nightly ETL", state: "active" as const, cadence_kind: "cron" as const, cadence: "0 0 * * *", next_run_ms: 0, alerts_enabled: false, last_error: "", owner: "ana", created_ms: 1 },
-    ];
-
-    const groups = groupSearchResults(catalogHits, schedules);
+    const groups = groupSearchResults(catalogHits);
     expect(groups.map((g) => g.groupTitle)).toEqual([
       "Tables",
-      "Jobs & Pipelines",
       "Experiments",
     ]);
 
     const flat = flattenSearchGroups(groups);
-    expect(flat.length).toBe(3);
+    expect(flat.length).toBe(2);
     expect(flat[0]?.title).toBe("trips");
-    expect(flat[1]?.title).toBe("Nightly ETL");
-    expect(flat[2]?.title).toBe("churn_exp");
+    expect(flat[1]?.title).toBe("churn_exp");
   });
 });
 
@@ -814,38 +756,11 @@ describe("ingest wizard utilities", () => {
         folder: "incoming",
         target: "nyc.main.trips",
         executionOption: "schedule",
-        scheduleName: "nightly-trips-ingest",
+        scheduleName: "nightly_trips_ingest",
         cadence: "0 2 * * *",
         maxFiles: 5,
       })
     ).toEqual({ valid: true });
-  });
-
-  it("formats ingest schedule definitions", () => {
-    const rawSchedule = {
-      id: "sched-1",
-      name: "ETL Ingest",
-      definition: {
-        kind: "ingest",
-        ingest: {
-          volume: "vol-abc",
-          folder: "raw/orders",
-          format: "parquet",
-          target: "prod.sales.orders",
-          max_files: 5,
-        },
-      },
-    };
-
-    const formatted = formatIngestSchedule(rawSchedule.definition);
-    expect(formatted).toEqual({
-      folder: "raw/orders",
-      target: "prod.sales.orders",
-      format: "parquet",
-    });
-
-    // Non-ingest definition returns null
-    expect(formatIngestSchedule({ kind: "sql", sql: "SELECT 1" })).toBeNull();
   });
 
   it("derives clean default table names from file paths or URLs", () => {

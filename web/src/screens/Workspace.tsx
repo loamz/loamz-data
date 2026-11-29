@@ -387,9 +387,9 @@ function Files({ ws, onOpenInCode }: { ws: string; onOpenInCode: (folder: string
           toast.success("Job started");
           goRoute({ screen: "run", ws, id: r.id });
         }}
-        onScheduleCreated={(s) => {
-          toast.success("Schedule created", s.name);
-          goRoute({ screen: "job", ws, id: s.id });
+        onScheduled={(s) => {
+          toast.success("Pipeline created", s.name);
+          goRoute({ screen: "pipeline", ws, id: s.id });
         }}
       />
     </div>

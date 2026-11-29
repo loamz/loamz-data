@@ -16,7 +16,7 @@ export const STARTER: api.PipelineDefinition = {
 };
 
 const HELP =
-  'Steps run in order of "needs". Kinds: sql ({"sql"}), job ({"file": "catalog.schema.volume/path.py", "output": "catalog.schema.volume"}), import ({"file": "catalog.schema.volume/path.csv", "target": "catalog.schema.table", "mode": "create|append|replace"}). "schedule" is a cron of five fields or null.';
+  'Steps run in order of "needs". Kinds: sql ({"sql"}), job ({"file": "catalog.schema.volume/path.py", "output": "catalog.schema.volume"}), import ({"file": "catalog.schema.volume/path.csv", "target": "catalog.schema.table", "mode": "create|append|replace"}), ingest_files ({"volume": "catalog.schema.volume", "folder": "incoming", "format": "csv|parquet", "target": "catalog.schema.table"}), maintenance ({"table": "catalog.schema.table", "action": "compact|expire"}). "schedule" is a cron of five fields or null.';
 
 /** A pipeline's definition, as JSON the person can read and change. Saving writes Airflow's file again. */
 export function PipelineEditor({ ws, id, canEdit }: { ws: string; id: string; canEdit: boolean }) {

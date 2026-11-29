@@ -5,7 +5,6 @@
 //   workspace site  /                        the workspace's overview: what you can do in it
 //                   /catalog[/<id>]          its Catalog Explorer
 //                   /dashboards[/<to>]       Superset dashboards and SQL Lab
-//                   /jobs                    jobs that ran, and the button to start one
 //                   /runs/<id>               one run: how it went and what it printed
 //                   /compute                 the compute work runs on
 //                   /settings[/<tab>]        its members, service principals, storage and entitlements (tabs: members, principals, storage, entitlements, workspace)
@@ -24,7 +23,6 @@ export type Route =
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "runs"; ws: string }
-  | { screen: "job"; ws: string; id: string }
   | { screen: "run"; ws: string; id: string }
   | { screen: "gateway"; ws: string }
   | { screen: "experiments"; ws: string }
@@ -71,9 +69,6 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     }
     if (parts[0] === "settings") return { screen: "settings", ws, tab: SETTINGS_TABS.find((t) => t === parts[1]) ?? "members" };
     if (parts[0] === "sql" || parts[0] === "queries" || parts[0] === "history") return { screen: "dashboards", ws, to: "sqllab/" };
-    if (parts[0] === "jobs" && parts[1]) {
-      return { screen: "job", ws, id: parts[1] };
-    }
     if (parts[0] === "runs") {
       if (parts[1]) return { screen: "run", ws, id: parts[1] };
       return { screen: "runs", ws };
@@ -142,8 +137,6 @@ export function hrefOf(r: Route): string {
       return "/models";
     case "prompts":
       return "/prompts";
-    case "job":
-      return `/jobs/${encodeURIComponent(r.id)}`;
     case "run":
       return `/runs/${encodeURIComponent(r.id)}`;
     case "serving":

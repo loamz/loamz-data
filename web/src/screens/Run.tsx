@@ -71,11 +71,6 @@ export function Run({ ws, id }: { ws: string; id: string }) {
   const computes = useLoad(() => api.computeTargets(ws), ws);
   const r = run.data;
 
-  const scheduleLoad = useLoad(
-    () => (r?.schedule_id ? api.schedule(ws, r.schedule_id).catch(() => null) : Promise.resolve(null)),
-    `${ws}/${r?.schedule_id ?? "-"}`,
-  );
-
   useEffect(() => {
     if (!followLogs || !r || !api.isRunning(r)) return;
     const el = logContainerRef.current;
@@ -95,34 +90,24 @@ export function Run({ ws, id }: { ws: string; id: string }) {
   }
   if (!r) return <Body><p className="text-sm text-muted">Loading…</p></Body>;
 
-  const crumbs = r.schedule_id
-    ? [
-        { label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) },
-        { label: scheduleLoad.data?.name ?? "Job", onClick: () => go({ screen: "job", ws, id: r.schedule_id! }) },
-      ]
-    : r.kind === "job"
+  const crumbs =
+    r.kind === "job"
       ? [{ label: "Pipelines", onClick: () => (window.history.length > 1 ? history.back() : go({ screen: "pipelines", ws })) }]
       : [{ label: "Analytics", onClick: () => go({ screen: "dashboards", ws, to: "sqllab/" }) }];
 
   const isImport = isImportJob(r.spec?.script);
   const importInfo = isImport ? parseImportJob(r.spec?.script ?? "", r.stdout, r.title) : null;
-  const scheduleFile =
-    scheduleLoad.data?.definition?.kind === "job" ? scheduleLoad.data.definition.file : undefined;
-  const fileLabel = scheduleFile?.path ?? (/\.(py|sql)$/i.test(r.title) ? r.title : undefined);
+  const fileLabel = /\.(py|sql)$/i.test(r.title) ? r.title : undefined;
 
   const canRunAgain = Boolean(
     !api.isRunning(r) &&
-      (r.schedule_id || (r.kind === "sql" && r.spec?.sql) || (r.kind === "job" && r.spec?.script)),
+      ((r.kind === "sql" && r.spec?.sql) || (r.kind === "job" && r.spec?.script)),
   );
 
   const handleRunAgain = async () => {
     setRerunning(true);
     try {
-      if (r.schedule_id) {
-        await api.runSchedule(ws, r.schedule_id);
-        toast.success("Job run requested");
-        go({ screen: "job", ws, id: r.schedule_id });
-      } else if (r.kind === "sql" && r.spec?.sql) {
+      if (r.kind === "sql" && r.spec?.sql) {
         const next = await api.runStatement(ws, r.spec.sql, 1000, Math.min(r.spec.timeout_s ?? 30, 60));
         toast.success("Query started");
         go({ screen: "run", ws, id: next.id });

@@ -330,10 +330,6 @@ export interface Run {
   /** How long it waited before starting, and how long it ran once it had ended; -1 while not known yet. */
   queued_ms: number;
   run_ms: number;
-  /** Whether the run was fired by the scheduler or started manually. */
-  launched?: "scheduler" | "manual";
-  /** The schedule that fired this run, or null/empty if started manually. */
-  schedule_id?: string | null;
   /** Run details omit output when access to an input cannot be verified. */
   result_access?: "available" | "restricted";
   // Only on the one run, not in a list:
@@ -403,81 +399,6 @@ export const newComputeSecret = (ws: string, id: string) => json<Compute>(send("
 export const startCompute = (ws: string, id: string) => none(send("POST", `${W(ws)}/compute/targets/${enc(id)}/start`, {}));
 export const stopCompute = (ws: string, id: string) => none(send("POST", `${W(ws)}/compute/targets/${enc(id)}/stop`, {}));
 export const detachCompute = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/compute/targets/${enc(id)}`));
-
-// Schedules & Job definitions
-export type ScheduleState = "active" | "paused" | "deleted";
-export type CadenceKind = "cron" | "interval";
-
-export type ScheduleDefinition =
-  | { kind: "sql"; sql: string }
-  | { kind: "job"; script?: string; file?: { volume: string; path: string } }
-  | { kind: "maintenance" }
-  | { kind: "ingest"; ingest?: { volume: string; folder?: string; format: "csv" | "parquet"; target: string; max_files?: number }; volume?: string; folder?: string; format?: "csv" | "parquet"; target?: string; max_files?: number };
-
-export interface Schedule {
-  id: string;
-  name: string;
-  state: ScheduleState;
-  cadence_kind: CadenceKind;
-  cadence: string;
-  next_run_ms: number;
-  alerts_enabled: boolean;
-  last_error: string;
-  owner: string;
-  definition?: ScheduleDefinition;
-  created_ms: number;
-  tags?: string[];
-  description?: string;
-}
-
-export interface ScheduleAlert {
-  id: string;
-  run_id: string;
-  state: string;
-  created_ms: number;
-  sent_ms: number;
-  last_error: string;
-}
-
-export interface CreateScheduleRequest {
-  name: string;
-  cron?: string;
-  interval_seconds?: number;
-  sql?: string;
-  job?: {
-    title?: string;
-    script?: string;
-    file?: { volume: string; path: string };
-    inputs?: string[];
-    reads?: string[];
-    output?: string;
-    table_writes?: string[];
-    target?: string;
-    timeout_s?: number;
-  };
-  ingest?: {
-    volume: string;
-    folder?: string;
-    format: "csv" | "parquet";
-    target: string;
-    max_files?: number;
-  };
-  webhook_ref?: string;
-}
-
-export const schedules = async (ws: string) => (await json<{ items: Schedule[] }>(send("GET", `${W(ws)}/schedules`))).items;
-export const schedule = async (ws: string, id: string) => {
-  const all = await schedules(ws);
-  const found = all.find((s) => s.id === id);
-  if (!found) throw new Error("no such schedule");
-  return found;
-};
-export const createSchedule = (ws: string, b: CreateScheduleRequest) => json<Schedule>(send("POST", `${W(ws)}/schedules`, b));
-export const runSchedule = (ws: string, id: string) => json<{ task_id: string }>(send("POST", `${W(ws)}/schedules/${enc(id)}/run`, {}));
-export const pauseSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/pause`, {}));
-export const resumeSchedule = (ws: string, id: string) => none(send("PUT", `${W(ws)}/schedules/${enc(id)}/resume`, {}));
-export const deleteSchedule = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/schedules/${enc(id)}`));
-export const scheduleAlerts = async (ws: string, id: string) => (await json<{ items: ScheduleAlert[] }>(send("GET", `${W(ws)}/schedules/${enc(id)}/alerts`))).items;
 
 /** The caller's code editor in a workspace: opens or wakes it and sets the cookie that lets the page frame it. */
 export interface EditorSession {
@@ -588,7 +509,20 @@ export interface PipelineParam {
 
 export interface PipelineStep {
   id: string;
-  kind: "sql" | "job" | "import" | "check" | "ingest";
+  kind: "sql" | "job" | "import" | "check" | "ingest" | "ingest_files" | "maintenance";
+  /** `ingest_files`: where new files are, their format and how many one run takes. */
+  volume?: string;
+  folder?: string;
+  format?: "csv" | "parquet";
+  max_files?: number;
+  /** `maintenance`: the table, what to do and, to expire, how old (seconds). */
+  table?: string;
+  action?: "compact" | "expire";
+  older_than?: number;
+  /** `job`: what it reads and writes besides `output`, and its time limit. */
+  inputs?: string[];
+  table_writes?: string[];
+  timeout_s?: number;
   needs?: string[];
   retries?: number;
   sql?: string;

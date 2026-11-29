@@ -26,14 +26,6 @@ export interface IngestConfig {
   maxFiles?: number;
 }
 
-export interface IngestScheduleDefinition {
-  volume: string;
-  folder: string;
-  format: "csv" | "parquet";
-  target: string;
-  max_files: number;
-}
-
 /**
  * Validates a target table identifier in `catalog.schema.table` format.
  * Returns the parsed catalog, schema, and table names, or null if invalid.
@@ -139,8 +131,8 @@ export function validateIngestRequest(req: IngestConfig): { valid: boolean; erro
 
   // 4. Schedule-specific validation
   if (req.executionOption === "schedule") {
-    if (req.scheduleName !== undefined && !req.scheduleName.trim()) {
-      return { valid: false, error: "Schedule name cannot be empty." };
+    if (req.scheduleName !== undefined && !/^[a-z][a-z0-9_]{0,62}$/.test(req.scheduleName.trim())) {
+      return { valid: false, error: "Pipeline name is not valid: lowercase letters, digits and underscores, starting with a letter." };
     }
     if (req.cadence !== undefined && !req.cadence.trim()) {
       return { valid: false, error: "Cadence is required for scheduled ingest." };
@@ -151,35 +143,6 @@ export function validateIngestRequest(req: IngestConfig): { valid: boolean; erro
   }
 
   return { valid: true };
-}
-
-/**
- * Extracts folder, target, and format from a schedule definition if it represents an ingest job.
- * Returns null if the schedule is not an ingest definition.
- */
-export function formatIngestSchedule(definition: any): { folder: string; target: string; format: string } | null {
-  if (!definition || typeof definition !== "object") return null;
-
-  const ing =
-    definition.ingest && typeof definition.ingest === "object"
-      ? definition.ingest
-      : definition.kind === "ingest"
-        ? definition
-        : null;
-
-  if (!ing) return null;
-
-  const folder = ing.folder ?? ing.path ?? "";
-  const target = ing.target ?? "";
-  const format = ing.format ?? "csv";
-
-  if (!target && !folder) return null;
-
-  return {
-    folder: String(folder),
-    target: String(target),
-    format: String(format),
-  };
 }
 
 /**

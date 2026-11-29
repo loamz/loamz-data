@@ -34,7 +34,7 @@ import {
   toast,
 } from "@/design";
 import * as api from "@/api";
-import type { PipelineSummary, Schedule } from "@/api";
+import type { PipelineSummary } from "@/api";
 import { IngestWizard } from "@/components/IngestWizard";
 import { Principal } from "@/components/Principal";
 import { PipelineNewDialog } from "@/components/pipelines/PipelineNewDialog";
@@ -42,7 +42,6 @@ import {
   nextRunToEnglish,
   pipelineScheduleToEnglish,
 } from "@/components/pipelines/PipelineBits";
-import { cadenceToEnglish } from "@/cron";
 import { when } from "@/format";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
@@ -61,7 +60,7 @@ type UnifiedRow = {
   /** Runs that failed in the last 24 hours. */
   failed24: number;
   tags: string[];
-  raw: PipelineSummary | Schedule;
+  raw: PipelineSummary;
 };
 
 function recentDotColor(state: api.PipelineRunState): string {
@@ -332,12 +331,8 @@ export function PipelinesList({
   }, []);
 
   const pipelinesLoad = useLoad(() => api.listPipelines(ws), ws);
-  const schedulesLoad = useLoad(() => api.schedules(ws), ws);
 
-  const reloadAll = () => {
-    pipelinesLoad.reload();
-    schedulesLoad.reload();
-  };
+  const reloadAll = () => pipelinesLoad.reload();
 
   const anyStarting = (pipelinesLoad.data ?? []).some((p) => p.state === "starting");
   useEffect(() => {
@@ -347,7 +342,7 @@ export function PipelinesList({
   }, [anyStarting, pipelinesLoad]);
 
   const rows: UnifiedRow[] = useMemo(() => {
-    const pRows: UnifiedRow[] = (pipelinesLoad.data ?? []).map((p) => {
+    return (pipelinesLoad.data ?? []).map((p): UnifiedRow => {
       // The newest state is the last run (it knows when it started); the older ones are only states.
       const recent: api.PipelineLastRun[] = p.recent_runs?.length
         ? p.recent_runs.map((state, i) => (i === 0 && p.last_run ? { ...p.last_run, state } : { id: `${p.id}-${i}`, state, started_ms: 0, duration_ms: 0 }))
@@ -369,24 +364,8 @@ export function PipelinesList({
         tags: p.tags ?? [],
         raw: p,
       };
-    });
-    const jRows: UnifiedRow[] = (schedulesLoad.data ?? []).map((s) => ({
-      kind: "job",
-      id: s.id,
-      name: s.name,
-      path: s.last_error || s.description || "Legacy schedule",
-      paused: s.state !== "active",
-      starting: false,
-      scheduleLabel: cadenceToEnglish(s.cadence_kind, s.cadence),
-      owner: s.owner,
-      nextRunLabel: s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused",
-      recentRuns: [],
-      failed24: 0,
-      tags: [],
-      raw: s,
-    }));
-    return [...pRows, ...jRows].sort((a, b) => a.name.localeCompare(b.name));
-  }, [pipelinesLoad.data, schedulesLoad.data]);
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }, [pipelinesLoad.data]);
 
   const summary = useMemo(() => {
     let running = 0;
@@ -437,18 +416,11 @@ export function PipelinesList({
     });
   }, [rows, filterText, typeFilter, stateFilter, me, tag, favorites]);
 
-  const isPipelineRecord = (row: UnifiedRow): boolean => "steps" in row.raw;
-
   const handleRunNow = async (row: UnifiedRow) => {
     setActionBusyId(`run-${row.kind}-${row.id}`);
     try {
-      if (isPipelineRecord(row)) {
-        await api.runPipeline(ws, row.id);
-        toast.success("Run requested", `Started execution for ${row.name}`);
-      } else {
-        await api.runSchedule(ws, row.id);
-        toast.success("Job run requested", row.name);
-      }
+      await api.runPipeline(ws, row.id);
+      toast.success("Run requested", `Started execution for ${row.name}`);
       reloadAll();
     } catch (err: any) {
       if (err?.status === 409 || err?.message?.includes("paused") || err?.message?.includes("409")) {
@@ -464,22 +436,12 @@ export function PipelinesList({
   const handleTogglePause = async (row: UnifiedRow) => {
     setActionBusyId(`pause-${row.kind}-${row.id}`);
     try {
-      if (isPipelineRecord(row)) {
-        if (row.paused) {
-          await api.resumePipeline(ws, row.id);
-          toast.success("Resumed", row.name);
-        } else {
-          await api.pausePipeline(ws, row.id);
-          toast.success("Paused", row.name);
-        }
+      if (row.paused) {
+        await api.resumePipeline(ws, row.id);
+        toast.success("Resumed", row.name);
       } else {
-        if (row.paused) {
-          await api.resumeSchedule(ws, row.id);
-          toast.success("Job resumed", row.name);
-        } else {
-          await api.pauseSchedule(ws, row.id);
-          toast.success("Job paused", row.name);
-        }
+        await api.pausePipeline(ws, row.id);
+        toast.success("Paused", row.name);
       }
       reloadAll();
     } catch (err) {
@@ -489,34 +451,10 @@ export function PipelinesList({
     }
   };
 
-  const handleDeleteLegacyJob = async (row: UnifiedRow) => {
-    if (isPipelineRecord(row)) return;
-    const ok = await confirmAction({
-      title: "Delete job?",
-      description: `Delete "${row.name}"? It will no longer run automatically.`,
-      confirmLabel: "Delete",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api.deleteSchedule(ws, row.id);
-      toast.success("Job deleted");
-      reloadAll();
-    } catch (err) {
-      toast.error("Could not delete job", (err as Error).message);
-    }
-  };
+  const openRow = (row: UnifiedRow) => go({ screen: "pipeline", ws, id: row.id });
 
-  const openRow = (row: UnifiedRow) => {
-    if (isPipelineRecord(row)) {
-      go({ screen: "pipeline", ws, id: row.id });
-    } else {
-      go({ screen: "job", ws, id: row.id });
-    }
-  };
-
-  const loading = (pipelinesLoad.loading && !pipelinesLoad.data) || (schedulesLoad.loading && !schedulesLoad.data);
-  const error = pipelinesLoad.error ?? schedulesLoad.error;
+  const loading = pipelinesLoad.loading && !pipelinesLoad.data;
+  const error = pipelinesLoad.error;
 
   return (
     <Body>
@@ -862,11 +800,6 @@ export function PipelinesList({
                                     </>
                                   )}
                                 </MenuItem>
-                                {!isPipelineRecord(row) && (
-                                  <MenuItem className="text-danger" onSelect={() => void handleDeleteLegacyJob(row)}>
-                                    <Trash2 className="size-4" /> Delete
-                                  </MenuItem>
-                                )}
                               </MenuContent>
                             </Menu>
                           </div>

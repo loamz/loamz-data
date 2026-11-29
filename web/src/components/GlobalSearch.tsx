@@ -45,7 +45,6 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
   const [loading, setLoading] = useState(false);
 
   const [catalogHits, setCatalogHits] = useState<api.SearchHit[]>([]);
-  const [schedules, setSchedules] = useState<api.Schedule[]>([]);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -73,7 +72,6 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
     } else {
       setQuery("");
       setCatalogHits([]);
-      setSchedules([]);
     }
   }, [open]);
 
@@ -82,7 +80,6 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
     const q = query.trim();
     if (!q) {
       setCatalogHits([]);
-      setSchedules([]);
       setLoading(false);
       return;
     }
@@ -92,19 +89,9 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
 
     const timer = setTimeout(async () => {
       try {
-        const [hits, scheds] = await Promise.all([
-          api.search(ws, { q }).catch(() => []),
-          api.schedules(ws).catch(() => []),
-        ]);
-
+        const hits = await api.search(ws, { q }).catch(() => []);
         if (cancelled) return;
-
-        const filteredScheds = scheds.filter((item) =>
-          item.name.toLowerCase().includes(q.toLowerCase())
-        );
-
         setCatalogHits(hits);
-        setSchedules(filteredScheds);
         setSelectedIndex(0);
       } finally {
         if (!cancelled) setLoading(false);
@@ -120,8 +107,8 @@ export function GlobalSearch({ ws, inSidebar }: { ws: string; inSidebar?: boolea
   // Grouped search results
   const groups: SearchGroup[] = useMemo(() => {
     if (!query.trim()) return [];
-    return groupSearchResults(catalogHits, schedules);
-  }, [query, catalogHits, schedules]);
+    return groupSearchResults(catalogHits);
+  }, [query, catalogHits]);
 
   const flatItems: SearchResultItem[] = useMemo(() => {
     return flattenSearchGroups(groups);

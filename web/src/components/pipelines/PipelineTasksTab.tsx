@@ -24,6 +24,8 @@ const STEP_KINDS: { kind: PipelineStep["kind"]; label: string; desc: string }[] 
   { kind: "job", label: "File", desc: "Run a Python or SQL file" },
   { kind: "import", label: "Import", desc: "Load a file into a table" },
   { kind: "ingest", label: "Ingest", desc: "Ingest from a source" },
+  { kind: "ingest_files", label: "New files", desc: "Load the new files of a folder" },
+  { kind: "maintenance", label: "Maintain", desc: "Compact a table or expire old versions" },
 ];
 
 function stepIcon(kind: PipelineStep["kind"]) {
@@ -36,6 +38,7 @@ function stepIcon(kind: PipelineStep["kind"]) {
       return <FileCode className="size-4 text-muted" />;
     case "import":
     case "ingest":
+    case "ingest_files":
       return <Upload className="size-4 text-muted" />;
     default:
       return <Database className="size-4 text-muted" />;
@@ -43,17 +46,15 @@ function stepIcon(kind: PipelineStep["kind"]) {
 }
 
 function cleanDefinition(def: PipelineDefinition): PipelineDefinition {
-  const steps = def.steps.map((s) => {
-    const out: PipelineStep = { id: s.id, kind: s.kind };
-    if (s.needs?.length) out.needs = s.needs;
-    if (s.retries !== undefined && s.retries > 0) out.retries = s.retries;
-    if (s.sql) out.sql = s.sql;
-    if (s.file) out.file = s.file;
-    if (s.output) out.output = s.output;
-    if (s.target) out.target = s.target;
-    if (s.mode) out.mode = s.mode;
-    return out;
-  });
+  const steps = def.steps.map(
+    (s) =>
+      Object.fromEntries(
+        Object.entries(s).filter(
+          ([key, value]) =>
+            !(value === "" || value === null || value === undefined || (Array.isArray(value) && value.length === 0) || (key === "retries" && value === 0)),
+        ),
+      ) as unknown as api.PipelineStep,
+  );
   return {
     ...(def.description ? { description: def.description } : {}),
     schedule: def.schedule ?? null,
@@ -64,6 +65,25 @@ function cleanDefinition(def: PipelineDefinition): PipelineDefinition {
     ...(def.tags?.length ? { tags: def.tags } : {}),
     steps,
   };
+}
+
+/** A new step of one kind, with that kind's own fields only. */
+function emptyStep(kind: PipelineStep["kind"]): Omit<PipelineStep, "id"> {
+  switch (kind) {
+    case "sql":
+    case "check":
+      return { kind, sql: "SELECT 1" };
+    case "job":
+      return { kind, file: "", output: "" };
+    case "import":
+      return { kind, file: "", target: "", mode: "append" };
+    case "ingest_files":
+      return { kind, volume: "", folder: "", format: "csv", target: "" };
+    case "maintenance":
+      return { kind, table: "", action: "compact" };
+    default:
+      return { kind };
+  }
 }
 
 /** Does `from` already wait, directly or through others, for `on`? */
@@ -138,6 +158,18 @@ export function PipelineTasksTab({
     setDirty(true);
   };
 
+  const changeKind = (stepId: string, kind: PipelineStep["kind"]) => {
+    setDraft((prev) => {
+      const next = {
+        ...prev,
+        steps: prev.steps.map((s) => (s.id === stepId ? { id: s.id, needs: s.needs, retries: s.retries, ...emptyStep(kind) } : s)),
+      };
+      setJsonText(JSON.stringify(cleanDefinition(next), null, 2));
+      return next;
+    });
+    setDirty(true);
+  };
+
   const addStep = (kind: PipelineStep["kind"]) => {
     let idx = draft.steps.length + 1;
     let newId = `${kind}_${idx}`;
@@ -145,14 +177,7 @@ export function PipelineTasksTab({
       idx += 1;
       newId = `${kind}_${idx}`;
     }
-    const newStep: PipelineStep = {
-      id: newId,
-      kind,
-      ...(selectedStep ? { needs: [selectedStep.id] } : {}),
-      ...(kind === "sql" || kind === "check" ? { sql: "SELECT 1" } : {}),
-      ...(kind === "job" ? { file: "Home/script.py" } : {}),
-      ...(kind === "import" || kind === "ingest" ? { file: "", target: "", mode: "append" } : {}),
-    };
+    const newStep: PipelineStep = { id: newId, ...(selectedStep ? { needs: [selectedStep.id] } : {}), ...emptyStep(kind) };
     setDraft((prev) => {
       const next = { ...prev, steps: [...prev.steps, newStep] };
       setJsonText(JSON.stringify(cleanDefinition(next), null, 2));
@@ -199,6 +224,22 @@ export function PipelineTasksTab({
       setSaving(false);
     }
   };
+
+  /** One text setting of the selected step. */
+  const field = (label: string, key: "file" | "output" | "volume" | "folder" | "target" | "table", placeholder: string) =>
+    selectedStep && (
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-foreground">{label}</label>
+        <Input
+          aria-label={label}
+          readOnly={!canEdit}
+          value={selectedStep[key] ?? ""}
+          onChange={(e) => updateStep(selectedStep.id, { [key]: e.target.value })}
+          placeholder={placeholder}
+          className="font-mono text-xs"
+        />
+      </div>
+    );
 
   return (
     <div className="space-y-4">
@@ -267,7 +308,8 @@ export function PipelineTasksTab({
             Steps run in order of <code className="font-mono">needs</code>. Supported kinds:{" "}
             <code className="font-mono">sql</code>, <code className="font-mono">check</code>,{" "}
             <code className="font-mono">job</code>, <code className="font-mono">import</code>,{" "}
-            <code className="font-mono">ingest</code>.
+            <code className="font-mono">ingest</code>, <code className="font-mono">ingest_files</code>,{" "}
+            <code className="font-mono">maintenance</code>.
           </p>
           <Textarea
             aria-label="Pipeline JSON definition"
@@ -372,7 +414,7 @@ export function PipelineTasksTab({
                     aria-label="Step kind"
                     value={selectedStep.kind}
                     disabled={!canEdit}
-                    onValueChange={(v) => updateStep(selectedStep.id, { kind: v as PipelineStep["kind"] })}
+                    onValueChange={(v) => changeKind(selectedStep.id, v as PipelineStep["kind"])}
                     options={STEP_KINDS.map((k) => ({ value: k.kind, label: k.label }))}
                   />
                 </div>
@@ -392,17 +434,44 @@ export function PipelineTasksTab({
                 )}
 
                 {selectedStep.kind === "job" && (
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-foreground">File path</label>
-                    <Input
-                      aria-label="Step file"
-                      readOnly={!canEdit}
-                      value={selectedStep.file ?? ""}
-                      onChange={(e) => updateStep(selectedStep.id, { file: e.target.value })}
-                      placeholder="catalog.schema.volume/script.py"
-                      className="font-mono text-xs"
+                  <>
+                    {field("Python file", "file", "catalog.schema.volume/script.py")}
+                    {field("Output volume", "output", "catalog.schema.volume")}
+                  </>
+                )}
+
+                {selectedStep.kind === "ingest_files" && (
+                  <>
+                    {field("Volume", "volume", "catalog.schema.volume")}
+                    {field("Folder", "folder", "incoming")}
+                    <Select
+                      aria-label="File format"
+                      value={selectedStep.format ?? "csv"}
+                      disabled={!canEdit}
+                      onValueChange={(v) => updateStep(selectedStep.id, { format: v as "csv" | "parquet" })}
+                      options={[
+                        { value: "csv", label: "CSV" },
+                        { value: "parquet", label: "Parquet" },
+                      ]}
                     />
-                  </div>
+                    {field("Target table", "target", "catalog.schema.table")}
+                  </>
+                )}
+
+                {selectedStep.kind === "maintenance" && (
+                  <>
+                    {field("Table", "table", "catalog.schema.table")}
+                    <Select
+                      aria-label="Maintenance action"
+                      value={selectedStep.action ?? "compact"}
+                      disabled={!canEdit}
+                      onValueChange={(v) => updateStep(selectedStep.id, { action: v as "compact" | "expire", older_than: undefined })}
+                      options={[
+                        { value: "compact", label: "Compact small files" },
+                        { value: "expire", label: "Expire old versions" },
+                      ]}
+                    />
+                  </>
                 )}
 
                 {(selectedStep.kind === "import" || selectedStep.kind === "ingest") && (
