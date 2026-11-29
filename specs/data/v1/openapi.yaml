@@ -1715,6 +1715,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     delete:
       summary: End all of the caller's sessions for Superset's screens here (sign-out).
       parameters:
@@ -1731,6 +1732,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /superset-ui/exchange:
     get:
       summary: Turn a one-time ticket into a session cookie on Superset's own address, and go on to the page.
@@ -1759,6 +1761,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /superset-ui/loamz/sql:
     get:
       summary: Opens SQL Lab in a new tab with `sql` (and `catalog`, `schema`), on the workspace's database. The console's "Open in SQL".
@@ -1767,6 +1770,7 @@ paths:
           description: To SQL Lab
         '401':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /superset-ui/loamz/compute:
     get:
       summary: SQL Lab's compute picker, on Superset's own address and the person's cookie there.
@@ -1776,6 +1780,7 @@ paths:
           description: The compute and the choice
         '401':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     put:
       summary: 'Choose the compute this person''s SQL Lab queries and charts run on (`{"compute": id}`, or null to let the workspace pick). Not for viewers.'
       responses:
@@ -1785,6 +1790,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /superset-ui/:
     get:
       summary: Superset's own page, framed by the console.
@@ -1796,6 +1802,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /superset-ui/{path}:
     get:
       summary: A page file, or one of the API prefixes the page calls (`ui/`, `api/v2/`); documents, the worker interface and administrative routes are not passed.
@@ -1812,6 +1819,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     post:
       summary: A call the framed page makes (starting a run, clearing a task).
       parameters:
@@ -1827,6 +1835,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     put:
       summary: A call the framed page makes.
       parameters:
@@ -1842,6 +1851,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     patch:
       summary: A call the framed page makes (pausing a pipeline).
       parameters:
@@ -1857,6 +1867,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     delete:
       summary: A call the framed page makes.
       parameters:
@@ -1872,6 +1883,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/workspaces/{ws}/people:
     get:
       tags:
@@ -1927,6 +1939,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/workspaces/{ws}/mlflow-ui/session:
     post:
       summary: Ask for a one-time ticket to open MLflow's own screens in the workspace.
@@ -1945,6 +1958,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     delete:
       summary: End all of the caller's sessions for MLflow's screens here (sign-out). Fine when there are none.
       parameters:
@@ -1961,6 +1975,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /mlflow-ui/exchange:
     get:
       summary: Turn a one-time ticket into a session cookie on MLflow's own address, and go on to the page.
@@ -1990,6 +2005,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /mlflow-ui/:
     get:
       summary: MLflow's own page, framed by the console, with its header and sidebar hidden.
@@ -2001,6 +2017,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /mlflow-ui/{path}:
     put:
       summary: An edit the framed page makes. Only where MLflow runs with its own access control; otherwise 404.
@@ -2017,6 +2034,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     patch:
       summary: An edit the framed page makes. Only where MLflow runs with its own access control; otherwise 404.
       parameters:
@@ -2032,6 +2050,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     delete:
       summary: A delete the framed page makes. Only where MLflow runs with its own access control; otherwise 404.
       parameters:
@@ -2047,6 +2066,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     post:
       summary: A search or GraphQL query the framed page makes (read-only).
       description: 'Answers to the cookie `loamz_ml` like the page. Each call is one of the gateway''s own operations, with its checks and its names, or an empty list for what is not governed yet. GraphQL is answered only for the two queries the page sends, word for word, for an experiment or run the person may see. Every operation that writes is 404 here. MLflow''s gateway is ours: the one POST it serves is MLflow''s Playground sending a message to `gateway/mlflow/v1/chat/completions` (`{model, messages}`, `model` the endpoint''s name), which takes the same path as `POST /api/v1/workspaces/{ws}/gateway/v1/chat/completions` (use of the endpoint, budgets: 429, as the person, counted in the usage). Any other call about `gateway` is 404, and `GET ajax-api/3.0/mlflow/gateway/endpoints/list` lists only the chat endpoints the person may use.'
@@ -2063,6 +2083,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
     get:
       summary: A static file of MLflow's page (scripts, styles, fonts, icons), the same for everyone; or one of the page's reads, with the gateway's checks (see POST).
       parameters:
@@ -2078,6 +2099,7 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+      x-internal: true
   /api/v1/workspaces/{ws}/run-secrets:
     get:
       tags:
@@ -6112,6 +6134,7 @@ paths:
           description: MLflow error document (also for what the caller may not see)
         '503':
           description: MLflow is not set up or did not answer
+      x-internal: true
     post:
       summary: The MLflow tracking address of a workspace (write and search calls).
       description: 'As the read calls: `experiments/create`, `search`, `update` (refused), `delete`, `restore`, `set-experiment-tag`, `delete-experiment-tag`; `runs/create`, `search`, `update`, `delete`, `restore`, `log-metric`, `log-parameter`, `log-batch`, `log-inputs`, `set-tag`, `delete-tag`, `outputs`; logged models: `logged-models` (create: needs MODIFY on the experiment, and a `source_run_id` must be a run of it), `logged-models/search` (only the experiments named, every one readable), `logged-models/<id>/params`; `model-versions/create` for a registered model takes only a logged model that was finalized READY and that the caller may read (its `model_id`, or a `source` of `models:/<m-id>`): the source that is kept is written by the server, never the client''s. Searches return only what the caller may see, with no total and no next-page token for experiments. `v1/traces` takes OpenTelemetry spans (`OTEL_EXPORTER_OTLP_ENDPOINT`): `application/x-protobuf`, uncompressed, header `x-mlflow-experiment-id`, needs MODIFY on the experiment, 4 MiB and 10,000 spans at most. A credential anywhere refuses the request; span content is replaced by a note unless the experiment keeps it; each trace belongs to the person who first sent spans for it. The answer is an empty protobuf export response. Traces and evaluation (`mlflow.genai.evaluate` with code scorers): `api/3.0/mlflow/traces` (a trace''s record; needs MODIFY on the experiment), `traces/search`, `traces/<id>/assessments` (the scores of an evaluation), `traces/<id>/tags`, `link-to-run` and `delete-traces` name traces only. A trace belongs to the first person who sends spans or a record for its id, and is private to them and to anyone with MANAGE on its experiment; naming another person''s trace id answers 404. Evaluation datasets (`api/3.0/mlflow/datasets/…`), registered scorers and outside judges are not served.'
@@ -6144,6 +6167,7 @@ paths:
           description: MLflow error document (also for what the caller may not see)
         '503':
           description: MLflow is not set up or did not answer
+      x-internal: true
     put:
       summary: Upload a file of a run (MLflow artifacts).
       description: '`api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>`: needs MODIFY on the experiment. The body is streamed and its `Content-Length` must be sent and be what arrives (256 MiB a file, 1 GiB and 2,000 files a run). The file is kept in the catalog''s own storage under `mlflow/<experiment>/<run>/`.'
@@ -6172,6 +6196,7 @@ paths:
           description: A file is larger than a file or a run may be
         '503':
           description: MLflow is not set up or did not answer
+      x-internal: true
     patch:
       summary: The MLflow tracking address of a workspace (registry updates).
       description: '`registered-models/update`, for registered models and prompts; `logged-models/<id>` (finalize: `status` READY or failed; READY needs the `MLmodel` file and no file arriving, and from then the model''s files do not change) and `logged-models/<id>/tags`.'
@@ -6206,6 +6231,7 @@ paths:
           description: A file is larger than a file or a run may be
         '503':
           description: MLflow is not set up or did not answer
+      x-internal: true
     delete:
       summary: Delete a file of a run, or the registry's deletes.
       description: '`api/2.0/mlflow-artifacts/artifacts/<experiment>/<run>/artifacts/<path>` (a file, or a folder and all below it; needs MODIFY; not a logged model''s single file), `logged-models/<id>` (needs MODIFY; only a model that is not READY: a finished one goes with its experiment) and `logged-models/<id>/tags/<key>`, `registered-models/delete`, `model-versions/delete`, `registered-models/alias`.'
@@ -6234,6 +6260,7 @@ paths:
           description: A file is larger than a file or a run may be
         '503':
           description: MLflow is not set up or did not answer
+      x-internal: true
   /api/v1/workspaces/{ws}/runs/{id}/result:
     get:
       tags:

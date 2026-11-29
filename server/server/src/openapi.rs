@@ -97,5 +97,24 @@ pub fn refreshed() -> Result<Value, String> {
     }
     // The MCP door does not implement a standalone SSE listener.
     committed["paths"]["/api/v1/workspaces/{ws}/mcp"]["get"]["x-internal"] = Value::Bool(true);
+    // Clients for these protocols use their own contracts. The embedded browser
+    // sessions and callbacks are tied to the workspace's host and its cookies.
+    if let Some(paths) = committed["paths"].as_mapping_mut() {
+        for (path, methods) in paths {
+            let path = path.as_str().unwrap_or_default();
+            let embedded = path.starts_with("/mlflow-ui/")
+                || path.starts_with("/superset-ui/")
+                || path.starts_with("/api/v1/workspaces/{ws}/mlflow-ui/")
+                || path.starts_with("/api/v1/workspaces/{ws}/superset-ui/")
+                || path == "/api/v1/workspaces/{ws}/mlflow/{path}";
+            if embedded {
+                for method in ["get", "post", "put", "patch", "delete"] {
+                    if let Some(operation) = methods.get_mut(method) {
+                        operation["x-internal"] = Value::Bool(true);
+                    }
+                }
+            }
+        }
+    }
     Ok(committed)
 }
