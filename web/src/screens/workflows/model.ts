@@ -140,10 +140,10 @@ export function problems(d: Definition): string[] {
   return out;
 }
 
-export const runTone: Record<RunStatus, "success" | "danger" | "accent" | "neutral"> = { succeeded: "success", failed: "danger", running: "accent", waiting: "accent", cancelled: "neutral", unknown: "neutral" };
-export const runLabel: Record<RunStatus, string> = { succeeded: "Succeeded", failed: "Failed", running: "Running", waiting: "Waiting for approval", cancelled: "Cancelled", unknown: "Unknown" };
+export const runTone: Record<RunStatus, "success" | "danger" | "accent" | "warning" | "neutral"> = { succeeded: "success", failed: "danger", running: "accent", waiting: "accent", needs_owner: "warning", cancelled: "neutral", unknown: "neutral" };
+export const runLabel: Record<RunStatus, string> = { succeeded: "Succeeded", failed: "Failed", running: "Running", waiting: "Waiting for approval", needs_owner: "Paused: needs you", cancelled: "Cancelled", unknown: "Unknown" };
 /** What started a run, in words (the server sends `manual`, `schedule`, …). */
 export const causeLabel = (cause: string) => (cause === "manual" || cause === "" ? "Run by hand" : cause.charAt(0).toUpperCase() + cause.slice(1).replace(/[-_]/g, " "));
-export const isLive = (s: RunStatus) => s === "running" || s === "waiting";
+export const isLive = (s: RunStatus) => s === "running" || s === "waiting" || s === "needs_owner";
 
 export const statusText = { draft: "Draft", published: "Published", paused: "Paused", retired: "Retired" } as const;

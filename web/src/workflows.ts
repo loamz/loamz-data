@@ -50,7 +50,8 @@ export type Workflow = {
   updated_at: number;
 };
 export type Version = { version: number; definition: Definition; published_by: string; published_at: number };
-export type RunStatus = "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "unknown";
+/** `needs_owner`: the server restarted and a run on your own sign-in waits for you to resume it. */
+export type RunStatus = "running" | "waiting" | "needs_owner" | "succeeded" | "failed" | "cancelled" | "unknown";
 export type RunItem = { run_id: string; workflow_id: string; version: number; status: RunStatus; cause: string; started_at: number };
 export type Approval = { run_id: string; workflow_id: string; workflow_name: string; step: string; approvers: string[]; requested_at: number };
 export type StepOutcome = { status: "succeeded" | "failed" | "skipped" | "rejected"; result?: unknown; error?: string };
@@ -75,6 +76,7 @@ export const startRun = (base: string, id: string, body: { params: Record<string
   agentsFetch<RunItem>(base, `${path(id)}/runs`, { method: "POST", body: json(body) });
 export const listRuns = async (base: string, id: string) => (await agentsFetch<{ items: RunItem[] }>(base, `${path(id)}/runs`)).items;
 export const getRun = (base: string, run: string) => agentsFetch<RunDetail>(base, `/api/v1/workflow-runs/${encodeURIComponent(run)}`);
+export const resumeRun = (base: string, run: string) => agentsFetch<void>(base, `/api/v1/workflow-runs/${encodeURIComponent(run)}/resume`, { method: "POST" });
 export const cancelRun = (base: string, run: string) => agentsFetch<void>(base, `/api/v1/workflow-runs/${encodeURIComponent(run)}/cancel`, { method: "POST" });
 export const approvals = async (base: string) => (await agentsFetch<{ items: Approval[] }>(base, "/api/v1/workflow-approvals")).items;
 export const decide = (base: string, run: string, step: string, approved: boolean, comment: string) =>

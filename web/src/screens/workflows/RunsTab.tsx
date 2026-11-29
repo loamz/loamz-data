@@ -1,11 +1,11 @@
-import { Ban, Check, X } from "lucide-react";
+import { Ban, Check, Play, X } from "lucide-react";
 import { Principal } from "@/components/Principal";
 import { useState } from "react";
 import { Badge, Button, Input, confirmAction, toast } from "@/design";
 import { WorkflowGraph, type Mark } from "@/components/workflows/WorkflowGraph";
 import { when } from "@/format";
 import { go } from "@/route";
-import { cancelRun, decide, getRun, listRuns, type RunDetail, type Version, type Workflow } from "@/workflows";
+import { cancelRun, decide, getRun, listRuns, resumeRun, type RunDetail, type Version, type Workflow } from "@/workflows";
 import { causeLabel, isLive, runLabel, runTone } from "./model";
 import { messageOf, ms, useData } from "./use";
 
@@ -71,6 +71,15 @@ function RunView({ base, ws, w, run, definitions, names }: { base: string; ws: s
         <Badge tone={runTone[d.status]}>{d.pending.length ? "Waiting for approval" : runLabel[d.status]}</Badge>
         <span className="text-sm text-muted" title={new Date(ms(d.started_at)).toLocaleString()}>Run {short(d.run_id)} · {d.version ? `version ${d.version}` : "draft"} · {causeLabel(d.cause)} · {when(ms(d.started_at))}</span>
         <span className="flex-1" />
+        {d.status === "needs_owner" && (
+          <Button
+            variant="primary"
+            title="The server restarted. Resuming runs the rest as you, with your sign-in from now."
+            onClick={() => void resumeRun(base, d.run_id).then(() => { toast.success("Resumed."); detail.reload(); }, (e: unknown) => toast.error(messageOf(e)))}
+          >
+            <Play /> Resume
+          </Button>
+        )}
         {isLive(d.status) && (
           <Button
             variant="secondary"
