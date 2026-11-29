@@ -6,9 +6,10 @@
 use std::collections::BTreeMap;
 
 use axum::{Json, body::Bytes, extract::State, http::StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
+use utoipa::{OpenApi, ToSchema};
 
 use crate::{
     governance::{
@@ -21,6 +22,7 @@ use crate::{
         error::{Error, Result},
         http::{Routes, json as body_json},
         now_ms,
+        openapi::Problem,
         state::{App, Shared},
     },
 };
@@ -236,18 +238,35 @@ pub async fn values(
     Ok(out)
 }
 
-#[derive(Deserialize)]
-struct Put {
+#[derive(Deserialize, ToSchema)]
+struct RunSecretValue {
+    #[schema(write_only)]
     value: String,
 }
 
-async fn list_names(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
-    let items: Vec<Value> = names(&app, &c.identity, &c.workspace.id)
+#[derive(Serialize, ToSchema)]
+struct RunSecret {
+    name: String,
+    created_ms: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct RunSecrets {
+    items: Vec<RunSecret>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/run-secrets", operation_id = "secrets_list_names", tag = "secrets", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "The names of the workspace's secrets for jobs (never values). Members.",
+    responses((status = 200, description = "OK", body = RunSecrets), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn list_names(State(app): State<Shared>, c: WsCtx) -> Result<Json<RunSecrets>> {
+    let items = names(&app, &c.identity, &c.workspace.id)
         .await?
         .into_iter()
-        .map(|(name, created_ms)| json!({"name": name, "created_ms": created_ms}))
+        .map(|(name, created_ms)| RunSecret { name, created_ms })
         .collect();
-    Ok(Json(json!({"items": items})))
+    Ok(Json(RunSecrets { items }))
 }
 
 fn name_param(c: &WsCtx) -> Result<String> {
@@ -257,8 +276,14 @@ fn name_param(c: &WsCtx) -> Result<String> {
         .ok_or_else(|| Error::Internal("the route has no name".into()))
 }
 
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/run-secrets/{name}", operation_id = "secrets_put_secret", tag = "secrets", params(("ws" = String, Path, description = "A workspace id."), ("name" = String, Path, description = "A secret's name, lower-case words, digits and underscores.")), request_body = RunSecretValue,
+    summary = "Save or replace a secret for jobs (body `value`). Workspace admins, in their own session.",
+    description = "Write-only. A job that names it in `secrets` is handed the value as the environment variable `LOAMZ_SECRET_<NAME>` when it starts, and the machine scrubs the value from the output it reports. The value is in the vault, never in a run's record.",
+    responses((status = 204, description = "Saved"), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn put_secret(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<StatusCode> {
-    let req: Put = body_json(&body)?;
+    let req: RunSecretValue = body_json(&body)?;
     save(
         &app,
         &c.identity,
@@ -270,6 +295,11 @@ async fn put_secret(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/run-secrets/{name}", operation_id = "secrets_delete_secret", tag = "secrets", params(("ws" = String, Path, description = "A workspace id."), ("name" = String, Path, description = "A secret's name, lower-case words, digits and underscores.")),
+    summary = "Remove a secret. Workspace admins, in their own session.",
+    responses((status = 204, description = "Removed"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn delete_secret(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     remove(&app, &c.identity, &c.workspace.id, &name_param(&c)?).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -296,3 +326,11 @@ mod tests {
         assert_eq!(env_name("pg_password"), "LOAMZ_SECRET_PG_PASSWORD");
     }
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(
+    paths(list_names, put_secret, delete_secret),
+    components(schemas(Problem))
+)]
+pub struct Doc;
