@@ -27,7 +27,7 @@ only; billing is by hand.
 | **Compute** | SQL on machines and serverless, fast | ✅ | | |
 | | Jobs, schedules, ingest, alerts | ✅ | | |
 | | Functions as agent tools | ✅ | | |
-| | Multi-step workflows | | 📅 | |
+| | Multi-step workflows | ✅ | | |
 | | Agent sandboxes, streamed results | | 🛠️ | |
 | | Triggers on table change, more providers | | | ❓ |
 | **Storage** | The customer's own bucket, credentials in OpenBao | ✅ | | |
@@ -36,7 +36,7 @@ only; billing is by hand.
 | | External objects | | | ❓ |
 | **AI** | MLflow: experiments, models, prompts, files | ✅ | | |
 | | Traces (client and OpenTelemetry), evaluation | ✅ | | |
-| | Loamz Agents connected (traces, prompts, evaluations) | | 📅 | |
+| | Loamz Agents connected (traces, prompts, evaluations) | | 🛠️ | |
 | | Evaluation datasets | | 📅 | |
 | | Outside judges, function and prompt marketplace | | | ❓ |
 | **Console and tools** | Web console, CLI, Python SDK, BI connection | ✅ | | |
