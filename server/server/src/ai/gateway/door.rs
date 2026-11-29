@@ -166,7 +166,7 @@ struct Embeddings {
 }
 
 #[derive(ToSchema)]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::struct_field_names)] // `embedding` is the wire name
 struct Embedding {
     object: String,
     embedding: Vec<f32>,

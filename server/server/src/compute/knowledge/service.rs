@@ -222,7 +222,9 @@ pub struct KnowledgeBase {
 #[derive(Serialize, ToSchema)]
 struct RefreshStatus {
     mode: &'static str,
+    // Absent: not asked; null: asked, never checked; a number: when. The three are different answers.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[allow(clippy::option_option)]
     checked_ms: Option<Option<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
@@ -236,7 +238,14 @@ struct IndexRun {
     at_ms: i64,
     automatic: bool,
     left_out_count: usize,
-    left_out: Vec<LeftOut>,
+    left_out: Vec<UnindexedView>,
+}
+
+/// A file the index left out, as the person is told of it: which, and why.
+#[derive(Serialize, ToSchema)]
+struct UnindexedView {
+    path: String,
+    reason: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -322,7 +331,15 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<KnowledgeBase> {
         at_ms: run.at_ms,
         automatic: run.auto,
         left_out_count: run.left_out.len(),
-        left_out: run.left_out.into_iter().take(SHOWN_LEFT_OUT).collect(),
+        left_out: run
+            .left_out
+            .into_iter()
+            .take(SHOWN_LEFT_OUT)
+            .map(|f| UnindexedView {
+                path: f.path,
+                reason: f.reason,
+            })
+            .collect(),
     });
     let mut refresh = RefreshStatus {
         mode: definition.refresh.mode.as_str(),

@@ -8122,7 +8122,7 @@ components:
       additionalProperties: false
     StorageSecret:
       type: object
-      description: The write-only key material accepted by a RustFS credential.
+      description: The write-only key material accepted by a `RustFS` credential.
       required:
       - kind
       - access_key_id
@@ -10724,7 +10724,7 @@ components:
         left_out:
           type: array
           items:
-            $ref: '#/components/schemas/UnindexedFile'
+            $ref: '#/components/schemas/UnindexedView'
         left_out_count:
           type: integer
           minimum: 0
@@ -12542,3 +12542,14 @@ components:
         token_type:
           type: string
       additionalProperties: {}
+    UnindexedView:
+      type: object
+      description: 'A file the index left out, as the person is told of it: which, and why.'
+      required:
+      - path
+      - reason
+      properties:
+        path:
+          type: string
+        reason:
+          type: string

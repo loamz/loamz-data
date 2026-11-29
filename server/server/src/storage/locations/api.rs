@@ -148,7 +148,7 @@ fn location(l: &Location) -> StorageLocation {
     }
 }
 
-/// The write-only key material accepted by a RustFS credential.
+/// The write-only key material accepted by a `RustFS` credential.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]

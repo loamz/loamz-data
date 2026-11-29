@@ -178,7 +178,7 @@ async fn delete(State(app): State<Shared>, c: FileCtx) -> Result<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The calls on the files of a volume, including the WebDAV bridge.
+/// The calls on the files of a volume, including the `WebDAV` bridge.
 #[must_use]
 pub fn routes() -> Routes {
     let base = "/api/v1/workspaces/{ws}/volumes/{id}/files";

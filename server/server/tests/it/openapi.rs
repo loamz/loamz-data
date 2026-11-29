@@ -1,4 +1,4 @@
-//! The API document is made from the handlers' annotations (`utoipa`), and the areas still written by hand only shrink.
+//! The API document is made from the handlers' annotations (`utoipa`): none of it is written by hand.
 #![allow(clippy::expect_used)]
 
 use std::collections::BTreeSet;
@@ -8,9 +8,6 @@ use loamz_data_server::{
     openapi::{COMMITTED, generated, refreshed},
 };
 use yaml_serde::Value;
-
-/// How many operations of `specs/data/v1/openapi.yaml` are not yet made from annotations. Lower it when an area moves; it must reach 0.
-const NOT_MOVED_YET: usize = 0;
 
 fn committed() -> Value {
     yaml_serde::from_str(COMMITTED).expect("the committed document is YAML")
@@ -58,17 +55,11 @@ fn every_annotated_operation_is_named_tagged_and_says_what_it_answers() {
 }
 
 #[test]
-fn the_areas_written_by_hand_only_shrink() {
+fn no_operation_is_written_by_hand() {
     let left = unmoved(&committed());
     assert!(
-        left.len() <= NOT_MOVED_YET,
-        "{} operations are written by hand, more than the {NOT_MOVED_YET} allowed: an operation was added without annotations",
-        left.len()
-    );
-    assert!(
-        left.len() == NOT_MOVED_YET,
-        "{} operations are written by hand: lower NOT_MOVED_YET in tests/it/openapi.rs to {}",
-        left.len(),
+        left.is_empty(),
+        "{} operations are written by hand: an operation was added without annotations",
         left.len()
     );
 }

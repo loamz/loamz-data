@@ -388,6 +388,7 @@ mod tests {
 
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant)] // one value per reply, never stored in bulk
 pub enum ListedConnection {
     Settings(Connection),
     Summary(ConnectionSummary),
