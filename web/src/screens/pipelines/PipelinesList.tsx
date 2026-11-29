@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   FileCode,
   MoreHorizontal,
   Pause,
@@ -267,6 +269,7 @@ export function PipelinesList({
   const [creatingPipeline, setCreatingPipeline] = useState(false);
   const [creatingJob, setCreatingJob] = useState(false);
   const [ingesting, setIngesting] = useState(false);
+  const [createOpen, setCreateOpen] = useState(true);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const pipelinesLoad = useLoad(() => api.listPipelines(ws), ws);
@@ -425,47 +428,59 @@ export function PipelinesList({
         }
       />
 
-      {/* Three real creation starts */}
-      <div className="grid gap-3 sm:grid-cols-3">
+      {/* Collapsible Create new strip */}
+      <div className="space-y-2">
         <button
           type="button"
-          onClick={() => setIngesting(true)}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+          onClick={() => setCreateOpen((v) => !v)}
+          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted hover:text-foreground"
         >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
-            <Upload className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Ingestion pipeline</p>
-            <p className="mt-0.5 text-xs text-muted">Ingest files or tables on a schedule</p>
-          </div>
+          {createOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          <span>Create new</span>
         </button>
-        <button
-          type="button"
-          onClick={() => setCreatingPipeline(true)}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
-        >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
-            <Workflow className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">ETL pipeline</p>
-            <p className="mt-0.5 text-xs text-muted">Multi-step DAG with dependencies</p>
+        {createOpen && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => setIngesting(true)}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                <Upload className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">Ingestion pipeline</p>
+                <p className="mt-0.5 text-xs text-muted">Ingest files or tables on a schedule</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingPipeline(true)}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                <Workflow className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">ETL pipeline</p>
+                <p className="mt-0.5 text-xs text-muted">Multi-step DAG with dependencies</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingJob(true)}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                <FileCode className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">Job</p>
+                <p className="mt-0.5 text-xs text-muted">Single-step SQL statement or Workspace file</p>
+              </div>
+            </button>
           </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => setCreatingJob(true)}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
-        >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
-            <FileCode className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Job</p>
-            <p className="mt-0.5 text-xs text-muted">Single-step SQL statement or Workspace file</p>
-          </div>
-        </button>
+        )}
       </div>
 
       {error ? (
@@ -607,7 +622,14 @@ export function PipelinesList({
                           </div>
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap">
-                          <Badge tone="neutral">{row.kind === "job" ? "Job" : "Pipeline"}</Badge>
+                          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                            {row.kind === "job" ? (
+                              <FileCode className="size-4" aria-hidden />
+                            ) : (
+                              <Workflow className="size-4" aria-hidden />
+                            )}
+                            <span>{row.kind === "job" ? "Job" : "Pipeline"}</span>
+                          </span>
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap">
                           {row.starting ? (
@@ -621,11 +643,8 @@ export function PipelinesList({
                             <span className="text-xs text-muted">—</span>
                           )}
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5 text-xs text-muted">
-                            <span>{row.scheduleLabel}</span>
-                            {row.paused && <Badge tone="neutral">paused</Badge>}
-                          </div>
+                        <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                          {row.paused ? `Paused · ${row.scheduleLabel}` : row.scheduleLabel}
                         </td>
                         <td className="py-3 pr-4 whitespace-nowrap">
                           <Principal id={row.owner} />
@@ -634,42 +653,54 @@ export function PipelinesList({
                           {row.nextRunLabel}
                         </td>
                         <td className="py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          <Menu>
-                            <MenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`Actions for ${row.name}`}
-                                disabled={actionBusyId !== null}
-                              >
-                                <MoreHorizontal className="size-4" />
-                              </Button>
-                            </MenuTrigger>
-                            <MenuContent align="end">
-                              <MenuItem
-                                disabled={row.starting}
-                                onSelect={() => void handleRunNow(row)}
-                              >
-                                <Play className="size-4" /> {row.starting ? "Starting…" : "Run now"}
-                              </MenuItem>
-                              <MenuItem onSelect={() => void handleTogglePause(row)}>
-                                {row.paused ? (
-                                  <>
-                                    <Play className="size-4" /> Resume
-                                  </>
-                                ) : (
-                                  <>
-                                    <Pause className="size-4" /> Pause
-                                  </>
-                                )}
-                              </MenuItem>
-                              {!isPipelineRecord(row) && (
-                                <MenuItem className="text-danger" onSelect={() => void handleDeleteLegacyJob(row)}>
-                                  <Trash2 className="size-4" /> Delete
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={row.starting ? "Starting" : `Run ${row.name} now`}
+                              title={row.starting ? "Starting…" : "Run now"}
+                              disabled={actionBusyId !== null || row.starting}
+                              onClick={() => void handleRunNow(row)}
+                            >
+                              <Play className="size-4" />
+                            </Button>
+                            <Menu>
+                              <MenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Actions for ${row.name}`}
+                                  disabled={actionBusyId !== null}
+                                >
+                                  <MoreHorizontal className="size-4" />
+                                </Button>
+                              </MenuTrigger>
+                              <MenuContent align="end">
+                                <MenuItem
+                                  disabled={row.starting}
+                                  onSelect={() => void handleRunNow(row)}
+                                >
+                                  <Play className="size-4" /> {row.starting ? "Starting…" : "Run now"}
                                 </MenuItem>
-                              )}
-                            </MenuContent>
-                          </Menu>
+                                <MenuItem onSelect={() => void handleTogglePause(row)}>
+                                  {row.paused ? (
+                                    <>
+                                      <Play className="size-4" /> Resume
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pause className="size-4" /> Pause
+                                    </>
+                                  )}
+                                </MenuItem>
+                                {!isPipelineRecord(row) && (
+                                  <MenuItem className="text-danger" onSelect={() => void handleDeleteLegacyJob(row)}>
+                                    <Trash2 className="size-4" /> Delete
+                                  </MenuItem>
+                                )}
+                              </MenuContent>
+                            </Menu>
+                          </div>
                         </td>
                       </tr>
                     );

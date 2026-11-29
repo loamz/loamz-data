@@ -63,6 +63,20 @@ function formatDateTime(ms?: number | null): string {
   });
 }
 
+function formatTrigger(trigger: string): string {
+  switch (trigger) {
+    case "schedule":
+      return "By scheduler";
+    case "manual":
+      return "Manually";
+    case "api":
+      return "API";
+    case "backfill":
+      return "Backfill";
+    default:
+      return trigger;
+  }
+}
 type HoverTarget = {
   run: PipelineRun;
   step?: PipelineStepRun;
@@ -200,8 +214,20 @@ export function PipelineRunsTab({
           <div className="overflow-x-auto pb-2">
             <div
               className="inline-grid items-end gap-x-1.5"
-              style={{ gridTemplateColumns: `140px repeat(${gridRuns.length}, 20px)` }}
+              style={{ gridTemplateColumns: `160px repeat(${gridRuns.length}, 20px)` }}
             >
+              {/* Date ticks on top (Databricks style) */}
+              <div className="pb-1.5 pr-3 text-2xs font-medium text-muted">Run total duration</div>
+              {gridRuns.map((run, idx) => (
+                <div
+                  key={`tick-${run.id}`}
+                  title={formatDateTime(run.started_ms)}
+                  className="pb-1.5 text-center text-[10px] leading-none text-muted whitespace-nowrap"
+                >
+                  {dayTicks[idx]}
+                </div>
+              ))}
+
               {/* Duration bars row */}
               <div className="flex h-24 flex-col justify-between pr-3 text-2xs text-muted">
                 <span>{span(maxDuration)}</span>
@@ -210,7 +236,7 @@ export function PipelineRunsTab({
                     ~{span(medianDuration)}
                   </span>
                 )}
-                <span>Duration</span>
+                <span className="font-medium text-foreground">Tasks</span>
               </div>
 
               <div
@@ -239,7 +265,7 @@ export function PipelineRunsTab({
                         setExpandedRunIds((prev) => new Set(prev).add(r.id));
                       }}
                       style={{ height: `${heightPct}%` }}
-                      className={`w-4 justify-self-center cursor-pointer rounded-t transition-all ${barColor(r.state)} ${
+                      className={`w-3.5 justify-self-center cursor-pointer rounded-t-[3px] transition-all ${barColor(r.state)} ${
                         isSelected ? "ring-2 ring-foreground ring-offset-1 ring-offset-background" : ""
                       }`}
                     />
@@ -250,7 +276,7 @@ export function PipelineRunsTab({
               {/* Step rows directly aligned under the same run columns */}
               {stepIds.map((stepId) => (
                 <div key={`row-${stepId}`} className="contents">
-                  <div className="truncate py-1.5 pr-3 font-mono text-xs text-foreground" title={stepId}>
+                  <div className="truncate border-b border-border/40 py-1.5 pr-3 font-mono text-xs text-foreground" title={stepId}>
                     {stepId}
                   </div>
                   {gridRuns.map((run) => {
@@ -259,7 +285,7 @@ export function PipelineRunsTab({
                     const isSelectedCell =
                       selectedFailed?.run.id === run.id && selectedFailed?.step.id === stepId;
                     return (
-                      <div key={`${stepId}-${run.id}`} className="flex items-center justify-center py-1.5">
+                      <div key={`${stepId}-${run.id}`} className="flex items-center justify-center border-b border-border/40 py-1.5">
                         {stepRun ? (
                           <button
                             type="button"
@@ -273,32 +299,20 @@ export function PipelineRunsTab({
                                 go({ screen: "run", ws, id: stepRun.loamz_run_id });
                               }
                             }}
-                            className={`size-4 cursor-pointer rounded-sm transition-transform hover:scale-110 ${stepSquareColor(state)} ${
+                            className={`size-3.5 cursor-pointer rounded-[3px] transition-transform hover:scale-110 ${stepSquareColor(state)} ${
                               isSelectedCell ? "ring-2 ring-foreground ring-offset-1 ring-offset-background" : ""
                             }`}
                           />
                         ) : (
                           <span
                             onMouseEnter={(e) => showHover(e, run)}
-                            className="block size-4 rounded-sm border border-border/50 bg-transparent"
+                            className="block size-3.5 rounded-[3px] border border-border/50 bg-transparent"
                             aria-hidden
                           />
                         )}
                       </div>
                     );
                   })}
-                </div>
-              ))}
-
-              {/* Date ticks under the last row */}
-              <div className="pt-1.5 pr-3 text-2xs text-muted">Oldest → Newest</div>
-              {gridRuns.map((run, idx) => (
-                <div
-                  key={`tick-${run.id}`}
-                  title={formatDateTime(run.started_ms)}
-                  className="pt-1.5 text-center text-[10px] leading-none text-muted whitespace-nowrap"
-                >
-                  {dayTicks[idx]}
                 </div>
               ))}
             </div>
@@ -452,8 +466,9 @@ export function PipelineRunsTab({
                         {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                       </button>
                       <PipelineStatusBadge state={run.state} />
-                      <span className="font-mono font-medium text-foreground">{shortId(run.id)}</span>
-                      <span className="text-muted capitalize">· {run.trigger}</span>
+                      <span className="font-medium text-foreground">{formatDateTime(run.started_ms)}</span>
+                      <span className="font-mono text-2xs text-muted">{shortId(run.id)}</span>
+                      <span className="text-muted">· {formatTrigger(run.trigger)}</span>
                     </div>
 
                     <div className="flex items-center gap-6">
