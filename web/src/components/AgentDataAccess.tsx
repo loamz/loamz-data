@@ -19,7 +19,8 @@ export function AgentDataAccess({ ws, chosen, onChange }: { ws: string; chosen: 
     const pairs = await Promise.all(
       all
         .filter((s) => s.kind === "catalog")
-        .map(async (c) => [c.id, await api.grants(ws, c.id).then((held) => held.some((g) => g.principal === AGENTS_PRINCIPAL), () => null)] as const),
+        .map(async (c) => [c.id, await api.grants(ws, c.id).then((held) => // Passing through a catalog (USE) is not reading it: only a grant that includes SELECT counts.
+        held.some((g) => g.principal === AGENTS_PRINCIPAL && g.privileges.includes("SELECT")), () => null)] as const),
     );
     return Object.fromEntries(pairs);
   }, `${ws}:allowed`);
