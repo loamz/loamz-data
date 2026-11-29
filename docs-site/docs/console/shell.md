@@ -15,7 +15,7 @@ The primary sidebar organizes workspace tools into focused, small-caps sections:
   - **SQL editor**: Superset SQL Lab inside the console, with multi-tab queries, catalog/schema browser, saved queries, query history, and a compute picker in its toolbar.
   - **Dashboards**: Superset dashboards and charts for the workspace.
 - **DATA ENGINEERING**:
-  - **Jobs**: Definitions and schedules for repeatable workloads with plain-English cron triggers.
+  - **Jobs**: Tools for configuring and inspecting jobs. Schedule repeatable work in Pipelines.
   - **Runs**: Flat workspace execution history across all scheduled and ad-hoc jobs.
   - **Alerts**: Scheduled SQL condition checks and notifications.
 - **MODELS** (core ML, the things that are models):
@@ -41,7 +41,7 @@ The sidebar can be collapsed to icon-only mode using the toggle button on its ou
 Located at the very top of the sidebar, the **+ New** button provides quick shortcuts to create workspace resources:
 
 - **SQL query**: Opens a blank query tab and navigates immediately to the SQL editor.
-- **Job**: Launches the New Job modal to configure an ad-hoc or scheduled script/SQL job.
+- **Job**: Launches the New Job modal to configure an one-off script or SQL job.
 - **Ingest**: Opens the file import wizard to ingest data from web addresses (HTTPS) or attached storage volumes.
 - **Table**: Opens the import dialog configured for table creation from structured files.
 

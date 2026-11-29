@@ -88,9 +88,6 @@ pub struct Run {
     pub finished_ms: i64,
     /// `<volume id>:<thread>` for a job that commits files to a thread, held while it is queued or running; empty otherwise.
     pub thread_key: String,
-    /// Read only: the task of the schedule that fired this run, and the schedule it belongs to. Empty for a run someone started.
-    pub schedule_task_id: String,
-    pub schedule_id: String,
 }
 
 /// What a list of runs is narrowed to. Every field left empty narrows nothing.

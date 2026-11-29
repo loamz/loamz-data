@@ -59,7 +59,11 @@ button and the usual Permissions and Audit tabs.
 }
 ```
 
-- Three kinds of step: `sql` (a statement), `job` (a Python file in a volume and the volume that keeps what it leaves) and `import` (a file into a table).
+- `sql` runs a statement, `check` checks its result, `job` runs a Python file, and `import` loads one file. `ingest` reads an external connection.
+- `ingest_files` takes up new CSV or Parquet files by `volume`, `folder` and `format` into `target` (`catalog.schema.table`). It takes one file by default, or up to ten with `max_files`. The first file creates a missing table, and the rest append in name order. Claims are separate for each pipeline step. A file whose job was never queued can be selected again.
+- `maintenance` names a `table` and an `action` (`compact` or `expire`). The optional `older_than` value for expiry is in seconds.
+- `job` can name `secrets` and `connections`. Its optional JSON `arguments` are available to the script in `/workspace/args.json`.
+- Use `notify` to send email or a webhook when a pipeline run fails.
 - `needs` names the steps that must finish first. At most 50 steps and 200 dependencies; no circles. `retries` is at most 5.
 - `schedule` is a cron of five fields, or `null` to run only when asked. A new pipeline starts paused in Airflow; unpause it to let the schedule run.
 - It is data, not code. Nothing you type is run by Airflow: each step asks the Data server for what to run.

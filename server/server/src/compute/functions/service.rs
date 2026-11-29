@@ -235,7 +235,7 @@ pub async fn submit(
         workspace: &ctx.workspace,
         standing: ctx.standing,
         sides: &ctx.sides,
-        schedule_task_id: None,
+
         pipeline_run: None,
         function_call: Some(FunctionCall {
             id,

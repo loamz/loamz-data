@@ -1,4 +1,4 @@
-//! The shared notifier: webhooks and email for alerts, schedules, jobs and pipelines.
+//! The shared notifier: webhooks and email for alerts, jobs and pipelines.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -37,28 +37,6 @@ impl Notify {
             NotifyConfig::Email { to } => send_email(app, to, payload).await,
         }
     }
-}
-
-/// Helper for lifecycle schedule alerts.
-pub async fn deliver_schedule_alert(
-    app: &App,
-    workspace: &str,
-    id: &str,
-    schedule_id: &str,
-    run_id: &str,
-    created_ms: i64,
-    reference: &str,
-) -> bool {
-    let payload = serde_json::json!({
-        "id": id,
-        "schedule_id": schedule_id,
-        "run_id": run_id,
-        "state": "failed",
-        "created_ms": created_ms,
-    });
-    send_webhook(app, workspace, reference, &payload)
-        .await
-        .is_ok()
 }
 
 pub fn parse_webhook_url(raw: &str) -> Result<reqwest::Url> {
@@ -244,4 +222,48 @@ async fn send_email(app: &App, to: &[String], payload: &serde_json::Value) -> Re
         }
     }
     Err(Error::Unavailable(format!("email delivery failed: {last}")))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webhook_address_must_be_https_without_credentials_or_fragments() {
+        assert!(parse_webhook_url("https://hooks.example.test/path").is_ok());
+        for address in [
+            "http://hooks.example.test/path",
+            "https://user:pass@hooks.example.test/path",
+            "https://hooks.example.test/path#fragment",
+            "https://127.0.0.1/hook",
+        ] {
+            assert!(parse_webhook_url(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn webhook_dns_rejects_non_public_addresses() {
+        for address in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.20.1.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "::1",
+            "fd00::1",
+            "2001:10::1",
+            "2001:db8::1",
+            "2002:0808:0808::1",
+        ] {
+            assert!(!public_ip(address.parse().unwrap()), "{address}");
+        }
+        assert!(public_ip("93.184.216.34".parse().unwrap()));
+        assert!(public_ip("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn webhook_client_refuses_loopback_without_sending() {
+        assert!(webhook_client("https://127.0.0.1/hook").await.is_err());
+    }
 }

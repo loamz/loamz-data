@@ -562,7 +562,7 @@ async fn evaluate_and_record(app: &App, alert: &Alert, now: i64) -> Result<()> {
         workspace: &workspace,
         standing,
         sides: &sides,
-        schedule_task_id: None,
+
         pipeline_run: None,
         function_call: None,
     };

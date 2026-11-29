@@ -7,7 +7,7 @@ use crate::kernel::error::{Error, Result};
 
 const TARGET: &str = "id, org_id, workspace_id, name, kind, endpoint, max_memory_mb, max_cpu_millis, created_by, created_ms, last_seen_ms";
 /// What a read of a run adds: whether a schedule fired it, and which.
-const RUN_READ: &str = "id, org_id, workspace_id, kind, requested_by, on_behalf_of, target_id, state, title, spec, result, stdout, stderr, exit_code, error, cancel, lease_until, created_ms, started_ms, finished_ms, thread_key, COALESCE(schedule_task_id, '') AS schedule_task_id, COALESCE((SELECT t.subject FROM tasks t WHERE t.id = runs.schedule_task_id), '') AS schedule_id";
+const RUN_READ: &str = "id, org_id, workspace_id, kind, requested_by, on_behalf_of, target_id, state, title, spec, result, stdout, stderr, exit_code, error, cancel, lease_until, created_ms, started_ms, finished_ms, thread_key";
 const RUN: &str = "id, org_id, workspace_id, kind, requested_by, on_behalf_of, target_id, state, title, spec, result, stdout, stderr, exit_code, error, cancel, lease_until, created_ms, started_ms, finished_ms, thread_key";
 
 fn target(r: &sqlx::any::AnyRow) -> std::result::Result<Target, sqlx::Error> {
@@ -45,8 +45,7 @@ fn run(r: &sqlx::any::AnyRow) -> std::result::Result<Run, sqlx::Error> {
         error: r.try_get("error")?,
         cancel: r.try_get::<i64, _>("cancel")? != 0,
         thread_key: r.try_get("thread_key")?,
-        schedule_task_id: r.try_get("schedule_task_id")?,
-        schedule_id: r.try_get("schedule_id")?,
+
         lease_until: r.try_get("lease_until")?,
         created_ms: r.try_get("created_ms")?,
         started_ms: r.try_get("started_ms")?,
@@ -969,8 +968,6 @@ mod tests {
             started_ms: 0,
             finished_ms: 0,
             thread_key: String::new(),
-            schedule_task_id: String::new(),
-            schedule_id: String::new(),
         };
         insert_run(db.pool(), &run).await.unwrap();
 

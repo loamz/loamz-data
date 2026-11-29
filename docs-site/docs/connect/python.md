@@ -72,7 +72,7 @@ print(con.execute("SELECT avg(fare) FROM lz.main.trips").fetchone()[0])
 
 ---
 
-## Compute, runs and schedules
+## Compute and runs
 
 ```python
 # Where statements run
@@ -89,11 +89,6 @@ handle.logs()                   # (stdout, stderr)
 handle.cancel()
 
 ws.runs(state="failed", limit=10)
-
-# On a timetable: a UTC cron or every N seconds
-ws.schedule("nightly", cron="0 2 * * *", sql="SELECT count(*) FROM nyc.main.trips")
-ws.schedule("etl", every=3600, file="nyc.main.code:etl/daily.py", compute="this-machine", output="nyc.main.results")
-ws.schedules()
 
 # What a table is, without reading data or using compute
 print(ws.table("nyc.main.trips").describe())
@@ -156,8 +151,4 @@ loamz runs --state failed
 loamz logs RUN_ID
 loamz cancel RUN_ID
 
-# Schedules
-loamz schedule ls
-loamz schedule create nightly --cron "0 2 * * *" --sql "SELECT count(*) FROM nyc.main.trips"
-loamz schedule pause SCHEDULE_ID
 ```

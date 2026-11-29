@@ -2,11 +2,23 @@
 # One command for "is this tree good?": every stage, its time, its exit code, and a report that cannot be talked around.
 #   scripts/full-check.sh            lint, tests on SQLite and PostgreSQL, web, worker, end-to-end smoke (about 3 minutes)
 #   scripts/full-check.sh --quick    lint, tests on SQLite and PostgreSQL, web (about 2 minutes, with a warm build)
+#   scripts/full-check.sh --quick --no-web  server checks only
+#   Add --no-test-clean to leave existing test databases alone.
 # The report goes to stdout and to ~/.cache/loamz/reports/<commit>.txt. Paste that file, whole, when you say a tree passes.
 # PostgreSQL: the dev instance from deploy/dev/compose.yml (LOAMZ_TEST_POSTGRES_URL overrides it). Stages stop at the first failure.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-quick=0; [ "${1:-}" = "--quick" ] && quick=1
+quick=0
+web=1
+clean=1
+for arg in "$@"; do
+  case $arg in
+    --quick) quick=1 ;;
+    --no-web) web=0 ;;
+    --no-test-clean) clean=0 ;;
+    *) printf 'Unknown option: %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
 export LOAMZ_TEST_POSTGRES_URL="${LOAMZ_TEST_POSTGRES_URL:-postgres://data:data-dev-only@127.0.0.1:55434/data}"
 # The tests make hundreds of throwaway databases: keep the SQLite ones in memory, and keep the test run from taking every core at once.
 [ -d /dev/shm ] && export TMPDIR=/dev/shm
@@ -79,7 +91,11 @@ for url, default_port in services:
         sys.exit(f"nothing answers on {address.hostname}:{port}; start the test services")
 '
 [ $failed = 0 ] && hold_heavy
-stage test-clean  timeout --kill-after=5s 120 scripts/test-clean.sh
+if [ $clean = 1 ]; then
+  stage test-clean timeout --kill-after=5s 120 scripts/test-clean.sh
+else
+  printf '%-22s %s\n' test-clean 'skipped (--no-test-clean)' | tee -a "$report"
+fi
 # The same RUSTC_BOOTSTRAP as the test stages below: a different value makes cargo rebuild everything, and the tests then time out compiling.
 stage build-tests nice -n 10 env RUSTC_BOOTSTRAP=1 cargo test --workspace --no-run
 timings=(-Z unstable-options --format json --report-time)
@@ -87,7 +103,11 @@ stage test-sqlite nice -n 10 timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 c
 # SQLite cases already ran above. Run every opt-in integration case once.
 stage test-postgres nice -n 10 timeout --kill-after=5s 120 env RUSTC_BOOTSTRAP=1 cargo test --workspace --test it -- "${timings[@]}" --ignored
 release_heavy
-stage web        timeout --kill-after=5s 120 bash -ec 'cd web && pnpm exec tsc --noEmit && pnpm test'
+if [ $web = 1 ]; then
+  stage web      timeout --kill-after=5s 120 bash -ec 'cd web && pnpm exec tsc --noEmit && pnpm test'
+else
+  printf '%-22s %s\n' web 'skipped (--no-web)' | tee -a "$report"
+fi
 if [ $quick = 0 ]; then
   # The smoke runs the debug binaries the tests already built (no slow optimized build); the SQL worker is built once and copied beside them.
   stage build    scripts/heavy.sh cargo build -p loamz-data-server -p loamz-runner

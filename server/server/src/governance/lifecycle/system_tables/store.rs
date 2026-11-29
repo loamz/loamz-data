@@ -30,7 +30,6 @@ pub const RUNS_ROWS: &str = "SELECT r.id AS source_id, r.id, r.kind, r.state,
            r.target_id AS target, NULLIF(r.started_ms, 0) AS started, r.finished_ms AS finished,
            CASE WHEN r.started_ms > 0 THEN r.started_ms - r.created_ms ELSE r.finished_ms - r.created_ms END AS queued_ms,
            CASE WHEN r.started_ms > 0 THEN r.finished_ms - r.started_ms ELSE CAST(0 AS BIGINT) END AS run_ms,
-           (SELECT t.subject FROM tasks t WHERE t.id = r.schedule_task_id) AS schedule,
            (SELECT MIN(p.pipeline_id) FROM pipeline_step_runs p WHERE p.run_id = r.id) AS pipeline
          FROM runs r WHERE r.workspace_id = $1 AND r.finished_ms > 0
          AND r.state IN ('succeeded','failed','cancelled','timed_out')

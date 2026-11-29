@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Repeats tests of one subject many times at once, to find a race that only shows under load. A flaky test is a bug: do not retry it until
 # it is green; find the cause, or leave it failing with a finding.
-#   scripts/flaky.sh schedules::two_workers            50 runs, 8 at a time
+#   scripts/flaky.sh pipelines::only_the_operators_key            50 runs, 8 at a time
 #   scripts/flaky.sh mlflow:: 100
 # PostgreSQL tests run too (the dev instance from deploy/dev/compose.yml).
 set -euo pipefail

@@ -75,27 +75,15 @@ The `older_than` parameter defaults to 7 days (604,800 seconds) if omitted. Valu
 
 ---
 
-## Scheduled Table Maintenance
+## Scheduled table maintenance
 
-Table maintenance can be automated on a recurring cadence using workspace schedules:
+Add a maintenance step to a [pipeline](../console/pipelines.md) and set its schedule.
 
-```sh
-curl -X POST "http://127.0.0.1:8020/api/v1/workspaces/<workspace-id>/schedules" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "weekly-trips-compaction",
-    "cron": "0 4 * * 0",
-    "maintenance": {
-      "table": "nyc.main.trips",
-      "action": "compact"
-    }
-  }'
+```json
+{"id": "expire_events", "kind": "maintenance", "table": "lake.raw.events", "action": "expire", "older_than": 604800}
 ```
 
-Each scheduled execution validates caller permissions and table policy afresh before submitting the job.
-
----
+The pipeline owner needs MODIFY on the table when the step runs.
 
 ## What is Not Built Yet
 

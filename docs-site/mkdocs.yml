@@ -60,7 +60,6 @@ nav:
       - Compute & Runners: connect/compute.md
   - Management & Automation:
       - System Tables: system-tables.md
-      - Schedules & Alerts: manage/schedules.md
       - Table Maintenance: manage/maintenance.md
       - Storage Locations & Credentials: manage/storage.md
   - Access & Governance:

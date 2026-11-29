@@ -35,7 +35,6 @@ async fn places_follow_the_role(postgres: bool) {
     // A viewer: dashboards only. Everything else is a place that is not there.
     for path in [
         "/securables",
-        "/schedules",
         "/runs",
         "/gateway/usage",
         "/gateway/endpoints",
@@ -68,12 +67,7 @@ async fn places_follow_the_role(postgres: bool) {
             "an analyst reaches {path}"
         );
     }
-    for path in [
-        "/schedules",
-        "/gateway/usage",
-        "/gateway/endpoints",
-        "/members",
-    ] {
+    for path in ["/gateway/usage", "/gateway/endpoints", "/members"] {
         assert_eq!(
             status(&s, &base, &cy(), path).await,
             404,
@@ -103,7 +97,7 @@ async fn places_follow_the_role(postgres: bool) {
         )
         .await;
     assert_eq!(r.status, 204);
-    assert_eq!(status(&s, &base, &bob(), "/schedules").await, 200);
+    assert_eq!(status(&s, &base, &bob(), "/pipelines").await, 200);
     let r = s
         .put(
             &format!("{base}/members"),

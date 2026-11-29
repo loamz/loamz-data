@@ -100,16 +100,9 @@ the erase task.
 | `OrgCtx`, `WsCtx`, `FileCtx` | request context | built once per request from the token and the path |
 | `store.rs` per feature | repository | all SQL for that feature, portable across SQLite and Postgres |
 
-## 5. Schedules
+## 5. Scheduled work
 
-A schedule stores a person's immutable SQL or job definition and is fired by the durable lifecycle worker. Each firing refreshes
-directory groups and submits through the ordinary compute authorization and policy path; losing access pauses the schedule. The
-worker advances a due time and inserts its task in one transaction, then links the queued run to that task in the run/audit
-transaction so retries cannot queue it twice. UTC cron and fixed intervals coalesce missed ticks and do not overlap an active run.
-
-Failure alerts are durable outbox records. They store only a vault reference, never its URL. Delivery uses HTTPS, no redirects,
-a short timeout, and freshly resolved public addresses pinned for that request; failures retry with per-schedule cooldown and a
-bounded attempt count. Webhooks receive only schedule/run identifiers and status, not statement or result data.
+Use a [pipeline](../proposals/0014-airflow-in-the-console.md) to run work on a timetable. Steps run as the pipeline owner and check their rights when dispatched. Configure failure notifications with `notify` in the pipeline definition.
 
 ## 6. Beta account controls
 
@@ -186,4 +179,3 @@ flowchart LR
 - **Limits, stated plainly.** Masks hide values, not their existence: a person can still count rows that pass the filter and can
   compare a masked column in a `WHERE` of their own only against the masked value. A person who manages the table can read it
   whole. Rules are not applied to views yet.
-

@@ -485,7 +485,7 @@ pub struct Ctx<'a> {
     pub workspace: &'a Workspace,
     pub standing: Standing,
     pub sides: &'a [Side],
-    pub schedule_task_id: Option<&'a str>,
+
     pub pipeline_run: Option<PipelineRun<'a>>,
     pub function_call: Option<FunctionCall<'a>>,
 }
@@ -554,8 +554,7 @@ pub struct JobRequest {
     pub title: String,
     #[serde(default)]
     pub script: String,
-    /// A Python file in a volume to run instead of `script`, read when the job is submitted (so a schedule always runs the file as it is
-    /// then), as the person it runs for: needs `READ` on the volume. The volume is also read in place, so the file can use its neighbours.
+    /// A Python file in a volume to run instead of `script`, read when the job is submitted, as the person it runs for: needs `READ` on the volume. The volume is also read in place, so the file can use its neighbours.
     #[serde(default)]
     pub file: Option<FileRef>,
     /// Tables and volumes the script may read, by id. Each is mounted read-only at `/inputs/<name>`.
@@ -782,8 +781,6 @@ fn new_run(
         started_ms: 0,
         finished_ms: 0,
         thread_key: String::new(),
-        schedule_task_id: String::new(),
-        schedule_id: String::new(),
     }
 }
 
@@ -825,7 +822,7 @@ pub(super) async fn submit_serve(
         workspace: caller.workspace,
         standing: caller.standing,
         sides: caller.sides,
-        schedule_task_id: None,
+
         pipeline_run: None,
         function_call: None,
     };
@@ -867,28 +864,6 @@ async fn queue(
             }
             .into(),
         ));
-    }
-    if let Some(task_id) = ctx.schedule_task_id {
-        // The row lock serializes this run against pause/delete on other server instances.
-        if orgs::is_erasing_in(
-            &mut uow.tx,
-            &run.org_id,
-            &format!("user:{}", ctx.identity.subject),
-        )
-        .await?
-        {
-            return Err(Error::Conflict("the schedule owner is being erased".into()));
-        }
-        let active = sqlx::query(
-            "UPDATE schedules SET last_error = last_error WHERE id = \
-             (SELECT subject FROM tasks WHERE id = $1 AND kind = 'schedule.run') AND state = 'active'",
-        )
-        .bind(task_id)
-        .execute(&mut *uow.tx)
-        .await?;
-        if active.rows_affected() != 1 {
-            return Err(Error::Conflict("the schedule is no longer active".into()));
-        }
     }
     if ctx.function_call.is_some() {
         sqlx::query(
@@ -977,13 +952,6 @@ async fn queue(
         sqlx::query("INSERT INTO function_calls (run_id, caller) VALUES ($1, $2)")
             .bind(&run.id)
             .bind(&ctx.identity.subject)
-            .execute(&mut *uow.tx)
-            .await?;
-    }
-    if let Some(task_id) = ctx.schedule_task_id {
-        sqlx::query("UPDATE runs SET schedule_task_id = $2 WHERE id = $1")
-            .bind(&run.id)
-            .bind(task_id)
             .execute(&mut *uow.tx)
             .await?;
     }
@@ -1506,15 +1474,6 @@ pub(crate) fn hex_encode(bytes: &[u8]) -> String {
             let _ = write!(out, "{b:02x}");
             out
         })
-}
-
-/// A maintenance target saved in a schedule.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScheduledMaintenance {
-    pub table_id: String,
-    pub action: String,
-    pub older_than: Option<i64>,
 }
 
 /// The program that compacts a table or expires its old snapshots. The values in SPEC are validated before they are embedded.

@@ -719,28 +719,17 @@ async fn a_webhook_cannot_name_another_secret(s: Server) {
         )
         .await
         .unwrap();
-    for (i, (reference, status)) in [
+    for (reference, status) in [
         ("loamz-data/alerts#hook".to_owned(), 400),
         ("webhooks/other-workspace/team#url".to_owned(), 400),
         (format!("webhooks/{ws}/team#url"), 201),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
         let mut alert = draft("hook", "SELECT 1 AS n", "a@example.com", false);
         alert["notify"] = json!({"kind": "webhook", "ref": reference});
         let r = s
             .post(&format!("/api/v1/workspaces/{ws}/alerts"), &ana(), alert)
             .await;
         assert_eq!(r.status, status, "alert {reference}: {}", r.text());
-        let r = s
-            .post(
-                &format!("/api/v1/workspaces/{ws}/schedules"),
-                &ana(),
-                json!({"name": format!("hook {i}"), "interval_seconds": 300, "sql": "SELECT 1", "webhook_ref": reference}),
-            )
-            .await;
-        assert_eq!(r.status, status, "schedule {reference}: {}", r.text());
     }
 }
 both!(a_webhook_cannot_name_another_secret);

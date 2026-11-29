@@ -419,7 +419,7 @@ async fn use_connection_grant_enforced_at_submit_and_lease(s: Server) {
     )
     .await;
 
-    // bob WITHOUT USE_CONNECTION gets 404 on /runs with connections, /ingest, and /schedules
+    // bob WITHOUT USE_CONNECTION gets 404 on /runs with connections, and /ingest
     let job_denied = s
         .post(
             &format!("/api/v1/workspaces/{ws}/runs"),
@@ -447,19 +447,6 @@ async fn use_connection_grant_enforced_at_submit_and_lease(s: Server) {
         )
         .await;
     assert_eq!(ingest_denied.status, 404, "{}", ingest_denied.text());
-
-    let sched_denied = s
-        .post(
-            &format!("/api/v1/workspaces/{ws}/schedules"),
-            &bob(),
-            json!({
-                "name": "sneaky_sched",
-                "cron": "0 * * * *",
-                "job": { "script": "print(1)", "output": out_vol, "connections": ["src_pg"] }
-            }),
-        )
-        .await;
-    assert_eq!(sched_denied.status, 404, "{}", sched_denied.text());
 
     // Grant USE_CONNECTION to bob
     let gr = s

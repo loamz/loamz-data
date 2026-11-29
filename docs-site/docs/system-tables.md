@@ -10,7 +10,7 @@ The server writes these read-only Iceberg tables. Workspace admins can read them
 
 | Table | Columns |
 | --- | --- |
-| `system.compute.runs` | `id`, `kind`, `state`, `submitted_by`, `target`, `started`, `finished`, `queued_ms`, `run_ms`, `schedule`, `pipeline` |
+| `system.compute.runs` | `id`, `kind`, `state`, `submitted_by`, `target`, `started`, `finished`, `queued_ms`, `run_ms`, `pipeline` |
 | `system.ai.gateway_calls` | `endpoint`, `person`, `at`, `input_tokens`, `output_tokens`, `cost_microusd`, `status` |
 | `system.ai.serving_calls` | `endpoint`, `person`, `at`, `latency_ms`, `status`, `bytes` |
 | `system.access.lineage` | `source`, `target`, `source_kind`, `target_kind`, `at` |

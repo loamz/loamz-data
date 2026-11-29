@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fills the development workspace Main with a believable day of work, through the real API, so the console can be judged with something in it:
-a second person with access to some of it, the nyc catalog with a volume of files, SQL and job runs (one failing), a schedule, and
+a second person with access to some of it, the nyc catalog with a volume of files, SQL and job runs (one failing), and
 MLflow experiments, runs, a trace, a model and a prompt. Development only; run it after scripts/dev.sh is up and scripts/e2e-seed.py has run.
   scripts/dev-sample.py [http://127.0.0.1:8020]"""
 import json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -63,8 +63,6 @@ for sql in ["SELECT count(*) FROM nyc.main.trips", "SELECT avg(fare) FROM nyc.ma
 call("POST", f"{S}/sql/statements", bob, {"sql": "SELECT count(*) FROM nyc.main.trips", "wait_s": 30}, ok=(200, 201, 202, 204, 403, 409))
 for f in ("summary.py", "broken.py"):
     call("POST", f"{S}/runs", ana, {"file": {"volume": uploads, "path": f}, "output": results, "timeout_s": 60})
-if not any(x["name"] == "Nightly trips summary" for x in call("GET", f"{S}/schedules", ana)[1]["items"]):
-    call("POST", f"{S}/schedules", ana, {"name": "Nightly trips summary", "cron": "0 2 * * *", "sql": "SELECT count(*) AS trips FROM nyc.main.trips"})
 
 # MLflow, through the gateway, as the standard client would.
 M = f"{S}/mlflow/api/2.0/mlflow"
@@ -76,4 +74,4 @@ for n, (depth, lr) in enumerate([(3, 0.1), (5, 0.1), (5, 0.05), (8, 0.05)]):
                            "metrics": [{"key": "rmse", "value": round(4.1 - n * 0.35 - step * 0.05, 3), "step": step, "timestamp": int(time.time() * 1000)} for step in range(5)],
                            "tags": [{"key": "mlflow.source.name", "value": "train.py"}]})
     mlf("runs/update", {"run_id": run, "status": "FINISHED", "end_time": int(time.time() * 1000)})
-print(f"sample data in workspace Main ({ws}): second person, nyc.main.uploads with files, runs, a schedule, an experiment with 4 runs")
+print(f"sample data in workspace Main ({ws}): second person, nyc.main.uploads with files, runs, an experiment with 4 runs")

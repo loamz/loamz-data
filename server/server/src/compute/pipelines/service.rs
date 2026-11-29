@@ -419,7 +419,7 @@ pub async fn dispatch(
         workspace: &workspace,
         standing,
         sides: &sides,
-        schedule_task_id: None,
+
         pipeline_run: None,
         function_call: None,
     };

@@ -55,7 +55,7 @@ Status: **Built** is in the code today; **Planned** names its proposal and task 
 | C4 | Active runs are capped per organization; several servers respect one cap. | Built |
 | C5 | SQL editor, saved queries and query history (Superset's SQL Lab, framed, with our compute picker). | Built |
 | C6 | A warm engine with all cores, results streamed as Arrow, files pruned before reading. | Planned (0001 tasks 2 to 5) |
-| C7 | Jobs run on a schedule or after another run; a failed run can notify by email or webhook. | Under consideration |
+| C7 | Pipelines run jobs and other steps on a schedule or after dependencies complete. Failed runs can notify by email or webhook. | Built |
 | C8 | Register serving endpoints in the catalog. Start and stop their runs on workspace compute, and stop idle runs when no minimum instance is configured. Relay invocations to the model server. | Definitions, run lifecycle, server relay, call statistics and stdout tail built. The runner downloads the model, serves it in gVisor and relays calls (proved with a scikit-learn model in gVisor; the full path through the server waits for the model-files route). |
 | C9 | Dashboards query as the viewer. Redis shares UI state and rate limits across Superset workers without caching governed results. Operators can restore dashboard bundles by UUID. | Built |
 

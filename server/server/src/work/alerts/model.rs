@@ -455,4 +455,14 @@ mod tests {
         bad_email.notify = NotifyConfig::Email { to: vec![] };
         assert!(problem(&bad_email).is_some());
     }
+
+    #[test]
+    fn cron_uses_utc_and_intervals_coalesce_missed_ticks() {
+        assert_eq!(next_fire_ms("cron", "0 9 * * *", 0), Ok(9 * 60 * 60 * 1000));
+        assert_eq!(
+            next_after_due("interval", "60", 1_000, 301_000),
+            Ok(361_000)
+        );
+        assert!(next_fire_ms("interval", "59", 0).is_err());
+    }
 }

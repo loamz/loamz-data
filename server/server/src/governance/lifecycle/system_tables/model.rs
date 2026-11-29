@@ -16,6 +16,5 @@ pub const RUNS: &[(&str, Type)] = &[
     ("finished", Type::Long),
     ("queued_ms", Type::Long),
     ("run_ms", Type::Long),
-    ("schedule", Type::Text),
     ("pipeline", Type::Text),
 ];

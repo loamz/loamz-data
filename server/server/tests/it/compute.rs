@@ -2735,18 +2735,6 @@ async fn a_job_may_import_from_folders_of_volumes_it_can_read(s: Server) {
             .status,
         404
     );
-
-    // A schedule keeps the folders and shows them (each run is checked as the job is submitted, with the person's rights then).
-    let schedules = format!("/api/v1/workspaces/{}/schedules", l.ws);
-    let plan = json!({"name": "etl", "interval_seconds": 3600, "job": job(json!([{"volume": code, "path": "common"}]))});
-    let made = s.post(&schedules, &ana(), plan).await;
-    assert_eq!(made.status, 201, "{}", made.text());
-    assert_eq!(
-        made.json()["definition"]["python_path"][0]["path"],
-        "common",
-        "{}",
-        made.text()
-    );
 }
 both!(a_job_may_import_from_folders_of_volumes_it_can_read);
 
@@ -2796,91 +2784,8 @@ async fn a_job_runs_a_file_from_a_volume_as_the_person_it_is_for(s: Server) {
     );
     assert_eq!(s.post(&url, &ana(), file("../escape.py")).await.status, 404);
     assert_eq!(s.post(&url, &bob(), file("etl/count.py")).await.status, 404);
-
-    // A schedule may name a file instead of a script; with neither (or both) it is refused.
-    let schedules = format!("/api/v1/workspaces/{}/schedules", l.ws);
-    let mut plan = json!({"name": "etl", "interval_seconds": 3600, "job": file("etl/count.py")});
-    assert_eq!(s.post(&schedules, &ana(), plan.clone()).await.status, 201);
-    plan["job"] = json!({"output": l.out});
-    plan["name"] = json!("etl-none");
-    assert_eq!(s.post(&schedules, &ana(), plan).await.status, 400);
 }
 both!(a_job_runs_a_file_from_a_volume_as_the_person_it_is_for);
-
-async fn a_scheduled_ingest_takes_up_each_new_file_once(s: Server) {
-    use loamz_data_server::governance::lifecycle::service::run_once;
-    let l = lab(&s).await;
-    let _ = attach(&s).await;
-    for (name, body) in [
-        ("in/a.csv", &b"id\n1\n"[..]),
-        ("in/b.csv", &b"id\n2\n"[..]),
-        ("in/notes.txt", &b"not data"[..]),
-        ("elsewhere/c.csv", &b"id\n3\n"[..]),
-    ] {
-        s.upload(&l.ws, &l.out, name, &ana(), body).await;
-    }
-    let schedules = format!("/api/v1/workspaces/{}/schedules", l.ws);
-    let ingest = |format: &str, target: &str| {
-        json!({"name": format!("ingest {format} {}", target.replace('.', "_")), "interval_seconds": 60,
-               "ingest": {"volume": l.out, "folder": "in", "format": format, "target": target}})
-    };
-    // What is wrong is said when it is saved.
-    for bad in [
-        ingest("xlsx", "sales.raw.landed"),
-        ingest("csv", "sales.raw"),
-    ] {
-        assert_eq!(s.post(&schedules, &ana(), bad).await.status, 400);
-    }
-    let made = s
-        .post(&schedules, &ana(), ingest("csv", "sales.raw.landed"))
-        .await;
-    assert_eq!(made.status, 201, "{}", made.text());
-    assert_eq!(made.json()["definition"]["kind"], "ingest");
-    let due = made.json()["next_run_ms"].as_i64().unwrap();
-
-    let titles = || async {
-        sqlx::query_scalar::<_, String>(
-            "SELECT title FROM runs WHERE schedule_task_id IS NOT NULL ORDER BY created_ms, id",
-        )
-        .fetch_all(s.app.db.pool())
-        .await
-        .unwrap()
-    };
-    let finish = || async {
-        sqlx::query("UPDATE runs SET state = 'succeeded' WHERE schedule_task_id IS NOT NULL")
-            .execute(s.app.db.pool())
-            .await
-            .unwrap();
-    };
-    // Each firing takes up one new file of the folder and format, in name order; the folder and the format are respected.
-    assert!(run_once(&s.app, due).await.unwrap());
-    let first = titles().await;
-    assert_eq!(first.len(), 1, "{first:?}");
-    assert!(first[0].contains("a.csv"), "{first:?}");
-    finish().await;
-    assert!(run_once(&s.app, due + 60_000).await.unwrap());
-    // Two runs made within the same millisecond have no order of their own (the id breaks the tie), so compare them by title.
-    let mut second = titles().await;
-    second.sort();
-    assert_eq!(second.len(), 2, "{second:?}");
-    assert!(second[1].contains("b.csv"), "{second:?}");
-    finish().await;
-    // Nothing new: the next firing queues nothing; a new file is picked up on the one after.
-    run_once(&s.app, due + 120_000).await.unwrap();
-    assert_eq!(titles().await.len(), 2);
-    s.upload(&l.ws, &l.out, "in/d.csv", &ana(), b"id\n4\n")
-        .await;
-    run_once(&s.app, due + 180_000).await.unwrap();
-    let last = titles().await;
-    assert_eq!(last.len(), 3, "{last:?}");
-    assert!(last[2].contains("d.csv"), "{last:?}");
-    let seen: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ingest_seen")
-        .fetch_one(s.app.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(seen, 3);
-}
-both!(a_scheduled_ingest_takes_up_each_new_file_once);
 
 async fn threads_hold_one_job_at_a_time_and_a_deleted_thread_is_closed(
     s: Server,
