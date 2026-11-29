@@ -54,11 +54,15 @@ const TOOL: Tool = Tool {
     on_start: "",
 };
 
+/// A viewer is sent to the list of dashboards from every other page, so its menu does not offer them: only Dashboards stays.
+const VIEWER_HIDE: &str = "<style>#main-menu li:has(>[data-menu-id$='-Charts']),#main-menu li:has(>[data-menu-id$='-Datasets']),#main-menu li:has(>[data-menu-id$='-SQL Lab']),#main-menu li:has(>[data-menu-id$='-new-dropdown']){display:none!important}</style>";
+
 /// What the console already gives and Superset must not show a second time: its Settings and theme menus (its logo stays: it is their product;
 /// the person is signed in by the console, and the console's light or dark is the one that counts). And SQL Lab's database choice: a workspace has
 /// exactly one database, so only its catalog and schema are chosen (and compute, by our own picker).
 const HIDE: &str = concat!(
     "<style>",
+    "*{scrollbar-width:thin;scrollbar-color:var(--loamz-border) transparent}",
     "#main-menu li:has(>[data-menu-id$='-settings']),#main-menu li:has(>[data-menu-id$='-theme-sub-menu']),",
     "#main-menu li:has(>[data-menu-id$='-language-submenu']),",
     "[data-test=DatabaseSelector]>button:first-child,[data-test=DatabaseSelector]>button:first-child+[data-test=right],",
@@ -562,7 +566,15 @@ async fn through(
             status,
             String::from_utf8_lossy(&bytes).replacen(
                 "</head>",
-                &format!("{HIDE}{}</head>", tool_door::bridge(&TOOL)),
+                &format!(
+                    "{HIDE}{}{}</head>",
+                    if role == Role::Viewer {
+                        VIEWER_HIDE
+                    } else {
+                        ""
+                    },
+                    tool_door::bridge(&TOOL)
+                ),
                 1,
             ),
         )
