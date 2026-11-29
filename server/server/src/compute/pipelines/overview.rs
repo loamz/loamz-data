@@ -596,7 +596,11 @@ pub async fn run_with(
         .map_err(|e| Error::Unavailable(format!("could not reach Airflow: {e}")))?;
 
     // The file was written when the pipeline was made; Airflow reads it within seconds. Until then it knows no such Dag.
-    if dag_resp.status() == reqwest::StatusCode::NOT_FOUND {
+    // (Its access manager answers 403, not 404, for a Dag it has not read: the grants were checked here already.)
+    if matches!(
+        dag_resp.status(),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN
+    ) {
         return Err(Error::Conflict(
             "the pipeline is starting: Airflow has not read it yet, try again in a few seconds"
                 .into(),
@@ -977,7 +981,10 @@ async fn answer_of(
 
 /// What Airflow's refusal of a backfill means to the caller.
 fn refused_or_starting(status: reqwest::StatusCode, answer: &Value) -> Result<()> {
-    if status == reqwest::StatusCode::NOT_FOUND {
+    if matches!(
+        status,
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN
+    ) {
         return Err(Error::Conflict(
             "the pipeline is starting: Airflow has not read it yet, try again in a few seconds"
                 .into(),
