@@ -1,4 +1,4 @@
-import { GitFork, Plus } from "lucide-react";
+import { Waypoints, Plus } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Input, Page, PageEmpty, Select, Tabs, TabsList, TabsTrigger, toast } from "@/design";
 import { agentsUrl, listAgents } from "@/agents";
@@ -15,7 +15,7 @@ export function Workflows({ ws, id, tab, run }: { ws: string; id: string | null;
   if (!agentsUrl) {
     return (
       <Page title="Workflows">
-        <PageEmpty icon={GitFork} title="Loamz Agents is not available yet">Workflows run on Loamz Agents. Ask your administrator to connect it.</PageEmpty>
+        <PageEmpty icon={Waypoints} title="Loamz Agents is not available yet">Workflows run on Loamz Agents. Ask your administrator to connect it.</PageEmpty>
       </Page>
     );
   }
@@ -46,7 +46,7 @@ function WorkflowList({ base, ws, tab }: { base: string; ws: string; tab: Workfl
 function Table({ ws, items, loading, error, onNew }: { ws: string; items: Workflow[]; loading: boolean; error: unknown; onNew: () => void }) {
   if (loading) return <p className="text-sm text-muted">Loading…</p>;
   if (error) return <p className="text-sm text-danger" role="alert">{messageOf(error)}</p>;
-  if (!items.length) return <PageEmpty icon={GitFork} title="No workflows yet">Make one: pick an agent, then add an approval or a condition after it.</PageEmpty>;
+  if (!items.length) return <PageEmpty icon={Waypoints} title="No workflows yet">Make one: pick an agent, then add an approval or a condition after it.</PageEmpty>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
@@ -73,7 +73,7 @@ function Approvals({ ws, items, loading, error, reload }: { ws: string; items: A
   const [busy, setBusy] = useState(false);
   if (loading) return <p className="text-sm text-muted">Loading…</p>;
   if (error) return <p className="text-sm text-danger" role="alert">{messageOf(error)}</p>;
-  if (!items.length) return <PageEmpty icon={GitFork} title="Nothing waits for you">When a workflow asks you to approve a step, it shows here.</PageEmpty>;
+  if (!items.length) return <PageEmpty icon={Waypoints} title="Nothing waits for you">When a workflow asks you to approve a step, it shows here.</PageEmpty>;
   const send = async () => {
     if (!asking || !agentsUrl) return;
     setBusy(true);
