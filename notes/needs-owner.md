@@ -9,7 +9,6 @@ leave it. Push: done for `loamz-data` and `loamz-agents`. OpenAI is enough for n
 1. **Let Agents reach workspace data?** `sp:loamz-agents` is a member now, but has no right to your pipelines or tables, so a workflow's
    pipeline step still answers "not found" until it is given access to what it should reach.
 4. **Catalog tree: show empty groups again?** Hiding them removed the only place the tree showed the MLflow tracking address.
-9. **`loamz-deploy`** has uncommitted changes and one unpushed commit. Commit and push them too?
 
 ## Left on the dev workspace
 The workflow "Example: greet, approve, record" (waiting in Approvals), the tag `prod` on `platform_health`, and the two `ag_*` pipelines

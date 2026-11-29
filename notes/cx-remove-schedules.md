@@ -38,3 +38,9 @@ For the console and browser test, remove schedule CRUD and alert-history request
 - Focused pipeline suite on SQLite. `test result: ok. 10 passed; 0 failed; 10 ignored; 0 measured; 436 filtered out; finished in 0.40s`.
 - Regenerated the API reference and ran its check. `Success: All 216 endpoints verified in docs-site/docs/api/`.
 - The tests exercise dispatch and durable claims. They do not run the new batch job inside gVisor. No browser validation or service lifecycle commands were run.
+
+## Changed in review
+
+- A file claimed by a run that failed, was cancelled or timed out is taken again by the next try (a retry had reported success with nothing loaded). The files of one run now land in one statement.
+- A `job` step also takes `inputs`, `table_writes` and `timeout_s`, which scheduled jobs could.
+- The Python SDK and CLI schedule commands are removed. The console makes one-step pipelines where it made schedules.
