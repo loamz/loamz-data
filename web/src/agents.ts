@@ -114,7 +114,7 @@ export class AgentsError extends Error {
   }
 }
 
-async function agentsFetch<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
+export async function agentsFetch<T>(base: string, path: string, init: RequestInit = {}): Promise<T> {
   const t = await token();
   if (!t) throw new Error("Sign in to continue.");
   const headers = new Headers(init.headers);

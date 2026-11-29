@@ -8,6 +8,7 @@ import {
   Sigma,
   Database,
   FlaskConical,
+  GitFork,
   Workflow,
   LayoutDashboard,
   FolderTree,
@@ -37,6 +38,7 @@ import { Workspace } from "./screens/Workspace";
 import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
+const Workflows = lazy(() => import("./screens/workflows/Workflows").then((m) => ({ default: m.Workflows })));
 const Agents = lazy(() => import("./screens/agents/Agents").then((m) => ({ default: m.Agents })));
 const Serving = lazy(() => import("./screens/serving/Serving").then((m) => ({ default: m.Serving })));
 const Features = lazy(() => import("./screens/features/Features").then((m) => ({ default: m.Features })));
@@ -127,6 +129,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "gateway"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
+    { to: { screen: "workflows", ws, id: null, tab: "steps", run: null }, label: "Workflows", icon: GitFork, active: route.screen === "workflows", show: true, group: "agents" },
     { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
   ];
 
@@ -201,6 +204,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
+                {route.screen === "workflows" && <Workflows ws={ws} id={route.id} tab={route.tab} run={route.run} />}
                 {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}
