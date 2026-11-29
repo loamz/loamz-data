@@ -63,12 +63,18 @@ Lane C: model versions, serving in gVisor and its page, feature store (Feast), k
 Agents page against a real Agents server, Agents on Data's gateway and MCP, governed skills and MCP-server registries, agents held to endpoint access.
 Gates: full-check holds the build lock and builds like it tests; browser test 27/27 on merged main; upgrade drill from the last release (SQLite) passes.
 
+### Done 2026-11-28 in the Agents plan
+P0 (fake pipelines and no-op triggers deleted, placeholders gone, sealing keys can be required) and the first cut of P1 and P2: automations in the Agents repo (schedule, webhook, Data event; each acts as its own Data service principal, a run is started once per event, daily and hourly limits, paused after three failures) and Data's event feed. Merged, focused tests green; the full check and the browser test are still to run. Still to build: the `agent` step in pipelines, the Automations tab (console), more event kinds (alerts, pipeline runs), an audit API in Agents (P3).
+
 ### Now (the Agents plan is `docs/product/agents-enterprise-plan.md`: governed foundation first, then the builder)
 | Owner | Doing | Where |
 |---|---|---|
-| Antigravity | Agents read governed skills and MCP servers, pinned (`tasks/ag-agents-read-registries.md`); then P5, the agent builder with Agents and Automations tabs (`tasks/ag-agent-builder.md`) | `../loamz-agents-registries`, then `web/` only |
+| Antigravity | **Interactive UI with the owner, page by page** (Agents, Automations, then Serving, Knowledge, Connections), `web/` and `docs-site/` only, tests only at the end (`tasks/ag-agent-builder.md` is its direction). `tasks/ag-agents-read-registries.md` is **parked** (not started) until the lead or Codex takes it after P1 | `../loamz-data-ag-ui` |
 | Codex | out until about two hours from 16:30; then P0 secrets and migrations (`tasks/cx-agents-p0.md`) | `../loamz-agents-p0-secrets` |
 | Lead | P0 truth: fake pipelines run, no-op triggers, placeholders, fail-closed resume; then P1 identity for background work | `../loamz-agents-p0` |
+
+### Workflows (`docs/product/workflows-plan.md`, approved 2026-11-28)
+Airflow stays for data pipelines (made cheaper to scale: deferrable step operator plus a triggerer); agent workflows run on the Agents runtime through an engine-neutral definition and an interpreter, behind a load-test gate that can swap in Temporal. Lead: W0 gate and spikes, then W1 to W4. Owner with Antigravity: W5, the canvas, live. Codex when back: W2/W3 parts and W6 deploy.
 
 ### Next, in order
 P1 service principals for automations (lead Data side, Codex Agents side), P2 real triggers and a Data event feed, P3 registry and audit API, P4 traces and evaluation, P5 console beside P0-P2, P6 safety, P7 A2A and MCP 2026-07-28. Lane A items 4 and 5 (Antigravity) wait behind P5.

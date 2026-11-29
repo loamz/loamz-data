@@ -1,4 +1,4 @@
-Owner: Antigravity
+Owner: parked (was Antigravity; not started; the lead reassigns it after P1)
 
 # Agents use the governed skills and MCP servers (repo `../loamz-agents`, branch task/ag-registries, new worktree `../loamz-agents-registries` from main)
 

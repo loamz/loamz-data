@@ -34,6 +34,21 @@ class LoamzEngineSpec(BaseEngineSpec):
             return set(conn.dialect.get_catalog_names(conn))
 
     @classmethod
+    def get_schema_names(cls, inspector: Inspector) -> set[str]:
+        """The schemas of one catalog, by their own names, as Superset asks for them (it then names the catalog on every later call).
+
+        The driver itself answers `catalog.schema` for a connection with no catalog (what a plain SQLAlchemy client wants); Superset would then look for the
+        default catalog's `compute` and not find `system.compute`, so its tree could not open a schema. With no catalog named, give the default catalog's.
+        """
+        with inspector.engine.connect() as conn:
+            names = conn.dialect.get_schema_names(conn)
+            if getattr(conn.connection, "catalog", None):
+                return set(names)
+            default = next(iter(sorted(conn.dialect.get_catalog_names(conn))), None)
+            prefix = f"{default}."
+            return {n[len(prefix) :] for n in names if default and n.startswith(prefix)}
+
+    @classmethod
     def get_default_catalog(cls, database: Database) -> str | None:
         with database.get_inspector() as inspector:
             return next(iter(sorted(cls.get_catalog_names(database, inspector))), None)

@@ -109,6 +109,22 @@ pub async fn put(app: &App, ask: &Ask<'_>, id: &str, path: &str, body: Body) -> 
         "ok",
     )
     .await?;
+    // A file a person or principal put there is something to react to; a run's own output is not.
+    if ask.identity.scope.is_none() {
+        let mut uow = crate::governance::audit::service::Uow::begin(app).await?;
+        uow.event(&crate::governance::audit::service::NewEvent {
+            workspace_id: &entry.workspace_id,
+            org_id: ask.org,
+            kind: "file.arrived",
+            subject_type: "volume",
+            subject_id: &entry.id,
+            subject_name: &target.label,
+            actor: &ask.identity.subject,
+            detail: path,
+        })
+        .await?;
+        uow.commit().await?;
+    }
     Ok(size)
 }
 

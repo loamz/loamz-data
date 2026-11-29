@@ -3352,6 +3352,23 @@ pub async fn complete(app: &App, target: &Target, id: &str, report: Report) -> R
         &report.state,
     )
     .await?;
+    if report.state == "succeeded" || report.state == "failed" {
+        uow.event(&crate::governance::audit::service::NewEvent {
+            workspace_id: &run.workspace_id,
+            org_id: &run.org_id,
+            kind: if report.state == "succeeded" {
+                "run.succeeded"
+            } else {
+                "run.failed"
+            },
+            subject_type: "run",
+            subject_id: &run.id,
+            subject_name: &run.title,
+            actor: &run.on_behalf_of,
+            detail: &run.kind,
+        })
+        .await?;
+    }
     uow.commit().await?;
     app.finished.notify_waiters();
     Ok(())

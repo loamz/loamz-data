@@ -54,11 +54,15 @@ const TOOL: Tool = Tool {
     on_start: "",
 };
 
+/// A viewer is sent to the list of dashboards from every other page, so its menu does not offer them: only Dashboards stays.
+const VIEWER_HIDE: &str = "<style>#main-menu li:has(>[data-menu-id$='-Charts']),#main-menu li:has(>[data-menu-id$='-Datasets']),#main-menu li:has(>[data-menu-id$='-SQL Lab']),#main-menu li:has(>[data-menu-id$='-new-dropdown']){display:none!important}</style>";
+
 /// What the console already gives and Superset must not show a second time: its Settings and theme menus (its logo stays: it is their product;
 /// the person is signed in by the console, and the console's light or dark is the one that counts). And SQL Lab's database choice: a workspace has
 /// exactly one database, so only its catalog and schema are chosen (and compute, by our own picker).
 const HIDE: &str = concat!(
     "<style>",
+    "*{scrollbar-width:thin;scrollbar-color:var(--loamz-border) transparent}",
     "#main-menu li:has(>[data-menu-id$='-settings']),#main-menu li:has(>[data-menu-id$='-theme-sub-menu']),",
     "#main-menu li:has(>[data-menu-id$='-language-submenu']),",
     "[data-test=DatabaseSelector]>button:first-child,[data-test=DatabaseSelector]>button:first-child+[data-test=right],",
@@ -77,13 +81,24 @@ const HIDE: &str = concat!(
     ".ant-tabs-card>.ant-tabs-nav .ant-tabs-tab-active,.antd5-tabs-card>.antd5-tabs-nav .antd5-tabs-tab-active,[role='tab'][aria-selected='true']{background-color:color-mix(in srgb,var(--loamz-accent) 12%,var(--loamz-card))!important;border-color:var(--loamz-border)!important}",
     ".ant-tabs-card>.ant-tabs-nav .ant-tabs-tab-active *,.antd5-tabs-card>.antd5-tabs-nav .antd5-tabs-tab-active *,[role='tab'][aria-selected='true'],[role='tab'][aria-selected='true'] *{color:var(--loamz-text)!important}",
     "a{color:var(--loamz-text)}td a:hover{text-decoration:underline}",
-    "button:not([class*='primary']):not(:disabled),button:not([class*='primary']):not(:disabled) svg,[role='button']:not([class*='primary']):not(:disabled),[role='button']:not([class*='primary']):not(:disabled) svg{background-color:var(--loamz-card)!important;color:var(--loamz-text)!important;border-color:var(--loamz-border)!important}",
-    "button[class*='primary']:not(:disabled),[class*='btn-primary']:not(:disabled){background-color:var(--loamz-accent-2)!important;border-color:var(--loamz-accent-2)!important}",
-    "html[data-loamz-dark='1'] button[class*='primary']:not(:disabled),html[data-loamz-dark='1'] button[class*='primary']:not(:disabled) *,html[data-loamz-dark='1'] [class*='btn-primary']:not(:disabled),html[data-loamz-dark='1'] [class*='btn-primary']:not(:disabled) *{color:var(--loamz-background)!important}",
-    "html:not([data-loamz-dark='1']) button[class*='primary']:not(:disabled),html:not([data-loamz-dark='1']) button[class*='primary']:not(:disabled) *,html:not([data-loamz-dark='1']) [class*='btn-primary']:not(:disabled),html:not([data-loamz-dark='1']) [class*='btn-primary']:not(:disabled) *{color:var(--loamz-text)!important}",
+    // A selected menu item (Favorite | Mine | All) is already the violet; the tab inside it must not add a second box of card colour over it.
+    ".ant-menu-item [role='tab'][aria-selected='true'],.antd5-menu-item [role='tab'][aria-selected='true'],.ant-menu-item-selected [role='tab'],.antd5-menu-item-selected [role='tab']{background-color:transparent!important;border-color:transparent!important}",
     "[data-test='TableSelector'] *,[data-test='DatabaseSelector'] *,[class*='select-disabled'],[class*='select-disabled'] *{opacity:1!important}",
     "[data-test='TableSelector'] [class*='placeholder'],[class*='select-selection-placeholder'],[class*='Select'] [class*='placeholder'],input::placeholder{color:var(--loamz-muted)!important;opacity:1!important}",
-    "</style>"
+    "</style>",
+    // SQL Lab opens with no query tab, and with none its catalog and schema selectors are disabled or not drawn at all: open the first tab for the person
+    // (once, when the page has just loaded and nothing is selectable yet).
+    // SQL Lab opened with no catalog writes `FROM schema.table`, which Data refuses (it needs `catalog.schema.table`): open it on the person's first catalog,
+    // theirs before the system ones, by Superset's own start-up parameters.
+    "<script>(function(){if(location.pathname.indexOf('/sqllab')<0)return;var p=new URLSearchParams(location.search);if(p.get('catalog'))return;",
+    "var api='/superset-ui/api/v1/database/';fetch(api+'?q=(filters:!((col:database_name,opr:neq,value:examples)))',{credentials:'include'}).then(function(r){return r.json()}).then(function(j){",
+    "var d=(j.result||[])[0];if(!d)return;return fetch(api+d.id+'/catalogs/',{credentials:'include'}).then(function(r){return r.json()}).then(function(c){",
+    "var rank=function(x){return x==='system'||x==='workspace'?1:0};var l=(c.result||[]).slice().sort(function(a,b){return rank(a)-rank(b)||(a<b?-1:1)});if(!l.length)return;",
+    "p.set('dbid',d.id);p.set('catalog',l[0]);location.replace(location.pathname+'?'+p.toString())})}).catch(function(){})})();</script>",
+    "<script>(function(){if(location.pathname.indexOf('/sqllab')<0)return;var n=0;var t=setInterval(function(){n++;if(n>60){clearInterval(t);return}",
+    "var l=document.querySelector('[data-test=sql-editor-left-bar]');if(!l)return;",
+    "if(l.querySelector('[data-test=DatabaseSelector] button:not(:disabled)')){clearInterval(t);return}",
+    "var a=document.querySelector('[aria-label=\"Add a new tab\"],.ant-tabs-nav-add,[data-test=add-tab-icon]');if(a){a.click();clearInterval(t)}},500)})();</script>"
 );
 
 /// The person every service call to Superset is made as: it holds Superset's administrator role and only this server can sign for it.
@@ -551,7 +566,15 @@ async fn through(
             status,
             String::from_utf8_lossy(&bytes).replacen(
                 "</head>",
-                &format!("{HIDE}{}</head>", tool_door::bridge(&TOOL)),
+                &format!(
+                    "{HIDE}{}{}</head>",
+                    if role == Role::Viewer {
+                        VIEWER_HIDE
+                    } else {
+                        ""
+                    },
+                    tool_door::bridge(&TOOL)
+                ),
                 1,
             ),
         )

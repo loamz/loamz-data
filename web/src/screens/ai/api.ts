@@ -29,12 +29,6 @@ export async function getExperiment(ws: string, name: string) {
   );
 }
 
-/** The id of an experiment the person can see (MLflow's Playground opens inside one), or null when there is none. */
-export async function firstExperiment(ws: string): Promise<string | null> {
-  const found = await json<{ experiments?: { experiment_id: string }[] }>(ws, "POST", "api/2.0/mlflow/experiments/search", {}, { max_results: 1, view_type: "ACTIVE_ONLY" });
-  return found.experiments?.[0]?.experiment_id ?? null;
-}
-
 export async function registryDetails(ws: string, name: string) {
   const [model, versions] = await Promise.all([
     json<unknown>(ws, "GET", "api/2.0/mlflow/registered-models/get", { name }),

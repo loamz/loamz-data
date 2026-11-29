@@ -2,7 +2,7 @@
 # Starts Airflow the way Loamz runs it (proposal 0014): our access manager (deploy/airflow) believes only the token the Data server signs, the one
 # Dag folder holds the files the server writes, and its steps are all `LoamzStep`, which asks the Data server what to run. Sourced by dev.sh and
 # e2e-run.sh.
-#   airflow_start <folder> <port> <data server url>   starts the api server, the Dag processor and the scheduler; sets AIRFLOW_PID
+#   airflow_start <folder> <port> <data server url>   starts the api server, the Dag processor, the scheduler and the triggerer; sets AIRFLOW_PID
 # The folder keeps: key (signs people's session), step.key (the operator's), dags/ (what the server writes), and Airflow's own state.
 # Needs ~/.cache/loamz/airflow-venv (uv venv --python 3.12; uv pip install apache-airflow==3.4.0 with that release's constraints file).
 airflow_start() {
@@ -25,7 +25,7 @@ airflow_start() {
     export LOAMZ_STEP_KEY
     LOAMZ_STEP_KEY=$(cat "$dir/step.key")
     airflow db migrate >"$dir/migrate.log" 2>&1
-    setsid sh -c 'airflow dag-processor & airflow scheduler & exec airflow api-server' >"$dir/airflow.log" 2>&1 &
+    setsid sh -c 'airflow dag-processor & airflow scheduler & airflow triggerer & exec airflow api-server' >"$dir/airflow.log" 2>&1 &
     echo $! >"$dir/pid"
   )
   AIRFLOW_PID=$(cat "$dir/pid")

@@ -12,6 +12,8 @@ use super::{
 };
 use crate::kernel::{error::Result, now_ms, state::App};
 
+pub use super::store::NewEvent;
+
 /// One unit of work: a transaction, and the right to extend the audit chains. With `SQLite` the pool has one connection,
 /// so while this is alive all reads and writes must go through [`Uow::tx`]; read what you need first, then begin.
 pub struct Uow<'a> {
@@ -84,6 +86,17 @@ impl<'a> Uow<'a> {
         };
         e.hash = hash(&e);
         store::insert(&mut *self.tx, &e).await
+    }
+
+    /// Records that something happened in a workspace, inside this unit of work, for what reacts to it (an automation's event feed). It is not an
+    /// audit entry (those are the chain): who may read it is decided when it is read, by what they may see.
+    ///
+    /// # Errors
+    /// The database could not be written.
+    pub async fn event(&mut self, e: &NewEvent<'_>) -> Result<()> {
+        let now = now_ms();
+        store::prune_events(&mut *self.tx, e.workspace_id, now - store::EVENT_KEEP_MS).await?;
+        store::insert_event(&mut *self.tx, e, now).await
     }
 
     /// # Errors

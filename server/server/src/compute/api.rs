@@ -560,6 +560,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .merge(super::secrets::routes())
         .merge(super::connections::api::routes())
+        .merge(super::events::routes())
         .get("/api/v1/workspaces/{ws}/compute/targets", list_targets)
         .get("/api/v1/workspaces/{ws}/compute/providers", providers)
         .get("/api/v1/workspaces/{ws}/quota", get_quota)

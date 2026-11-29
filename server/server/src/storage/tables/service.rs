@@ -589,6 +589,17 @@ pub async fn commit(
         "ok",
     )
     .await?;
+    uow.event(&crate::governance::audit::service::NewEvent {
+        workspace_id: &entry.workspace_id,
+        org_id: ask.org,
+        kind: "table.committed",
+        subject_type: "table",
+        subject_id: &entry.id,
+        subject_name: &target.label,
+        actor: &ask.identity.subject,
+        detail: "",
+    })
+    .await?;
     uow.commit().await?;
     publish_hint(app, &entry.folder, &rel).await;
     Ok((
