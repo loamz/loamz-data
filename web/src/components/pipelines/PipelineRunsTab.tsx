@@ -211,10 +211,10 @@ export function PipelineRunsTab({
           className="relative"
           onMouseLeave={() => setHover(null)}
         >
-          <div className="overflow-x-auto pb-2">
+          <div className="flex justify-end overflow-x-auto pb-2">
             <div
-              className="inline-grid items-end gap-x-1.5"
-              style={{ gridTemplateColumns: `160px repeat(${gridRuns.length}, 20px)` }}
+              className="inline-grid items-end gap-x-2"
+              style={{ gridTemplateColumns: `160px repeat(${gridRuns.length}, 22px)` }}
             >
               {/* Date ticks on top (Databricks style) */}
               <div className="pb-1.5 pr-3 text-2xs font-medium text-muted">Run total duration</div>
@@ -240,8 +240,8 @@ export function PipelineRunsTab({
               </div>
 
               <div
-                className="relative col-span-full col-start-2 grid h-24 items-end gap-x-1.5 border-b border-border pb-1"
-                style={{ gridTemplateColumns: `repeat(${gridRuns.length}, 20px)` }}
+                className="relative col-span-full col-start-2 grid h-24 items-end gap-x-2 border-b border-border pb-1"
+                style={{ gridTemplateColumns: `repeat(${gridRuns.length}, 22px)` }}
               >
                 {medianPct !== null && (
                   <div
@@ -293,7 +293,7 @@ export function PipelineRunsTab({
                             onMouseEnter={(e) => showHover(e, run, stepRun)}
                             onClick={() => {
                               setSelectedRunId(run.id);
-                              if (state === "failed") {
+                              if (state === "failed" || state === "upstream_failed") {
                                 setSelectedFailed({ run, step: stepRun });
                               } else if (stepRun.loamz_run_id) {
                                 go({ screen: "run", ws, id: stepRun.loamz_run_id });
@@ -443,17 +443,19 @@ export function PipelineRunsTab({
           </div>
         ) : (
           <div className="divide-y divide-border border-t border-border">
-            {runs.map((run) => {
+            {runs.map((run, idx) => {
               const isExpanded = expandedRunIds.has(run.id);
               const isSelected = selectedRunId === run.id;
+              const runNum = runs.length - idx;
+              const paramCount = run.params ? Object.keys(run.params).length : 0;
 
               return (
                 <div key={run.id} className={isSelected ? "bg-card/60" : ""}>
                   <div
                     onClick={() => toggleExpand(run.id)}
-                    className="flex cursor-pointer items-center justify-between px-2 py-3 hover:bg-card-hover/60 text-xs transition-colors"
+                    className="flex h-10 cursor-pointer items-center justify-between px-2 hover:bg-card-hover/60 text-xs transition-colors"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
                       <button
                         type="button"
                         aria-label={isExpanded ? "Collapse" : "Expand"}
@@ -466,13 +468,20 @@ export function PipelineRunsTab({
                         {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                       </button>
                       <PipelineStatusBadge state={run.state} />
-                      <span className="font-medium text-foreground">{formatDateTime(run.started_ms)}</span>
-                      <span className="font-mono text-2xs text-muted">{shortId(run.id)}</span>
-                      <span className="text-muted">· {formatTrigger(run.trigger)}</span>
+                      <span className="font-medium text-foreground whitespace-nowrap">{formatDateTime(run.started_ms)}</span>
+                      <span className="font-mono text-2xs text-muted whitespace-nowrap">#{runNum}</span>
+                      <span className="text-muted whitespace-nowrap">· {formatTrigger(run.trigger)}</span>
+                      {paramCount > 0 && (
+                        <span className="rounded border border-border px-1.5 py-0.5 text-2xs text-muted">
+                          {paramCount} {paramCount === 1 ? "param" : "params"}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-6">
-                      <span className="text-muted">{when(run.started_ms)}</span>
+                      <span className="text-muted whitespace-nowrap" title={formatDateTime(run.started_ms)}>
+                        {when(run.started_ms)}
+                      </span>
                       <span className="font-mono text-foreground min-w-[60px] text-right">
                         {run.duration_ms >= 0 ? span(run.duration_ms) : "—"}
                       </span>

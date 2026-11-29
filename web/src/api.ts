@@ -641,6 +641,7 @@ export interface PipelineSummary {
   state?: PipelineLifecycleState;
   steps: number;
   last_run: PipelineLastRun | null;
+  recent_runs?: PipelineLastRun[];
   next_run_ms: number | null;
 }
 

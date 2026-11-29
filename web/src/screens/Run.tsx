@@ -101,8 +101,8 @@ export function Run({ ws, id }: { ws: string; id: string }) {
         { label: scheduleLoad.data?.name ?? "Job", onClick: () => go({ screen: "job", ws, id: r.schedule_id! }) },
       ]
     : r.kind === "job"
-      ? [{ label: "Runs", onClick: () => go({ screen: "runs", ws }) }]
-      : [{ label: "SQL editor", onClick: () => go({ screen: "dashboards", ws, to: "sqllab/" }) }];
+      ? [{ label: "Pipelines", onClick: () => (window.history.length > 1 ? history.back() : go({ screen: "pipelines", ws })) }]
+      : [{ label: "Analytics", onClick: () => go({ screen: "dashboards", ws, to: "sqllab/" }) }];
 
   const isImport = isImportJob(r.spec?.script);
   const importInfo = isImport ? parseImportJob(r.spec?.script ?? "", r.stdout, r.title) : null;
