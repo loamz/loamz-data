@@ -156,12 +156,4 @@ class FakeServer:
             state = self.run_states[min(self._reads, len(self.run_states) - 1)]
             self._reads += 1
             return httpx.Response(200, json=self._run(state))
-        if path == f"{base}/schedules" and method == "GET":
-            return httpx.Response(200, json={"items": [{"id": "ssssssss-0000-0000-0000-000000000001", "name": "nightly", "state": "active", "cadence": "Every day at 02:00 UTC", "owner": "ana-sub", "next_run_ms": 5, "definition": {"kind": "sql"}}]})
-        if path == f"{base}/schedules" and method == "POST":
-            return httpx.Response(201, json={"id": "ssssssss-0000-0000-0000-000000000002", "name": body.get("name"), "state": "active"})
-        if path.startswith(f"{base}/schedules/") and path.endswith("/run"):
-            return httpx.Response(202, json=self._run("queued"))
-        if path.startswith(f"{base}/schedules/"):
-            return httpx.Response(204)
         return httpx.Response(404, json={"title": "Not Found", "status": 404, "detail": f"{method} {path}"})

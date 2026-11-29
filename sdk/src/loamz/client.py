@@ -16,7 +16,6 @@ from loamz.models import (
     Compute,
     Me,
     Run,
-    Schedule,
     Securable,
     TableDescription,
     Workspace,
@@ -191,7 +190,7 @@ class RunHandle:
 
 
 class WorkspaceHandle:
-    """Scoped workspace operations: catalogs, tables, compute, SQL, runs and schedules."""
+    """Scoped workspace operations: catalogs, tables, compute, SQL and runs."""
 
     def __init__(
         self,
@@ -446,7 +445,7 @@ class WorkspaceHandle:
         memory_mb: int | None,
         cpu_millis: int | None,
     ) -> JsonObject:
-        """The body of a job (a run, or a schedule's `job`)."""
+        """The body of a job (a run)."""
         job: JsonObject = {}
         name = title
         if file is not None:
@@ -539,78 +538,6 @@ class WorkspaceHandle:
     def secret_names(self) -> list[str]:
         """The names of the workspace's secrets for jobs (never their values; admins save them in the console)."""
         return [text(item, "name") for item in items(self.client._send("GET", self._path("/run-secrets")))]
-
-    # ---- schedules --------------------------------------------------------------------------------------------------------
-
-    def schedules(self) -> list[Schedule]:
-        """Your schedules (everyone's for a workspace admin)."""
-        return [Schedule.from_dict(i) for i in items(self.client._send("GET", self._path("/schedules")))]
-
-    def schedule(
-        self,
-        name: str,
-        *,
-        cron: str | None = None,
-        every: int | None = None,
-        sql: str | None = None,
-        file: str | Path | tuple[str, str] | None = None,
-        script: str | None = None,
-        compute: str | None = None,
-        python_path: Sequence[str | tuple[str, str]] = (),
-        inputs: Sequence[str] = (),
-        reads: Sequence[str] = (),
-        output: str | None = None,
-        table_writes: Sequence[str] = (),
-        secrets: Sequence[str] = (),
-        timeout_s: int | None = None,
-    ) -> Schedule:
-        """Run a SQL statement, or a Python file or script, on a timetable: a UTC ``cron`` or every ``every`` seconds (60 or more).
-
-        A SQL schedule is placed by the server (it has no compute setting); a job takes ``compute`` like :meth:`run`.
-        """
-        if (cron is None) == (every is None):
-            raise ValueError("give a cron expression or every=<seconds>, not both and not neither")
-        if sql is not None and (file is not None or script is not None):
-            raise ValueError("give a SQL statement or a file or script, not both")
-        body: JsonObject = {"name": name}
-        if cron is not None:
-            body["cron"] = cron
-        if every is not None:
-            body["interval_seconds"] = every
-        if sql is not None:
-            if compute is not None:
-                raise ValueError("a SQL schedule has no compute setting; the server places it")
-            body["sql"] = sql
-        else:
-            body["job"] = self._job(
-                file,
-                script,
-                compute=compute,
-                python_path=python_path,
-                inputs=inputs,
-                reads=reads,
-                output=output,
-                table_writes=table_writes,
-                secrets=secrets,
-                title=name,
-                timeout_s=timeout_s,
-                memory_mb=None,
-                cpu_millis=None,
-            )
-        return Schedule.from_dict(obj(self.client._send("POST", self._path("/schedules"), json=body)))
-
-    def pause_schedule(self, schedule_id: str) -> None:
-        self.client._send("PUT", self._path(f"/schedules/{schedule_id}/pause"), json={})
-
-    def resume_schedule(self, schedule_id: str) -> None:
-        self.client._send("PUT", self._path(f"/schedules/{schedule_id}/resume"), json={})
-
-    def run_schedule(self, schedule_id: str) -> RunHandle:
-        """Fire a schedule now, once."""
-        return RunHandle(self, Run.from_dict(obj(self.client._send("POST", self._path(f"/schedules/{schedule_id}/run"), json={}))))
-
-    def delete_schedule(self, schedule_id: str) -> None:
-        self.client._send("DELETE", self._path(f"/schedules/{schedule_id}"))
 
     # ---- data in ----------------------------------------------------------------------------------------------------------
 

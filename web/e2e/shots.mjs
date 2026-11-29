@@ -50,8 +50,6 @@ const trips = nycMain ? ((await get(`/securables?parent_id=${nycMain.id}`))?.ite
 const runs = (await get("/runs"))?.items ?? [];
 const failed = runs.find((r) => r.state === "failed");
 const ok = runs.find((r) => r.state === "succeeded");
-const schedules = (await get("/schedules"))?.items ?? [];
-const sch = schedules[0];
 const experiments = (await get(`/securables?parent_id=${nycMain?.id}`))?.items?.filter((s) => s.kind === "experiment") ?? [];
 
 const pages = [
@@ -65,7 +63,6 @@ const pages = [
   ["10-runs", "/runs"],
   ...(ok ? [["11-run-ok", `/runs/${ok.id}`]] : []),
   ...(failed ? [["12-run-failed", `/runs/${failed.id}`]] : []),
-  ...(sch ? [["13-job-detail", `/jobs/${sch.id}`]] : []),
   ["14-experiments", "/experiments"],
   ...(experiments[0] ? [["15-experiment", `/mlflow/experiments/${experiments[0].id}`]] : []),
   ["16-models", "/models"],

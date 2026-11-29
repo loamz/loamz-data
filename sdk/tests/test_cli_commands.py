@@ -90,19 +90,6 @@ def test_describe(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["describe", "trips"]) == 1
 
 
-def test_schedule_commands(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["schedule", "ls"]) == 0
-    assert "nightly" in capsys.readouterr().out
-    assert cli.main(["schedule", "create", "nightly", "--cron", "0 2 * * *", "--sql", "SELECT 1"]) == 0
-    assert fake.last("POST", "/schedules").body["sql"] == "SELECT 1"
-    sid = "ssssssss-0000-0000-0000-000000000001"
-    for verb in ("pause", "resume", "run", "rm"):
-        assert cli.main(["schedule", verb, sid]) == 0
-    capsys.readouterr()
-    assert cli.main(["schedule", "create", "bad", "--sql", "SELECT 1"]) == 1  # no timetable
-    assert "cron" in capsys.readouterr().err
-
-
 def test_errors_are_a_message_not_a_traceback(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["compute", "start", "nope"]) == 1
     assert "not found" in capsys.readouterr().err.lower()

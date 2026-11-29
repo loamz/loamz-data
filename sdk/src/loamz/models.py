@@ -148,8 +148,6 @@ class Run:
     stderr: str = ""
     queued_ms: int = -1
     run_ms: int = -1
-    launched: str = ""
-    schedule_id: str = ""
     columns: list[str] = field(default_factory=list)
     rows: list[list[object]] = field(default_factory=list)
 
@@ -176,39 +174,8 @@ class Run:
             stderr=text(data, "stderr"),
             queued_ms=integer(data, "queued_ms", -1),
             run_ms=integer(data, "run_ms", -1),
-            launched=text(data, "launched"),
-            schedule_id=text(data, "schedule_id"),
             columns=[text(c, "name") if isinstance(c, dict) else str(c) for c in _list(result.get("columns"))],
             rows=[list(r) for r in _list(result.get("rows")) if isinstance(r, list)],
-        )
-
-
-@dataclass
-class Schedule:
-    id: str
-    name: str
-    state: str
-    cadence: str = ""
-    cadence_kind: str = ""
-    next_run_ms: int = 0
-    owner: str = ""
-    last_error: str = ""
-    created_ms: int = 0
-    definition: JsonObject = field(default_factory=dict)
-
-    @classmethod
-    def from_dict(cls, data: JsonObject) -> Schedule:
-        return cls(
-            id=text(data, "id"),
-            name=text(data, "name"),
-            state=text(data, "state"),
-            cadence=text(data, "cadence"),
-            cadence_kind=text(data, "cadence_kind"),
-            next_run_ms=integer(data, "next_run_ms"),
-            owner=text(data, "owner"),
-            last_error=text(data, "last_error"),
-            created_ms=integer(data, "created_ms"),
-            definition=obj(data.get("definition")),
         )
 
 

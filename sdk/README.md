@@ -56,11 +56,6 @@ loamz runs --state failed
 loamz logs RUN_ID
 loamz cancel RUN_ID
 
-# Schedules
-loamz schedule ls
-loamz schedule create nightly --cron "0 2 * * *" --sql "SELECT count(*) FROM nyc.main.trips"
-loamz schedule create daily-etl --every 3600 --file nyc.main.code:etl/daily.py --compute this-machine --output nyc.main.results
-loamz schedule pause|resume|run|rm SCHEDULE_ID
 ```
 
 `loamz run --follow` waits, prints what the file printed, and exits 1 if the run did not succeed.
@@ -106,10 +101,6 @@ run = handle.result()                              # raises LoamzError if it did
 print(run.stdout)
 for r in ws.runs(state="failed", limit=10):
     print(r.id, r.title, r.error)
-
-# Schedules
-ws.schedule("nightly", cron="0 2 * * *", sql="SELECT count(*) FROM nyc.main.trips")
-ws.schedule("hourly-etl", every=3600, file="nyc.main.code:etl/daily.py", compute="this-machine", output="nyc.main.results")
 
 # What a table is
 print(ws.table("nyc.main.trips").describe())

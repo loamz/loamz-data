@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from loamz.client import Client, RunHandle, WorkspaceHandle
-from loamz.models import Compute, Me, Run, Schedule, TableDescription
+from loamz.models import Compute, Me, Run, TableDescription
 from loamz.sql import Rows
 
 
@@ -98,9 +98,6 @@ class Session:
 
     def runs(self, *, kind: str | None = None, state: str | None = None, limit: int = 50) -> list[Run]:
         return self.handle.runs(kind=kind, state=state, limit=limit)
-
-    def schedules(self) -> list[Schedule]:
-        return self.handle.schedules()
 
     def describe(self, full_name: str) -> TableDescription:
         return self.handle.describe(full_name)

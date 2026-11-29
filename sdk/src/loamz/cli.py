@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from loamz._json import JsonObject
 from loamz.client import Client, RunHandle, WorkspaceHandle
 from loamz.errors import LoamzError
-from loamz.models import Compute, Run, Schedule
+from loamz.models import Compute, Run
 
 
 def _format_table(headers: list[str], rows: Sequence[Sequence[object]]) -> str:
@@ -54,13 +54,7 @@ def _run_json(r: Run) -> JsonObject:
         "title": r.title,
         "error": r.error,
         "run_ms": r.run_ms,
-        "launched": r.launched,
-        "schedule_id": r.schedule_id,
     }
-
-
-def _schedule_row(s: Schedule) -> list[str]:
-    return [s.id, s.name, s.state, s.cadence, s.owner]
 
 
 def _print_logs(run: Run) -> None:
@@ -83,7 +77,7 @@ def _follow(handle: RunHandle, timeout: float) -> int:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="loamz",
-        description="Loamz Data CLI: inspect catalogs, run queries and jobs, manage compute and schedules, check identity.",
+        description="Loamz Data CLI: inspect catalogs, run queries and jobs, manage compute, check identity.",
     )
     parser.add_argument("--url", default=None, help="Base URL of Loamz Data API (default: LOAMZ_URL or http://127.0.0.1:8020)")
     parser.add_argument("--token", default=None, help="Bearer token (default: LOAMZ_TOKEN, or the file LOAMZ_TOKEN_FILE)")
@@ -146,23 +140,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("cancel", parents=[common], help="Stop a run")
     p.add_argument("run_id", help="The run's id")
-
-    p = sub.add_parser("schedule", parents=[common], help="List, create, pause, resume, fire or delete schedules")
-    ssub = p.add_subparsers(dest="schedule_command", required=True)
-    sp = ssub.add_parser("ls", parents=[common], help="List schedules")
-    sp.add_argument("--json", action="store_true", help="Output as JSON")
-    sp = ssub.add_parser("create", parents=[common], help="Schedule a SQL statement or a Python file")
-    sp.add_argument("name", help="A name for the schedule")
-    sp.add_argument("--cron", default=None, help="A UTC cron expression, such as '0 2 * * *'")
-    sp.add_argument("--every", type=int, default=None, metavar="SECONDS", help="Or every this many seconds (60 or more)")
-    sp.add_argument("--sql", default=None, help="The SQL statement to run")
-    sp.add_argument("--file", default=None, help="A file on this machine, or catalog.schema.volume:path/to/file.py")
-    sp.add_argument("--compute", "-c", default=None, help="Compute for a file job (default: LOAMZ_COMPUTE)")
-    sp.add_argument("--python-path", action="append", default=[], metavar="VOLUME:FOLDER", help="A folder the code may import from, such as workspace.files.shared:common (repeat)")
-    sp.add_argument("--output", default=None, metavar="VOLUME", help="The volume the code's /workspace is saved to")
-    for verb in ("pause", "resume", "run", "rm"):
-        sp = ssub.add_parser(verb, parents=[common], help={"rm": "Delete a schedule"}.get(verb, f"{verb.capitalize()} a schedule"))
-        sp.add_argument("schedule_id", help="The schedule's id")
 
     p = sub.add_parser("secrets", parents=[common], help="List the workspace's secrets for jobs (names only; admins save them in the console)")
     p.add_argument("--json", action="store_true", help="Output as JSON")
@@ -337,40 +314,6 @@ def _command(args: argparse.Namespace, client: Client) -> int:
     if args.command == "cancel":
         run = ws.cancel(args.run_id)
         print(f"run {run.id} {run.state}")
-        return 0
-
-    if args.command == "schedule":
-        verb = args.schedule_command
-        if verb == "ls":
-            found = ws.schedules()
-            if args.json:
-                _print_json([{"id": s.id, "name": s.name, "state": s.state, "cadence": s.cadence} for s in found])
-            else:
-                print(_format_table(["ID", "Name", "State", "Cadence", "Owner"], [_schedule_row(s) for s in found]))
-        elif verb == "create":
-            made = ws.schedule(
-                args.name,
-                cron=args.cron,
-                every=args.every,
-                sql=args.sql,
-                file=args.file,
-                compute=args.compute,
-                python_path=args.python_path,
-                output=args.output,
-            )
-            print(f"schedule {made.id} {made.name} {made.state}")
-        elif verb == "pause":
-            ws.pause_schedule(args.schedule_id)
-            print("paused")
-        elif verb == "resume":
-            ws.resume_schedule(args.schedule_id)
-            print("resumed")
-        elif verb == "run":
-            fired = ws.run_schedule(args.schedule_id)
-            print(f"run {fired.id} {fired.state}")
-        else:
-            ws.delete_schedule(args.schedule_id)
-            print("deleted")
         return 0
 
     if args.command == "import-volume":
