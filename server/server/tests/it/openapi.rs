@@ -63,3 +63,67 @@ fn no_operation_is_written_by_hand() {
         left.len()
     );
 }
+
+#[test]
+fn every_name_in_a_path_is_a_declared_path_parameter_and_every_reference_resolves() {
+    let doc = serde_json::to_value(generated()).expect("the document is JSON");
+    let mut problems = vec![];
+    for (path, item) in doc["paths"].as_object().expect("paths") {
+        let in_path: BTreeSet<&str> = path
+            .split('{')
+            .skip(1)
+            .filter_map(|rest| rest.split('}').next())
+            .collect();
+        for (method, op) in item.as_object().expect("a path item") {
+            let declared: BTreeSet<&str> = op["parameters"]
+                .as_array()
+                .map(|all| {
+                    all.iter()
+                        .filter(|p| p["in"] == "path")
+                        .filter_map(|p| p["name"].as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if declared != in_path {
+                problems.push(format!(
+                    "{} {path}: the path names {in_path:?} but the path parameters are {declared:?}",
+                    method.to_uppercase()
+                ));
+            }
+        }
+    }
+    let known: BTreeSet<&str> = doc["components"]["schemas"]
+        .as_object()
+        .expect("schemas")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut refs = BTreeSet::new();
+    collect_refs(&doc, &mut refs);
+    for r in refs {
+        if let Some(name) = r.strip_prefix("#/components/schemas/")
+            && !known.contains(name)
+        {
+            problems.push(format!("{r} is used but not defined"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn collect_refs(value: &serde_json::Value, found: &mut BTreeSet<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, v) in map {
+                if key == "$ref"
+                    && let Some(r) = v.as_str()
+                {
+                    found.insert(r.to_owned());
+                } else {
+                    collect_refs(v, found);
+                }
+            }
+        }
+        serde_json::Value::Array(all) => all.iter().for_each(|v| collect_refs(v, found)),
+        _ => {}
+    }
+}

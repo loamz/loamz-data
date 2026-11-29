@@ -16,6 +16,7 @@ paths:
       - system
       summary: The process is up.
       operationId: system_healthz
+      parameters: []
       responses:
         '200':
           description: OK
@@ -31,6 +32,7 @@ paths:
       - metrics
       summary: What the server says about itself for a monitoring system (Prometheus text). Needs the scrape token; without one configured there is no such route.
       operationId: metrics_scrape
+      parameters: []
       responses:
         '200':
           description: Request counts and times, and the runs waiting and running
@@ -56,6 +58,7 @@ paths:
       - system
       summary: The database answers.
       operationId: system_readyz
+      parameters: []
       responses:
         '200':
           description: OK
@@ -78,6 +81,7 @@ paths:
       summary: Who the token says the caller is, their organizations (including their own space) and the workspaces they can open.
       description: A person's own space and a workspace in it are made on first use.
       operationId: me_get
+      parameters: []
       responses:
         '200':
           description: The caller.
@@ -98,6 +102,7 @@ paths:
       summary: Make an organization and its first admin. Only the installation's admin (the Keycloak role `platform-admin`) can.
       description: The first admin is made in the directory if new, with a temporary password shown once in the answer; they must change it at their first sign-in. Asking again for an organization that exists is a conflict.
       operationId: orgs_create
+      parameters: []
       requestBody:
         content:
           application/json:
@@ -4479,6 +4484,7 @@ paths:
       summary: The sign-in token exchange, done by the server for the browser.
       description: 'Every workspace is its own website, and the identity provider only lets exact addresses call its token endpoint from a page. The page asks its own server, which asks the identity provider directly. Only `authorization_code` (with `code`, `redirect_uri`, `code_verifier`) and `refresh_token` pass, always as the `loamz-data` client. Needs no token: it is how a page gets one.'
       operationId: system_token
+      parameters: []
       requestBody:
         content:
           application/json:
@@ -4519,8 +4525,9 @@ paths:
       summary: Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.
       operationId: compute_start
       parameters:
-      - name: org
+      - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
@@ -4569,8 +4576,9 @@ paths:
       summary: Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.
       operationId: compute_stop
       parameters:
-      - name: org
+      - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
@@ -6596,6 +6604,12 @@ paths:
       summary: List pipelines in a workspace with their overview status
       description: 'Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `tags` are the definition''s labels (at most 10, each 1 to 40 of a-z, 0-9, `-_.:`); `failed_runs_24h` counts its runs that failed in the last 24 hours; `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).'
       operationId: pipelines_list_pipelines
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: Pipelines list
@@ -6609,6 +6623,17 @@ paths:
       - pipelines
       summary: List runs of a pipeline with step details
       operationId: pipelines_list_pipeline_runs
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: Pipeline runs
@@ -6622,6 +6647,17 @@ paths:
       summary: Trigger a pipeline run
       description: 'Needs EXECUTE. The body may give `params` (`{"params": {"day": "2026-11-28"}}`); every parameter without a default must be given, and values are checked against their types (400 says which). Runs started this way have trigger `api`.'
       operationId: pipelines_trigger_pipeline
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -6655,6 +6691,17 @@ paths:
       summary: Run a scheduled pipeline for past periods
       description: 'Needs EXECUTE. One run for each period the schedule would have run between `from` and `to` (at most 100 runs); the runs show with trigger `backfill`. A pipeline with no schedule has no periods: 409.'
       operationId: pipelines_backfill_pipeline
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -6698,6 +6745,22 @@ paths:
       - pipelines
       summary: Cancel a pipeline run
       operationId: pipelines_cancel_pipeline_run
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '204':
           description: Run cancelled
@@ -6707,6 +6770,27 @@ paths:
       - pipelines
       summary: Retry a pipeline step
       operationId: pipelines_retry_step
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: step
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '204':
           description: Step retried
@@ -6716,6 +6800,17 @@ paths:
       - pipelines
       summary: Pause a pipeline
       operationId: pipelines_pause_pipeline
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '204':
           description: Pipeline paused
@@ -6725,6 +6820,17 @@ paths:
       - pipelines
       summary: Resume a pipeline
       operationId: pipelines_resume_pipeline
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '204':
           description: Pipeline resumed
@@ -7153,6 +7259,12 @@ paths:
       - features
       summary: List the feature views the caller has SELECT on.
       operationId: features_list
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: 'Visible views: id, name, definition (the connection name only with MODIFY), last_materialized_ms'
@@ -7180,6 +7292,17 @@ paths:
       summary: Read a feature view and how much its online store holds. Requires SELECT.
       description: store.state is none (not online), ready (entities and written_ms say what it holds) or unreachable.
       operationId: features_get
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: The view
@@ -7199,6 +7322,17 @@ paths:
       summary: Replace a feature view's definition. Requires MODIFY, and SELECT on the source table.
       description: Values already in the online store are removed when the keys, the connection or online change, so nothing stale is served.
       operationId: features_put
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -7239,6 +7373,17 @@ paths:
       - features
       summary: The jobs that materialized or read a feature view, newest first. Requires SELECT.
       operationId: features_history
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: run_id, op (materialize or historical), state, times and rows
@@ -7272,6 +7417,17 @@ paths:
       summary: Write a view's newest values to its online store. Requires MODIFY on the view, SELECT on its source and USE_CONNECTION.
       description: Queues a job as the caller that Feast runs in a sandbox; it reads the source table and writes the connection's PostgreSQL database through the egress door. Checked again when the job is leased.
       operationId: features_materialize
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -7318,6 +7474,12 @@ paths:
       summary: Join each row of a table to feature views as they were at the row's time (a point-in-time join).
       description: Queues a job as the caller that Feast runs in a sandbox and that creates the output table. Needs SELECT on the entity table, on every view and on every view's source table, and CREATE TABLE on the output's schema. No value that is later than a row's timestamp ever joins to it.
       operationId: features_historical
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -7363,6 +7525,12 @@ paths:
       summary: Read the newest values of some entities from views' online stores. Requires SELECT on each view.
       description: Each answered row has the entity keys as given and one `<view>.<feature>` value per feature (null when nothing is stored, or the value is older than the view's ttl). Up to 8 views and 500 entities. 503 when a view has no online store.
       operationId: features_online
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -7407,6 +7575,12 @@ paths:
       - serving
       summary: List endpoints the caller has SELECT on.
       operationId: serving_list
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: Visible endpoints and their current state
@@ -7434,6 +7608,17 @@ paths:
       summary: Read a serving endpoint definition and current state. Requires SELECT.
       description: last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable. served_version is the model version the current run loaded (an alias is fixed to one version at the run's first request for files), null until then.
       operationId: serving_get
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: Endpoint id, name, definition and current state (stopped, starting, ready or failed)
@@ -7453,6 +7638,17 @@ paths:
       summary: Replace a stopped serving endpoint definition. Requires MODIFY.
       description: Only the owner can change the model reference or environment.
       operationId: serving_put
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -7493,6 +7689,17 @@ paths:
       - serving
       summary: Start a serving run on workspace compute. Requires MODIFY.
       operationId: serving_start
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: Endpoint id and current state
@@ -7537,6 +7744,17 @@ paths:
       - serving
       summary: Cancel the current serving run. Requires MODIFY.
       operationId: serving_stop
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: Endpoint id and current state
@@ -7578,6 +7796,16 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: The requested log lines, or an empty list when no stdout is available.
@@ -7611,6 +7839,17 @@ paths:
       summary: Score one request through a serving endpoint. Requires EXECUTE.
       description: Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and waits up to 60 seconds. Each endpoint admits eight calls at once.
       operationId: serving_invoke
+      parameters:
+      - name: ws
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -12561,3 +12800,9 @@ components:
           type: string
         reason:
           type: string
+    Direction:
+      type: string
+      enum:
+      - up
+      - down
+      - both

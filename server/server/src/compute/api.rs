@@ -623,7 +623,7 @@ async fn rotate(State(app): State<Shared>, c: WsCtx) -> Result<Json<ComputeTarge
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/workspaces/{ws}/compute/targets/{id}/start", operation_id = "compute_start", tag = "compute", params(("org" = String, Path), ("id" = String, Path)),
+    post, path = "/api/v1/workspaces/{ws}/compute/targets/{id}/start", operation_id = "compute_start", tag = "compute", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
     summary = "Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.",
     responses((status = 204, description = "Done"), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The service is not available.", body = Problem, content_type = "application/problem+json"))
 )]
@@ -640,7 +640,7 @@ async fn start(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/workspaces/{ws}/compute/targets/{id}/stop", operation_id = "compute_stop", tag = "compute", params(("org" = String, Path), ("id" = String, Path)),
+    post, path = "/api/v1/workspaces/{ws}/compute/targets/{id}/stop", operation_id = "compute_stop", tag = "compute", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
     summary = "Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.",
     responses((status = 204, description = "Done"), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The service is not available.", body = Problem, content_type = "application/problem+json"))
 )]

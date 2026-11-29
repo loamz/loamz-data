@@ -41,11 +41,59 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(ai::mcp::api::Doc::openapi());
     doc.merge(crate::kernel::system::Doc::openapi());
     doc.merge(crate::metrics::Doc::openapi());
+    declare_path_parameters(&mut doc);
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
         .build();
     doc
+}
+
+/// Every `{name}` in a path is a string the caller puts there. An operation that does not say so itself gets the parameter declared here,
+/// so a path cannot be left without its parameters (a client generator refuses such a path); a test holds the document to it.
+fn declare_path_parameters(doc: &mut utoipa::openapi::OpenApi) {
+    use utoipa::openapi::{
+        RefOr, Required, Type,
+        path::{Parameter, ParameterBuilder, ParameterIn},
+        schema::{ObjectBuilder, SchemaType},
+    };
+    for (path, item) in &mut doc.paths.paths {
+        let names: Vec<String> = path
+            .split('{')
+            .skip(1)
+            .filter_map(|rest| rest.split('}').next())
+            .map(str::to_owned)
+            .collect();
+        let operations = [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.options,
+            &mut item.head,
+            &mut item.patch,
+            &mut item.trace,
+        ];
+        for operation in operations.into_iter().flatten() {
+            let parameters = operation.parameters.get_or_insert_with(Vec::new);
+            for name in &names {
+                let declared = parameters.iter().any(|p| {
+                    matches!(p, RefOr::T(p) if p.parameter_in == ParameterIn::Path && &p.name == name)
+                });
+                if !declared {
+                    let parameter: Parameter = ParameterBuilder::new()
+                        .name(name)
+                        .parameter_in(ParameterIn::Path)
+                        .required(Required::True)
+                        .schema(Some(
+                            ObjectBuilder::new().schema_type(SchemaType::new(Type::String)),
+                        ))
+                        .build();
+                    parameters.push(RefOr::T(parameter));
+                }
+            }
+        }
+    }
 }
 
 /// The committed document with every generated operation over its hand-written one.

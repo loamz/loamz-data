@@ -70,5 +70,5 @@ pub fn routes() -> Routes {
 
 /// This area's part of the `OpenAPI` document.
 #[derive(OpenApi)]
-#[openapi(paths(get_lineage), components(schemas(Problem)))]
+#[openapi(paths(get_lineage), components(schemas(Problem, Direction)))]
 pub struct Doc;
