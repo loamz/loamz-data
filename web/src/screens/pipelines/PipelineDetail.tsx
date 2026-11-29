@@ -105,7 +105,8 @@ export function PipelineDetail({
   id: string;
   me?: api.Me | null;
 }) {
-  const [tab, setTab] = useState("runs");
+  // Until the person picks one: a pipeline that never ran opens on its tasks (what there is to do with it), any other on its runs.
+  const [chosenTab, setTab] = useState<string | null>(null);
   const [handing, setHanding] = useState(false);
   const [heir, setHeir] = useState("");
   const [running, setRunning] = useState(false);
@@ -151,6 +152,7 @@ export function PipelineDetail({
 
   const pipeline = pipelineLoad.data;
   const runs = runsLoad.data ?? [];
+  const tab = chosenTab ?? (runsLoad.data?.length === 0 ? "tasks" : "runs");
   const org = me?.workspaces.find((w) => w.id === ws)?.org_id ?? "";
   const isStarting = pipeline?.state === "starting";
 
@@ -477,7 +479,6 @@ export function PipelineDetail({
           <TabsContent value="audit">
             <PipelineAuditTab
               org={org}
-              ws={ws}
               id={id}
             />
           </TabsContent>
