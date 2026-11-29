@@ -89,6 +89,9 @@ fn map_trigger(run_type: Option<&str>, triggered_by: Option<&str>) -> &'static s
     }
 }
 
+/// How many of a pipeline's newest runs the list shows as dots.
+const RECENT_RUNS: usize = 5;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct LastRunSummary {
     pub id: String,
@@ -110,6 +113,8 @@ pub struct PipelineSummaryItem {
     pub paused: bool,
     pub steps: usize,
     pub last_run: Option<LastRunSummary>,
+    /// The states of the newest runs (`success`, `failed`, `running`, `queued`), newest first, for the dots in the list.
+    pub recent_runs: Vec<String>,
     pub next_run_ms: Option<i64>,
 }
 
@@ -192,6 +197,7 @@ async fn list_pipelines(
     let mut airflow_dags: HashMap<String, (bool, Option<i64>)> = HashMap::new();
     let mut airflow_runs: HashMap<String, LastRunSummary> = HashMap::new();
     let mut dags_read = false;
+    let mut recent: HashMap<String, Vec<String>> = HashMap::new();
 
     if let Some(airflow_url) = app.airflow_url.as_deref() {
         let base = airflow_url.trim_end_matches('/');
@@ -223,7 +229,7 @@ async fn list_pipelines(
             // Fetch latest runs across DAGs
             if let Ok(resp) = http()
                 .get(format!(
-                    "{base}/api/v2/dags/~/dagRuns?order_by=-id&limit=100"
+                    "{base}/api/v2/dags/~/dagRuns?order_by=-id&limit=500"
                 ))
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
                 .header(header::ACCEPT, "application/json")
@@ -235,6 +241,13 @@ async fn list_pipelines(
                     && let Some(runs) = data["dag_runs"].as_array()
                 {
                     for r in runs {
+                        // The newest few of each pipeline, for the dots in the list.
+                        if let Some(did) = r["dag_id"].as_str() {
+                            let kept = recent.entry(did.to_owned()).or_default();
+                            if kept.len() < RECENT_RUNS {
+                                kept.push(r["state"].as_str().unwrap_or("queued").to_owned());
+                            }
+                        }
                         if let Some(did) = r["dag_id"].as_str()
                             && !airflow_runs.contains_key(did)
                             && let Some(rid) = r["dag_run_id"].as_str()
@@ -318,6 +331,7 @@ async fn list_pipelines(
             paused,
             steps,
             last_run,
+            recent_runs: recent.get(&dag).cloned().unwrap_or_default(),
             next_run_ms,
         });
     }
