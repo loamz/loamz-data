@@ -14,6 +14,8 @@ pub const COMMITTED: &str = include_str!("../../../specs/data/v1/openapi.yaml");
 pub fn generated() -> utoipa::openapi::OpenApi {
     let mut doc = governance::orgs::api::Doc::openapi();
     doc.merge(governance::audit::api::Doc::openapi());
+    doc.merge(governance::workspaces::api::Doc::openapi());
+    doc.merge(governance::workspaces::ide::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
@@ -30,5 +32,7 @@ pub fn refreshed() -> Result<Value, String> {
     let text = generated().to_yaml().map_err(|e| e.to_string())?;
     let made: Value = yaml_serde::from_str(&text).map_err(|e| e.to_string())?;
     overlay(&mut committed, &made);
+    // This is the reverse proxy's authorization callback, outside the SDK surface.
+    committed["paths"]["/api/v1/ide/auth"]["get"]["x-internal"] = Value::Bool(true);
     Ok(committed)
 }

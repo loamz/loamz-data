@@ -479,116 +479,223 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/orgs/{org}/workspaces:
     get:
+      tags:
+      - workspaces
       summary: The workspaces of the organization the caller can open.
+      operationId: workspaces_list
       parameters:
       - name: org
         in: path
+        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
         required: true
         schema:
           type: string
-        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceList'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     post:
+      tags:
+      - workspaces
       summary: Create a workspace. Account admins only; the creator becomes its admin.
+      operationId: workspaces_create
       parameters:
       - name: org
         in: path
+        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
         required: true
         schema:
           type: string
-        description: 'An organization id: the Keycloak organization id, or personal:<subject> for your own space.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceName'
+        required: true
       responses:
         '201':
           description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Name'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}:
     get:
+      tags:
+      - workspaces
       summary: One workspace, and the caller's standing in it.
+      operationId: workspaces_get
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - workspaces
       summary: Rename a workspace (account admins).
+      operationId: workspaces_rename
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
-      responses:
-        '200':
-          description: OK
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-        '409':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Name'
+              $ref: '#/components/schemas/WorkspaceName'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - workspaces
       summary: Delete a workspace and its assignments. Remove its catalogs, compute and storage settings first.
+      operationId: workspaces_delete
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '204':
           description: Deleted
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/functions:
     get:
       summary: List callable functions
@@ -1427,15 +1534,18 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/people:
     get:
+      tags:
+      - workspaces
       summary: How to show people and service principals of the workspace (a name, and an email for a person).
       description: '`ids` is a comma-separated list of principals (`user:<id>`, `sp:<id>`), at most 100. Anyone in the workspace may ask; only the workspace''s own members, its service principals and the caller are answered, so this does not search the organization. A principal that is not answered is left out, and the caller shows its id.'
+      operationId: workspaces_people
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: ids
         in: query
         required: true
@@ -1444,10 +1554,22 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/People'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/mlflow-ui/sync:
     post:
       summary: Bring MLflow's roles for the caller in step with what the catalog says they may do (native mode; nothing to do otherwise).
@@ -1687,132 +1809,238 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/git-credentials:
     get:
+      tags:
+      - workspaces
       summary: The caller's saved git sign-ins in the workspace (hosts and user names, never tokens), and the hosts that are allowed.
+      operationId: workspaces_git_list
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitCredentials'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/git-credentials/{host}:
     put:
+      tags:
+      - workspaces
       summary: Save or replace the caller's token for a git host (body `username`, `token`).
       description: Only a person's own session can do this, never their editor. The token goes to the vault; the database keeps only where it is.
+      operationId: workspaces_git_save
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: host
         in: path
+        description: A git host the workspace allows, such as `github.com`.
         required: true
         schema:
           type: string
-        description: A git host the workspace allows, such as `github.com`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitSignIn'
+        required: true
       responses:
         '204':
           description: Saved
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - workspaces
       summary: Remove the caller's token for a git host.
+      operationId: workspaces_git_remove
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: host
         in: path
+        description: A git host the workspace allows, such as `github.com`.
         required: true
         schema:
           type: string
-        description: A git host the workspace allows, such as `github.com`.
       responses:
         '204':
           description: Removed
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/git-credentials/{host}/secret:
     get:
+      tags:
+      - workspaces
       summary: The user name and token git needs for a host, for the caller's own editor (`git-credential-loamz`).
       description: Audited every time. Only the person's editor token (or the person) gets an answer; an agent or a job acting for them does not.
+      operationId: workspaces_git_secret
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: host
         in: path
+        description: A git host the workspace allows, such as `github.com`.
         required: true
         schema:
           type: string
-        description: A git host the workspace allows, such as `github.com`.
       responses:
         '200':
           description: The user name and the token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitSecret'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/ide/session:
     post:
+      tags:
+      - ide
       summary: Open the caller's code editor in the workspace (a session), or renew it.
       description: 'The caller must be a person in the workspace. Replaces any session the caller had here: a new cookie and a new editor token (`et_…`, the person''s rights in this workspace alone, 12 hours, handed to the editor and never returned). Sets the cookie `loamz_ide` (HttpOnly, Secure, SameSite=Strict, path `/ide/`) that the proxy''s sign-in check reads. Answers `state` (`starting`, `running` or `failed`), `expires_ms` and `url` (`/ide/` on the same site). An editor token cannot open a session.'
+      operationId: ide_open
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: The session, and the cookie
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: The workspace editor session cookie.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditorSession'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
           description: The editor is not set up on this server
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - ide
       summary: Stop the caller's code editor and end the session.
       description: Fine when there is none. Clears the cookie.
+      operationId: ide_stop
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '204':
           description: Stopped
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: The workspace editor session cookie.
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/ide/auth:
     get:
       summary: The proxy's sign-in check for `/ide/` (Caddy `forward_auth`).
@@ -1826,136 +2054,243 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           description: The editor is starting or not set up
+      x-internal: true
   /api/v1/workspaces/{ws}/members:
     get:
+      tags:
+      - workspaces
       summary: Who is assigned to the workspace, and as what. Workspace admins.
+      operationId: workspaces_members
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Members'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - workspaces
       summary: Assign a person, group or service principal a role (`viewer`, `analyst`, `user` or `admin`), or change their role. A viewer sees dashboards only; an analyst adds the catalog and SQL; the other places are closed to them (404).
+      operationId: workspaces_assign
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
-      responses:
-        '204':
-          description: Assigned
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Assign'
+        required: true
+      responses:
+        '204':
+          description: Assigned
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/members/{principal}:
     delete:
+      tags:
+      - workspaces
       summary: Take a principal out of the workspace. A workspace keeps one admin.
+      operationId: workspaces_unassign
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: principal
         in: path
+        description: user:<id>, group:<path> or sp:<id>, percent-encoded.
         required: true
         schema:
           type: string
-        description: user:<id>, group:<path> or sp:<id>, percent-encoded.
       responses:
         '204':
           description: Removed
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/service-principals:
     get:
+      tags:
+      - workspaces
       summary: The workspace's service principals (never their tokens). Workspace admins.
+      operationId: workspaces_service_principals
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principals'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     post:
+      tags:
+      - workspaces
       summary: Make a service principal (a BI tool, an ML app, a pipeline) of this workspace. Workspace admins.
       description: Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer token like any other, and opens only this workspace. The principal is `sp:<id>`; give it grants and entitlements like anyone's.
+      operationId: workspaces_create_service_principal
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
-      responses:
-        '201':
-          description: Created
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-        '409':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Name'
+              $ref: '#/components/schemas/WorkspaceName'
+        required: true
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrincipalCreated'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/service-principals/{id}:
     delete:
+      tags:
+      - workspaces
       summary: Remove a service principal; its token stops working at once.
+      operationId: workspaces_delete_service_principal
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -1965,21 +2300,36 @@ paths:
         '204':
           description: Removed
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/service-principals/{id}/token:
     post:
+      tags:
+      - workspaces
       summary: Give a service principal a new token (in the answer, once); the old one stops working at once.
+      operationId: workspaces_renew_service_principal_token
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
         required: true
@@ -1988,12 +2338,28 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrincipalToken'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/storage/credentials:
     get:
       summary: List storage credentials without secret material. Workspace admins.
@@ -2270,65 +2636,106 @@ paths:
           $ref: '#/components/responses/Problem'
   /api/v1/workspaces/{ws}/entitlements:
     get:
+      tags:
+      - workspaces
       summary: What assigned principals are entitled to.
+      operationId: workspaces_entitlements
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlements'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - workspaces
       summary: Give an entitlement (`sql-access`, `compute-create`, `sandbox-access`) to an assigned principal.
+      operationId: workspaces_entitle
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
-      responses:
-        '204':
-          description: Given
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Entitle'
+        required: true
+      responses:
+        '204':
+          description: Given
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/entitlements/{principal}/{entitlement}:
     delete:
+      tags:
+      - workspaces
       summary: Take an entitlement away.
+      operationId: workspaces_unentitle
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: principal
         in: path
+        description: user:<id>, group:<path> or sp:<id>, percent-encoded.
         required: true
         schema:
           type: string
-        description: user:<id>, group:<path> or sp:<id>, percent-encoded.
       - name: entitlement
         in: path
         required: true
@@ -2338,13 +2745,29 @@ paths:
         '204':
           description: Removed
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/search:
     get:
       summary: Search securables the caller may see in this workspace. Hidden entries never appear in results or paging metadata.
@@ -5786,25 +6209,17 @@ components:
         principal:
           type: string
         role:
-          description: 'Which places of the workspace the principal may use. viewer: dashboards only, read only. analyst: also the catalog (reading), SQL and saved queries. user: everything but administering the workspace. admin: everything. What they may do to data is still the grants'', and what they may start the entitlements''.'
-          enum:
-          - viewer
-          - analyst
-          - user
-          - admin
+          type: string
     Entitle:
       type: object
       required:
       - principal
       - entitlement
       properties:
+        entitlement:
+          type: string
         principal:
           type: string
-        entitlement:
-          enum:
-          - sql-access
-          - compute-create
-          - sandbox-access
     ServingDefinition:
       type: object
       required:
@@ -6525,3 +6940,218 @@ components:
           format: int64
         intact:
           type: boolean
+    EditorSession:
+      type: object
+      required:
+      - state
+      - expires_ms
+      - url
+      properties:
+        expires_ms:
+          type: integer
+          format: int64
+        state:
+          type: string
+        url:
+          type: string
+    Entitlement:
+      type: object
+      required:
+      - principal
+      - entitlement
+      properties:
+        entitlement:
+          type: string
+        principal:
+          type: string
+    GitCredential:
+      type: object
+      required:
+      - host
+      - username
+      - created_ms
+      properties:
+        created_ms:
+          type: integer
+          format: int64
+        host:
+          type: string
+        username:
+          type: string
+    GitCredentials:
+      type: object
+      required:
+      - items
+      - hosts
+      properties:
+        hosts:
+          type: array
+          items:
+            type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GitCredential'
+    GitSecret:
+      type: object
+      required:
+      - username
+      - token
+      properties:
+        token:
+          type: string
+        username:
+          type: string
+    GitSignIn:
+      type: object
+      required:
+      - username
+      - token
+      properties:
+        token:
+          type: string
+        username:
+          type: string
+    Member:
+      type: object
+      required:
+      - principal
+      - role
+      properties:
+        principal:
+          type: string
+        role:
+          type: string
+    Members:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+    People:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Person'
+    Person:
+      type: object
+      required:
+      - principal
+      - name
+      properties:
+        email:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        principal:
+          type: string
+    PrincipalCreated:
+      allOf:
+      - $ref: '#/components/schemas/WorkspaceServicePrincipal'
+      - type: object
+        required:
+        - token
+        properties:
+          token:
+            type: string
+    PrincipalToken:
+      type: object
+      required:
+      - token
+      properties:
+        token:
+          type: string
+    Principals:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkspaceServicePrincipal'
+    Workspace:
+      type: object
+      required:
+      - id
+      - org_id
+      - name
+      - created_ms
+      - admin
+      - role
+      - account_admin
+      properties:
+        account_admin:
+          type: boolean
+        admin:
+          type: boolean
+        created_ms:
+          type: integer
+          format: int64
+        id:
+          type: string
+        name:
+          type: string
+        org_id:
+          type: string
+        role:
+          type: string
+    WorkspaceEntitlements:
+      type: object
+      required:
+      - items
+      - available
+      properties:
+        available:
+          type: array
+          items:
+            type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entitlement'
+    WorkspaceList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Workspace'
+    WorkspaceName:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+    WorkspaceServicePrincipal:
+      type: object
+      required:
+      - id
+      - name
+      - principal
+      - created_by
+      - created_ms
+      properties:
+        created_by:
+          type: string
+        created_ms:
+          type: integer
+          format: int64
+        id:
+          type: string
+        name:
+          type: string
+        principal:
+          type: string
