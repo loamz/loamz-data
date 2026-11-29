@@ -126,7 +126,7 @@ function PipelineFields({ ws, step, set }: { ws: string; step: Step; set: (patch
   const params = chosen.data?.definition.params ?? [];
   return (
     <>
-      <Field label="Pipeline" hint={list.data && !list.data.length ? "There is no pipeline you can see: make one under Pipelines." : "It runs as this workflow's run, and needs the right to run it."}>
+      <Field label="Pipeline" hint={list.data && !list.data.length ? "There is no pipeline you can see: make one under Pipelines." : "It runs as you through Loamz Agents, so both of you need the right: a workspace admin adds sp:loamz-agents to the workspace and lets it run the pipeline. A trigger's service principal needs the same right."}>
         <Select value={step.pipeline ?? ""} onValueChange={(pipeline) => set({ pipeline, params: {} })} options={(list.data ?? []).map((p) => ({ value: p.id, label: p.path }))} placeholder={list.loading ? "Loading…" : "Choose a pipeline"} />
       </Field>
       {params.map((p) => (
