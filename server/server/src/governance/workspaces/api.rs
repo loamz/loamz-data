@@ -30,6 +30,11 @@ struct Workspace {
     admin: bool,
     role: &'static str,
     account_admin: bool,
+    /// Only in the answer for one workspace: whether the person is an admin of it, whoever calls on their behalf. For an agent acting for a
+    /// person the standing above is what both may do together; this is the person's own, which the agent needs to know who may see an
+    /// admin's pages (the audit trail, the budget).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    person_admin: Option<bool>,
 }
 
 fn view(w: &WorkspaceRow, standing: Standing) -> Workspace {
@@ -41,6 +46,7 @@ fn view(w: &WorkspaceRow, standing: Standing) -> Workspace {
         admin: standing.is_admin(),
         role: standing.role().as_str(),
         account_admin: standing == Standing::Account,
+        person_admin: None,
     }
 }
 
@@ -187,8 +193,14 @@ async fn create(
     summary = "One workspace, and the caller's standing in it.",
     responses((status = 200, description = "OK", body = Workspace), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
 )]
-async fn get(c: WsCtx) -> Json<Workspace> {
-    Json(view(&c.workspace, c.standing))
+async fn get(State(app): State<Shared>, c: WsCtx) -> Result<Json<Workspace>> {
+    let mut shown = view(&c.workspace, c.standing);
+    // The person's side comes first.
+    shown.person_admin = service::admin_sides(&app, &c.workspace.id, &c.sides[..1])
+        .await?
+        .first()
+        .copied();
+    Ok(Json(shown))
 }
 
 #[utoipa::path(

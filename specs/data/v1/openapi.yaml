@@ -8880,6 +8880,14 @@ components:
           type: string
         org_id:
           type: string
+        person_admin:
+          type:
+          - boolean
+          - 'null'
+          description: |-
+            Only in the answer for one workspace: whether the person is an admin of it, whoever calls on their behalf. For an agent acting for a
+            person the standing above is what both may do together; this is the person's own, which the agent needs to know who may see an
+            admin's pages (the audit trail, the budget).
         role:
           type: string
     WorkspaceEntitlements:
