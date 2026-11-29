@@ -1,5 +1,6 @@
 import {
   Activity,
+  MessageSquare,
   Bell,
   Box,
   BookOpen,
@@ -34,6 +35,7 @@ import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { JobRuns } from "./screens/JobRuns";
 import { AgentsArea, inAgents } from "./components/AgentsArea";
+import { AgentChat, agentsChatUrl } from "./screens/agents/AgentChat";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
@@ -138,6 +140,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
+    // The Agents app's chat, framed with its own sidebar; there only when its address is configured.
+    { to: { screen: "agents", ws, id: null, view: "chat" }, label: "Chat", icon: MessageSquare, active: route.screen === "agents" && route.view === "chat", show: !!agentsChatUrl, group: "agents" },
     // Our own screens, with a second sidebar: agents, tools, knowledge, workflows, runs and approvals.
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: inAgents(route), show: true, group: "agents" },
     { to: { screen: "mlflow-view", ws, to: "", genai: true }, label: "MLflow GenAI", icon: Activity, active: ["prompts", "mlflow-prompt", "gateway"].includes(route.screen) || (route.screen === "mlflow-view" && !!route.genai), show: true, group: "agents" },
@@ -216,7 +220,8 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
-                {route.screen === "agents" && <Agents ws={ws} id={route.id} view={route.view} />}
+                {route.screen === "agents" &&
+                  (route.view === "chat" ? <AgentChat ws={ws} /> : <Agents ws={ws} id={route.id} view={route.view} />)}
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}

@@ -142,7 +142,7 @@ function AgentAvatar({ agent, looks }: { agent: Agent; looks?: LookCatalog }) {
   );
 }
 
-export function Agents({ ws, id, view }: { ws: string; id: string | null; view?: "tools" | "runs" }) {
+export function Agents({ ws, id, view }: { ws: string; id: string | null; view?: "chat" | "tools" | "runs" }) {
   const base = agentsUrl;
   const [nonce, setNonce] = useState(0);
   const reload = () => setNonce((n) => n + 1);

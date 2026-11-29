@@ -19,7 +19,7 @@ export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "eras
 export const PLAYGROUND = "playground";
 
 export type Route =
-  | { screen: "agents"; ws: string; id: string | null; view?: "tools" | "runs" }
+  | { screen: "agents"; ws: string; id: string | null; view?: "chat" | "tools" | "runs" }
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "runs"; ws: string }
@@ -56,7 +56,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
   if (kind === "workspace") {
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
     if (parts[0] === "ai" && parts[1] === "agents") return { screen: "agents", ws, id: parts[2] ?? null };
-    if (parts[0] === "ai" && (parts[1] === "tools" || parts[1] === "runs")) return { screen: "agents", ws, id: null, view: parts[1] };
+    if (parts[0] === "ai" && (parts[1] === "chat" || parts[1] === "tools" || parts[1] === "runs")) return { screen: "agents", ws, id: null, view: parts[1] };
     // MLflow is two places: its GenAI side belongs to Agents (`/ai/mlflow`), its model training side to Models (`/mlflow-view`).
     if (parts[0] === "ai" && parts[1] === "mlflow") return { screen: "mlflow-view", ws, to: parts[2] ?? "", genai: true };
     if (parts[0] === "dashboards") return { screen: "dashboards", ws, to: parts[1] ?? "" };

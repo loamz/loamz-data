@@ -8,6 +8,8 @@ type Entry = { label: string; icon: LucideIcon; to: Route; active: boolean };
 
 /** Does this place belong to the Agents entry of the main sidebar? Traces, evaluation and prompts are MLflow's own screens, a second entry. */
 export function inAgents(route: Route): boolean {
+  // Chat is the Agents app's own screens, with its own sidebar: it stands alone, as MLflow does.
+  if (route.screen === "agents" && route.view === "chat") return false;
   return ["agents", "knowledge", "workflows"].includes(route.screen);
 }
 
