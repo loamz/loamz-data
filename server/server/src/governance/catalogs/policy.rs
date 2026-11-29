@@ -2,7 +2,8 @@
 //!
 //! A rule is a small SQL expression written by whoever manages the table. It may use the table's columns, literals, a short list of
 //! plain functions, and two words that mean the person asking: `current_principal()` (their name, as in grants) and
-//! `in_group('name')` (true when they are in that group). Everything else, including sub-queries, is refused when the rule is
+//! `in_group(...)`: `in_group('analysts')` is true when they are in that group, and `in_group(tenant)` keeps the rows whose `tenant`
+//! column names a group they are in (one rule for every tenant of a shared table). Everything else, including sub-queries, is refused when the rule is
 //! saved, so a rule can never read another table or run anything.
 
 use std::{collections::BTreeMap, ops::ControlFlow};
@@ -19,6 +20,14 @@ use sqlparser::{
 
 const MAX_RULE: usize = 1000;
 const MAX_MASKS: usize = 64;
+
+/// A function argument that is just a column's name.
+fn column(arg: &FunctionArg) -> Option<&Expr> {
+    match arg {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(e @ Expr::Identifier(_))) => Some(e),
+        _ => None,
+    }
+}
 
 /// Functions a rule may call. They only compute a value from their arguments.
 const FUNCTIONS: &[&str] = &[
@@ -137,7 +146,8 @@ impl Visitor for Check {
                 match (name.as_str(), &f.args) {
                     ("current_principal", FunctionArguments::List(l)) if l.args.is_empty() => true,
                     ("in_group", FunctionArguments::List(l))
-                        if l.args.len() == 1 && literal(&l.args[0]).is_some() =>
+                        if l.args.len() == 1
+                            && (literal(&l.args[0]).is_some() || column(&l.args[0]).is_some()) =>
                     {
                         true
                     }
@@ -146,7 +156,7 @@ impl Visitor for Check {
                     }
                     ("in_group", _) => {
                         return ControlFlow::Break(
-                            "in_group takes one group name in quotes: in_group('analysts')".into(),
+                            "in_group takes a group name in quotes, in_group('analysts'), or a column, in_group(tenant)".into(),
                         );
                     }
                     _ => true,
@@ -211,6 +221,29 @@ impl VisitorMut for Substitute<'_> {
             return ControlFlow::Continue(());
         };
         let name = f.name.to_string().to_lowercase();
+        // `in_group(tenant)`: the column's value must name one of the person's groups. With no group, no row passes.
+        if name == "in_group"
+            && let FunctionArguments::List(l) = &f.args
+            && let Some(of) = l.args.first().and_then(column)
+        {
+            *e = if self.groups.is_empty() {
+                Expr::Value(Value::Boolean(false).with_empty_span())
+            } else {
+                Expr::InList {
+                    expr: Box::new(of.clone()),
+                    list: self
+                        .groups
+                        .iter()
+                        .map(|g| {
+                            let name = g.trim_start_matches('/').to_owned();
+                            Expr::Value(Value::SingleQuotedString(name).with_empty_span())
+                        })
+                        .collect(),
+                    negated: false,
+                }
+            };
+            return ControlFlow::Continue(());
+        }
         let value = match (name.as_str(), &f.args) {
             ("current_principal", _) => Value::SingleQuotedString(self.principal.to_owned()),
             ("in_group", FunctionArguments::List(l)) => {
@@ -278,6 +311,19 @@ mod tests {
     }
 
     #[test]
+    fn one_filter_gives_each_tenant_its_own_rows() {
+        let p = policy("in_group(tenant)", &[]);
+        validate(&p).unwrap();
+        let of = |groups: &[&str]| {
+            let groups: Vec<String> = groups.iter().map(|g| (*g).to_owned()).collect();
+            resolve(&p, "user:u", &groups).unwrap().filter.unwrap()
+        };
+        assert_eq!(of(&["/apple"]), "tenant IN ('apple')");
+        assert_eq!(of(&["apple", "o'brien"]), "tenant IN ('apple', 'o''brien')");
+        assert_eq!(of(&[]), "false");
+    }
+
+    #[test]
     fn a_rule_can_never_read_or_run_anything_else() {
         for bad in [
             "x IN (SELECT id FROM other.schema.t)",
@@ -288,7 +334,8 @@ mod tests {
             "x = 1; DROP TABLE t",
             "sum(x) OVER () > 1",
             "current_principal(1) = 'a'",
-            "in_group(name) ",
+            "in_group(lower(name))",
+            "in_group(a, b)",
             "",
         ] {
             let result = validate(&policy(bad, &[]));

@@ -176,7 +176,8 @@ flowchart LR
 
 - **A rule is a small expression.** It may use the table's columns, values, comparisons, a short list of plain functions
   (`lower`, `md5`, `concat`, `right`, `regexp_replace`, `coalesce` and a few more), `current_principal()` (the person's name, as in
-  grants) and `in_group('name')`. Sub-queries, other table functions and window clauses are refused when the rule is saved. The two
+  grants), `in_group('name')`, and `in_group(column)` (the rows whose column names a group the person is in: one rule for every tenant of a
+  shared table). Sub-queries, other table functions and window clauses are refused when the rule is saved. The two
   words about the person are replaced by values when the statement is queued, so compute never sees a function that asks "who".
 - **The rewrite is on the server, once.** It is done after authorization and before queuing, so every kind of compute applies the
   rules without knowing about them. The rules apply before anything the person wrote: to `*`, joins, sub-queries and `WITH` alike.

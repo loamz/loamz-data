@@ -699,6 +699,7 @@ fn scheduled_identity(schedule: &Schedule, subject: &str, groups: Vec<String>) -
         actor: None,
         scope: None,
         confined_to: None,
+        only_catalogs: None,
     }
 }
 

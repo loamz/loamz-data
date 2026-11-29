@@ -277,6 +277,7 @@ pub async fn sides(app: &App, identity: &Identity, org: &str) -> Result<Vec<Side
         out.push(Side {
             principals: actor,
             account_admin: admin,
+            only_catalogs: identity.only_catalogs.clone(),
         });
     }
     Ok(out)
