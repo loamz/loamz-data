@@ -6442,7 +6442,10 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts:
     get:
+      tags:
+      - alerts
       summary: Alerts visible to the caller (their own, or shared, or all for workspace admins). What an alert asks and answers (`sql`, `condition`, `last_*`) is left out, and `redacted` is true, unless the caller owns it or may read every table it asks now; `notify` is the owner's alone.
+      operationId: alerts_list
       parameters:
       - name: ws
         in: path
@@ -6452,12 +6455,27 @@ paths:
       responses:
         '200':
           description: Alerts list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alerts'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     post:
+      tags:
+      - alerts
       summary: Create an alert on a query.
+      operationId: alerts_create
       parameters:
       - name: ws
         in: path
@@ -6465,25 +6483,48 @@ paths:
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
+              $ref: '#/components/schemas/NewAlert'
+        required: true
       responses:
         '201':
           description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}:
     get:
+      tags:
+      - alerts
       summary: One alert.
+      operationId: alerts_get
       parameters:
       - name: ws
         in: path
@@ -6498,12 +6539,27 @@ paths:
       responses:
         '200':
           description: The alert
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertView'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - alerts
       summary: Update an alert.
+      operationId: alerts_update
       parameters:
       - name: ws
         in: path
@@ -6516,22 +6572,41 @@ paths:
         schema:
           type: string
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
+              $ref: '#/components/schemas/UpdateAlert'
+        required: true
       responses:
         '200':
           description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - alerts
       summary: Delete an alert.
+      operationId: alerts_delete
       parameters:
       - name: ws
         in: path
@@ -6547,12 +6622,23 @@ paths:
         '204':
           description: Deleted
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}/check:
     post:
+      tags:
+      - alerts
       summary: Check an alert now. Its owner only (it runs with the owner's data rights).
+      operationId: alerts_check_now
       parameters:
       - name: ws
         in: path
@@ -6567,13 +6653,28 @@ paths:
       responses:
         '200':
           description: Checked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertView'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}/pause:
     put:
+      tags:
+      - alerts
       summary: Pause an alert.
+      operationId: alerts_pause
       parameters:
       - name: ws
         in: path
@@ -6589,12 +6690,23 @@ paths:
         '204':
           description: Paused
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}/resume:
     put:
+      tags:
+      - alerts
       summary: Resume an alert. Its owner only; an admin may pause or delete.
+      operationId: alerts_resume
       parameters:
       - name: ws
         in: path
@@ -6610,12 +6722,23 @@ paths:
         '204':
           description: Resumed
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts/{id}/history:
     get:
+      tags:
+      - alerts
       summary: History of check runs for an alert.
+      operationId: alerts_history
       parameters:
       - name: ws
         in: path
@@ -6630,10 +6753,22 @@ paths:
       responses:
         '200':
           description: Alert check history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertHistory'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/features:
     parameters:
     - name: ws
@@ -11106,3 +11241,258 @@ components:
             $ref: '#/components/schemas/QualityHistory'
         table_id:
           type: string
+    Alert:
+      type: object
+      required:
+      - id
+      - org_id
+      - workspace_id
+      - name
+      - owner
+      - sql
+      - condition
+      - cadence_kind
+      - cadence
+      - notify
+      - state
+      - last_checked_ms
+      - last_state
+      - last_value
+      - shared
+      - next_run_ms
+      - last_error
+      - created_ms
+      - updated_ms
+      properties:
+        cadence:
+          type: string
+        cadence_kind:
+          type: string
+        condition:
+          $ref: '#/components/schemas/AlertCondition'
+        created_ms:
+          type: integer
+          format: int64
+        id:
+          type: string
+        last_checked_ms:
+          type: integer
+          format: int64
+        last_error:
+          type: string
+        last_state:
+          type: string
+        last_value:
+          type: string
+        name:
+          type: string
+        next_run_ms:
+          type: integer
+          format: int64
+        notify:
+          $ref: '#/components/schemas/NotifyConfig'
+        org_id:
+          type: string
+        owner:
+          type: string
+        shared:
+          type: boolean
+        sql:
+          type: string
+        state:
+          type: string
+        updated_ms:
+          type: integer
+          format: int64
+        workspace_id:
+          type: string
+    AlertCondition:
+      type: object
+      required:
+      - op
+      properties:
+        column:
+          type: string
+        op:
+          type: string
+        value: {}
+    AlertHistory:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertHistoryItem'
+    AlertHistoryItem:
+      type: object
+      required:
+      - id
+      - alert_id
+      - workspace_id
+      - checked_ms
+      - value
+      - verdict
+      - notified
+      - error
+      properties:
+        alert_id:
+          type: string
+        checked_ms:
+          type: integer
+          format: int64
+        error:
+          type: string
+        id:
+          type: string
+        notified:
+          type: boolean
+        value:
+          type: string
+        verdict:
+          type: string
+        workspace_id:
+          type: string
+    AlertView:
+      type: object
+      required:
+      - id
+      - org_id
+      - workspace_id
+      - name
+      - owner
+      - cadence_kind
+      - cadence
+      - state
+      - last_checked_ms
+      - shared
+      - next_run_ms
+      - created_ms
+      - updated_ms
+      - redacted
+      properties:
+        cadence:
+          type: string
+        cadence_kind:
+          type: string
+        condition:
+          oneOf:
+          - $ref: '#/components/schemas/AlertCondition'
+          - type: 'null'
+        created_ms:
+          type: integer
+          format: int64
+        id:
+          type: string
+        last_checked_ms:
+          type: integer
+          format: int64
+        last_error:
+          type:
+          - string
+          - 'null'
+        last_state:
+          type:
+          - string
+          - 'null'
+        last_value:
+          type:
+          - string
+          - 'null'
+        name:
+          type: string
+        next_run_ms:
+          type: integer
+          format: int64
+        notify:
+          oneOf:
+          - $ref: '#/components/schemas/NotifyConfig'
+          - type: 'null'
+        org_id:
+          type: string
+        owner:
+          type: string
+        redacted:
+          type: boolean
+        shared:
+          type: boolean
+        sql:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+        updated_ms:
+          type: integer
+          format: int64
+        workspace_id:
+          type: string
+    Alerts:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertView'
+    NewAlert:
+      type: object
+      required:
+      - name
+      - sql
+      - condition
+      - notify
+      properties:
+        condition:
+          $ref: '#/components/schemas/AlertCondition'
+        cron:
+          type:
+          - string
+          - 'null'
+        interval_seconds:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type: string
+        notify:
+          $ref: '#/components/schemas/NotifyConfig'
+        shared:
+          type: boolean
+        sql:
+          type: string
+    UpdateAlert:
+      type: object
+      properties:
+        condition:
+          oneOf:
+          - $ref: '#/components/schemas/AlertCondition'
+          - type: 'null'
+        cron:
+          type:
+          - string
+          - 'null'
+        interval_seconds:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type:
+          - string
+          - 'null'
+        notify:
+          oneOf:
+          - $ref: '#/components/schemas/NotifyConfig'
+          - type: 'null'
+        shared:
+          type:
+          - boolean
+          - 'null'
+        sql:
+          type:
+          - string
+          - 'null'

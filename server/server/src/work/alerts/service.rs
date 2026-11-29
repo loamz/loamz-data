@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use serde_json::{Value, json};
-
 use super::{
     model::{
         Alert, AlertHistoryItem, Draft, NotifyConfig, UpdateDraft, cron_expression, next_after_due,
@@ -64,24 +62,62 @@ async fn owned(app: &App, ctx: &WsCtx, id: &str, action: &'static str) -> Result
     Err(missing())
 }
 
-/// What a caller sees of an alert. The owner sees all of it. What it asks and answers is data read with the owner's rights, so others see
-/// it only while they may read all of it themselves; who is told stays the owner's. Everyone else who may know of it sees name and state.
-async fn view(app: &App, ctx: &WsCtx, alert: &Alert) -> Result<Value> {
-    let mut seen = json!(alert);
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct AlertView {
+    id: String,
+    org_id: String,
+    workspace_id: String,
+    name: String,
+    owner: String,
+    cadence_kind: String,
+    cadence: String,
+    state: String,
+    last_checked_ms: i64,
+    shared: bool,
+    next_run_ms: i64,
+    created_ms: i64,
+    updated_ms: i64,
+    redacted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sql: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condition: Option<super::model::AlertCondition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notify: Option<NotifyConfig>,
+}
+
+/// A shared alert only shows query details to users who may read its data.
+async fn view(app: &App, ctx: &WsCtx, alert: &Alert) -> Result<AlertView> {
     let owner = is_owner(&ctx.identity, alert);
     let readable = owner || reads(app, ctx, alert).await?;
-    if let Some(fields) = seen.as_object_mut() {
-        if !owner {
-            fields.remove("notify");
-        }
-        if !readable {
-            for hidden in ["sql", "condition", "last_value", "last_state", "last_error"] {
-                fields.remove(hidden);
-            }
-        }
-        fields.insert("redacted".into(), Value::Bool(!readable));
-    }
-    Ok(seen)
+    Ok(AlertView {
+        id: alert.id.clone(),
+        org_id: alert.org_id.clone(),
+        workspace_id: alert.workspace_id.clone(),
+        name: alert.name.clone(),
+        owner: alert.owner.clone(),
+        cadence_kind: alert.cadence_kind.clone(),
+        cadence: alert.cadence.clone(),
+        state: alert.state.clone(),
+        last_checked_ms: alert.last_checked_ms,
+        shared: alert.shared,
+        next_run_ms: alert.next_run_ms,
+        created_ms: alert.created_ms,
+        updated_ms: alert.updated_ms,
+        redacted: !readable,
+        sql: readable.then(|| alert.sql.clone()),
+        condition: readable.then(|| alert.condition.clone()),
+        last_state: readable.then(|| alert.last_state.clone()),
+        last_value: readable.then(|| alert.last_value.clone()),
+        last_error: readable.then(|| alert.last_error.clone()),
+        notify: owner.then(|| alert.notify.clone()),
+    })
 }
 
 async fn reads(app: &App, ctx: &WsCtx, alert: &Alert) -> Result<bool> {
@@ -262,7 +298,7 @@ pub async fn create(app: &App, ctx: &WsCtx, draft: Draft) -> Result<Alert> {
 ///
 /// # Errors
 /// `NotFound` if not found or the caller has no access.
-pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<AlertView> {
     let alert = store::get(app.db.pool(), &ctx.workspace.id, id)
         .await?
         .ok_or_else(missing)?;
@@ -274,7 +310,7 @@ pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
 }
 
 /// Lists alerts in the workspace visible to the caller.
-pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
+pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<AlertView>> {
     let mut seen = Vec::new();
     for alert in store::list(app.db.pool(), &ctx.workspace.id).await? {
         if can_view(&ctx.identity, ctx.standing, &alert) {
@@ -435,7 +471,7 @@ pub async fn resume(app: &App, ctx: &WsCtx, id: &str) -> Result<()> {
 ///
 /// # Errors
 /// `NotFound` or internal compute failure.
-pub async fn check_now(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn check_now(app: &App, ctx: &WsCtx, id: &str) -> Result<AlertView> {
     let alert = owned(app, ctx, id, "alert.check").await?;
 
     evaluate_and_record(app, &alert, now_ms()).await?;
