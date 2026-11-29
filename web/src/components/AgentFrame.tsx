@@ -15,6 +15,7 @@ export function agentConsolePath(route: Route): string {
     if (route.view === "chat") return "/chat";
     if (route.view === "tools") return "/connections";
     if (route.view === "runs") return "/runs";
+    if (route.view === "settings") return "/settings";
     return route.id ? `/agents?id=${encodeURIComponent(route.id)}` : "/agents";
   }
   if (route.screen === "knowledge") {
