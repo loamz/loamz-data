@@ -60,7 +60,7 @@ export function AgentsArea({ ws, route, children }: { ws: string; route: Route; 
       <Collapsed.Provider value={collapsed}>
         <nav
           aria-label="Agents"
-          className={cn("flex shrink-0 gap-0.5 overflow-x-auto border-b border-border p-2 md:flex-col md:overflow-y-auto md:border-r md:border-b-0", collapsed ? "md:w-14" : "md:w-48")}
+          className={cn("flex shrink-0 gap-0.5 overflow-x-auto border-b border-border p-2 md:flex-col md:overflow-y-auto md:border-r md:border-b-0", collapsed ? "md:w-12" : "md:w-[11.5rem]")}
         >
           <div className={cn("hidden items-center pb-2 md:flex", collapsed ? "justify-center" : "justify-between pl-3")}>
             {!collapsed && <span className="text-sm font-semibold">Agents</span>}
