@@ -5097,45 +5097,80 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/connections:
     get:
+      tags:
+      - connections
       summary: List external database connections in the workspace (admins see details without passwords; members see names and kinds).
+      operationId: connections_list_connections
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       responses:
         '200':
           description: List of connections.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connections'
     post:
+      tags:
+      - connections
       summary: Create an external database connection (admin only). Stores the password in OpenBao by reference.
+      operationId: connections_create_connection
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveConnectionRequest'
+        required: true
       responses:
         '201':
           description: Connection created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/connections/{name}:
     get:
+      tags:
+      - connections
       summary: Get an external database connection (admin only; never returns password).
+      operationId: connections_get_connection
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: name
         in: path
         required: true
@@ -5144,38 +5179,70 @@ paths:
       responses:
         '200':
           description: Connection record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - connections
       summary: Update an external database connection or rotate its password (admin only).
+      operationId: connections_update_connection
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: name
         in: path
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveConnectionRequest'
+        required: true
       responses:
         '200':
           description: Connection updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connection'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - connections
       summary: Delete an external database connection and its OpenBao secret (admin only).
+      operationId: connections_delete_connection
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: name
         in: path
         required: true
@@ -5185,17 +5252,24 @@ paths:
         '204':
           description: Connection deleted.
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/connections/{name}/grants:
     get:
+      tags:
+      - connections
       summary: List USE_CONNECTION grants on a connection (admin only).
+      operationId: connections_list_grants
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: name
         in: path
         required: true
@@ -5204,68 +5278,136 @@ paths:
       responses:
         '200':
           description: List of grants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionGrants'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - connections
       summary: Grant or revoke USE_CONNECTION on a connection for a principal (admin only).
+      operationId: connections_change_grants
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: name
         in: path
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeGrantBody'
+        required: true
       responses:
         '204':
           description: Grant updated.
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/connections/{name}/test:
     post:
+      tags:
+      - connections
       summary: Test an external database connection by running SELECT 1 through the runner's egress door (admin only).
+      operationId: connections_test_connection
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: name
         in: path
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/TestBody'
+              - type: 'null'
       responses:
         '200':
           description: Test result with server version and discovered tables.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionTestResult'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/ingest:
     post:
+      tags:
+      - connections
       summary: Ingest tables or query results from an external connection into an Iceberg table using dlt. Answers 202 with the run.
+      operationId: connections_ingest
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+        required: true
       responses:
         '202':
           description: Ingestion run queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunView'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          $ref: '#/components/responses/Problem'
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/imports:
     post:
       tags:
@@ -9458,3 +9600,230 @@ components:
             $ref: '#/components/schemas/WorkspaceEvent'
         next:
           type: string
+    ChangeGrantBody:
+      type: object
+      required:
+      - principal
+      properties:
+        grant:
+          type: boolean
+        principal:
+          type: string
+    Connection:
+      type: object
+      description: Full connection record returned to workspace admins (never contains the password).
+      required:
+      - id
+      - name
+      - kind
+      - host
+      - tls_mode
+      - secret
+      - status
+      - created_ms
+      - updated_ms
+      properties:
+        allowed_hosts:
+          type: array
+          items:
+            type: string
+        created_ms:
+          type: integer
+          format: int64
+        database:
+          type: string
+        has_ca:
+          type: boolean
+        host:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        last_tested_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type: string
+        port:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        secret:
+          type: string
+          description: Vault reference (`connections/<ws>/<name>#password`), NEVER the password value.
+        status:
+          type: string
+        tls_mode:
+          type: string
+        updated_ms:
+          type: integer
+          format: int64
+        username:
+          type: string
+    ConnectionGrant:
+      type: object
+      required:
+      - principal
+      - privileges
+      properties:
+        principal:
+          type: string
+        privileges:
+          type: array
+          items:
+            type: string
+    ConnectionGrants:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectionGrant'
+    ConnectionSummary:
+      type: object
+      description: Minimal connection summary returned to non-admin workspace members with `USE_CONNECTION`.
+      required:
+      - name
+      - kind
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+    ConnectionTestResult:
+      type: object
+      description: Result of testing a connection through the egress door.
+      required:
+      - ok
+      properties:
+        latency_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        message:
+          type:
+          - string
+          - 'null'
+        ok:
+          type: boolean
+        run_id:
+          type:
+          - string
+          - 'null'
+        tables:
+          type: array
+          items:
+            type: string
+        version:
+          type:
+          - string
+          - 'null'
+    Connections:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListedConnection'
+    IngestRequest:
+      type: object
+      description: Request to ingest data from a connection into an Iceberg table.
+      required:
+      - connection
+      - source
+      - target
+      properties:
+        connection:
+          type: string
+        key:
+          type:
+          - string
+          - 'null'
+        mode:
+          type: string
+        source:
+          $ref: '#/components/schemas/IngestSource'
+        target:
+          type: string
+        target_compute:
+          type:
+          - string
+          - 'null'
+    IngestSource:
+      type: object
+      description: Ingest source specification.
+      properties:
+        query:
+          type:
+          - string
+          - 'null'
+        tables:
+          type: array
+          items:
+            type: string
+    ListedConnection:
+      oneOf:
+      - $ref: '#/components/schemas/Connection'
+      - $ref: '#/components/schemas/ConnectionSummary'
+    SaveConnectionRequest:
+      type: object
+      description: Request to create or update a connection.
+      required:
+      - kind
+      - host
+      properties:
+        allowed_hosts:
+          type: array
+          items:
+            type: string
+        ca_pem:
+          type:
+          - string
+          - 'null'
+          description: Optional PEM-encoded CA certificate to verify upstream TLS.
+        database:
+          type:
+          - string
+          - 'null'
+        host:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        password:
+          type:
+          - string
+          - 'null'
+          description: Password written to `OpenBao` (`connections/<ws>/<name>#password`); required on create, optional on update.
+          writeOnly: true
+        port:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        tls_mode:
+          type:
+          - string
+          - 'null'
+          description: '`"require"` (default, verify TLS upstream) or `"disable"` (only allowed for private/loopback addresses).'
+        username:
+          type:
+          - string
+          - 'null'
+    TestBody:
+      type: object
+      properties:
+        target_compute:
+          type:
+          - string
+          - 'null'

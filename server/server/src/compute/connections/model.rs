@@ -169,7 +169,7 @@ pub fn valid_ca_pem(pem: &str) -> bool {
 }
 
 /// Full connection record returned to workspace admins (never contains the password).
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct Connection {
     pub id: String,
     pub name: String,
@@ -196,7 +196,7 @@ pub struct Connection {
 }
 
 /// Minimal connection summary returned to non-admin workspace members with `USE_CONNECTION`.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ConnectionSummary {
     pub name: String,
     pub kind: String,
@@ -260,7 +260,7 @@ impl ConnectionRow {
 }
 
 /// Request to create or update a connection.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
 pub struct SaveConnectionRequest {
     #[serde(default)]
     pub name: String,
@@ -274,6 +274,7 @@ pub struct SaveConnectionRequest {
     pub username: Option<String>,
     /// Password written to `OpenBao` (`connections/<ws>/<name>#password`); required on create, optional on update.
     #[serde(default)]
+    #[schema(write_only)]
     pub password: Option<String>,
     /// `"require"` (default, verify TLS upstream) or `"disable"` (only allowed for private/loopback addresses).
     #[serde(default)]
@@ -286,7 +287,7 @@ pub struct SaveConnectionRequest {
 }
 
 /// Result of testing a connection through the egress door.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ConnectionTestResult {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -323,7 +324,7 @@ pub struct EgressGrant {
 }
 
 /// Ingest source specification.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct IngestSource {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<String>,
@@ -336,7 +337,7 @@ fn default_ingest_mode() -> String {
 }
 
 /// Request to ingest data from a connection into an Iceberg table.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct IngestRequest {
     pub connection: String,
     pub source: IngestSource,
@@ -383,4 +384,22 @@ mod tests {
             assert!(!reach(never, &["db"]), "{never}");
         }
     }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+pub enum ListedConnection {
+    Settings(Connection),
+    Summary(ConnectionSummary),
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ConnectionGrant {
+    pub principal: String,
+    pub privileges: Vec<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ConnectionGrants {
+    pub items: Vec<ConnectionGrant>,
 }

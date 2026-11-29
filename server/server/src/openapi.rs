@@ -25,6 +25,7 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(storage::tables::api::Doc::openapi());
     doc.merge(compute::api::Doc::openapi());
     doc.merge(compute::events::Doc::openapi());
+    doc.merge(compute::connections::api::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")
