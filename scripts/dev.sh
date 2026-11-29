@@ -98,6 +98,7 @@ fi
 SUPERSET_VENV=${LOAMZ_CACHE:-$HOME/.cache/loamz}/superset-venv-7
 if [ -x "$SUPERSET_VENV/bin/superset" ]; then
   source scripts/lib-superset.sh
+  export LOAMZ_SUPERSET_PROJECT=loamz-data-dev
   superset_start "$PWD/.dev/superset" 8097
   sspid=$SUPERSET_PID
   put loamz-data/superset "{\"key\": \"$(cat .dev/superset/key)\"}"
