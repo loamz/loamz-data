@@ -6,8 +6,9 @@ use std::collections::HashMap;
 
 use axum::{Json, body::Bytes, extract::State, http::StatusCode};
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::{OpenApi, ToSchema};
 
 use crate::{
     ai::mlflow::{
@@ -22,6 +23,7 @@ use crate::{
     kernel::{
         error::{Error, Result},
         http::{Routes, json as body_json},
+        openapi::Problem,
         state::{App, Shared},
     },
 };
@@ -82,38 +84,101 @@ async fn secrets_of(app: &App, ws: &str) -> Result<Vec<Value>> {
     Ok(listed["secrets"].as_array().cloned().unwrap_or_default())
 }
 
+#[derive(Serialize, ToSchema)]
+struct GatewayEndpoint {
+    id: String,
+    #[schema(value_type = Option<String>, required = true)]
+    name: Value,
+    description: String,
+    kind: String,
+    models: Vec<GatewayModel>,
+    used_by: usize,
+    #[schema(value_type = Option<i64>, required = true)]
+    created_ms: Value,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayModel {
+    #[schema(value_type = Option<String>, required = true)]
+    provider: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    model: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    secret: Value,
+    #[schema(value_type = Option<f64>, required = true)]
+    weight: Value,
+    #[schema(value_type = Option<i64>, required = true)]
+    fallback_order: Value,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayEndpoints {
+    items: Vec<GatewayEndpoint>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewaySecret {
+    #[schema(value_type = Option<String>, required = true)]
+    name: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    provider: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    api_base: Value,
+    #[schema(value_type = Option<i64>, required = true)]
+    created_ms: Value,
+    #[schema(required = true)]
+    last_used_ms: Option<i64>,
+}
+#[derive(Serialize, ToSchema)]
+struct GatewaySecrets {
+    items: Vec<GatewaySecret>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayAccess {
+    principals: Vec<GatewayGrant>,
+}
+#[derive(Serialize, ToSchema)]
+struct GatewayGrant {
+    principal: String,
+    can: &'static str,
+}
+
 /// What an endpoint looks like to a person: what it calls, with what key (by name), and who may use it. Keys are never in it.
-async fn view(app: &App, ws: &str, e: &Value) -> Result<Value> {
+async fn view(app: &App, ws: &str, e: &Value) -> Result<GatewayEndpoint> {
     let id = e["endpoint_id"].as_str().unwrap_or_default();
-    let models: Vec<Value> = e["model_mappings"]
+    let models = e["model_mappings"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|m| {
-            json!({
-                "provider": m["model_definition"]["provider"],
-                "model": m["model_definition"]["model_name"],
-                "secret": m["model_definition"]["secret_name"],
-                "weight": m["weight"],
-                "fallback_order": m["fallback_order"],
-            })
+        .map(|m| GatewayModel {
+            provider: m["model_definition"]["provider"].clone(),
+            model: m["model_definition"]["model_name"].clone(),
+            secret: m["model_definition"]["secret_name"].clone(),
+            weight: m["weight"].clone(),
+            fallback_order: m["fallback_order"].clone(),
         })
         .collect();
     let (description, kind) = gateway_access::meta(app, ws, id)
         .await?
         .unwrap_or_else(|| (String::new(), "chat".into()));
-    Ok(json!({
-        "id": id,
-        "name": e["name"],
-        "description": description,
-        "kind": kind,
-        "models": models,
-        "used_by": gateway_access::principals(app, ws, id).await?.len(),
-        "created_ms": e["created_at"],
-    }))
+    Ok(GatewayEndpoint {
+        id: id.to_owned(),
+        name: e["name"].clone(),
+        description,
+        kind,
+        models,
+        used_by: gateway_access::principals(app, ws, id).await?.len(),
+        created_ms: e["created_at"].clone(),
+    })
 }
 
-async fn list(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/endpoints", operation_id = "gateway_list", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "Endpoints (admins: all; members: the ones they may use)",
+    responses((status = 200, description = "Done", body = GatewayEndpoints), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn list(State(app): State<Shared>, c: WsCtx) -> Result<Json<GatewayEndpoints>> {
     if !enabled(&app) {
         return Err(not_set_up());
     }
@@ -131,12 +196,12 @@ async fn list(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
             items.push(view(&app, ws, &e).await?);
         }
     }
-    Ok(Json(json!({"items": items})))
+    Ok(Json(GatewayEndpoints { items }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct NewModel {
+struct GatewayModelRequest {
     provider: String,
     model: String,
     secret: String,
@@ -144,14 +209,14 @@ struct NewModel {
     fallback_order: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct NewEndpoint {
+struct NewGatewayEndpoint {
     name: String,
     #[serde(default)]
     description: String,
     kind: Option<String>,
-    models: Vec<NewModel>,
+    models: Vec<GatewayModelRequest>,
 }
 
 fn id_of(v: &Value, outer: &str, inner: &str) -> Result<String> {
@@ -161,13 +226,19 @@ fn id_of(v: &Value, outer: &str, inner: &str) -> Result<String> {
         .ok_or_else(|| Error::Internal("MLflow answered without an id".into()))
 }
 
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/gateway/endpoints", operation_id = "gateway_create", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")), request_body = NewGatewayEndpoint,
+    summary = "Create an endpoint (workspace admins)",
+    description = "`{name, description?, kind: chat|embedding, models: [{provider, model, secret, weight?, fallback_order?}]}`. The named provider keys must exist. A refusal leaves nothing behind in MLflow.",
+    responses((status = 201, description = "Done", body = GatewayEndpoint), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn create(
     State(app): State<Shared>,
     c: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<GatewayEndpoint>)> {
     admin(&c)?;
-    let req: NewEndpoint = body_json(&body)?;
+    let req: NewGatewayEndpoint = body_json(&body)?;
     let ws = c.workspace.id.as_str();
     let kind = req.kind.as_deref().unwrap_or("chat");
     if !valid_name(&req.name)
@@ -266,6 +337,11 @@ async fn find(app: &App, ws: &str, id: &str) -> Result<Value> {
         .ok_or_else(gone)
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/gateway/endpoints/{id}", operation_id = "gateway_delete", tag = "gateway", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
+    summary = "Delete an endpoint with its model definitions and access (workspace admins)",
+    responses((status = 204, description = "Done"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn delete(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     admin(&c)?;
     let ws = c.workspace.id.as_str();
@@ -319,43 +395,55 @@ fn keys_are_encrypted(app: &App) -> Result<()> {
     }
 }
 
-fn secret_view(s: &Value) -> Value {
-    json!({
-        "name": s["secret_name"],
-        "provider": s["provider"],
-        "api_base": s["auth_config"]["api_base"],
-        "created_ms": s["created_at"],
-        "last_used_ms": Value::Null,
-    })
+fn secret_view(s: &Value) -> GatewaySecret {
+    GatewaySecret {
+        name: s["secret_name"].clone(),
+        provider: s["provider"].clone(),
+        api_base: s["auth_config"]["api_base"].clone(),
+        created_ms: s["created_at"].clone(),
+        last_used_ms: None,
+    }
 }
 
-async fn list_secrets(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/secrets", operation_id = "gateway_list_secrets", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "Provider keys by name (workspace admins); never their values",
+    responses((status = 200, description = "Done", body = GatewaySecrets), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn list_secrets(State(app): State<Shared>, c: WsCtx) -> Result<Json<GatewaySecrets>> {
     admin(&c)?;
-    let items: Vec<Value> = secrets_of(&app, &c.workspace.id)
+    let items = secrets_of(&app, &c.workspace.id)
         .await?
         .iter()
         .map(secret_view)
         .collect();
-    Ok(Json(json!({"items": items})))
+    Ok(Json(GatewaySecrets { items }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct NewSecret {
+struct NewGatewaySecret {
     name: String,
     provider: String,
+    #[schema(write_only)]
     api_key: String,
     api_base: Option<String>,
 }
 
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/gateway/secrets", operation_id = "gateway_create_secret", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")), request_body = NewGatewaySecret,
+    summary = "Store a provider key (workspace admins)",
+    description = "`{name, provider, api_key, api_base?}`; the key is write-only and encrypted by MLflow with the passphrase from OpenBao. Answers 503 until `LOAMZ_DATA_GATEWAY_KEK_REF` is set. `api_base` must be https.",
+    responses((status = 201, description = "Done", body = GatewaySecret), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 400, description = "Invalid key or provider.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The gateway key store is unavailable.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn create_secret(
     State(app): State<Shared>,
     c: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<GatewaySecret>)> {
     admin(&c)?;
     keys_are_encrypted(&app)?;
-    let req: NewSecret = body_json(&body)?;
+    let req: NewGatewaySecret = body_json(&body)?;
     if !valid_name(&req.name)
         || req.provider.is_empty()
         || req.provider.len() > 32
@@ -398,17 +486,27 @@ async fn secret_id(app: &App, ws: &str, name: &str) -> Result<String> {
         .ok_or_else(gone)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct ChangeSecret {
+struct ChangeGatewaySecret {
+    #[schema(write_only)]
     api_key: Option<String>,
     api_base: Option<String>,
 }
 
-async fn change_secret(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<Json<Value>> {
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/gateway/secrets/{name}", operation_id = "gateway_change_secret", tag = "gateway", params(("ws" = String, Path, description = "A workspace id."), ("name" = String, Path)), request_body = ChangeGatewaySecret,
+    summary = "Change a provider key or its address (workspace admins)",
+    responses((status = 200, description = "Done", body = GatewaySecret), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 400, description = "Invalid key.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The gateway key store is unavailable.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn change_secret(
+    State(app): State<Shared>,
+    c: WsCtx,
+    body: Bytes,
+) -> Result<Json<GatewaySecret>> {
     admin(&c)?;
     keys_are_encrypted(&app)?;
-    let req: ChangeSecret = body_json(&body)?;
+    let req: ChangeGatewaySecret = body_json(&body)?;
     let name = param(&c, "name")?;
     let ws = c.workspace.id.as_str();
     let id = secret_id(&app, ws, name).await?;
@@ -441,6 +539,11 @@ async fn change_secret(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Resu
     Ok(Json(secret_view(&changed["secret"])))
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/gateway/secrets/{name}", operation_id = "gateway_delete_secret", tag = "gateway", params(("ws" = String, Path, description = "A workspace id."), ("name" = String, Path)),
+    summary = "Delete a provider key (workspace admins); 409 while an endpoint uses it",
+    responses((status = 204, description = "Done"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 409, description = "An endpoint still uses the key.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn delete_secret(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     admin(&c)?;
     let name = param(&c, "name")?;
@@ -477,36 +580,54 @@ async fn delete_secret(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode
 
 // ---- who may use an endpoint
 
-async fn get_access(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/endpoints/{id}/access", operation_id = "gateway_get_access", tag = "gateway", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
+    summary = "Who may use an endpoint (workspace admins)",
+    responses((status = 200, description = "Done", body = GatewayAccess), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn get_access(State(app): State<Shared>, c: WsCtx) -> Result<Json<GatewayAccess>> {
     admin(&c)?;
     let ws = c.workspace.id.as_str();
     let id = param(&c, "id")?;
     find(&app, ws, id).await?;
-    let principals: Vec<Value> = gateway_access::principals(&app, ws, id)
+    let principals = gateway_access::principals(&app, ws, id)
         .await?
         .into_iter()
-        .map(|p| json!({"principal": p, "can": "use"}))
+        .map(|p| GatewayGrant {
+            principal: p,
+            can: "use",
+        })
         .collect();
-    Ok(Json(json!({"principals": principals})))
+    Ok(Json(GatewayAccess { principals }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct Grant {
+struct GatewayGrantRequest {
     principal: String,
     #[serde(default)]
     can: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct Access {
-    principals: Vec<Grant>,
+struct GatewayAccessRequest {
+    principals: Vec<GatewayGrantRequest>,
 }
 
-async fn put_access(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<Json<Value>> {
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/gateway/endpoints/{id}/access", operation_id = "gateway_put_access", tag = "gateway", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)), request_body = GatewayAccessRequest,
+    summary = "Replace who may use an endpoint (workspace admins)",
+    description = "`{principals: [{principal: user:<id>|group:<name>, can: use}]}`, at most 200. Synced to MLflow as USE on the endpoint's generated id.",
+    responses((status = 200, description = "Done", body = GatewayAccess), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn put_access(
+    State(app): State<Shared>,
+    c: WsCtx,
+    body: Bytes,
+) -> Result<Json<GatewayAccess>> {
     admin(&c)?;
-    let req: Access = body_json(&body)?;
+    let req: GatewayAccessRequest = body_json(&body)?;
     let ws = c.workspace.id.as_str();
     let id = param(&c, "id")?;
     let endpoint = find(&app, ws, id).await?;
@@ -568,3 +689,21 @@ pub fn routes() -> Routes {
             delete_secret,
         )
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        list,
+        create,
+        delete,
+        get_access,
+        put_access,
+        list_secrets,
+        create_secret,
+        change_secret,
+        delete_secret
+    ),
+    components(schemas(Problem))
+)]
+pub struct Doc;
