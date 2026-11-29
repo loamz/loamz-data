@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowLeft,
   CalendarClock,
-  Copy,
   LockKeyhole,
   MoreHorizontal,
   Pause,
@@ -316,55 +314,74 @@ export function PipelineDetail({
   if (!pipeline) return null;
 
   const rail = (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-border bg-card p-4">
-        <DetailBlock title="Pipeline details">
-          <DetailRow label="ID">
-            <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted">
-              <span className="truncate">{pipeline.id.slice(0, 12)}…</span>
-              <button
-                type="button"
-                aria-label="Copy pipeline ID"
-                onClick={() => {
-                  void navigator.clipboard.writeText(pipeline.id);
-                  toast.success("Copied pipeline ID");
-                }}
-                className="cursor-pointer rounded p-0.5 text-muted hover:text-foreground"
-              >
-                <Copy className="size-3.5" />
-              </button>
-            </span>
+    <div className="space-y-6 rounded-xl border border-border bg-card p-4">
+      <DetailBlock title="Pipeline details">
+        <DetailRow label="Schedule">
+          {pipelineScheduleToEnglish(pipeline.schedule, pipeline.paused)}
+        </DetailRow>
+        <DetailRow label="Owner">
+          <Principal id={pipeline.owner} />
+        </DetailRow>
+        <DetailRow label="Max active">
+          {pipeline.definition.max_active_runs ?? 1} concurrent
+        </DetailRow>
+        <DetailRow label="Notify">
+          <span className="text-xs text-muted">{formatNotify(pipeline.definition.notify)}</span>
+        </DetailRow>
+        {pipeline.path && (
+          <DetailRow label="Path">
+            <span className="font-mono text-xs text-muted">{pipeline.path}</span>
           </DetailRow>
-          <DetailRow label="Owner">
-            <Principal id={pipeline.owner} />
-          </DetailRow>
-          <DetailRow label="Max active">
-            {pipeline.definition.max_active_runs ?? 1} concurrent
-          </DetailRow>
-          <DetailRow label="Notify">
-            <span className="text-xs text-muted">{formatNotify(pipeline.definition.notify)}</span>
-          </DetailRow>
-          {pipeline.path && (
-            <DetailRow label="Path">
-              <span className="font-mono text-xs text-muted">{pipeline.path}</span>
-            </DetailRow>
-          )}
-        </DetailBlock>
-        {pipeline.definition.description && (
-          <div className="mt-4 border-t border-border pt-3">
-            <p className="text-xs font-semibold text-foreground">Description</p>
-            <p className="mt-1 text-xs text-muted">{pipeline.definition.description}</p>
-          </div>
         )}
-      </div>
+      </DetailBlock>
 
-      <div className="rounded-xl border border-border bg-card p-4">
-        <DetailBlock title="Schedules & Triggers">
-          <DetailRow label="Trigger">
-            {pipelineScheduleToEnglish(pipeline.schedule, pipeline.paused)}
-          </DetailRow>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => void handleTogglePause()}>
+      {pipeline.definition.description && (
+        <DetailBlock title="Description">
+          <p className="text-xs text-muted">{pipeline.definition.description}</p>
+        </DetailBlock>
+      )}
+    </div>
+  );
+
+  return (
+    <Body>
+      <ObjectHeader
+        crumbs={[{ label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) }]}
+        icon={Workflow}
+        title={pipeline.name}
+        tools={
+          <div className="flex items-center gap-1.5">
+            {isStarting && <Badge tone="neutral">Starting…</Badge>}
+            <PipelinePauseBadge paused={pipeline.paused} />
+          </div>
+        }
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="primary"
+              disabled={running || isStarting}
+              onClick={handleRunClick}
+            >
+              <Play className="size-4" /> {isStarting ? "Starting…" : "Run now"}
+            </Button>
+
+            {pipeline.schedule && (
+              <Button
+                variant="secondary"
+                disabled={isStarting || pipeline.paused}
+                onClick={() => {
+                  setBfError("");
+                  setBackfillOpen(true);
+                }}
+              >
+                <CalendarClock className="size-4" /> Backfill
+              </Button>
+            )}
+
+            <Button
+              variant="secondary"
+              onClick={() => void handleTogglePause()}
+            >
               {pipeline.paused ? (
                 <>
                   <Play className="size-4" /> Resume
@@ -375,92 +392,25 @@ export function PipelineDetail({
                 </>
               )}
             </Button>
-            {pipeline.schedule && (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={isStarting || pipeline.paused}
-                onClick={() => {
-                  setBfError("");
-                  setBackfillOpen(true);
-                }}
-              >
-                <CalendarClock className="size-4" /> Backfill
-              </Button>
-            )}
-          </div>
-        </DetailBlock>
-      </div>
 
-      {(pipeline.definition.params?.length ?? 0) > 0 && (
-        <div className="rounded-xl border border-border bg-card p-4">
-          <DetailBlock title="Parameters">
-            {(pipeline.definition.params ?? []).map((p) => (
-              <DetailRow key={p.name} label={p.name}>
-                <span className="font-mono text-xs text-muted">
-                  {p.type}
-                  {p.default !== undefined ? ` = ${String(p.default)}` : " (required)"}
-                </span>
-              </DetailRow>
-            ))}
-          </DetailBlock>
-        </div>
-      )}
-    </div>
-  );
-
-  return (
-    <Body>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Back to pipelines"
-          onClick={() => go({ screen: "pipelines", ws })}
-        >
-          <ArrowLeft className="size-4" />
-        </Button>
-        <div className="min-w-0 flex-1">
-          <ObjectHeader
-            crumbs={[{ label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) }]}
-            icon={Workflow}
-            title={pipeline.name}
-            tools={
-              <div className="flex items-center gap-1.5">
-                {isStarting && <Badge tone="neutral">Starting…</Badge>}
-                <PipelinePauseBadge paused={pipeline.paused} />
-              </div>
-            }
-            actions={
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="primary"
-                  disabled={running || isStarting}
-                  onClick={handleRunClick}
-                >
-                  <Play className="size-4" /> {isStarting ? "Starting…" : "Run now"}
+            <Menu>
+              <MenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More options">
+                  <MoreHorizontal className="size-4" />
                 </Button>
-
-                <Menu>
-                  <MenuTrigger asChild>
-                    <Button variant="ghost" size="icon" aria-label="More options">
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  </MenuTrigger>
-                  <MenuContent align="end">
-                    <MenuItem onSelect={() => setHanding(true)}>
-                      <UserCog className="size-4" /> Change owner…
-                    </MenuItem>
-                    <MenuItem className="text-danger" onSelect={() => void handleDrop()}>
-                      <Trash2 className="size-4" /> Drop…
-                    </MenuItem>
-                  </MenuContent>
-                </Menu>
-              </div>
-            }
-          />
-        </div>
-      </div>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem onSelect={() => setHanding(true)}>
+                  <UserCog className="size-4" /> Change owner…
+                </MenuItem>
+                <MenuItem className="text-danger" onSelect={() => void handleDrop()}>
+                  <Trash2 className="size-4" /> Drop…
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </div>
+        }
+      />
 
       <WithRail rail={rail}>
         <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
