@@ -41,6 +41,8 @@ export type Agent = {
   instructions?: string;
   model?: string | null;
   data_workspace?: string | null;
+  /** The ids of the catalogs it may reach; empty: no data. */
+  data_catalogs?: string[];
   allowed_tools?: string[] | null;
   abilities?: string[];
   tool_access?: ToolAccess;
@@ -58,11 +60,13 @@ export type AgentIn = {
   instructions: string;
   model?: string | null;
   data_workspace: string;
+  data_catalogs?: string[];
   abilities?: string[];
   tool_access?: ToolAccess;
   look?: Look | null;
 };
 export type AgentPatch = {
+  data_catalogs?: string[];
   name?: string;
   role?: string;
   instructions?: string;

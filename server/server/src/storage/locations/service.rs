@@ -680,6 +680,7 @@ mod custody_identity_tests {
             actor: None,
             scope: None,
             confined_to: None,
+            only_catalogs: None,
         };
         assert!(is_direct_person(&identity));
         identity.kind = Kind::Service;

@@ -176,6 +176,7 @@ mod tests {
             actor: None,
             scope: None,
             confined_to: None,
+            only_catalogs: None,
         }
     }
 

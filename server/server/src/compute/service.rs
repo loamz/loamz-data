@@ -651,6 +651,7 @@ impl As {
             actor: self.actor,
             scope: Some(scope),
             confined_to: None,
+            only_catalogs: None,
         }
     }
 }

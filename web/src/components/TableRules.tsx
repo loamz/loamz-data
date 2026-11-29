@@ -52,7 +52,7 @@ export function TableRules({ ws, id }: { ws: string; id: string }) {
         </div>
       </section>
       <p className="text-xs text-muted">
-        You can use the table's columns, values, comparisons, simple functions (lower, upper, md5, concat, left, right, coalesce, regexp_replace and a few more), <code>current_principal()</code> for the person reading, and <code>in_group('name')</code>.
+        You can use the table's columns, values, comparisons, simple functions (lower, upper, md5, concat, left, right, coalesce, regexp_replace and a few more), <code>current_principal()</code> for the person reading, <code>in_group('name')</code>, and <code>in_group(column)</code>. For a table shared by several tenants, <code>in_group(tenant)</code> shows each person the rows whose tenant is one of their groups, whether they query it themselves or through an agent.
       </p>
       <div>
         <Button

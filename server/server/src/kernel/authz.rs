@@ -293,6 +293,8 @@ pub struct Grant {
 pub struct Side {
     pub principals: Vec<String>,
     pub account_admin: bool,
+    /// See [`Identity::only_catalogs`].
+    pub only_catalogs: Option<Vec<String>>,
 }
 
 impl Side {
@@ -301,6 +303,7 @@ impl Side {
         Self {
             principals: identity.principals(),
             account_admin,
+            only_catalogs: identity.only_catalogs.clone(),
         }
     }
 }
@@ -347,9 +350,27 @@ fn allowed_for(side: &Side, need: Privilege, target: &Target, grants: &[Grant]) 
     true
 }
 
+/// Whether the request narrowed itself away from this target: it lies in a catalog that was not named, or it is a connection (a way to
+/// data that sits outside every catalog). Nothing, not ownership or being an admin, widens a request again.
+#[must_use]
+pub fn narrowed_away(sides: &[Side], need: Option<Privilege>, target: &Target) -> bool {
+    sides.iter().any(|side| {
+        let Some(only) = &side.only_catalogs else {
+            return false;
+        };
+        match target.chain.iter().find(|l| l.level == Level::Catalog) {
+            Some(catalog) => !only.contains(&catalog.id),
+            None => need == Some(Privilege::UseConnection),
+        }
+    })
+}
+
 /// Whether every side of the request holds `need` on `target`.
 #[must_use]
 pub fn authorize(sides: &[Side], need: Privilege, target: &Target, grants: &[Grant]) -> bool {
+    if narrowed_away(sides, Some(need), target) {
+        return false;
+    }
     if target.is_read_only_system()
         && !matches!(need, Select | Browse | UseCatalog | UseSchema | Manage)
     {
@@ -371,6 +392,9 @@ pub fn can_see(sides: &[Side], target: &Target, grants: &[Grant]) -> bool {
         UseConnection,
         Manage,
     ];
+    if narrowed_away(sides, None, target) {
+        return false;
+    }
     let own_use = match target.chain[0].level {
         Level::Catalog => Some(UseCatalog),
         Level::Schema => Some(UseSchema),
@@ -394,6 +418,7 @@ mod tests {
         Side {
             principals: vec![format!("user:{who}")],
             account_admin: false,
+            only_catalogs: None,
         }
     }
 
@@ -443,10 +468,56 @@ mod tests {
     }
 
     #[test]
+    fn a_narrowed_request_reaches_only_the_catalogs_it_named_even_for_an_admin() {
+        let target = Target {
+            chain: vec![
+                link("table", Level::Leaf, "user:root"),
+                link("schema", Level::Schema, "user:root"),
+                link("sales", Level::Catalog, "user:root"),
+            ],
+            label: "table".into(),
+        };
+        let mut admin = Side {
+            principals: vec!["user:root".into()],
+            account_admin: true,
+            only_catalogs: None,
+        };
+        assert!(authorize(
+            std::slice::from_ref(&admin),
+            Select,
+            &target,
+            &[]
+        ));
+        admin.only_catalogs = Some(vec!["sales".into()]);
+        assert!(authorize(
+            std::slice::from_ref(&admin),
+            Select,
+            &target,
+            &[]
+        ));
+        admin.only_catalogs = Some(vec!["hr".into()]);
+        assert!(!authorize(
+            std::slice::from_ref(&admin),
+            Select,
+            &target,
+            &[]
+        ));
+        assert!(!can_see(std::slice::from_ref(&admin), &target, &[]));
+        admin.only_catalogs = Some(Vec::new());
+        assert!(!authorize(
+            std::slice::from_ref(&admin),
+            Select,
+            &target,
+            &[]
+        ));
+    }
+
+    #[test]
     fn an_account_admin_is_the_metastore_admin() {
         let admin = Side {
             principals: vec!["user:root".into()],
             account_admin: true,
+            only_catalogs: None,
         };
         assert!(authorize(&[admin], Manage, &volume(), &[]));
     }
@@ -522,6 +593,7 @@ mod tests {
         let member = Side {
             principals: vec!["user:cy".into(), "group:/finance/analysts".into()],
             account_admin: false,
+            only_catalogs: None,
         };
         assert!(authorize(&[member], Select, &volume(), &g));
         assert!(
@@ -550,6 +622,7 @@ mod tests {
         let agent = Side {
             principals: vec!["sp:agent".into()],
             account_admin: false,
+            only_catalogs: None,
         };
         let both = [person.clone(), agent.clone()];
         assert!(authorize(&both, ReadVolume, &volume(), &g));
@@ -561,6 +634,7 @@ mod tests {
         let admin = Side {
             principals: vec!["user:boss".into()],
             account_admin: true,
+            only_catalogs: None,
         };
         assert!(
             !authorize(&[admin, agent], ReadVolume, &volume(), &[]),

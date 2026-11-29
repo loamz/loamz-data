@@ -100,6 +100,9 @@ pub struct Identity {
     pub scope: Option<Scope>,
     /// Set for a service principal: the one workspace it belongs to, and the only one it can open.
     pub confined_to: Option<String>,
+    /// Set when the request narrowed itself with `X-Loamz-Catalogs`: only data in these catalogs (ids) may be reached. A narrowing can
+    /// only take away, so it needs no trust in whoever sent it. An agent's server sends it for the catalogs its creator chose.
+    pub only_catalogs: Option<Vec<String>>,
 }
 
 impl Identity {
@@ -403,6 +406,7 @@ impl Verifier {
             actor,
             scope: None,
             confined_to: None,
+            only_catalogs: None,
         })
     }
 }

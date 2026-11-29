@@ -73,6 +73,7 @@ impl Snapshot {
             actor: None,
             scope: None,
             confined_to: Some(workspace.to_owned()),
+            only_catalogs: None,
         }
     }
 }

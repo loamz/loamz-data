@@ -159,13 +159,15 @@ pub async fn record_run<'e, E: Executor<'e, Database = Any>>(
     Ok(())
 }
 
+/// The files this step has taken up. A run that did not succeed gives its files back, so a retry reads them.
 pub async fn seen_files(
     pool: &sqlx::AnyPool,
     pipeline: &str,
     step: &str,
 ) -> Result<std::collections::HashSet<(String, i64)>> {
     Ok(sqlx::query_as(
-        "SELECT path, size FROM pipeline_ingest_files WHERE pipeline_id = $1 AND step = $2",
+        "SELECT f.path, f.size FROM pipeline_ingest_files f LEFT JOIN runs r ON r.id = f.run_id \
+         WHERE f.pipeline_id = $1 AND f.step = $2 AND (r.state IS NULL OR r.state NOT IN ('failed','cancelled','timed_out'))",
     )
     .bind(pipeline)
     .bind(step)
@@ -203,6 +205,8 @@ pub async fn record_dispatch(
             ));
         }
     }
+    sqlx::query("DELETE FROM pipeline_ingest_files WHERE pipeline_id = $1 AND step = $2 AND run_id IN (SELECT id FROM runs WHERE state IN ('failed','cancelled','timed_out'))")
+        .bind(dispatch.pipeline).bind(&dispatch.step.id).execute(&mut *conn).await?;
     for (path, size) in &dispatch.files {
         let result = sqlx::query("INSERT INTO pipeline_ingest_files (pipeline_id, step, path, size, run_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
             .bind(dispatch.pipeline).bind(&dispatch.step.id).bind(path).bind(size).bind(run).execute(&mut *conn).await?;

@@ -1149,6 +1149,7 @@ async fn requester(app: &App, subject: &str, workspace: &str, org: &str) -> Resu
         actor: None,
         scope: None,
         confined_to: None,
+        only_catalogs: None,
     };
     let (workspace, standing) = workspaces::open(app, &identity, workspace)
         .await

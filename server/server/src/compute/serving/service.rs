@@ -252,6 +252,7 @@ async fn owner_identity(app: &App, owner: &str, org: &str) -> Result<Identity> {
         actor: None,
         scope: None,
         confined_to: None,
+        only_catalogs: None,
     })
 }
 

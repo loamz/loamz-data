@@ -124,6 +124,7 @@ fn scheduled_identity(alert: &Alert, subject: &str, groups: Vec<String>) -> Iden
         actor: None,
         scope: None,
         confined_to: None,
+        only_catalogs: None,
     }
 }
 

@@ -55,6 +55,7 @@ pub async fn identity_of(app: &Shared, token: &str) -> Result<Identity, Error> {
             actor: None,
             scope: None,
             confined_to: Some(sp.workspace_id),
+            only_catalogs: None,
         });
     }
     // A tool working for a person (Superset's connection) speaks as that person for five minutes (proposal 0019).
@@ -89,10 +90,34 @@ impl FromRequestParts<Shared> for Identity {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or(Error::Unauthorized)?;
-        let identity = identity_of(app, token).await?;
+        let mut identity = identity_of(app, token).await?;
+        identity.only_catalogs = only_catalogs(&parts.headers)?;
         rate_limit(app, &identity)?;
         Ok(identity)
     }
+}
+
+/// The most catalogs one request may name.
+const MAX_ONLY_CATALOGS: usize = 50;
+
+/// `X-Loamz-Catalogs: <id>,<id>`: the only catalogs this request may reach. Present and empty means none at all.
+fn only_catalogs(headers: &axum::http::HeaderMap) -> Result<Option<Vec<String>>, Error> {
+    let Some(value) = headers.get("x-loamz-catalogs") else {
+        return Ok(None);
+    };
+    let invalid = || Error::Invalid("X-Loamz-Catalogs is a list of catalog ids".into());
+    let ids: Vec<String> = value
+        .to_str()
+        .map_err(|_| invalid())?
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if ids.len() > MAX_ONLY_CATALOGS {
+        return Err(invalid());
+    }
+    Ok(Some(ids))
 }
 
 fn rate_limit(app: &Shared, identity: &Identity) -> Result<(), Error> {

@@ -696,6 +696,15 @@ async fn folder_ingest_claims_only_queued_files_and_maintenance_queues_as_owner(
         "succeeded",
         "no new input"
     );
+    // A batch that failed gives its files back: the retry takes them again instead of reporting nothing new.
+    sqlx::query("UPDATE runs SET state = 'failed' WHERE id = $1")
+        .bind(first.json()["run_id"].as_str().unwrap())
+        .execute(s.app.db.pool())
+        .await
+        .unwrap();
+    let retry = ask("load", "three").await;
+    assert_eq!(retry.status, 200, "{}", retry.text());
+    assert_eq!(retry.json()["state"], "queued", "{}", retry.text());
 
     let maintenance = ask("clean", "maint").await;
     assert_eq!(maintenance.status, 200, "{}", maintenance.text());

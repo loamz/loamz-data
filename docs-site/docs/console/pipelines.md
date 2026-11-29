@@ -60,7 +60,7 @@ button and the usual Permissions and Audit tabs.
 ```
 
 - `sql` runs a statement, `check` checks its result, `job` runs a Python file, and `import` loads one file. `ingest` reads an external connection.
-- `ingest_files` takes up new CSV or Parquet files by `volume`, `folder` and `format` into `target` (`catalog.schema.table`). It takes one file by default, or up to ten with `max_files`. The first file creates a missing table, and the rest append in name order. Claims are separate for each pipeline step. A file whose job was never queued can be selected again.
+- `ingest_files` takes up new CSV or Parquet files by `volume`, `folder` and `format` into `target` (`catalog.schema.table`). It takes one file by default, or up to ten with `max_files`. The files of one run land together or not at all: the first batch creates a missing table, later ones append. Claims are separate for each pipeline step. A file whose run failed, was cancelled or timed out is taken again by the next try, so a file that cannot be read keeps failing the step until it is fixed or removed.
 - `maintenance` names a `table` and an `action` (`compact` or `expire`). The optional `older_than` value for expiry is in seconds.
 - `job` can name `secrets` and `connections`. Its optional JSON `arguments` are available to the script in `/workspace/args.json`.
 - Use `notify` to send email or a webhook when a pipeline run fails.

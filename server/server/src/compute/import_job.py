@@ -61,18 +61,17 @@ con.execute(
 
 reader = {"csv": "read_csv", "parquet": "read_parquet"}[SPEC["format"]]
 target = f'lake."{schema}"."{table}"'
-rows = 0
-for index, path in enumerate(paths):
-    mode = SPEC["mode"] if index == 0 else "append"
-    if mode == "append":
-        con.execute(f"INSERT INTO {target} SELECT * FROM {reader}(?)", [path])
-    elif mode == "replace":
-        # Swap the rows in one transaction, keeping the table's columns.
-        con.execute("BEGIN")
-        con.execute(f"DELETE FROM {target}")
-        con.execute(f"INSERT INTO {target} SELECT * FROM {reader}(?)", [path])
-        con.execute("COMMIT")
-    else:
-        con.execute(f"CREATE TABLE {target} AS SELECT * FROM {reader}(?)", [path])
-    rows += con.execute(f"SELECT count(*) FROM {reader}(?)", [path]).fetchone()[0]
+# One statement over every file, so a batch lands whole or not at all. Counted first: nothing may fail after the commit.
+source = f"{reader}(?)"
+rows = con.execute(f"SELECT count(*) FROM {source}", [paths]).fetchone()[0]
+if SPEC["mode"] == "append":
+    con.execute(f"INSERT INTO {target} SELECT * FROM {source}", [paths])
+elif SPEC["mode"] == "replace":
+    # The table keeps its columns: the file's must fit them, and the rows are swapped in one transaction.
+    con.execute("BEGIN")
+    con.execute(f"DELETE FROM {target}")
+    con.execute(f"INSERT INTO {target} SELECT * FROM {source}", [paths])
+    con.execute("COMMIT")
+else:
+    con.execute(f"CREATE TABLE {target} AS SELECT * FROM {source}", [paths])
 print(json.dumps({"rows": rows, "table": SPEC["target"]}))
