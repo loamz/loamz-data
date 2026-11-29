@@ -16,6 +16,9 @@ export type SettingsTab = "members" | "principals" | "secrets" | "connections" |
 export type WorkflowTab = "steps" | "runs" | "versions" | "approvals";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
+/** The place in MLflow's frame that means "its Playground, in the experiment you used last" (MLflow's Playground belongs to an experiment). */
+export const PLAYGROUND = "playground";
+
 export type Route =
   | { screen: "agents"; ws: string; id: string | null }
   | { screen: "home" }

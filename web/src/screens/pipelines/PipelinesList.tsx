@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   FileCode,
   MoreHorizontal,
   Pause,
@@ -36,7 +38,6 @@ import { IngestWizard } from "@/components/IngestWizard";
 import { Principal } from "@/components/Principal";
 import { PipelineNewDialog } from "@/components/pipelines/PipelineNewDialog";
 import {
-  PipelineStatusBadge,
   nextRunToEnglish,
   pipelineScheduleToEnglish,
 } from "@/components/pipelines/PipelineBits";
@@ -49,14 +50,29 @@ type UnifiedRow = {
   kind: "pipeline" | "job";
   id: string;
   name: string;
-  subtitle: string;
+  path: string;
   paused: boolean;
   starting: boolean;
   scheduleLabel: string;
   owner: string;
   nextRunLabel: string;
+  recentRuns: api.PipelineLastRun[];
   raw: PipelineSummary | Schedule;
 };
+
+function recentDotColor(state: api.PipelineRunState): string {
+  switch (state) {
+    case "success":
+      return "bg-emerald-500";
+    case "failed":
+      return "bg-rose-500";
+    case "running":
+    case "queued":
+      return "bg-amber-500 animate-pulse";
+    default:
+      return "bg-zinc-400";
+  }
+}
 
 function isMine(owner: string, me?: api.Me | null): boolean {
   if (!me) return false;
@@ -261,13 +277,55 @@ export function PipelinesList({
   ws: string;
   me?: api.Me | null;
 }) {
-  const [filterText, setFilterText] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | "job" | "pipeline">("all");
-  const [stateFilter, setStateFilter] = useState<"all" | "mine" | "active" | "paused">("all");
+  const filterKey = `loamz.pipelines.filters.${ws}`;
+  const [filterText, setFilterText] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(filterKey) ?? "{}").q ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [typeFilter, setTypeFilter] = useState<"all" | "job" | "pipeline">(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(filterKey) ?? "{}").type ?? "all";
+    } catch {
+      return "all";
+    }
+  });
+  const [stateFilter, setStateFilter] = useState<"all" | "failed" | "mine" | "active" | "paused">(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(filterKey) ?? "{}").state ?? "all";
+    } catch {
+      return "all";
+    }
+  });
   const [creatingPipeline, setCreatingPipeline] = useState(false);
   const [creatingJob, setCreatingJob] = useState(false);
   const [ingesting, setIngesting] = useState(false);
+  const [createOpen, setCreateOpen] = useState(() => {
+    try {
+      return localStorage.getItem("loamz.pipelines.seen") !== "1";
+    } catch {
+      return true;
+    }
+  });
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(filterKey, JSON.stringify({ q: filterText, type: typeFilter, state: stateFilter }));
+    } catch {
+      /* ignore */
+    }
+  }, [filterKey, filterText, typeFilter, stateFilter]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("loamz.pipelines.seen", "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const pipelinesLoad = useLoad(() => api.listPipelines(ws), ws);
   const schedulesLoad = useLoad(() => api.schedules(ws), ws);
@@ -285,42 +343,64 @@ export function PipelinesList({
   }, [anyStarting, pipelinesLoad]);
 
   const rows: UnifiedRow[] = useMemo(() => {
-    const pRows: UnifiedRow[] = (pipelinesLoad.data ?? []).map((p) => ({
-      kind: p.steps <= 1 ? "job" : "pipeline",
-      id: p.id,
-      name: p.name,
-      subtitle: p.description || p.path,
-      paused: p.paused,
-      starting: p.state === "starting",
-      scheduleLabel: pipelineScheduleToEnglish(p.schedule, p.paused),
-      owner: p.owner,
-      nextRunLabel: nextRunToEnglish(p.next_run_ms, p.paused),
-      raw: p,
-    }));
+    const pRows: UnifiedRow[] = (pipelinesLoad.data ?? []).map((p) => {
+      // The newest state is the last run (it knows when it started); the older ones are only states.
+      const recent: api.PipelineLastRun[] = p.recent_runs?.length
+        ? p.recent_runs.map((state, i) => (i === 0 && p.last_run ? { ...p.last_run, state } : { id: `${p.id}-${i}`, state, started_ms: 0, duration_ms: 0 }))
+        : p.last_run
+          ? [p.last_run]
+          : [];
+      return {
+        kind: p.steps <= 1 ? "job" : "pipeline",
+        id: p.id,
+        name: p.name,
+        path: p.path,
+        paused: p.paused,
+        starting: p.state === "starting",
+        scheduleLabel: pipelineScheduleToEnglish(p.schedule, p.paused),
+        owner: p.owner,
+        nextRunLabel: nextRunToEnglish(p.next_run_ms, p.paused),
+        recentRuns: recent.slice(0, 5),
+        raw: p,
+      };
+    });
     const jRows: UnifiedRow[] = (schedulesLoad.data ?? []).map((s) => ({
       kind: "job",
       id: s.id,
       name: s.name,
-      subtitle: s.last_error || s.description || "",
+      path: s.last_error || s.description || "Legacy schedule",
       paused: s.state !== "active",
       starting: false,
       scheduleLabel: cadenceToEnglish(s.cadence_kind, s.cadence),
       owner: s.owner,
       nextRunLabel: s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused",
+      recentRuns: [],
       raw: s,
     }));
     return [...pRows, ...jRows].sort((a, b) => a.name.localeCompare(b.name));
   }, [pipelinesLoad.data, schedulesLoad.data]);
 
+  const summary = useMemo(() => {
+    let running = 0;
+    let failed = 0;
+    for (const r of rows) {
+      const latest = r.recentRuns[0];
+      if (latest?.state === "running" || latest?.state === "queued") running += 1;
+      if (latest?.state === "failed") failed += 1;
+    }
+    return { total: rows.length, running, failed };
+  }, [rows]);
+
   const filtered = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     return rows.filter((r) => {
       if (typeFilter !== "all" && r.kind !== typeFilter) return false;
+      if (stateFilter === "failed" && r.recentRuns[0]?.state !== "failed") return false;
       if (stateFilter === "mine" && !isMine(r.owner, me)) return false;
       if (stateFilter === "active" && r.paused) return false;
       if (stateFilter === "paused" && !r.paused) return false;
       if (!q) return true;
-      return r.name.toLowerCase().includes(q) || r.subtitle.toLowerCase().includes(q);
+      return r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q);
     });
   }, [rows, filterText, typeFilter, stateFilter, me]);
 
@@ -410,62 +490,106 @@ export function PipelinesList({
       <ObjectHeader
         icon={Workflow}
         title="Pipelines"
+        tools={
+          rows.length > 0 ? (
+            <div className="flex items-center gap-2 pl-2 text-xs text-muted">
+              <span>{summary.total} total</span>
+              {summary.running > 0 && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="text-foreground">{summary.running} running</span>
+                </>
+              )}
+              {summary.failed > 0 && (
+                <>
+                  <span aria-hidden>·</span>
+                  <button
+                    type="button"
+                    onClick={() => setStateFilter(stateFilter === "failed" ? "all" : "failed")}
+                    className="cursor-pointer font-medium text-danger hover:underline"
+                  >
+                    {summary.failed} failed
+                  </button>
+                </>
+              )}
+            </div>
+          ) : undefined
+        }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={() => setIngesting(true)}>
-              <Upload className="size-4" /> Ingest data
-            </Button>
-            <Button variant="secondary" onClick={() => setCreatingJob(true)}>
-              <Plus className="size-4" /> New job
-            </Button>
-            <Button variant="primary" onClick={() => setCreatingPipeline(true)}>
-              <Plus className="size-4" /> New pipeline
-            </Button>
-          </div>
+          <Menu>
+            <MenuTrigger asChild>
+              <Button variant="primary">
+                <Plus className="size-4" /> Create
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem onSelect={() => setCreatingPipeline(true)}>
+                <Workflow className="size-4" /> ETL pipeline
+              </MenuItem>
+              <MenuItem onSelect={() => setCreatingJob(true)}>
+                <FileCode className="size-4" /> Job (1-step)
+              </MenuItem>
+              <MenuItem onSelect={() => setIngesting(true)}>
+                <Upload className="size-4" /> Ingestion pipeline
+              </MenuItem>
+            </MenuContent>
+          </Menu>
         }
       />
 
-      {/* Three real creation starts */}
-      <div className="grid gap-3 sm:grid-cols-3">
+      {/* Collapsible Create new strip */}
+      <div className="space-y-2">
         <button
           type="button"
-          onClick={() => setIngesting(true)}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+          onClick={() => setCreateOpen((v) => !v)}
+          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted hover:text-foreground"
         >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
-            <Upload className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Ingestion pipeline</p>
-            <p className="mt-0.5 text-xs text-muted">Ingest files or tables on a schedule</p>
-          </div>
+          {createOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          <span>Create new</span>
         </button>
-        <button
-          type="button"
-          onClick={() => setCreatingPipeline(true)}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
-        >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
-            <Workflow className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">ETL pipeline</p>
-            <p className="mt-0.5 text-xs text-muted">Multi-step DAG with dependencies</p>
+        {createOpen && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => setIngesting(true)}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                <Upload className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">Ingestion pipeline</p>
+                <p className="mt-0.5 text-xs text-muted">Ingest files or tables on a schedule</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingPipeline(true)}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                <Workflow className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">ETL pipeline</p>
+                <p className="mt-0.5 text-xs text-muted">Multi-step DAG with dependencies</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingJob(true)}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+                <FileCode className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">Job</p>
+                <p className="mt-0.5 text-xs text-muted">Single-step SQL statement or Workspace file</p>
+              </div>
+            </button>
           </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => setCreatingJob(true)}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
-        >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
-            <FileCode className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Job</p>
-            <p className="mt-0.5 text-xs text-muted">Single-step SQL statement or Workspace file</p>
-          </div>
-        </button>
+        )}
       </div>
 
       {error ? (
@@ -534,9 +658,10 @@ export function PipelinesList({
                 {(
                   [
                     { value: "all", label: "All states" },
-                    { value: "mine", label: "Mine" },
+                    { value: "failed", label: "Failed" },
                     { value: "active", label: "Active" },
                     { value: "paused", label: "Paused" },
+                    { value: "mine", label: "Mine" },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -580,96 +705,115 @@ export function PipelinesList({
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-border text-xs font-medium text-muted">
-                    <th className="py-2.5 pr-4 font-medium">Name</th>
-                    <th className="py-2.5 pr-4 font-medium">Type</th>
-                    <th className="py-2.5 pr-4 font-medium">Last run</th>
-                    <th className="py-2.5 pr-4 font-medium">Trigger</th>
-                    <th className="py-2.5 pr-4 font-medium">Run as</th>
-                    <th className="py-2.5 pr-4 font-medium">Next run</th>
-                    <th className="py-2.5 text-right font-medium" />
+                    <th className="py-2 pr-4 font-medium">Name</th>
+                    <th className="py-2 pr-4 font-medium">Type</th>
+                    <th className="py-2 pr-4 font-medium">Recent runs</th>
+                    <th className="py-2 pr-4 font-medium">Trigger</th>
+                    <th className="py-2 pr-4 font-medium">Run as</th>
+                    <th className="py-2 pr-4 font-medium">Next run</th>
+                    <th className="py-2 text-right font-medium" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {filtered.map((row) => {
-                    const lastRun = isPipelineRecord(row) ? (row.raw as PipelineSummary).last_run : null;
+                    const recentOldestFirst = [...row.recentRuns].reverse();
                     return (
                       <tr
                         key={`${row.kind}-${row.id}`}
                         onClick={() => openRow(row)}
-                        className="cursor-pointer transition-colors hover:bg-card-hover/60"
+                        className="h-10 cursor-pointer transition-colors hover:bg-card-hover/60"
                       >
-                        <td className="py-3 pr-4">
-                          <div className="flex flex-col gap-0.5">
+                        <td className="py-2 pr-4">
+                          <div className="flex flex-col">
                             <span className="font-medium text-foreground">{row.name}</span>
-                            {row.subtitle && (
-                              <span className="line-clamp-1 text-2xs text-muted">{row.subtitle}</span>
-                            )}
+                            <span className="truncate font-mono text-2xs text-muted">{row.path}</span>
                           </div>
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
-                          <Badge tone="neutral">{row.kind === "job" ? "Job" : "Pipeline"}</Badge>
+                        <td className="py-2 pr-4 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                            {row.kind === "job" ? (
+                              <FileCode className="size-4" aria-hidden />
+                            ) : (
+                              <Workflow className="size-4" aria-hidden />
+                            )}
+                            <span>{row.kind === "job" ? "Job" : "Pipeline"}</span>
+                          </span>
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
+                        <td className="py-2 pr-4 whitespace-nowrap">
                           {row.starting ? (
                             <Badge tone="neutral">Starting…</Badge>
-                          ) : lastRun ? (
-                            <div className="flex items-center gap-2">
-                              <PipelineStatusBadge state={lastRun.state} />
-                              <span className="text-xs text-muted">{when(lastRun.started_ms)}</span>
+                          ) : recentOldestFirst.length > 0 ? (
+                            <div className="flex items-center gap-1.5" aria-label="Recent runs">
+                              {recentOldestFirst.map((r, idx) => (
+                                <span
+                                  key={`${r.id ?? "run"}-${idx}`}
+                                  title={`${r.state}${r.started_ms ? ` · ${when(r.started_ms)}` : ""}`}
+                                  className={`size-2.5 rounded-full ${recentDotColor(r.state)}`}
+                                />
+                              ))}
                             </div>
                           ) : (
                             <span className="text-xs text-muted">—</span>
                           )}
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5 text-xs text-muted">
-                            <span>{row.scheduleLabel}</span>
-                            {row.paused && <Badge tone="neutral">paused</Badge>}
-                          </div>
+                        <td className="py-2 pr-4 whitespace-nowrap text-xs text-muted">
+                          {row.paused ? `Paused · ${row.scheduleLabel}` : row.scheduleLabel}
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
+                        <td className="py-2 pr-4 whitespace-nowrap">
                           <Principal id={row.owner} />
                         </td>
-                        <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                        <td className="py-2 pr-4 whitespace-nowrap text-xs text-muted">
                           {row.nextRunLabel}
                         </td>
-                        <td className="py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          <Menu>
-                            <MenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`Actions for ${row.name}`}
-                                disabled={actionBusyId !== null}
-                              >
-                                <MoreHorizontal className="size-4" />
-                              </Button>
-                            </MenuTrigger>
-                            <MenuContent align="end">
-                              <MenuItem
-                                disabled={row.starting}
-                                onSelect={() => void handleRunNow(row)}
-                              >
-                                <Play className="size-4" /> {row.starting ? "Starting…" : "Run now"}
-                              </MenuItem>
-                              <MenuItem onSelect={() => void handleTogglePause(row)}>
-                                {row.paused ? (
-                                  <>
-                                    <Play className="size-4" /> Resume
-                                  </>
-                                ) : (
-                                  <>
-                                    <Pause className="size-4" /> Pause
-                                  </>
-                                )}
-                              </MenuItem>
-                              {!isPipelineRecord(row) && (
-                                <MenuItem className="text-danger" onSelect={() => void handleDeleteLegacyJob(row)}>
-                                  <Trash2 className="size-4" /> Delete
+                        <td className="py-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={row.starting ? "Starting" : `Run ${row.name} now`}
+                              title={row.starting ? "Starting…" : "Run now"}
+                              disabled={actionBusyId !== null || row.starting}
+                              onClick={() => void handleRunNow(row)}
+                            >
+                              <Play className="size-4" />
+                            </Button>
+                            <Menu>
+                              <MenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Actions for ${row.name}`}
+                                  disabled={actionBusyId !== null}
+                                >
+                                  <MoreHorizontal className="size-4" />
+                                </Button>
+                              </MenuTrigger>
+                              <MenuContent align="end">
+                                <MenuItem
+                                  disabled={row.starting}
+                                  onSelect={() => void handleRunNow(row)}
+                                >
+                                  <Play className="size-4" /> {row.starting ? "Starting…" : "Run now"}
                                 </MenuItem>
-                              )}
-                            </MenuContent>
-                          </Menu>
+                                <MenuItem onSelect={() => void handleTogglePause(row)}>
+                                  {row.paused ? (
+                                    <>
+                                      <Play className="size-4" /> Resume
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pause className="size-4" /> Pause
+                                    </>
+                                  )}
+                                </MenuItem>
+                                {!isPipelineRecord(row) && (
+                                  <MenuItem className="text-danger" onSelect={() => void handleDeleteLegacyJob(row)}>
+                                    <Trash2 className="size-4" /> Delete
+                                  </MenuItem>
+                                )}
+                              </MenuContent>
+                            </Menu>
+                          </div>
                         </td>
                       </tr>
                     );

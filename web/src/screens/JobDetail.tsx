@@ -1,4 +1,4 @@
-import { Briefcase, Calendar, Check, Copy, MoreHorizontal, Play, Trash2 } from "lucide-react";
+import { ArrowLeft, Briefcase, Calendar, Check, Copy, MoreHorizontal, Play, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Badge,
@@ -406,10 +406,20 @@ export function JobDetail({
 
   return (
     <Body>
-      <ObjectHeader
-        crumbs={[{ label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) }]}
-        icon={Briefcase}
-        title={schedule.name}
+      <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Back to pipelines"
+          onClick={() => go({ screen: "pipelines", ws })}
+        >
+          <ArrowLeft className="size-4" />
+        </Button>
+        <div className="min-w-0 flex-1">
+          <ObjectHeader
+            crumbs={[{ label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) }]}
+            icon={Briefcase}
+            title={schedule.name}
         actions={
           <div className="flex items-center gap-2">
             <Button variant="primary" disabled={starting} onClick={handleRunNow}>
@@ -433,6 +443,8 @@ export function JobDetail({
           </div>
         }
       />
+        </div>
+      </div>
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList variant="line">

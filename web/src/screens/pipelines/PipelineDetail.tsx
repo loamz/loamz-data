@@ -38,15 +38,14 @@ import {
 } from "@/design";
 import * as api from "@/api";
 import { AccessList } from "@/components/AccessList";
-import { PipelineEditor } from "@/components/PipelineEditor";
 import { Principal } from "@/components/Principal";
 import { PrincipalField } from "@/components/PrincipalField";
 import {
   PipelinePauseBadge,
   pipelineScheduleToEnglish,
 } from "@/components/pipelines/PipelineBits";
-import { PipelineGraph } from "@/components/pipelines/PipelineGraph";
 import { PipelineRunsTab } from "@/components/pipelines/PipelineRunsTab";
+import { PipelineTasksTab } from "@/components/pipelines/PipelineTasksTab";
 import { PipelineAuditTab } from "@/components/pipelines/PipelineAuditTab";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
@@ -129,12 +128,19 @@ export function PipelineDetail({
   const org = me?.workspaces.find((w) => w.id === ws)?.org_id ?? "";
   const isStarting = pipeline?.state === "starting";
 
-  // Poll while the pipeline is still being picked up (`starting`).
+  // Poll while the pipeline is still being picked up (`starting`) or while any run is active.
   useEffect(() => {
     if (!isStarting) return;
     const t = setInterval(() => pipelineLoad.reload(), 3000);
     return () => clearInterval(t);
   }, [isStarting, pipelineLoad]);
+
+  const anyRunActive = runs.some((r) => r.state === "running" || r.state === "queued");
+  useEffect(() => {
+    if (!anyRunActive) return;
+    const t = setInterval(() => runsLoad.reload(), 2500);
+    return () => clearInterval(t);
+  }, [anyRunActive, runsLoad]);
 
   const canEdit = Boolean(
     me?.platform_admin ||
@@ -149,6 +155,7 @@ export function PipelineDetail({
       await api.runPipeline(ws, id, params);
       toast.success("Pipeline run requested", `Started execution for ${pipeline.name}`);
       setParamDialogOpen(false);
+      setTab("runs");
       runsLoad.reload();
     } catch (err: any) {
       if (err?.status === 409 || err?.message?.includes("paused") || err?.message?.includes("409")) {
@@ -409,8 +416,7 @@ export function PipelineDetail({
         <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
           <TabsList variant="line">
             <TabsTrigger value="runs">Runs</TabsTrigger>
-            <TabsTrigger value="graph">Graph</TabsTrigger>
-            <TabsTrigger value="definition">Definition</TabsTrigger>
+            <TabsTrigger value="tasks">Tasks</TabsTrigger>
             <TabsTrigger value="access">Permissions</TabsTrigger>
             <TabsTrigger value="audit">Audit</TabsTrigger>
           </TabsList>
@@ -426,27 +432,15 @@ export function PipelineDetail({
             />
           </TabsContent>
 
-          <TabsContent value="graph">
-            <PipelineGraph
+          <TabsContent value="tasks">
+            <PipelineTasksTab
               ws={ws}
+              pipelineId={id}
               definition={pipeline.definition}
               latestRun={runs[0] ?? null}
-              onRetryStep={(stepId) => {
-                if (runs[0]) {
-                  api
-                    .retryPipelineStep(ws, id, runs[0].id, stepId)
-                    .then(() => {
-                      toast.success("Step retry requested");
-                      runsLoad.reload();
-                    })
-                    .catch((e) => toast.error("Could not retry step", (e as Error).message));
-                }
-              }}
+              canEdit={canEdit}
+              onSaved={() => pipelineLoad.reload()}
             />
-          </TabsContent>
-
-          <TabsContent value="definition">
-            <PipelineEditor ws={ws} id={id} canEdit={canEdit} />
           </TabsContent>
 
           <TabsContent value="access">

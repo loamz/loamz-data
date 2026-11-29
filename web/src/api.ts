@@ -641,6 +641,8 @@ export interface PipelineSummary {
   state?: PipelineLifecycleState;
   steps: number;
   last_run: PipelineLastRun | null;
+  /** The states of the newest runs, newest first (the server sends only the states). */
+  recent_runs?: PipelineRunState[];
   next_run_ms: number | null;
 }
 
@@ -657,6 +659,7 @@ export interface PipelineRun {
   id: string;
   state: PipelineRunState;
   trigger: PipelineTrigger;
+  params?: Record<string, unknown> | null;
   started_ms: number;
   finished_ms?: number | null;
   duration_ms: number;
