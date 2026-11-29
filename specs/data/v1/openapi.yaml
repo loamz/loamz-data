@@ -5255,98 +5255,57 @@ paths:
           description: Not found
   /api/v1/workspaces/{ws}/securables/{id}/lineage:
     get:
+      tags:
+      - lineage
       summary: Lineage graph of a securable
       description: Returns where a securable comes from and goes to. Nodes the caller may not BROWSE are omitted with their edges.
+      operationId: lineage_get
       parameters:
       - name: ws
         in: path
+        description: The workspace id.
         required: true
         schema:
           type: string
       - name: id
         in: path
+        description: The securable id.
         required: true
         schema:
           type: string
       - name: direction
         in: query
+        description: Upstream, downstream, or both.
+        required: false
         schema:
-          type: string
-          enum:
-          - up
-          - down
-          - both
-          default: both
+          $ref: '#/components/schemas/Direction'
       - name: depth
         in: query
+        description: How many edges to follow from the starting securable.
+        required: false
         schema:
           type: integer
-          default: 2
+          format: int32
+          minimum: 0
       responses:
         '200':
           description: Lineage graph
           content:
             application/json:
               schema:
-                type: object
-                required:
-                - nodes
-                - edges
-                properties:
-                  nodes:
-                    type: array
-                    items:
-                      type: object
-                      required:
-                      - id
-                      - kind
-                      - name
-                      - path
-                      properties:
-                        id:
-                          type: string
-                        kind:
-                          type: string
-                        name:
-                          type: string
-                        path:
-                          type: string
-                  edges:
-                    type: array
-                    items:
-                      type: object
-                      required:
-                      - src
-                      - dst
-                      - via
-                      - last_ms
-                      - count
-                      properties:
-                        src:
-                          type: string
-                        dst:
-                          type: string
-                        via:
-                          type: object
-                          required:
-                          - kind
-                          - id
-                          - name
-                          properties:
-                            kind:
-                              type: string
-                            id:
-                              type: string
-                            name:
-                              type: string
-                        last_ms:
-                          type: integer
-                        count:
-                          type: integer
+                $ref: '#/components/schemas/LineageGraph'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: 'The caller may not see it, or it does not exist: the same answer, so nothing is revealed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/alerts:
     get:
       summary: Alerts visible to the caller (their own, or shared, or all for workspace admins). What an alert asks and answers (`sql`, `condition`, `last_*`) is left out, and `redacted` is true, unless the caller owns it or may read every table it asks now; `notify` is the owner's alone.
@@ -7710,3 +7669,67 @@ components:
       - $ref: '#/components/schemas/FeatureDefinition'
       - $ref: '#/components/schemas/KnowledgeDefinition'
       - $ref: '#/components/schemas/PipelineDefinition'
+    LineageEdge:
+      type: object
+      required:
+      - src
+      - dst
+      - via
+      - last_ms
+      - count
+      properties:
+        count:
+          type: integer
+          format: int64
+        dst:
+          type: string
+        last_ms:
+          type: integer
+          format: int64
+        src:
+          type: string
+        via:
+          $ref: '#/components/schemas/LineageVia'
+    LineageGraph:
+      type: object
+      required:
+      - nodes
+      - edges
+      properties:
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageEdge'
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineageNode'
+    LineageNode:
+      type: object
+      required:
+      - id
+      - kind
+      - name
+      - path
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+    LineageVia:
+      type: object
+      required:
+      - kind
+      - id
+      - name
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
