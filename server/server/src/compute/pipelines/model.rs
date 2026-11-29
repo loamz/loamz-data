@@ -16,7 +16,8 @@ pub const MAX_PARAMS: usize = 20;
 pub const MAX_ACTIVE_RUNS: u8 = 16;
 pub const MAX_TEXT_PARAM: usize = 1000;
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineDefinition)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     #[serde(default)]
@@ -52,7 +53,8 @@ fn valid_tag(tag: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.:".contains(&b))
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineParameterType)]
 #[serde(rename_all = "lowercase")]
 pub enum ParamType {
     String,
@@ -61,7 +63,8 @@ pub enum ParamType {
     Date,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineParameter)]
 #[serde(deny_unknown_fields)]
 pub struct Param {
     pub name: String,
@@ -219,7 +222,8 @@ fn valid_param_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineStep)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub id: String,
@@ -295,7 +299,8 @@ fn is_zero(n: &u8) -> bool {
     *n == 0
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineStepKind)]
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
     Sql,
@@ -307,7 +312,8 @@ pub enum StepKind {
     Check,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default, utoipa::ToSchema)]
+#[schema(as = PipelineOnFail)]
 #[serde(rename_all = "lowercase")]
 pub enum OnFail {
     #[default]
@@ -325,7 +331,8 @@ impl OnFail {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineComparison)]
 pub enum ExpectOp {
     #[serde(rename = "==", alias = "=")]
     Eq,
@@ -361,7 +368,8 @@ impl ExpectOp {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = PipelineExpectation)]
 #[serde(deny_unknown_fields)]
 pub struct Expect {
     #[serde(default)]

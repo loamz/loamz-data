@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SOURCES: usize = 20;
 pub const MAX_CHUNKS: usize = 100_000;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = KnowledgeDefinition)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     #[serde(default)]
@@ -54,7 +55,8 @@ pub fn valid_endpoint_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = KnowledgeSource)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Source {
     Volume {
@@ -86,7 +88,8 @@ impl Source {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = KnowledgeStrategy)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Strategy {
     Hybrid {
@@ -100,7 +103,8 @@ pub enum Strategy {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = KnowledgeChunking)]
 #[serde(deny_unknown_fields)]
 pub struct Chunking {
     #[serde(default = "default_chunk_size")]
@@ -128,7 +132,8 @@ const fn default_chunk_overlap() -> usize {
 
 /// When an index is made again: when a person asks (`manual`), or when the server finds that a source's files changed (`on_change`: a check
 /// every 15 minutes, as the knowledge base's owner, at most twice an hour).
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = KnowledgeRefreshMode)]
 #[serde(rename_all = "snake_case")]
 pub enum RefreshMode {
     #[default]
@@ -146,7 +151,8 @@ impl RefreshMode {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = KnowledgeRefresh)]
 #[serde(deny_unknown_fields)]
 pub struct Refresh {
     #[serde(default)]

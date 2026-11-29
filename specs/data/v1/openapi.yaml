@@ -2770,309 +2770,444 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/search:
     get:
+      tags:
+      - catalogs
       summary: Search securables the caller may see in this workspace. Hidden entries never appear in results or paging metadata.
+      operationId: catalogs_search
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: q
         in: query
+        description: Case-insensitive substring in name, description, tags or owner.
         required: false
         schema:
           type: string
-          maxLength: 2000
-        description: Case-insensitive substring in name, description, tags or owner.
       - name: kind
         in: query
         required: false
         schema:
           type: string
-          enum:
-          - catalog
-          - schema
-          - table
-          - volume
-          - view
       - name: tag
         in: query
+        description: Exact tag.
         required: false
         schema:
           type: string
-          maxLength: 32
-          pattern: ^[a-z0-9_-]+$
-        description: Exact tag.
       - name: owner
         in: query
+        description: Exact principal.
         required: false
         schema:
           type: string
-        description: Exact principal.
       - name: limit
         in: query
         required: false
         schema:
           type: integer
-          default: 25
-          minimum: 1
-          maximum: 100
+          format: int64
       responses:
         '200':
           description: Visible matches, sorted by name and id. No totals or paging hints are returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchEntries'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/securables:
     post:
+      tags:
+      - catalogs
       summary: Create a catalog, schema, table, volume, view, function, serving endpoint, feature view or knowledge base. Needs the matching CREATE privilege on the parent (CREATE CATALOG on the metastore). The creator owns it.
+      operationId: catalogs_create
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
-      responses:
-        '201':
-          description: Created
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-        '409':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateSecurable'
+        required: true
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogEntry'
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The change conflicts with current state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     get:
+      tags:
+      - catalogs
       summary: List what is directly inside a parent (the metastore when `parent_id` is empty) that the caller may see from this workspace.
+      operationId: catalogs_list
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: parent_id
         in: query
+        description: Empty for catalogs.
         required: false
         schema:
           type: string
-        description: Empty for catalogs.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogEntries'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/securables/{id}:
     get:
+      tags:
+      - catalogs
       summary: One entry.
+      operationId: catalogs_get
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogEntry'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     delete:
+      tags:
+      - catalogs
       summary: Drop an entry and everything inside it. Needs MANAGE. The entry disappears at once; the bytes are removed by a durable task.
+      operationId: catalogs_drop_one
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
       responses:
         '202':
           description: A drop task was queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DropTask'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/securables/{id}/owner:
     put:
+      tags:
+      - catalogs
       summary: Hand an entry to a new owner. Needs MANAGE.
+      operationId: catalogs_transfer
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
-      responses:
-        '204':
-          description: Done
-        '400':
-          $ref: '#/components/responses/Problem'
-        '401':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Owner'
-  /api/v1/workspaces/{ws}/securables/{id}/metadata:
-    put:
-      summary: Replace a securable's description and tags. Needs MODIFY. Changes are audited.
-      parameters:
-      - name: ws
-        in: path
         required: true
-        schema:
-          type: string
-        description: A workspace id.
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-        description: A securable id, or `metastore` where grants are concerned.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - description
-              - tags
-              properties:
-                description:
-                  type:
-                  - string
-                  - 'null'
-                  maxLength: 2000
-                tags:
-                  type: array
-                  maxItems: 20
-                  uniqueItems: true
-                  items:
-                    type: string
-                    minLength: 1
-                    maxLength: 32
-                    pattern: ^[a-z0-9_-]+$
       responses:
         '204':
           description: Done
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
-  /api/v1/workspaces/{ws}/securables/{id}/policy:
-    get:
-      summary: The row filter and column masks of a table (empty when it has none). Needs MANAGE.
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/workspaces/{ws}/securables/{id}/metadata:
+    put:
+      tags:
+      - catalogs
+      summary: Replace a securable's description and tags. Needs MODIFY. Changes are audited.
+      operationId: catalogs_put_metadata
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MetadataBody'
+        required: true
+      responses:
+        '204':
+          description: Done
+        '400':
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/workspaces/{ws}/securables/{id}/policy:
+    get:
+      tags:
+      - catalogs
+      summary: The row filter and column masks of a table (empty when it has none). Needs MANAGE.
+      operationId: catalogs_get_policy
+      parameters:
+      - name: ws
+        in: path
+        description: A workspace id.
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
         description: A securable id, or `metastore` where grants are concerned.
+        required: true
+        schema:
+          type: string
       responses:
         '200':
           description: '{row_filter, masks}'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessPolicy'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
+      tags:
+      - catalogs
       summary: Set the rules of a table, replacing any before them; an empty body removes them. `row_filter` keeps only the rows where it is true; `masks` shows an expression in place of a column. A rule may use columns, values, a few plain functions, `current_principal()` and `in_group('name')`; anything else is refused. Whoever manages the table sees it whole; everyone else reads it only through SQL on Loamz compute, where the rules are applied (a job or an Iceberg client is refused). Needs MANAGE.
+      operationId: catalogs_put_policy
       parameters:
       - name: ws
         in: path
+        description: A workspace id.
         required: true
         schema:
           type: string
-        description: A workspace id.
       - name: id
         in: path
+        description: A securable id, or `metastore` where grants are concerned.
         required: true
         schema:
           type: string
-        description: A securable id, or `metastore` where grants are concerned.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                row_filter:
-                  type: string
-                masks:
-                  type: object
-                  additionalProperties:
-                    type: string
+              $ref: '#/components/schemas/Rules'
+        required: true
       responses:
         '204':
           description: Done
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
-          $ref: '#/components/responses/Problem'
+          description: No valid token.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
-          $ref: '#/components/responses/Problem'
+          description: The caller lacks permission.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
+          description: Not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/securables/{id}/grants:
     get:
       tags:
@@ -6277,327 +6412,112 @@ components:
       type: object
       required:
       - model
-      additionalProperties: false
-      oneOf:
-      - required:
-        - version
-      - required:
-        - alias
       properties:
-        model:
-          type: string
-          description: Catalog, schema and registered model separated by dots.
-        version:
-          type: string
-          pattern: ^[1-9][0-9]{0,18}$
         alias:
-          type: string
+          type:
+          - string
+          - 'null'
         compute:
-          type: string
-          nullable: true
-        memory_mb:
-          type: integer
-          minimum: 128
-          maximum: 65536
-          default: 1024
+          type:
+          - string
+          - 'null'
         cpu_millis:
           type: integer
-          minimum: 100
-          maximum: 64000
-          default: 1000
-        idle_minutes:
-          type: integer
-          minimum: 1
-          maximum: 1440
-          default: 15
-        min_instances:
-          type: integer
-          enum:
-          - 0
-          - 1
-          default: 0
+          format: int64
         env:
           type: object
-          maxProperties: 8
           additionalProperties:
             type: string
-          description: Workspace secret names keyed by their LOAMZ_SECRET_ environment names.
+          propertyNames:
+            type: string
         feature_views:
           type: array
-          maxItems: 8
           items:
             type: string
-          description: Feature views (catalog.schema.name) the model reads. Only the owner changes it; starting needs the owner's SELECT on each and records view to endpoint in lineage.
+          description: 'The feature views (`catalog.schema.name`) the model reads: nothing is joined for it; they are recorded in lineage when it is served.'
+        idle_minutes:
+          type: integer
+          format: int64
+        memory_mb:
+          type: integer
+          format: int64
+        min_instances:
+          type: integer
+          format: int32
+          minimum: 0
+        model:
+          type: string
+        version:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
     FeatureDefinition:
       type: object
+      description: |-
+        What a person writes: data only. It is never a program and never a Feast file; the server writes the job that builds Feast's objects
+        from it, and the job runs in a sandbox.
       required:
       - entities
       - source
       - timestamp
       - features
-      additionalProperties: false
       properties:
+        connection:
+          type:
+          - string
+          - 'null'
+          description: The workspace connection (a `PostgreSQL` database the customer owns) that holds the online values. Needed when `online`.
         entities:
           type: array
-          minItems: 1
-          maxItems: 4
           items:
-            type: object
-            required:
-            - name
-            - key
-            - type
-            additionalProperties: false
-            properties:
-              name:
-                type: string
-              key:
-                type: string
-                description: The source column that identifies the entity.
-              type:
-                type: string
-                enum:
-                - int32
-                - int64
-                - string
-        source:
-          type: string
-          description: The table
-          as catalog.schema.table.: null
-        timestamp:
-          type: string
-          description: The source column that says when each row's values were true.
+            $ref: '#/components/schemas/FeatureEntity'
         features:
           type: array
-          minItems: 1
-          maxItems: 500
           items:
-            type: object
-            required:
-            - name
-            - type
-            additionalProperties: false
-            properties:
-              name:
-                type: string
-                description: A column of the source.
-              type:
-                type: string
-                enum:
-                - int32
-                - int64
-                - float32
-                - float64
-                - string
-                - bool
-              description:
-                type: string
-                maxLength: 500
-        ttl_hours:
-          type: integer
-          minimum: 1
-          maximum: 87600
-          nullable: true
+            $ref: '#/components/schemas/FeatureColumn'
         online:
           type: boolean
-          default: false
-        connection:
+        source:
           type: string
-          nullable: true
-          description: The workspace connection (PostgreSQL) that holds the online values. Needed when online.
+          description: '`catalog.schema.table`.'
+        timestamp:
+          type: string
+          description: The column that says when each row's values were true.
+        ttl_hours:
+          type:
+          - integer
+          - 'null'
+          format: int64
+      additionalProperties: false
     CreateSecurable:
       type: object
       required:
       - kind
       - name
       properties:
-        kind:
-          enum:
-          - catalog
-          - schema
-          - table
-          - volume
-          - view
-          - function
-          - endpoint
-          - feature_view
-          - pipeline
-        definition:
-          description: Required for functions, serving endpoints, feature views, and pipelines.
-          anyOf:
-          - type: object
-            description: Pipeline definition. Steps execute with the pipeline owner's current rights.
-            required:
-            - steps
-            properties:
-              schedule:
-                type:
-                - string
-                - 'null'
-                description: Five-field UTC cron
-              notify:
-                type: object
-                description: Email or webhook notification on failure
-              steps:
-                type: array
-                minItems: 1
-                maxItems: 50
-                items:
-                  type: object
-                  required:
-                  - id
-                  - kind
-                  properties:
-                    id:
-                      type: string
-                    kind:
-                      type: string
-                      enum:
-                      - sql
-                      - job
-                      - import
-                      - ingest
-                      - ingest_files
-                      - maintenance
-                      - check
-                    volume:
-                      type: string
-                      description: Source volume ID or catalog.schema.volume for ingest_files
-                    folder:
-                      type: string
-                      description: Source folder for ingest_files
-                    format:
-                      type: string
-                      enum:
-                      - csv
-                      - parquet
-                    target:
-                      type: string
-                      description: Destination as catalog.schema.table
-                    max_files:
-                      type: integer
-                      minimum: 1
-                      maximum: 10
-                      default: 1
-                    table:
-                      type: string
-                      description: Table ID or catalog.schema.table for maintenance
-                    action:
-                      type: string
-                      enum:
-                      - compact
-                      - expire
-                    older_than:
-                      type: integer
-                      minimum: 1
-                      maximum: 31536000
-                      description: Retention in seconds for expire
-                    inputs:
-                      type: array
-                      items:
-                        type: string
-                      maxItems: 8
-                      description: Tables and volumes a job reads, as catalog.schema.name
-                    table_writes:
-                      type: array
-                      items:
-                        type: string
-                      maxItems: 8
-                      description: Tables a job may write, as catalog.schema.table
-                    timeout_s:
-                      type: integer
-                      minimum: 1
-                      maximum: 3600
-                      description: A job's time limit, 3600 by default
-                    secrets:
-                      type: array
-                      items:
-                        type: string
-                      maxItems: 8
-                    connections:
-                      type: array
-                      items:
-                        type: string
-                      maxItems: 8
-                    arguments:
-                      type: object
-                      description: JSON supplied to the job in /workspace/args.json
-                      additionalProperties: true
-          - $ref: '#/components/schemas/ServingDefinition'
-          - $ref: '#/components/schemas/FeatureDefinition'
-          - type: object
-            description: Function definition. SQL reads are derived from the statement.
-            required:
-            - language
-            - description
-            - parameters
-            - body
-            - reads
-            additionalProperties: false
-            properties:
-              language:
-                type: string
-                enum:
-                - sql
-                - python
-              description:
-                type: string
-                maxLength: 500
-              body:
-                type: string
-                maxLength: 16384
-              reads:
-                type: array
-                maxItems: 8
-                items:
-                  type: string
-              parameters:
-                type: array
-                maxItems: 16
-                items:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - name
-                  - type
-                  - required
-                  - description
-                  properties:
-                    name:
-                      type: string
-                    type:
-                      type: string
-                      enum:
-                      - string
-                      - integer
-                      - number
-                      - boolean
-                    required:
-                      type: boolean
-                    description:
-                      type: string
-                      maxLength: 500
-        parent_id:
+        classification:
           type: string
+        consistency:
+          type: string
+        definition:
+          oneOf:
+          - $ref: '#/components/schemas/SecurableDefinition'
+            description: Required for securables with a definition. The kind selects its format.
+          - type: 'null'
+        kind:
+          type: string
+        location:
+          type:
+          - string
+          - 'null'
+          description: 'A catalog only: the name of a storage location to keep its data in.'
         name:
           type: string
-          description: Lower case letters, digits and underscores, starting with a letter.
-        classification:
-          enum:
-          - normal
-          - personal
-          - sealed
-        placement:
-          enum:
-          - local
-        consistency:
-          enum:
-          - transaction
-          - snapshot
-          description: A volume can only promise snapshot.
-        location:
+        parent_id:
           type: string
-          description: A catalog only. The name of one of the workspace's storage locations (in the installation's own bucket) to keep its data in. Leave empty for the workspace's default storage. Workspace admins only.
+        placement:
+          type: string
     Owner:
       type: object
       required:
@@ -7231,3 +7151,562 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Grant'
+    AccessPolicy:
+      type: object
+      required:
+      - row_filter
+      - masks
+      properties:
+        masks:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        row_filter:
+          type: string
+    CatalogEntries:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogEntry'
+    CatalogEntry:
+      type: object
+      required:
+      - id
+      - kind
+      - parent_id
+      - name
+      - description
+      - tags
+      - owner
+      - classification
+      - placement
+      - consistency
+      - created_ms
+      properties:
+        classification:
+          type: string
+        consistency:
+          type: string
+        created_ms:
+          type: integer
+          format: int64
+        description:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        owner:
+          type: string
+        parent_id:
+          type: string
+        placement:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+    DropTask:
+      type: object
+      required:
+      - task_id
+      properties:
+        task_id:
+          type: string
+    MetadataBody:
+      type: object
+      required:
+      - description
+      - tags
+      properties:
+        description:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        tags:
+          type: array
+          items:
+            type: string
+          maxItems: 20
+    Rules:
+      type: object
+      properties:
+        masks:
+          type: object
+          additionalProperties:
+            type: string
+          propertyNames:
+            type: string
+        row_filter:
+          type: string
+    SearchEntries:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchEntry'
+    SearchEntry:
+      allOf:
+      - $ref: '#/components/schemas/CatalogEntry'
+      - type: object
+        required:
+        - path
+        properties:
+          path:
+            type: string
+    FeatureColumn:
+      type: object
+      required:
+      - name
+      - type
+      properties:
+        description:
+          type: string
+        name:
+          type: string
+          description: A column of the source table.
+        type:
+          type: string
+      additionalProperties: false
+    FeatureEntity:
+      type: object
+      required:
+      - name
+      - key
+      - type
+      properties:
+        key:
+          type: string
+          description: The column of the source table that identifies it, which is also how a caller names it when asking for values.
+        name:
+          type: string
+          description: What the entity is called (Feast's entity name).
+        type:
+          type: string
+      additionalProperties: false
+    FunctionDefinition:
+      type: object
+      required:
+      - language
+      - description
+      - parameters
+      - body
+      - reads
+      properties:
+        body:
+          type: string
+        description:
+          type: string
+        language:
+          $ref: '#/components/schemas/FunctionLanguage'
+        parameters:
+          type: array
+          items:
+            $ref: '#/components/schemas/FunctionParameter'
+        reads:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+    FunctionLanguage:
+      type: string
+      enum:
+      - sql
+      - python
+    FunctionParameter:
+      type: object
+      required:
+      - name
+      - type
+      - required
+      - description
+      properties:
+        description:
+          type: string
+        name:
+          type: string
+        required:
+          type: boolean
+        type:
+          $ref: '#/components/schemas/FunctionParameterType'
+      additionalProperties: false
+    FunctionParameterType:
+      type: string
+      enum:
+      - string
+      - integer
+      - number
+      - boolean
+    KnowledgeChunking:
+      type: object
+      properties:
+        overlap:
+          type: integer
+          minimum: 0
+        size:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    KnowledgeDefinition:
+      type: object
+      required:
+      - sources
+      - strategies
+      properties:
+        description:
+          type: string
+        embedding:
+          type:
+          - string
+          - 'null'
+          description: The gateway endpoint (kind `embedding`) that makes the vectors of a hybrid strategy; none when there is no hybrid strategy.
+        refresh:
+          $ref: '#/components/schemas/KnowledgeRefresh'
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeSource'
+        strategies:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeStrategy'
+      additionalProperties: false
+    KnowledgeRefresh:
+      type: object
+      properties:
+        mode:
+          $ref: '#/components/schemas/KnowledgeRefreshMode'
+      additionalProperties: false
+    KnowledgeRefreshMode:
+      type: string
+      description: |-
+        When an index is made again: when a person asks (`manual`), or when the server finds that a source's files changed (`on_change`: a check
+        every 15 minutes, as the knowledge base's owner, at most twice an hour).
+      enum:
+      - manual
+      - on_change
+    KnowledgeSource:
+      oneOf:
+      - type: object
+        required:
+        - path
+        - kind
+        properties:
+          globs:
+            type: array
+            items:
+              type: string
+          kind:
+            type: string
+            enum:
+            - volume
+          path:
+            type: string
+      - type: object
+        required:
+        - path
+        - text_column
+        - id_column
+        - kind
+        properties:
+          id_column:
+            type: string
+          kind:
+            type: string
+            enum:
+            - table
+          path:
+            type: string
+          text_column:
+            type: string
+    KnowledgeStrategy:
+      oneOf:
+      - type: object
+        required:
+        - kind
+        properties:
+          chunk:
+            $ref: '#/components/schemas/KnowledgeChunking'
+          kind:
+            type: string
+            enum:
+            - hybrid
+      - type: object
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - tree
+      - type: object
+        description: Entities and relations a chat endpoint of the gateway reads out of each chunk.
+        required:
+        - extractor
+        - kind
+        properties:
+          extractor:
+            type: string
+          kind:
+            type: string
+            enum:
+            - graph
+    NotifyConfig:
+      oneOf:
+      - type: object
+        required:
+        - ref
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - webhook
+          ref:
+            type: string
+      - type: object
+        required:
+        - to
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - email
+          to:
+            type: array
+            items:
+              type: string
+    PipelineComparison:
+      type: string
+      enum:
+      - ==
+      - '!='
+      - '>'
+      - '>='
+      - <
+      - <=
+      - rows_exist
+      - no_rows
+    PipelineDefinition:
+      type: object
+      required:
+      - steps
+      properties:
+        description:
+          type: string
+        max_active_runs:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: How many runs of this pipeline may go at the same time (default 1, at most 16); more wait their turn.
+          minimum: 0
+        notify:
+          oneOf:
+          - $ref: '#/components/schemas/NotifyConfig'
+            description: Optional notification configuration (webhook or email) when a pipeline run fails.
+          - type: 'null'
+        params:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineParameter'
+          description: Values a run may be given; a SQL step names one as `${name}`.
+        schedule:
+          type:
+          - string
+          - 'null'
+          description: A cron expression of five fields, or none to run only when asked.
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineStep'
+        tags:
+          type: array
+          items:
+            type: string
+          description: Short labels people group and filter pipelines by (`prod`, `team:sales`).
+        webhook_ref:
+          type:
+          - string
+          - 'null'
+          description: Optional webhook secret reference when a pipeline run fails.
+      additionalProperties: false
+    PipelineExpectation:
+      type: object
+      required:
+      - op
+      properties:
+        column:
+          type: string
+        op:
+          $ref: '#/components/schemas/PipelineComparison'
+        value: {}
+      additionalProperties: false
+    PipelineOnFail:
+      type: string
+      enum:
+      - fail
+      - warn
+    PipelineParameter:
+      type: object
+      required:
+      - name
+      - type
+      properties:
+        default:
+          description: Used when a run is not given the value; without one the value is required.
+        description:
+          type: string
+        name:
+          type: string
+        type:
+          $ref: '#/components/schemas/PipelineParameterType'
+      additionalProperties: false
+    PipelineParameterType:
+      type: string
+      enum:
+      - string
+      - number
+      - boolean
+      - date
+    PipelineStep:
+      type: object
+      required:
+      - id
+      - kind
+      properties:
+        action:
+          type: string
+        arguments:
+          type:
+          - object
+          - 'null'
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        connection:
+          type: string
+          description: '`ingest`: external connection name.'
+        connections:
+          type: array
+          items:
+            type: string
+        expect:
+          oneOf:
+          - $ref: '#/components/schemas/PipelineExpectation'
+            description: '`check`: condition expected on the result.'
+          - type: 'null'
+        file:
+          type: string
+          description: '`job`: the Python file to run, `catalog.schema.volume/path/to/file.py`. `import`: the file to read, the same way.'
+        folder:
+          type: string
+        format:
+          type: string
+        id:
+          type: string
+        inputs:
+          type: array
+          items:
+            type: string
+          description: '`job`: tables and volumes to read (`catalog.schema.name`), tables it may write, and its time limit in seconds (default 3600).'
+        key:
+          type:
+          - string
+          - 'null'
+          description: '`ingest`: key column for `merge` mode.'
+        kind:
+          $ref: '#/components/schemas/PipelineStepKind'
+        max_files:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        mode:
+          type: string
+          description: '`import`: `create` (default), `append` or `replace`.'
+        needs:
+          type: array
+          items:
+            type: string
+        older_than:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        on_fail:
+          oneOf:
+          - $ref: '#/components/schemas/PipelineOnFail'
+            description: '`check`: whether to fail or warn if the condition does not hold (default: fail).'
+          - type: 'null'
+        output:
+          type: string
+          description: '`job`: the volume that keeps what it leaves, `catalog.schema.volume`.'
+        retries:
+          type: integer
+          format: int32
+          minimum: 0
+        secrets:
+          type: array
+          items:
+            type: string
+          description: '`job`: names of secrets and connections and an optional JSON arguments object.'
+        sql:
+          type: string
+          description: '`sql`: the statement. `job`: nothing. `import`: nothing.'
+        table:
+          type: string
+          description: '`maintenance`: table name or id, action and optional retention in seconds.'
+        table_writes:
+          type: array
+          items:
+            type: string
+        tables:
+          type: array
+          items:
+            type: string
+          description: '`ingest`: source table names (empty when `sql` holds a custom query).'
+        target:
+          type: string
+          description: '`import`: the table to make or add to, `catalog.schema.table`.'
+        timeout_s:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        volume:
+          type: string
+          description: '`ingest_files`: volume name or id, folder and file format.'
+      additionalProperties: false
+    PipelineStepKind:
+      type: string
+      enum:
+      - sql
+      - job
+      - import
+      - ingest
+      - ingest_files
+      - maintenance
+      - check
+    SecurableDefinition:
+      oneOf:
+      - $ref: '#/components/schemas/FunctionDefinition'
+      - $ref: '#/components/schemas/ServingDefinition'
+      - $ref: '#/components/schemas/FeatureDefinition'
+      - $ref: '#/components/schemas/KnowledgeDefinition'
+      - $ref: '#/components/schemas/PipelineDefinition'

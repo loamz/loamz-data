@@ -158,7 +158,8 @@ fn values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = NotifyConfig)]
 #[serde(tag = "kind")]
 pub enum NotifyConfig {
     #[serde(rename = "webhook")]

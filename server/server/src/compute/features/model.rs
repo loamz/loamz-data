@@ -20,7 +20,8 @@ pub const KEY_TYPES: [&str; 3] = ["int32", "int64", "string"];
 /// The kinds of value a feature may be.
 pub const FEATURE_TYPES: [&str; 6] = ["int32", "int64", "float32", "float64", "string", "bool"];
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = FeatureEntity)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
     /// What the entity is called (Feast's entity name).
@@ -31,7 +32,8 @@ pub struct Entity {
     pub kind: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, utoipa::ToSchema)]
+#[schema(as = FeatureColumn)]
 #[serde(deny_unknown_fields)]
 pub struct Feature {
     /// A column of the source table.
@@ -44,7 +46,8 @@ pub struct Feature {
 
 /// What a person writes: data only. It is never a program and never a Feast file; the server writes the job that builds Feast's objects
 /// from it, and the job runs in a sandbox.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, utoipa::ToSchema)]
+#[schema(as = FeatureDefinition)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub entities: Vec<Entity>,

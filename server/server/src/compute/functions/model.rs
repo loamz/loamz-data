@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = FunctionDefinition)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub language: Language,
@@ -14,14 +15,16 @@ pub struct Definition {
     pub reads: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = FunctionLanguage)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     Sql,
     Python,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = FunctionParameter)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
     pub name: String,
@@ -31,7 +34,8 @@ pub struct Parameter {
     pub description: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = FunctionParameterType)]
 #[serde(rename_all = "lowercase")]
 pub enum ParameterType {
     String,
