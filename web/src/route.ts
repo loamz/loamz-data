@@ -22,7 +22,6 @@ export type Route =
   | { screen: "agents"; ws: string; id: string | null }
   | { screen: "home" }
   | { screen: "files"; ws: string }
-  | { screen: "jobs"; ws: string }
   | { screen: "runs"; ws: string }
   | { screen: "job"; ws: string; id: string }
   | { screen: "run"; ws: string; id: string }
@@ -72,9 +71,8 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     }
     if (parts[0] === "settings") return { screen: "settings", ws, tab: SETTINGS_TABS.find((t) => t === parts[1]) ?? "members" };
     if (parts[0] === "sql" || parts[0] === "queries" || parts[0] === "history") return { screen: "dashboards", ws, to: "sqllab/" };
-    if (parts[0] === "jobs") {
-      if (parts[1]) return { screen: "job", ws, id: parts[1] };
-      return { screen: "jobs", ws };
+    if (parts[0] === "jobs" && parts[1]) {
+      return { screen: "job", ws, id: parts[1] };
     }
     if (parts[0] === "runs") {
       if (parts[1]) return { screen: "run", ws, id: parts[1] };
@@ -131,8 +129,6 @@ export function hrefOf(r: Route): string {
       return `/mlflow/models/${encodeURIComponent(r.id)}`;
     case "settings":
       return r.tab === "members" ? "/settings" : `/settings/${r.tab}`;
-    case "jobs":
-      return "/jobs";
     case "runs":
       return "/runs";
     case "gateway":

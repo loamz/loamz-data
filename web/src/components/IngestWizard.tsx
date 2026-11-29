@@ -421,10 +421,10 @@ export function IngestWizard({
                   variant="primary"
                   onClick={() => {
                     onOpenChange(false);
-                    go({ screen: "jobs", ws });
+                    go({ screen: "pipelines", ws });
                   }}
                 >
-                  <Calendar className="size-4" /> View in Jobs <ChevronRight className="size-3.5" />
+                  <Calendar className="size-4" /> View in Pipelines <ChevronRight className="size-3.5" />
                 </Button>
               )}
               <Button variant="secondary" onClick={() => onOpenChange(false)}>

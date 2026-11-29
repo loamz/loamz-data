@@ -1,42 +1,71 @@
-import { useState, useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
+  ExternalLink,
+  FileCode,
   MoreHorizontal,
   Pause,
   Play,
   Plus,
   RotateCw,
   Search,
+  Trash2,
+  Upload,
   Workflow,
 } from "lucide-react";
 import {
   Badge,
   Body,
   Button,
-  DataTable,
   Input,
   Menu,
   MenuContent,
   MenuItem,
   MenuTrigger,
   ObjectHeader,
-  Page,
   PageEmpty,
-  Segmented,
+  confirmAction,
   toast,
-  type Column,
 } from "@/design";
 import * as api from "@/api";
-import type { PipelineSummary, PipelineLastRun } from "@/api";
+import type { PipelineSummary, Schedule } from "@/api";
+import { IngestWizard } from "@/components/IngestWizard";
+import { NewJob } from "@/components/NewJob";
 import { Principal } from "@/components/Principal";
-import {
-  PipelinePauseBadge,
-  PipelineStatusDots,
-  nextRunToEnglish,
-  pipelineScheduleToEnglish,
-} from "@/components/pipelines/PipelineBits";
 import { PipelineNewDialog } from "@/components/pipelines/PipelineNewDialog";
+import { nextRunToEnglish, pipelineScheduleToEnglish } from "@/components/pipelines/PipelineBits";
+import { cadenceToEnglish } from "@/cron";
+import { when } from "@/format";
 import { useLoad } from "@/hooks";
 import { go } from "@/route";
+
+type UnifiedRow =
+  | {
+      kind: "pipeline";
+      id: string;
+      name: string;
+      subtitle: string;
+      paused: boolean;
+      scheduleLabel: string;
+      owner: string;
+      nextRunLabel: string;
+      raw: PipelineSummary;
+    }
+  | {
+      kind: "job";
+      id: string;
+      name: string;
+      subtitle: string;
+      paused: boolean;
+      scheduleLabel: string;
+      owner: string;
+      nextRunLabel: string;
+      raw: Schedule;
+    };
+
+function isMine(owner: string, me?: api.Me | null): boolean {
+  if (!me) return false;
+  return owner === me.subject || owner === `user:${me.subject}`;
+}
 
 export function PipelinesList({
   ws,
@@ -46,266 +75,426 @@ export function PipelinesList({
   me?: api.Me | null;
 }) {
   const [filterText, setFilterText] = useState("");
-  const [stateFilter, setStateFilter] = useState<"all" | "active" | "paused">("all");
-  const [creating, setCreating] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<"all" | "job" | "pipeline">("all");
+  const [stateFilter, setStateFilter] = useState<"all" | "mine" | "active" | "paused">("all");
+  const [creatingPipeline, setCreatingPipeline] = useState(false);
+  const [creatingJob, setCreatingJob] = useState(false);
+  const [ingesting, setIngesting] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const pipelinesLoad = useLoad(() => api.listPipelines(ws), ws);
-  const { data: pipelines, loading, error, reload } = pipelinesLoad;
+  const schedulesLoad = useLoad(() => api.schedules(ws), ws);
+
+  const reloadAll = () => {
+    pipelinesLoad.reload();
+    schedulesLoad.reload();
+  };
+
+  const rows: UnifiedRow[] = useMemo(() => {
+    const pRows: UnifiedRow[] = (pipelinesLoad.data ?? []).map((p) => ({
+      kind: "pipeline",
+      id: p.id,
+      name: p.name,
+      subtitle: p.description || p.path,
+      paused: p.paused,
+      scheduleLabel: pipelineScheduleToEnglish(p.schedule, p.paused),
+      owner: p.owner,
+      nextRunLabel: nextRunToEnglish(p.next_run_ms, p.paused),
+      raw: p,
+    }));
+    const jRows: UnifiedRow[] = (schedulesLoad.data ?? []).map((s) => ({
+      kind: "job",
+      id: s.id,
+      name: s.name,
+      subtitle: s.last_error || s.description || "",
+      paused: s.state !== "active",
+      scheduleLabel: cadenceToEnglish(s.cadence_kind, s.cadence),
+      owner: s.owner,
+      nextRunLabel: s.state === "active" && s.next_run_ms > 0 ? when(s.next_run_ms) : "Paused",
+      raw: s,
+    }));
+    return [...pRows, ...jRows].sort((a, b) => a.name.localeCompare(b.name));
+  }, [pipelinesLoad.data, schedulesLoad.data]);
 
   const filtered = useMemo(() => {
-    if (!pipelines) return [];
     const q = filterText.trim().toLowerCase();
-    return pipelines.filter((p) => {
-      if (stateFilter === "active" && p.paused) return false;
-      if (stateFilter === "paused" && !p.paused) return false;
+    return rows.filter((r) => {
+      if (typeFilter !== "all" && r.kind !== typeFilter) return false;
+      if (stateFilter === "mine" && !isMine(r.owner, me)) return false;
+      if (stateFilter === "active" && r.paused) return false;
+      if (stateFilter === "paused" && !r.paused) return false;
       if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.path.toLowerCase().includes(q) ||
-        (p.description ?? "").toLowerCase().includes(q)
-      );
+      return r.name.toLowerCase().includes(q) || r.subtitle.toLowerCase().includes(q);
     });
-  }, [pipelines, filterText, stateFilter]);
+  }, [rows, filterText, typeFilter, stateFilter, me]);
 
-  const handleRunNow = async (p: PipelineSummary) => {
-    setActionBusyId(`run-${p.id}`);
+  const handleRunNow = async (row: UnifiedRow) => {
+    setActionBusyId(`run-${row.kind}-${row.id}`);
     try {
-      await api.runPipeline(ws, p.id);
-      toast.success("Pipeline run requested", `Started execution for ${p.name}`);
-      reload();
+      if (row.kind === "pipeline") {
+        await api.runPipeline(ws, row.id);
+        toast.success("Pipeline run requested", `Started execution for ${row.name}`);
+      } else {
+        await api.runSchedule(ws, row.id);
+        toast.success("Job run requested", row.name);
+      }
+      reloadAll();
     } catch (err: any) {
       if (err?.status === 409 || err?.message?.includes("paused") || err?.message?.includes("409")) {
-        toast.error("Cannot run paused pipeline", "Resume the pipeline before triggering a run.");
+        toast.error("Cannot run paused item", "Resume it before triggering a run.");
       } else {
-        toast.error("Could not run pipeline", (err as Error).message);
+        toast.error("Could not start run", (err as Error).message);
       }
     } finally {
       setActionBusyId(null);
     }
   };
 
-  const handleTogglePause = async (p: PipelineSummary) => {
-    setActionBusyId(`pause-${p.id}`);
+  const handleTogglePause = async (row: UnifiedRow) => {
+    setActionBusyId(`pause-${row.kind}-${row.id}`);
     try {
-      if (p.paused) {
-        await api.resumePipeline(ws, p.id);
-        toast.success("Pipeline resumed", `${p.name} schedule is now active.`);
+      if (row.kind === "pipeline") {
+        if (row.paused) {
+          await api.resumePipeline(ws, row.id);
+          toast.success("Pipeline resumed", row.name);
+        } else {
+          await api.pausePipeline(ws, row.id);
+          toast.success("Pipeline paused", row.name);
+        }
       } else {
-        await api.pausePipeline(ws, p.id);
-        toast.success("Pipeline paused", `${p.name} schedule is paused.`);
+        if (row.paused) {
+          await api.resumeSchedule(ws, row.id);
+          toast.success("Job resumed", row.name);
+        } else {
+          await api.pauseSchedule(ws, row.id);
+          toast.success("Job paused", row.name);
+        }
       }
-      reload();
+      reloadAll();
     } catch (err) {
-      toast.error("Could not update pipeline", (err as Error).message);
+      toast.error("Could not update state", (err as Error).message);
     } finally {
       setActionBusyId(null);
     }
   };
 
-  const columns: Column<PipelineSummary>[] = [
-    {
-      key: "name",
-      header: "Pipeline",
-      cell: (p) => (
-        <div className="flex flex-col min-w-[160px] py-1">
-          <button
-            type="button"
-            onClick={() => go({ screen: "pipeline", ws, id: p.id })}
-            className="text-left font-medium text-foreground hover:text-accent hover:underline text-sm truncate"
-          >
-            {p.name}
-          </button>
-          <span className="font-mono text-2xs text-muted truncate" title={p.path}>
-            {p.path}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "state",
-      header: "State",
-      width: "fit",
-      cell: (p) => <PipelinePauseBadge paused={p.paused} />,
-    },
-    {
-      key: "description",
-      header: "Description",
-      cell: (p) => (
-        <span className="line-clamp-1 text-xs text-muted max-w-[240px]" title={p.description}>
-          {p.description || "—"}
-        </span>
-      ),
-    },
-    {
-      key: "last_runs",
-      header: "Last 5 runs",
-      cell: (p) => {
-        const dots = p.last_run ? [p.last_run] : [];
-        return <PipelineStatusDots pipelineId={p.id} ws={ws} lastRuns={dots} />;
-      },
-    },
-    {
-      key: "schedule",
-      header: "Schedule",
-      cell: (p) => (
-        <span className="text-xs text-muted">
-          {pipelineScheduleToEnglish(p.schedule, p.paused)}
-        </span>
-      ),
-    },
-    {
-      key: "owner",
-      header: "Owner",
-      cell: (p) => <Principal id={p.owner} />,
-    },
-    {
-      key: "next_run",
-      header: "Next run",
-      cell: (p) => (
-        <span className="text-xs text-muted font-mono">
-          {nextRunToEnglish(p.next_run_ms, p.paused)}
-        </span>
-      ),
-    },
-    {
-      key: "menu",
-      header: "",
-      width: "fit",
-      align: "right",
-      cell: (p) => (
-        <Menu>
-          <MenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Actions"
-              disabled={actionBusyId !== null}
-            >
-              <MoreHorizontal className="size-4" />
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="end">
-            <MenuItem onSelect={() => void handleRunNow(p)}>
-              <Play className="size-4 text-emerald-500" /> Run now
-            </MenuItem>
-            <MenuItem onSelect={() => void handleTogglePause(p)}>
-              {p.paused ? (
-                <>
-                  <Play className="size-4 text-sky-500" /> Resume
-                </>
-              ) : (
-                <>
-                  <Pause className="size-4 text-amber-500" /> Pause
-                </>
-              )}
-            </MenuItem>
-          </MenuContent>
-        </Menu>
-      ),
-    },
-  ];
+  const handleDeleteJob = async (row: UnifiedRow) => {
+    if (row.kind !== "job") return;
+    const ok = await confirmAction({
+      title: "Delete job?",
+      description: `Delete "${row.name}"? It will no longer run automatically.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteSchedule(ws, row.id);
+      toast.success("Job deleted");
+      reloadAll();
+    } catch (err) {
+      toast.error("Could not delete job", (err as Error).message);
+    }
+  };
+
+  const openRow = (row: UnifiedRow) => {
+    if (row.kind === "pipeline") {
+      go({ screen: "pipeline", ws, id: row.id });
+    } else {
+      go({ screen: "job", ws, id: row.id });
+    }
+  };
+
+  const loading = (pipelinesLoad.loading && !pipelinesLoad.data) || (schedulesLoad.loading && !schedulesLoad.data);
+  const error = pipelinesLoad.error ?? schedulesLoad.error;
 
   return (
-    <Page title="Pipelines">
+    <Body>
       <ObjectHeader
+        icon={Workflow}
         title="Pipelines"
-        tools={pipelines ? <Badge tone="neutral">{pipelines.length}</Badge> : undefined}
         actions={
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <Plus className="size-4" /> New pipeline
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => setIngesting(true)}>
+              <Upload className="size-4" /> Ingest data
+            </Button>
+            <Button variant="secondary" onClick={() => setCreatingJob(true)}>
+              <Plus className="size-4" /> New job
+            </Button>
+            <Button variant="primary" onClick={() => setCreatingPipeline(true)}>
+              <Plus className="size-4" /> New pipeline
+            </Button>
+          </div>
         }
       />
 
-      <Body>
-        {error ? (
-          <PageEmpty icon={Workflow} title="Pipelines could not be loaded">
-            <p className="mb-4">{error.message}</p>
-            <Button variant="secondary" onClick={() => reload()}>
-              <RotateCw className="size-4" /> Try again
-            </Button>
-          </PageEmpty>
-        ) : loading && !pipelines ? (
-          <div className="py-16 text-center text-sm text-muted">Loading pipelines…</div>
-        ) : pipelines && pipelines.length === 0 ? (
-          <PageEmpty
-            icon={Workflow}
-            title="No pipelines yet"
-            action={
-              <Button variant="primary" onClick={() => setCreating(true)}>
+      {/* Three real creation starts */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => setIngesting(true)}
+          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+            <Upload className="size-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">Ingestion pipeline</p>
+            <p className="mt-0.5 text-xs text-muted">Ingest files or tables on a schedule</p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setCreatingPipeline(true)}
+          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+            <Workflow className="size-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">ETL pipeline</p>
+            <p className="mt-0.5 text-xs text-muted">Multi-step DAG with dependencies</p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setCreatingJob(true)}
+          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-border-hover"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card-hover text-foreground">
+            <FileCode className="size-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">Job</p>
+            <p className="mt-0.5 text-xs text-muted">Run a Python script or SQL statement</p>
+          </div>
+        </button>
+      </div>
+
+      {error ? (
+        <PageEmpty icon={Workflow} title="Could not load pipelines">
+          <p className="mb-4">{error.message}</p>
+          <Button variant="secondary" onClick={reloadAll}>
+            <RotateCw className="size-4" /> Try again
+          </Button>
+        </PageEmpty>
+      ) : loading ? (
+        <div className="py-16 text-center text-sm text-muted">Loading pipelines…</div>
+      ) : rows.length === 0 ? (
+        <PageEmpty
+          icon={Workflow}
+          title="No jobs or pipelines yet"
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="primary" onClick={() => setCreatingPipeline(true)}>
                 <Plus className="size-4" /> New pipeline
               </Button>
-            }
-          >
-            A pipeline is several steps with dependencies, run by Apache Airflow as you.
-            Where a job runs one file or one statement, a pipeline coordinates complex workflows with retries and schedules.
-          </PageEmpty>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="absolute left-2.5 top-2.5 size-4 text-muted pointer-events-none" />
+              <Button variant="secondary" onClick={() => setCreatingJob(true)}>
+                <FileCode className="size-4" /> New job
+              </Button>
+            </div>
+          }
+        >
+          Create a single-task job or a multi-step DAG pipeline to automate work in this workspace.
+        </PageEmpty>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
                 <Input
-                  className="pl-8 text-xs"
-                  placeholder="Filter by name or path…"
+                  className="pl-9 text-xs"
+                  placeholder="Filter by name…"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                   aria-label="Filter pipelines"
                 />
               </div>
 
-              <Segmented
-                label="Pipeline state filter"
-                value={stateFilter}
-                onChange={(v) => setStateFilter(v as any)}
-                options={[
-                  { value: "all", label: "All" },
-                  { value: "active", label: "Active" },
-                  { value: "paused", label: "Paused" },
-                ]}
-              />
+              <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 text-xs">
+                {(
+                  [
+                    { value: "all", label: "All" },
+                    { value: "job", label: "Jobs" },
+                    { value: "pipeline", label: "Pipelines" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setTypeFilter(opt.value)}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      typeFilter === opt.value ? "bg-card text-foreground shadow-sm" : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 text-xs">
+                {(
+                  [
+                    { value: "all", label: "All states" },
+                    { value: "mine", label: "Mine" },
+                    { value: "active", label: "Active" },
+                    { value: "paused", label: "Paused" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setStateFilter(opt.value)}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      stateFilter === opt.value ? "bg-card text-foreground shadow-sm" : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {filtered.length === 0 ? (
-              <div className="rounded-xl border border-border bg-card p-12 text-center text-xs text-muted">
-                No pipelines match your filter.
-                <div className="mt-3">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setFilterText("");
-                      setStateFilter("all");
-                    }}
-                  >
-                    Clear filters
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="overflow-hidden rounded-xl border border-border bg-card">
-                <DataTable<PipelineSummary>
-                  columns={columns}
-                  rows={filtered}
-                  rowKey={(p) => p.id}
-                />
-              </div>
-            )}
+            <span className="text-xs text-muted">
+              {filtered.length} {filtered.length === 1 ? "item" : "items"}
+            </span>
           </div>
-        )}
-      </Body>
 
-      {creating && (
+          {filtered.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted">
+              No jobs or pipelines match your filter.
+              <div className="mt-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setFilterText("");
+                    setTypeFilter("all");
+                    setStateFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="w-full overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-xs font-medium text-muted">
+                    <th className="py-2.5 pr-4 font-medium">Name</th>
+                    <th className="py-2.5 pr-4 font-medium">Type</th>
+                    <th className="py-2.5 pr-4 font-medium">Trigger</th>
+                    <th className="py-2.5 pr-4 font-medium">Run as</th>
+                    <th className="py-2.5 pr-4 font-medium">Next run</th>
+                    <th className="py-2.5 text-right font-medium" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {filtered.map((row) => (
+                    <tr
+                      key={`${row.kind}-${row.id}`}
+                      onClick={() => openRow(row)}
+                      className="cursor-pointer transition-colors hover:bg-card-hover/60"
+                    >
+                      <td className="py-3 pr-4">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-medium text-foreground">{row.name}</span>
+                          {row.subtitle && (
+                            <span className="line-clamp-1 text-2xs text-muted">{row.subtitle}</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <Badge tone="neutral">{row.kind === "job" ? "Job" : "Pipeline"}</Badge>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 text-xs text-muted">
+                          <span>{row.scheduleLabel}</span>
+                          {row.paused && <Badge tone="neutral">paused</Badge>}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <Principal id={row.owner} />
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-xs text-muted">
+                        {row.nextRunLabel}
+                      </td>
+                      <td className="py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <Menu>
+                          <MenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Actions for ${row.name}`}
+                              disabled={actionBusyId !== null}
+                            >
+                              <MoreHorizontal className="size-4" />
+                            </Button>
+                          </MenuTrigger>
+                          <MenuContent align="end">
+                            <MenuItem onSelect={() => void handleRunNow(row)}>
+                              <Play className="size-4" /> Run now
+                            </MenuItem>
+                            <MenuItem onSelect={() => void handleTogglePause(row)}>
+                              {row.paused ? (
+                                <>
+                                  <Play className="size-4" /> Resume
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="size-4" /> Pause
+                                </>
+                              )}
+                            </MenuItem>
+                            {row.kind === "pipeline" && (
+                              <MenuItem onSelect={() => go({ screen: "pipelines-airflow", ws, to: "" })}>
+                                <ExternalLink className="size-4" /> Open in Airflow
+                              </MenuItem>
+                            )}
+                            {row.kind === "job" && (
+                              <MenuItem className="text-danger" onSelect={() => void handleDeleteJob(row)}>
+                                <Trash2 className="size-4" /> Delete
+                              </MenuItem>
+                            )}
+                          </MenuContent>
+                        </Menu>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {creatingPipeline && (
         <PipelineNewDialog
           ws={ws}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreatingPipeline(false)}
           onCreated={(id) => {
-            setCreating(false);
+            setCreatingPipeline(false);
             go({ screen: "pipeline", ws, id });
           }}
         />
       )}
-    </Page>
+      <NewJob
+        ws={ws}
+        open={creatingJob}
+        onOpenChange={setCreatingJob}
+        onStarted={(r) => {
+          toast.success("Job started");
+          reloadAll();
+          go({ screen: "run", ws, id: r.id });
+        }}
+      />
+      <IngestWizard
+        ws={ws}
+        open={ingesting}
+        onOpenChange={setIngesting}
+        onSuccess={reloadAll}
+      />
+    </Body>
   );
 }

@@ -86,7 +86,7 @@ export function Run({ ws, id }: { ws: string; id: string }) {
 
   if (run.error && !r) {
     return (
-      <Page title="Not found" onBack={() => go({ screen: "jobs", ws })}>
+      <Page title="Not found" onBack={() => go({ screen: "pipelines", ws })}>
         <PageEmpty icon={Database} title="This run isn't here, or you can't see it">
           {run.error.message}
         </PageEmpty>
@@ -97,7 +97,7 @@ export function Run({ ws, id }: { ws: string; id: string }) {
 
   const crumbs = r.schedule_id
     ? [
-        { label: "Jobs", onClick: () => go({ screen: "jobs", ws }) },
+        { label: "Pipelines", onClick: () => go({ screen: "pipelines", ws }) },
         { label: scheduleLoad.data?.name ?? "Job", onClick: () => go({ screen: "job", ws, id: r.schedule_id! }) },
       ]
     : r.kind === "job"
