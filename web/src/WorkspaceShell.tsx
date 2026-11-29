@@ -1,6 +1,5 @@
 import {
   Bell,
-  Bot,
   Box,
   BookOpen,
   Building2,
@@ -8,7 +7,8 @@ import {
   Sigma,
   Database,
   FlaskConical,
-  GitFork,
+  Waypoints,
+  BrainCircuit,
   Workflow,
   LayoutDashboard,
   FolderTree,
@@ -124,12 +124,12 @@ export function WorkspaceShell({ ws }: { ws: string }) {
     { to: { screen: "pipelines", ws }, label: "Pipelines", icon: Workflow, active: ["pipelines", "pipeline", "job", "runs", "run"].includes(route.screen), show: true, group: "data" },
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
-    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: Bot, active: route.screen === "agents", show: true, group: "agents" },
+    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: route.screen === "agents", show: true, group: "agents" },
     // MLflow holds experiments, models, prompts, traces and evaluation for both ML and GenAI: one place, as Databricks' AI/ML group opens its own.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "prompts", "mlflow-experiment", "mlflow-model", "mlflow-prompt", "gateway"].includes(route.screen) || route.screen === "mlflow-view", show: true, group: "ai" },
     { to: { screen: "serving", ws, id: null }, label: "Serving", icon: Cpu, active: route.screen === "serving", show: true, group: "ai" },
     { to: { screen: "features", ws, id: null }, label: "Features", icon: Sigma, active: route.screen === "features", show: true, group: "ai" },
-    { to: { screen: "workflows", ws, id: null, tab: "steps", run: null }, label: "Workflows", icon: GitFork, active: route.screen === "workflows", show: true, group: "agents" },
+    { to: { screen: "workflows", ws, id: null, tab: "steps", run: null }, label: "Workflows", icon: Waypoints, active: route.screen === "workflows", show: true, group: "agents" },
     { to: { screen: "knowledge", ws, id: null }, label: "Knowledge", icon: BookOpen, active: route.screen === "knowledge", show: true, group: "agents" },
   ];
 
