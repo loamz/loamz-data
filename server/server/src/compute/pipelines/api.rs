@@ -86,11 +86,20 @@ struct StepRequest {
     pipeline: String,
     step: String,
     run_key: String,
+    #[serde(default)]
+    params: serde_json::Map<String, Value>,
 }
 
 async fn dispatch(State(app): State<Shared>, _op: Operator, body: Bytes) -> Result<Json<Value>> {
     let request: StepRequest = body_json(&body)?;
-    let sent = service::dispatch(&app, &request.pipeline, &request.step, &request.run_key).await?;
+    let sent = service::dispatch(
+        &app,
+        &request.pipeline,
+        &request.step,
+        &request.run_key,
+        &request.params,
+    )
+    .await?;
     Ok(Json(json!({"run_id": sent.run_id, "state": sent.state})))
 }
 

@@ -2,7 +2,7 @@
 //! list pipelines with summary status, list runs with step instances and loamz run ids,
 //! trigger, cancel, retry steps, pause, and resume.
 //!
-//! Calls Airflow at `app.airflow_url` with the caller's short token minted via `door::token_for`.
+//! Calls Airflow at `app.airflow_url` with the caller's short token minted via `token::token_for`.
 //! Enforces `service::access` so callers see only what they are granted; reads require `SELECT`,
 //! writes require `EXECUTE`, and each change is audited in one `Uow`.
 
@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 use axum::{
     Json,
+    body::Bytes,
     extract::{Query, State},
     http::{StatusCode, header},
 };
@@ -24,7 +25,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 
-use super::{door, model::dag_id, service};
+use super::{
+    model::{dag_id, resolve_params},
+    service, token,
+};
 use crate::{
     governance::{
         audit::{model::Who, service::Uow},
@@ -35,7 +39,7 @@ use crate::{
     kernel::{
         authz::Privilege,
         error::{Error, Result},
-        http::Routes,
+        http::{Routes, json as body_json},
         state::Shared,
     },
 };
@@ -74,7 +78,9 @@ fn map_task_state(s: Option<&str>) -> &'static str {
 }
 
 fn map_trigger(run_type: Option<&str>, triggered_by: Option<&str>) -> &'static str {
-    if run_type == Some("scheduled") || triggered_by == Some("timetable") {
+    if run_type == Some("backfill") {
+        "backfill"
+    } else if run_type == Some("scheduled") || triggered_by == Some("timetable") {
         "schedule"
     } else if triggered_by == Some("rest_api") {
         "api"
@@ -99,6 +105,8 @@ pub struct PipelineSummaryItem {
     pub description: String,
     pub owner: String,
     pub schedule: Option<String>,
+    /// `starting` (Airflow has not read the pipeline's file yet), `active` or `paused`.
+    pub state: &'static str,
     pub paused: bool,
     pub steps: usize,
     pub last_run: Option<LastRunSummary>,
@@ -183,10 +191,11 @@ async fn list_pipelines(
     // Call Airflow if configured to get DAG state and latest run
     let mut airflow_dags: HashMap<String, (bool, Option<i64>)> = HashMap::new();
     let mut airflow_runs: HashMap<String, LastRunSummary> = HashMap::new();
+    let mut dags_read = false;
 
     if let Some(airflow_url) = app.airflow_url.as_deref() {
         let base = airflow_url.trim_end_matches('/');
-        if let Ok(token) = door::token_for(&app, &ctx).await {
+        if let Ok(token) = token::token_for(&app, &ctx).await {
             // Fetch DAGs list
             if let Ok(resp) = http()
                 .get(format!("{base}/api/v2/dags"))
@@ -199,6 +208,7 @@ async fn list_pipelines(
                 if let Ok(data) = resp.json::<Value>().await
                     && let Some(dags) = data["dags"].as_array()
                 {
+                    dags_read = true;
                     for d in dags {
                         if let Some(did) = d["dag_id"].as_str() {
                             let paused = d["is_paused"].as_bool().unwrap_or(false);
@@ -258,7 +268,16 @@ async fn list_pipelines(
     let mut items = Vec::new();
     for (id, name, path, desc, owner, schedule, steps) in visible {
         let dag = dag_id(&id);
-        let (paused, next_run_ms) = airflow_dags.get(&dag).copied().unwrap_or((false, None));
+        // A pipeline Airflow has not read yet is starting; when Airflow could not be asked at all nothing is claimed about it.
+        let known = airflow_dags.get(&dag).copied();
+        let (paused, next_run_ms) = known.unwrap_or((false, None));
+        let state = if known.is_none() && dags_read {
+            "starting"
+        } else if paused {
+            "paused"
+        } else {
+            "active"
+        };
         let last_run = airflow_runs.get(&dag).cloned();
 
         // Filter by q
@@ -275,12 +294,8 @@ async fn list_pipelines(
         // Filter by state
         if let Some(st) = params.state.as_deref().filter(|s| !s.is_empty()) {
             let st_lower = st.to_lowercase();
-            if st_lower == "paused" {
-                if !paused {
-                    continue;
-                }
-            } else if st_lower == "active" {
-                if paused {
+            if matches!(st_lower.as_str(), "paused" | "active" | "starting") {
+                if state != st_lower {
                     continue;
                 }
             } else if let Some(lr) = &last_run {
@@ -299,6 +314,7 @@ async fn list_pipelines(
             description: desc,
             owner,
             schedule,
+            state,
             paused,
             steps,
             last_run,
@@ -331,6 +347,9 @@ pub struct PipelineRunItem {
     pub started_ms: Option<i64>,
     pub finished_ms: Option<i64>,
     pub duration_ms: Option<i64>,
+    /// The values the run was started with (empty for a scheduled run, which uses the defaults).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
     pub steps: Vec<StepRunItem>,
 }
 
@@ -359,7 +378,7 @@ async fn list_pipeline_runs(
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(&app, &ctx).await?;
+    let token = token::token_for(&app, &ctx).await?;
     let dag = dag_id(&entry.id);
 
     let limit = params.limit.unwrap_or(30).min(100);
@@ -491,6 +510,10 @@ async fn list_pipeline_runs(
             started_ms,
             finished_ms,
             duration_ms,
+            params: r["conf"]["params"]
+                .as_object()
+                .filter(|p| !p.is_empty())
+                .map(|p| Value::Object(p.clone())),
             steps,
         });
     }
@@ -502,19 +525,48 @@ async fn list_pipeline_runs(
 async fn trigger_pipeline(
     State(app): State<Shared>,
     ctx: WsCtx,
+    body: Bytes,
 ) -> Result<(StatusCode, Json<Value>)> {
     let id = ctx
         .params
         .get("id")
         .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let request: RunRequest = if body.is_empty() {
+        RunRequest::default()
+    } else {
+        body_json(&body)?
+    };
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(run_with(&app, &ctx, id, &request.params).await?),
+    ))
+}
 
-    Ok((StatusCode::ACCEPTED, Json(run(&app, &ctx, id).await?)))
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunRequest {
+    #[serde(default)]
+    params: serde_json::Map<String, Value>,
 }
 
 /// Shared pipeline trigger for workspace API clients. Requires SELECT and EXECUTE.
 pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<Value> {
+    run_with(app, ctx, id, &serde_json::Map::new()).await
+}
+
+/// The same with values for the pipeline's parameters (checked against their types; those without a default must be given).
+///
+/// # Errors
+/// As `run`, and a parameter that is missing, unknown or of the wrong type.
+pub async fn run_with(
+    app: &Shared,
+    ctx: &WsCtx,
+    id: &str,
+    given: &serde_json::Map<String, Value>,
+) -> Result<Value> {
     // Requires SELECT (404 if not visible) then EXECUTE
-    let (_entry, _def) = service::get(app, ctx, id).await?;
+    let (_entry, def) = service::get(app, ctx, id).await?;
+    let values = resolve_params(&def, given).map_err(Error::Invalid)?;
     let (_, target) = catalogs::target_in(app, &ctx.workspace.id, ctx.org(), id).await?;
     iam::require(
         app,
@@ -531,7 +583,7 @@ pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<Value> {
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(app, ctx).await?;
+    let token = token::token_for(app, ctx).await?;
     let dag = dag_id(id);
 
     // Check if paused
@@ -543,13 +595,19 @@ pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<Value> {
         .await
         .map_err(|e| Error::Unavailable(format!("could not reach Airflow: {e}")))?;
 
+    // The file was written when the pipeline was made; Airflow reads it within seconds. Until then it knows no such Dag.
     if dag_resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(Error::NotFound("not found".into()));
+        return Err(Error::Conflict(
+            "the pipeline is starting: Airflow has not read it yet, try again in a few seconds"
+                .into(),
+        ));
     }
     if !dag_resp.status().is_success() {
-        return Err(Error::Internal(
-            "Airflow returned an error reading dag".into(),
-        ));
+        let code = dag_resp.status().as_u16();
+        tracing::warn!(status = code, "Airflow could not give a pipeline's state");
+        return Err(Error::Unavailable(format!(
+            "Airflow could not be asked about the pipeline (it answered {code}); try again in a moment"
+        )));
     }
 
     let dag_info: Value = dag_resp
@@ -566,7 +624,7 @@ pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<Value> {
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "application/json")
-        .json(&json!({ "logical_date": null }))
+        .json(&json!({ "logical_date": null, "conf": { "params": values } }))
         .send()
         .await
         .map_err(|e| Error::Unavailable(format!("could not trigger Airflow dag: {e}")))?;
@@ -630,7 +688,7 @@ async fn cancel_pipeline_run(State(app): State<Shared>, ctx: WsCtx) -> Result<St
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(&app, &ctx).await?;
+    let token = token::token_for(&app, &ctx).await?;
     let dag = dag_id(id);
 
     let patch_resp = http()
@@ -700,7 +758,7 @@ async fn retry_step(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode>
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(&app, &ctx).await?;
+    let token = token::token_for(&app, &ctx).await?;
     let dag = dag_id(id);
 
     let clear_resp = http()
@@ -769,7 +827,7 @@ async fn pause_pipeline(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusC
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(&app, &ctx).await?;
+    let token = token::token_for(&app, &ctx).await?;
     let dag = dag_id(id);
 
     let patch_resp = http()
@@ -831,7 +889,7 @@ async fn resume_pipeline(State(app): State<Shared>, ctx: WsCtx) -> Result<Status
         .as_deref()
         .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
     let base = airflow_url.trim_end_matches('/');
-    let token = door::token_for(&app, &ctx).await?;
+    let token = token::token_for(&app, &ctx).await?;
     let dag = dag_id(id);
 
     let patch_resp = http()
@@ -874,7 +932,7 @@ pub async fn is_paused(app: &Shared, ctx: &WsCtx, id: &str) -> Result<bool> {
     let Some(airflow_url) = app.airflow_url.as_deref() else {
         return Ok(false);
     };
-    let Ok(token) = door::token_for(app, ctx).await else {
+    let Ok(token) = token::token_for(app, ctx).await else {
         return Ok(false);
     };
     let base = airflow_url.trim_end_matches('/');
@@ -895,6 +953,159 @@ pub async fn is_paused(app: &Shared, ctx: &WsCtx, id: &str) -> Result<bool> {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackfillRequest {
+    from: String,
+    to: String,
+    #[serde(default)]
+    reprocess: Option<String>,
+    #[serde(default)]
+    params: serde_json::Map<String, Value>,
+}
+
+/// The most runs one backfill may make.
+const MAX_BACKFILL_RUNS: usize = 100;
+
+async fn answer_of(
+    reply: std::result::Result<reqwest::Response, reqwest::Error>,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let reply = reply.map_err(|e| Error::Unavailable(format!("could not reach Airflow: {e}")))?;
+    let status = reply.status();
+    Ok((status, reply.json().await.unwrap_or(Value::Null)))
+}
+
+/// What Airflow's refusal of a backfill means to the caller.
+fn refused_or_starting(status: reqwest::StatusCode, answer: &Value) -> Result<()> {
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(Error::Conflict(
+            "the pipeline is starting: Airflow has not read it yet, try again in a few seconds"
+                .into(),
+        ));
+    }
+    if status == reqwest::StatusCode::CONFLICT
+        || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        || status == reqwest::StatusCode::BAD_REQUEST
+    {
+        let why = answer["detail"]
+            .as_str()
+            .unwrap_or("Airflow refused the range");
+        return Err(Error::Invalid(format!("backfill: {why}")));
+    }
+    if !status.is_success() {
+        tracing::warn!(status = status.as_u16(), "Airflow refused a backfill");
+        return Err(Error::Unavailable(
+            "Airflow could not start the backfill".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Runs a scheduled pipeline for past periods, through Airflow's backfills. Needs EXECUTE.
+async fn backfill_pipeline(
+    State(app): State<Shared>,
+    ctx: WsCtx,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>)> {
+    let id = ctx
+        .params
+        .get("id")
+        .ok_or_else(|| Error::NotFound("not found".into()))?;
+    let request: BackfillRequest = body_json(&body)?;
+    let (_entry, def) = service::get(&app, &ctx, id).await?;
+    let (_, target) = catalogs::target_in(&app, &ctx.workspace.id, ctx.org(), id).await?;
+    iam::require(
+        &app,
+        &ctx.identity,
+        ctx.org(),
+        &ctx.sides,
+        Privilege::Execute,
+        &target,
+    )
+    .await?;
+    if def.schedule.is_none() {
+        return Err(Error::Conflict(
+            "the pipeline has no schedule, so it has no past periods to run".into(),
+        ));
+    }
+    let values = resolve_params(&def, &request.params).map_err(Error::Invalid)?;
+    let reprocess = match request.reprocess.as_deref().unwrap_or("none") {
+        "none" => "none",
+        "failed" => "failed",
+        "completed" => "completed",
+        _ => {
+            return Err(Error::Invalid(
+                "reprocess is none, failed or completed".into(),
+            ));
+        }
+    };
+    let (from, to) = (parse_ms(Some(&request.from)), parse_ms(Some(&request.to)));
+    let (Some(from_ms), Some(to_ms)) = (from, to) else {
+        return Err(Error::Invalid(
+            "from and to are dates with a time, like 2026-11-01T00:00:00Z".into(),
+        ));
+    };
+    if from_ms >= to_ms || to_ms > crate::kernel::now_ms() {
+        return Err(Error::Invalid(
+            "from is before to, and to is not in the future".into(),
+        ));
+    }
+    let airflow_url = app
+        .airflow_url
+        .as_deref()
+        .ok_or_else(|| Error::Unavailable("pipelines are not set up on this server".into()))?;
+    let base = airflow_url.trim_end_matches('/');
+    let token = token::token_for(&app, &ctx).await?;
+    let body = json!({
+        "dag_id": dag_id(id),
+        "from_date": request.from,
+        "to_date": request.to,
+        "reprocess_behavior": reprocess,
+        "max_active_runs": def.max_active_runs.unwrap_or(1),
+        "run_backwards": false,
+        "dag_run_conf": { "params": values },
+    });
+    let ask = |path: &'static str| {
+        http()
+            .post(format!("{base}/api/v2/backfills{path}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json")
+            .json(&body)
+            .send()
+    };
+    // First only count: the periods the schedule has in the range, so too many are refused before anything is made.
+    let (status, answer) = answer_of(ask("/dry_run").await).await?;
+    refused_or_starting(status, &answer)?;
+    let periods = answer["backfills"].as_array().map_or(0, Vec::len);
+    if periods == 0 {
+        return Err(Error::Invalid(
+            "the schedule has no period in that range".into(),
+        ));
+    }
+    if periods > MAX_BACKFILL_RUNS {
+        return Err(Error::Invalid(format!(
+            "that range has {periods} runs; a backfill makes at most {MAX_BACKFILL_RUNS}"
+        )));
+    }
+    let (status, answer) = answer_of(ask("").await).await?;
+    refused_or_starting(status, &answer)?;
+    let mut uow = Uow::begin(&app).await?;
+    uow.audit(
+        ctx.org(),
+        &Who::of(&ctx.identity),
+        "pipeline.backfill",
+        &format!("pipeline {id}"),
+        "ok",
+    )
+    .await?;
+    uow.commit().await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": answer["id"], "runs": periods })),
+    ))
+}
+
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new()
@@ -906,6 +1117,10 @@ pub fn routes() -> Routes {
         .post(
             "/api/v1/workspaces/{ws}/pipelines/{id}/runs",
             trigger_pipeline,
+        )
+        .post(
+            "/api/v1/workspaces/{ws}/pipelines/{id}/backfills",
+            backfill_pipeline,
         )
         .post(
             "/api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel",

@@ -972,7 +972,7 @@ conn.close()
     await editor.getByRole("tab", { name: /Source Control/ }).first().waitFor({ state: "visible", timeout: 30000 });
     pass("Workspace opens the editor service in a frame, with Explorer and Source Control (git)");
 
-    // Step 14: Pipelines are Airflow's own screens in a frame; the pipeline is a catalog object, the steps run as the owner through the Data server.
+    // Step 14: Pipelines: the pipeline is a catalog object, the steps run as the owner through the Data server, Airflow only keeps the order.
     console.log("\n--- Step 14: Pipelines ---");
     await page.goto(`${wsOrigin}/catalog`);
     const made = await page.evaluate(async ({ ws, parent_id }) => {
@@ -980,9 +980,9 @@ conn.close()
       const res = await fetch(`/api/v1/workspaces/${ws}/securables`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` },
-        body: JSON.stringify({ kind: "pipeline", parent_id, name: "e2e_pipeline", definition: { description: "two steps", schedule: null, steps: [
+        body: JSON.stringify({ kind: "pipeline", parent_id, name: "e2e_pipeline", definition: { description: "two steps", schedule: null, params: [{ name: "rows", type: "number", default: 1 }], steps: [
           { id: "first", kind: "sql", sql: "SELECT count(*) FROM nyc.main.trips" },
-          { id: "second", kind: "sql", sql: "SELECT 2", needs: ["first"] } ] } }),
+          { id: "second", kind: "sql", sql: "SELECT ${rows}", needs: ["first"] } ] } }),
       });
       if (!res.ok) throw new Error(await res.text());
       return res.json();
@@ -1001,32 +1001,27 @@ conn.close()
     await page.getByText("second", { exact: true }).first().waitFor({ state: "visible", timeout: 15000 });
     pass("Pipeline detail page displays step graph and tabs");
 
-    // Airflow framed view is accessible under /pipelines-airflow/
-    await page.goto(`${wsOrigin}/pipelines-airflow/dags/${dagId}`);
-    const airflow = page.frameLocator("iframe[title='Pipelines']");
-    await airflow.getByTestId("nav-dags-link").waitFor({ state: "visible", timeout: 60000 });
-    pass("Pipelines open Airflow's own screens in the frame, with Dags and no administrative menus");
-    const call = (method, apiPath, body) =>
-      page.frames().find((f) => f.url().includes("/airflow-ui/")).evaluate(async ({ method, apiPath, body }) => {
-        const r = await fetch(`/airflow-ui${apiPath}`, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-        return { status: r.status, body: await r.text() };
-      }, { method, apiPath, body });
-    // Airflow reads the file the server wrote within a few seconds.
-    let seen = false;
-    for (let i = 0; i < 30 && !seen; i++) {
-      const listed = await call("GET", "/api/v2/dags");
-      seen = listed.status === 200 && listed.body.includes(dagId);
-      if (!seen) await page.waitForTimeout(2000);
+    // Airflow is the engine and is not shown: our API says what it knows. A pipeline is `starting` until Airflow has read its file.
+    const api = (method, path, body) =>
+      page.evaluate(async ({ method, path, body }) => {
+        const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+        const r = await fetch(path, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: body ? JSON.stringify(body) : undefined });
+        return { status: r.status, text: await r.text() };
+      }, { method, path, body });
+    const base = `/api/v1/workspaces/${wsId}/pipelines`;
+    let listed = "";
+    for (let i = 0; i < 30 && listed !== "active"; i++) {
+      const r = await api("GET", base);
+      listed = JSON.parse(r.text).items.find((p) => p.id === made.id)?.state ?? "";
+      if (listed !== "active") await page.waitForTimeout(2000);
     }
-    assert.ok(seen, "the pipeline is listed in Airflow");
-    assert.equal((await call("GET", "/api/v2/connections")).status, 403, "connections are not for anyone");
-    assert.equal((await call("GET", "/docs")).status, 404, "Airflow's own documents are not passed");
-    assert.equal((await call("PATCH", `/api/v2/dags/${dagId}`, { is_paused: false })).status, 200);
-    assert.equal((await call("POST", `/api/v2/dags/${dagId}/dagRuns`, { logical_date: null })).status, 200);
+    assert.equal(listed, "active", "a new pipeline is active once Airflow has read it (never left paused)");
+    assert.equal((await api("POST", `${base}/${made.id}/runs`, { params: { nope: 1 } })).status, 400, "a parameter the pipeline does not have is refused");
+    assert.equal((await api("POST", `${base}/${made.id}/runs`, { params: { rows: 2 } })).status, 202);
     let state = "";
     for (let i = 0; i < 40 && state !== "success" && state !== "failed"; i++) {
       await page.waitForTimeout(3000);
-      state = JSON.parse((await call("GET", `/api/v2/dags/${dagId}/dagRuns`)).body).dag_runs?.[0]?.state ?? "";
+      state = JSON.parse((await api("GET", `${base}/${made.id}/runs`)).text).items?.[0]?.state ?? "";
     }
     assert.equal(state, "success", "both steps ran on the Data server as the owner");
     pass("A pipeline's steps run in order as its owner and the run succeeds");

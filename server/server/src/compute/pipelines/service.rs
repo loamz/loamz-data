@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    model::{Definition, Step, StepKind, airflow_file, dag_id, split_file, split_object, validate},
+    model::{
+        Definition, Step, StepKind, airflow_file, dag_id, resolve_params, split_file, split_object,
+        substitute, validate,
+    },
     store,
 };
 use crate::{
@@ -355,6 +358,7 @@ pub async fn dispatch(
     pipeline: &str,
     step_id: &str,
     run_key: &str,
+    params: &serde_json::Map<String, Value>,
 ) -> Result<Dispatched> {
     let gone =
         |why: &'static str| move || Error::NotFound(format!("no such pipeline step ({why})"));
@@ -379,12 +383,17 @@ pub async fn dispatch(
     let (definition, _) = store::get(app.db.pool(), pipeline)
         .await?
         .ok_or_else(gone("no definition"))?;
-    let step = definition
+    let mut step = definition
         .steps
         .iter()
         .find(|s| s.id == step_id)
         .ok_or_else(gone("no such step"))?
         .clone();
+    // The values are the ones the run was started with, checked again here against the definition: the operator's word is not taken.
+    if !step.sql.is_empty() {
+        let values = resolve_params(&definition, params).map_err(Error::Invalid)?;
+        step.sql = substitute(&definition, &step.sql, &values).map_err(Error::Invalid)?;
+    }
     if orgs::is_erasing(app, &place.org_id, &place.owner).await? {
         return Err(Error::Conflict("the pipeline owner is being erased".into()));
     }
@@ -687,7 +696,7 @@ pub async fn forget_airflow(app: &App, id: &str) -> Result<()> {
         return Ok(());
     };
     let dag = dag_id(id);
-    let Ok(token) = super::door::system_token(app, &dag) else {
+    let Ok(token) = super::token::system_token(app, &dag) else {
         return Ok(());
     };
     let base = base_url.trim_end_matches('/');
