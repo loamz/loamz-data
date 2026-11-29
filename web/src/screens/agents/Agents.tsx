@@ -194,6 +194,28 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
   const [draftError, setDraftError] = useState("");
   const [templateOpen, setTemplateOpen] = useState(false);
 
+  // Every hook comes before the returns below: the detail view must call the same ones as the list.
+  const allAgents = people.data ?? [];
+  const visibleAgents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return [...allAgents]
+      .filter((a) => {
+        if (filter === "pinned" && !a.pinned_at) return false;
+        if (!q) return true;
+        return (
+          a.name.toLowerCase().includes(q) ||
+          (a.role ?? "").toLowerCase().includes(q) ||
+          (a.model ?? "").toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (Boolean(a.pinned_at) !== Boolean(b.pinned_at)) return a.pinned_at ? -1 : 1;
+        const at = a.last_active ? new Date(a.last_active).getTime() : 0;
+        const bt = b.last_active ? new Date(b.last_active).getTime() : 0;
+        return bt - at || a.name.localeCompare(b.name);
+      });
+  }, [allAgents, filter, search]);
+
   if (!base) {
     return (
       <Page title="Agents">
@@ -552,27 +574,7 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
     );
   }
 
-  const allAgents = people.data ?? [];
   const pinnedCount = allAgents.filter((a) => Boolean(a.pinned_at)).length;
-  const visibleAgents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return [...allAgents]
-      .filter((a) => {
-        if (filter === "pinned" && !a.pinned_at) return false;
-        if (!q) return true;
-        return (
-          a.name.toLowerCase().includes(q) ||
-          (a.role ?? "").toLowerCase().includes(q) ||
-          (a.model ?? "").toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        if (Boolean(a.pinned_at) !== Boolean(b.pinned_at)) return a.pinned_at ? -1 : 1;
-        const at = a.last_active ? new Date(a.last_active).getTime() : 0;
-        const bt = b.last_active ? new Date(b.last_active).getTime() : 0;
-        return bt - at || a.name.localeCompare(b.name);
-      });
-  }, [allAgents, filter, search]);
 
   return (
     <Page

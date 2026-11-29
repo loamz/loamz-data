@@ -277,7 +277,7 @@ export function Jobs({ ws, initialTab = "jobs" }: { ws: string; initialTab?: "jo
     <Body>
       <ObjectHeader
         icon={Briefcase}
-        title="Jobs"
+        title={topTab === "runs" ? "Runs" : "Jobs"}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => setIngesting(true)}>

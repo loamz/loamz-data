@@ -71,7 +71,7 @@ export function AlertDetail({
 
   // Form states
   const [name, setName] = useState("");
-  const [sql, setSql] = useState("SELECT count(*) AS total FROM nyc.main.orders");
+  const [sql, setSql] = useState("SELECT count(*) AS total FROM catalog.schema.table");
   const [condition, setCondition] = useState<api.AlertCondition>({
     column: "total",
     op: ">",
@@ -325,8 +325,8 @@ export function AlertDetail({
   const alertVerdict = alert ? verdictOf(alert.last_state) : null;
 
   return (
-    <Page title={isNew ? "New alert · Alerts" : `${alert?.name ?? name} · Alerts`}>
-      <Body>
+    // One heading: the object header names it and leads back to the list.
+    <Body>
         <ObjectHeader
           crumbs={[{ label: "Alerts", onClick: () => go({ screen: "alerts", ws }) }]}
           title={isNew ? "New alert" : alert?.name ?? name}
@@ -536,7 +536,6 @@ export function AlertDetail({
             </TabsContent>
           )}
         </Tabs>
-      </Body>
-    </Page>
+    </Body>
   );
 }
