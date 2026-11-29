@@ -39,6 +39,7 @@ pub fn generated() -> utoipa::openapi::OpenApi {
     doc.merge(ai::gateway::endpoints::Doc::openapi());
     doc.merge(ai::gateway::door::Doc::openapi());
     doc.merge(ai::mcp::api::Doc::openapi());
+    doc.merge(crate::kernel::system::Doc::openapi());
     doc.info = utoipa::openapi::InfoBuilder::new()
         .title("Loamz Data")
         .version("1.0.0")

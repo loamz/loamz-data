@@ -12,12 +12,19 @@ security:
 paths:
   /healthz:
     get:
+      tags:
+      - system
       summary: The process is up.
-      parameters: []
+      operationId: system_healthz
       responses:
         '200':
           description: OK
-      security: []
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+      security:
+      - {}
   /metrics:
     get:
       summary: What the server says about itself for a monitoring system (Prometheus text). Needs the scrape token; without one configured there is no such route.
@@ -31,14 +38,25 @@ paths:
           $ref: '#/components/responses/Problem'
   /readyz:
     get:
+      tags:
+      - system
       summary: The database answers.
-      parameters: []
+      operationId: system_readyz
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
         '500':
-          $ref: '#/components/responses/Problem'
-      security: []
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - {}
   /api/v1/me:
     get:
       tags:
@@ -4442,24 +4460,44 @@ paths:
                 $ref: '#/components/schemas/Problem'
   /api/v1/auth/token:
     post:
+      tags:
+      - system
       summary: The sign-in token exchange, done by the server for the browser.
       description: 'Every workspace is its own website, and the identity provider only lets exact addresses call its token endpoint from a page. The page asks its own server, which asks the identity provider directly. Only `authorization_code` (with `code`, `redirect_uri`, `code_verifier`) and `refresh_token` pass, always as the `loamz-data` client. Needs no token: it is how a page gets one.'
-      security: []
+      operationId: system_token
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/TokenRequest'
+        required: true
       responses:
         '200':
           description: The identity provider's token answer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenAnswer'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: The request is not valid.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '502':
-          $ref: '#/components/responses/Problem'
+          description: The request did not complete.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '503':
-          $ref: '#/components/responses/Problem'
+          description: The service is not available.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      security:
+      - {}
   /api/v1/workspaces/{ws}/compute/targets/{id}/start:
     post:
       tags:
@@ -8264,21 +8302,21 @@ components:
           type: string
     TokenRequest:
       type: object
+      description: What a page may ask the sign-in service for through us. Nothing else is accepted, and the client is always ours.
       required:
       - grant_type
       properties:
-        grant_type:
-          enum:
-          - authorization_code
-          - refresh_token
         code:
-          type: string
-        redirect_uri:
           type: string
         code_verifier:
           type: string
+        grant_type:
+          type: string
+        redirect_uri:
+          type: string
         refresh_token:
           type: string
+          writeOnly: true
     Statement:
       type: object
       required:
@@ -12450,3 +12488,43 @@ components:
         jsonrpc:
           type: string
         result: {}
+    Health:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+    TokenAnswer:
+      type: object
+      description: The identity provider's `OpenID Connect` token answer.
+      required:
+      - access_token
+      - token_type
+      - expires_in
+      properties:
+        access_token:
+          type: string
+        expires_in:
+          type: integer
+          format: int64
+        id_token:
+          type:
+          - string
+          - 'null'
+        refresh_expires_in:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        refresh_token:
+          type:
+          - string
+          - 'null'
+        scope:
+          type:
+          - string
+          - 'null'
+        token_type:
+          type: string
+      additionalProperties: {}

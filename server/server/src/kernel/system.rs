@@ -7,31 +7,63 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::{OpenApi, ToSchema};
 
 use super::{
     auth::AUDIENCE,
     error::{Error, Result},
     http::{Routes, json as body_json},
+    openapi::Problem,
     state::Shared,
 };
 
-async fn healthz() -> Json<Value> {
-    Json(json!({"status": "ok"}))
+#[derive(Serialize, ToSchema)]
+struct Health {
+    status: &'static str,
+}
+
+/// The identity provider's `OpenID Connect` token answer.
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct TokenAnswer {
+    access_token: String,
+    token_type: String,
+    expires_in: i64,
+    refresh_token: Option<String>,
+    refresh_expires_in: Option<i64>,
+    id_token: Option<String>,
+    scope: Option<String>,
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, Value>,
+}
+
+#[utoipa::path(
+    get, path = "/healthz", operation_id = "system_healthz", tag = "system", security(()),
+    summary = "The process is up.",
+    responses((status = 200, description = "OK", body = Health))
+)]
+async fn healthz() -> Json<Health> {
+    Json(Health { status: "ok" })
 }
 
 /// Ready means the database answers.
-async fn readyz(State(app): State<Shared>) -> Result<Json<Value>> {
+#[utoipa::path(
+    get, path = "/readyz", operation_id = "system_readyz", tag = "system", security(()),
+    summary = "The database answers.",
+    responses((status = 200, description = "OK", body = Health), (status = 500, description = "The request did not complete.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn readyz(State(app): State<Shared>) -> Result<Json<Health>> {
     sqlx::query("SELECT 1")
         .execute(app.db.pool())
         .await
         .map_err(|e| Error::Internal(format!("not ready: {e}")))?;
-    Ok(Json(json!({"status": "ready"})))
+    Ok(Json(Health { status: "ready" }))
 }
 
 /// What a page may ask the sign-in service for through us. Nothing else is accepted, and the client is always ours.
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct TokenRequest {
     grant_type: String,
     #[serde(default)]
@@ -41,6 +73,7 @@ struct TokenRequest {
     #[serde(default)]
     code_verifier: String,
     #[serde(default)]
+    #[schema(write_only)]
     refresh_token: String,
 }
 
@@ -57,6 +90,12 @@ fn need(field: &str, name: &str) -> Result<()> {
 /// Every workspace is a website of its own, and the identity provider only lets exact addresses call its token endpoint from a
 /// page. Rather than open it to every address, the page asks its own server, which asks the identity provider directly. Only two
 /// requests pass (exchange a code, renew a session), always as the `loamz-data` client; nothing is stored or logged.
+#[utoipa::path(
+    post, path = "/api/v1/auth/token", operation_id = "system_token", tag = "system", request_body = TokenRequest, security(()),
+    summary = "The sign-in token exchange, done by the server for the browser.",
+    description = "Every workspace is its own website, and the identity provider only lets exact addresses call its token endpoint from a page. The page asks its own server, which asks the identity provider directly. Only `authorization_code` (with `code`, `redirect_uri`, `code_verifier`) and `refresh_token` pass, always as the `loamz-data` client. Needs no token: it is how a page gets one.",
+    responses((status = 200, description = "The identity provider's token answer", body = TokenAnswer), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 502, description = "The request did not complete.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The service is not available.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn token(State(app): State<Shared>, body: Bytes) -> Result<Response> {
     let r: TokenRequest = body_json(&body)?;
     if [&r.code, &r.redirect_uri, &r.code_verifier, &r.refresh_token]
@@ -122,3 +161,8 @@ pub fn routes() -> Routes {
         .get("/readyz", readyz)
         .post("/api/v1/auth/token", token)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(healthz, readyz, token), components(schemas(Problem)))]
+pub struct Doc;
