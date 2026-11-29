@@ -104,8 +104,8 @@ export function TableOverview({ ws, id, catalog, owner, created }: { ws: string;
       id: c.id,
       name: c.name,
       type: typeText(c.type),
-      values: st ? st.values.toLocaleString() : "",
-      nulls: st ? st.nulls.toLocaleString() : "",
+      values: st ? (st.values?.toLocaleString() ?? "—") : "",
+      nulls: st ? (st.nulls?.toLocaleString() ?? "—") : "",
       min: st?.min ?? "",
       max: st?.max ?? "",
     };

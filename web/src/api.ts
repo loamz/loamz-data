@@ -278,8 +278,9 @@ export const createTable = (ws: string, b: { parent_id: string; name: string; co
 export interface ColumnStat {
   id: number;
   name: string;
-  values: number;
-  nulls: number;
+  /** `null`: the table's files did not record it, which is not the same as zero. */
+  values: number | null;
+  nulls: number | null;
   min: string | null;
   max: string | null;
 }

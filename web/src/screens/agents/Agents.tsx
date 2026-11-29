@@ -358,7 +358,6 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
           <span>
             {run.status} · {run.duration_ms == null ? "Duration unavailable" : `${(run.duration_ms / 1000).toFixed(1)} s`}
           </span>
-          <span className="text-muted">Traces come later</span>
         </Row>
       ))}
     </Rows>
@@ -558,7 +557,6 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
 
               <div className="flex flex-col gap-2">
                 <h2 className="text-sm font-semibold">Recent runs</h2>
-                <p className="text-xs text-muted">Traces come later.</p>
                 <State
                   value={{ ...runs, data: runs.data?.filter((r) => r.agent === selected.name) }}
                   empty={<p className="text-sm text-muted">No runs yet.</p>}
@@ -792,7 +790,6 @@ export function Agents({ ws, id }: { ws: string; id: string | null }) {
         </TabsContent>
         <TabsContent value="runs" className="mt-4">
           <div className="flex flex-col gap-2">
-            <p className="text-xs text-muted">Traces come later.</p>
             <State value={runs} empty={<p className="text-sm text-muted">No recent runs available.</p>}>
               {runRows}
             </State>

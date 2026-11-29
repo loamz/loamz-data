@@ -126,8 +126,9 @@ pub fn data_files(manifest: &[u8]) -> Result<Vec<FileStats>, String> {
 pub struct ColumnStat {
     pub id: i64,
     pub name: String,
-    pub values: i64,
-    pub nulls: i64,
+    /// `None` when some file did not record it: unknown, which is not zero.
+    pub values: Option<i64>,
+    pub nulls: Option<i64>,
     pub min: Option<String>,
     pub max: Option<String>,
 }
@@ -139,8 +140,8 @@ pub fn combine(files: &[FileStats], columns: &[(i64, String, String)]) -> Vec<Co
     columns
         .iter()
         .map(|(id, name, ty)| {
-            let values = files.iter().filter_map(|f| f.values.get(id)).sum();
-            let nulls = files.iter().filter_map(|f| f.nulls.get(id)).sum();
+            let values = files.iter().map(|f| f.values.get(id).copied()).sum();
+            let nulls = files.iter().map(|f| f.nulls.get(id).copied()).sum();
             let with_values = files
                 .iter()
                 .filter(|f| f.values.get(id).is_some_and(|v| *v > 0));
@@ -263,8 +264,8 @@ mod tests {
             ColumnStat {
                 id: 1,
                 name: "id".into(),
-                values: 5,
-                nulls: 0,
+                values: Some(5),
+                nulls: Some(0),
                 min: Some("1".into()),
                 max: Some("50".into())
             }
@@ -275,7 +276,7 @@ mod tests {
                 stats[1].min.as_deref(),
                 stats[1].max.as_deref()
             ),
-            (2, Some("east"), Some("west"))
+            (Some(2), Some("east"), Some("west"))
         );
     }
 
@@ -288,7 +289,15 @@ mod tests {
             (stats[0].min.as_deref(), stats[0].max.as_deref()),
             (None, Some("50"))
         );
-        assert_eq!(stats[0].values, 5, "the counts are still right");
+        assert_eq!(stats[0].values, Some(5), "the counts are still right");
+    }
+
+    #[test]
+    fn a_count_a_file_did_not_record_is_unknown_not_zero() {
+        let mut files = data_files(&manifest()).unwrap();
+        files[1].values.clear();
+        let stats = combine(&files, &[(1, "id".into(), "long".into())]);
+        assert_eq!(stats[0].values, None);
     }
 
     #[test]
