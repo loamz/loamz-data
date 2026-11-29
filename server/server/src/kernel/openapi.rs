@@ -105,7 +105,8 @@ pub fn overlay(committed: &mut Value, generated: &Value) -> usize {
     moved
 }
 
-/// The operations in `document` that still have no `operationId`: those not yet moved to annotations.
+/// The operations in `document` that still have no `operationId`: those not yet moved to annotations. One marked `x-internal: true` is
+/// not part of the public API (the doors to embedded tools, `WebDAV`, streams) and stays as written.
 #[must_use]
 pub fn unmoved(document: &Value) -> Vec<(String, String)> {
     let mut left = Vec::new();
@@ -114,6 +115,7 @@ pub fn unmoved(document: &Value) -> Vec<(String, String)> {
             for method in METHODS {
                 if let Some(op) = item.get(method)
                     && op.get("operationId").is_none()
+                    && op.get("x-internal").and_then(Value::as_bool) != Some(true)
                 {
                     left.push((
                         method.to_uppercase(),
