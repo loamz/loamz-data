@@ -1,5 +1,5 @@
 # The sandbox's root filesystem: Python and DuckDB, nothing else that the code does not need. The sandbox mounts it read-only.
-FROM python:3.12-slim
+FROM python:3.15-slim
 ARG DUCKDB_VERSION=2.0.0
 ARG FEAST_VERSION=0.68.0
 # The Iceberg and S3 extensions are installed now, signed, into a fixed folder: a running sandbox has no network and cannot install any.
