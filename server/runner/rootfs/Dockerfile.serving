@@ -1,7 +1,7 @@
 # The serving sandbox's root filesystem: Python, MLflow's scoring server and what it needs to score a scikit-learn model. The sandbox
 # mounts it read-only and has no network, so a model's own requirements.txt is never installed: a model that needs more than this
 # fails to load, and says so in its log. Python is the same minor version the models are saved with (see docs/ops/serving-image.md).
-FROM python:3.14-slim
+FROM python:3.15-slim
 RUN pip install --no-cache-dir \
       mlflow-skinny==3.18.0 \
       scikit-learn==1.9.1 skops==0.16.0 numpy==2.5.4 pandas==3.1.1 scipy==1.18.1 pyarrow==26.0.1 \
