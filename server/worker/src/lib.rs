@@ -337,7 +337,11 @@ impl Session {
                     &conn,
                     sql,
                     export,
-                    if export.format == Format::Parquet { 20 } else { 0 },
+                    if export.format == Format::Parquet {
+                        20
+                    } else {
+                        0
+                    },
                 ),
                 None => answer(&conn, sql, limit),
             }
@@ -610,18 +614,27 @@ mod tests {
         assert_eq!(answer["truncated"], true);
         // Read back by DuckDB itself: types survive (a decimal is a decimal, a date a date).
         let check = Engine::start(&[]).unwrap();
-        let types = check
-            .answer(
-                &format!("SELECT typeof(d), typeof(day), count(*) FROM read_parquet('{}') GROUP BY ALL", export.path.display()),
-                5,
-            );
+        let types = check.answer(
+            &format!(
+                "SELECT typeof(d), typeof(day), count(*) FROM read_parquet('{}') GROUP BY ALL",
+                export.path.display()
+            ),
+            5,
+        );
         // The engine is locked down, so it cannot read files: the round trip is checked with parquet's own reader instead.
         assert!(types.is_err());
         let file = std::fs::File::open(&export.path).unwrap();
-        let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file).unwrap();
+        let reader =
+            parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file).unwrap();
         let schema = reader.schema().clone();
         assert_eq!(schema.field(1).data_type().to_string(), "Decimal128(10, 2)");
-        assert!(schema.field(3).data_type().to_string().starts_with("Date32"));
+        assert!(
+            schema
+                .field(3)
+                .data_type()
+                .to_string()
+                .starts_with("Date32")
+        );
         let rows: usize = reader.build().unwrap().map(|b| b.unwrap().num_rows()).sum();
         assert_eq!(rows, 5000);
         let _ = std::fs::remove_dir_all(dir);
