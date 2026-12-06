@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One command for "is this tree good?": every stage, its time, its exit code, and a report that cannot be talked around.
-#   scripts/full-check.sh            lint, tests on SQLite and PostgreSQL, web, worker, end-to-end smoke (about 3 minutes)
+#   scripts/full-check.sh            lint, tests on SQLite and PostgreSQL, web, end-to-end smoke (about 3 minutes)
 #   scripts/full-check.sh --quick    lint, tests on SQLite and PostgreSQL, web (about 2 minutes, with a warm build)
 #   scripts/full-check.sh --quick --no-web  server checks only
 #   Add --no-test-clean to leave existing test databases alone.
@@ -109,9 +109,9 @@ else
   printf '%-22s %s\n' web 'skipped (--no-web)' | tee -a "$report"
 fi
 if [ $quick = 0 ]; then
-  # The smoke runs the debug binaries the tests already built (no slow optimized build); the SQL worker is built once and copied beside them.
+  # The smoke runs the debug binaries the tests already built (no slow optimized build). Its agent runs statements on Polars Nanook, so
+  # LOAMZ_NANOOK_* must be in the environment (see CLAUDE.md, server/runner).
   stage build    scripts/heavy.sh cargo build -p loamz-data-server -p loamz-runner
-  stage worker   bash -c 'scripts/heavy.sh make worker && mkdir -p target/debug && cp target/release/loamz-worker target/release/libduckdb.so target/debug/'
   stage smoke    timeout --kill-after=5s 120 bash -c 'python3 deploy/dev/seed.py >/dev/null 2>&1; LOAMZ_BIN_DIR=target/debug python3 scripts/compute-smoke.py'
   [ $failed = 0 ] && tail -1 "$log/smoke.log" | tee -a "$report"
 fi
