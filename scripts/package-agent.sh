@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Packages the Loamz Compute Agent bundle: loamz-agent-<arch>.tar.gz
+# Packages the Loamz Compute Agent bundle: loamz-agent-<arch>.tar.gz (the runner, runsc, the sandbox rootfs, the installer).
+# SQL statements run on Polars Nanook: the installer makes its Python on the machine (--nanook-provider).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,15 +21,7 @@ if [ ! -x "${ROOT}/target/release/loamz-runner" ]; then
 fi
 cp -p "${ROOT}/target/release/loamz-runner" "${STAGING_DIR}/loamz-runner"
 
-# 2. Ensure loamz-worker and libduckdb.so exist
-if [ ! -x "${ROOT}/target/release/loamz-worker" ] || [ ! -f "${ROOT}/target/release/libduckdb.so" ]; then
-  echo "Building SQL worker and fetching libduckdb.so..."
-  make worker
-fi
-cp -p "${ROOT}/target/release/loamz-worker" "${STAGING_DIR}/loamz-worker"
-cp -p "${ROOT}/target/release/libduckdb.so" "${STAGING_DIR}/libduckdb.so"
-
-# 3. Ensure pinned runsc exists (with checksum validation)
+# 2. Ensure pinned runsc exists (with checksum validation)
 RUNSC_PATH="${HOME}/.cache/loamz/runsc"
 if [ ! -x "${RUNSC_PATH}" ]; then
   echo "Fetching pinned runsc..."
@@ -36,7 +29,7 @@ if [ ! -x "${RUNSC_PATH}" ]; then
 fi
 cp -p "${RUNSC_PATH}" "${STAGING_DIR}/runsc"
 
-# 4. Ensure sandbox rootfs exists as rootfs.tar.zst
+# 3. Ensure sandbox rootfs exists as rootfs.tar.zst
 ROOTFS_DIR="${HOME}/.cache/loamz/rootfs"
 CACHED_ROOTFS_TAR="${HOME}/.cache/loamz/rootfs.tar.zst"
 
@@ -52,12 +45,12 @@ if [ ! -f "${CACHED_ROOTFS_TAR}" ] || [ "${ROOTFS_DIR}" -nt "${CACHED_ROOTFS_TAR
 fi
 cp -p "${CACHED_ROOTFS_TAR}" "${STAGING_DIR}/rootfs.tar.zst"
 
-# 5. Installer and systemd unit
+# 4. Installer and systemd unit
 cp -p "${ROOT}/deploy/agent/install.sh" "${STAGING_DIR}/install.sh"
 chmod +x "${STAGING_DIR}/install.sh"
 cp -p "${ROOT}/deploy/agent/loamz-agent.service" "${STAGING_DIR}/loamz-agent.service"
 
-# 6. Create bundle archive
+# 5. Create bundle archive
 echo "Creating archive ${BUNDLE_ARCHIVE}..."
 tar -czf "${BUNDLE_ARCHIVE}" -C "${STAGING_DIR}" .
 rm -rf "${STAGING_DIR}"

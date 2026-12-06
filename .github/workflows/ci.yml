@@ -83,17 +83,6 @@ jobs:
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git --redact --verbose --log-opts="$range"
 
-  worker:
-    # The SQL worker links DuckDB's own library (scripts/fetch-duckdb.sh), so this is a minute, not a compile of DuckDB.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install the repository Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
-      - run: cd server/worker && cargo fmt --check
-      - run: make check-worker
-
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -243,7 +232,6 @@ jobs:
       - name: Build server and runner release binaries
         run: |
           cargo build --release --locked -p loamz-data-server -p loamz-runner
-          make worker
       - name: Install web dependencies and Chromium
         working-directory: web
         run: |
@@ -335,7 +323,6 @@ jobs:
       - name: Build server and runner release binaries
         run: |
           cargo build --release --locked -p loamz-data-server -p loamz-runner
-          make worker
       - name: Seed sample data
         run: |
           python3 -m venv ~/.cache/loamz/tools-venv
@@ -376,7 +363,7 @@ jobs:
   # The one check branch protection requires: it passes only when every job above passed (a skipped or cancelled job fails it).
   ci-ok:
     if: always()
-    needs: [rust, secrets, worker, web, s3-compatibility, sandbox, rust-security, supply, e2e, docs, sdk]
+    needs: [rust, secrets, web, s3-compatibility, sandbox, rust-security, supply, e2e, docs, sdk]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

@@ -1,9 +1,9 @@
-//! A read-only object broker reached through one private Unix socket: the only way a SQL worker reaches storage.
+//! A read-only object broker reached through one private Unix socket: the only way a job's sandbox reaches the volumes it reads.
 //!
 //! It serves `GET` and `HEAD` for exactly the folders the current lease names, and nothing else. Connections are kept open, and what
-//! it reads is kept in a small cache: Iceberg metadata, manifests and Parquet files are never changed once written (a new version is
-//! a new file), so the same bytes can be served again without asking the store. The cache is in the broker, outside the sandbox, and
-//! every request is checked against the lease before the cache is looked at, so it can never serve a folder the lease does not name.
+//! it reads from a `results` folder is kept in a small cache: those files are written once and never replaced, so the same bytes can
+//! be served again without asking the store. The cache is in the broker, outside the sandbox, and every request is checked against
+//! the lease before the cache is looked at, so it can never serve a folder the lease does not name.
 
 use std::{
     collections::HashMap,
@@ -33,15 +33,11 @@ struct Grant {
     prefixes: Vec<String>,
     store: Arc<dyn ObjectStore>,
     generation: u64,
-    /// Every object under the prefixes never changes (an Iceberg table's files): all of it may be remembered. Otherwise only files
-    /// in a `results` folder, which are written once and never replaced, are.
-    immutable: bool,
 }
 
-impl Grant {
-    fn may_cache(&self, key: &str) -> bool {
-        self.immutable || key.contains("/results/")
-    }
+/// Only files in a `results` folder, which are written once and never replaced, are remembered.
+fn may_cache(key: &str) -> bool {
+    key.contains("/results/")
 }
 
 /// Objects up to this size are fetched whole, once: a footer, a manifest or a small Parquet file is then served from memory.
@@ -50,7 +46,7 @@ const SMALL_OBJECT: u64 = 16 << 20;
 const CACHE_BUDGET: usize = 384 << 20;
 /// A connection that sends nothing for this long is closed.
 const IDLE: Duration = Duration::from_secs(20);
-/// Open connections at once. `DuckDB` keeps one per open file and thread, and keeps them open, so this is far above one query's need.
+/// Open connections at once. A reader may keep one per open file and thread, and keep them open, so this is far above one read's need.
 const MAX_CONNECTIONS: usize = 128;
 
 #[derive(Clone)]
@@ -68,7 +64,7 @@ struct CacheInner {
     blobs: HashMap<(String, u64, u64), (Bytes, u64)>,
 }
 
-/// What the broker has already read. Kept for the life of the worker, or, for the jobs of a machine, for the life of the agent.
+/// What the broker has already read. The jobs of a machine share one for the life of the agent.
 #[derive(Default)]
 pub struct Cache {
     inner: Mutex<CacheInner>,
@@ -219,31 +215,6 @@ impl Broker {
         })
     }
 
-    /// Install access for precisely the tables in this lease, before giving it to the worker.
-    pub async fn authorize(&self, storage: Option<&Value>, spec: &Value) -> Result<(), String> {
-        self.clear().await;
-        let tables = spec["tables"]
-            .as_array()
-            .ok_or("the SQL lease has no table list")?;
-        if tables.is_empty() {
-            return Ok(());
-        }
-        let storage = storage.ok_or("the lease has no storage access")?;
-        let mut prefixes = Vec::new();
-        for table in tables {
-            let id = table["id"].as_str().ok_or("a table has no identity")?;
-            let folder = storage["tables"][id]["folder"]
-                .as_str()
-                .ok_or("a table has no folder")?;
-            let parsed = ObjectPath::parse(folder).map_err(|_| "a table folder is invalid")?;
-            if parsed.as_ref().is_empty() {
-                return Err("a table folder is empty".into());
-            }
-            prefixes.push(format!("{}/", parsed.as_ref().trim_end_matches('/')));
-        }
-        self.grant_for(storage, prefixes, true).await
-    }
-
     /// Install access for exactly the folders a job reads (`read_prefixes` of the lease, each ending in `/`), before giving it to the
     /// sandbox. Only what is under a `results` folder is remembered: the rest may be replaced.
     pub async fn authorize_reads(&self, storage: &Value) -> Result<(), String> {
@@ -257,15 +228,10 @@ impl Broker {
         if prefixes.is_empty() || prefixes.iter().any(|p| p.is_empty() || !p.ends_with('/')) {
             return Err("the lease names no folder to read".into());
         }
-        self.grant_for(storage, prefixes, false).await
+        self.grant_for(storage, prefixes).await
     }
 
-    async fn grant_for(
-        &self,
-        storage: &Value,
-        prefixes: Vec<String>,
-        immutable: bool,
-    ) -> Result<(), String> {
+    async fn grant_for(&self, storage: &Value, prefixes: Vec<String>) -> Result<(), String> {
         let field = |key: &str| {
             storage[key]
                 .as_str()
@@ -315,7 +281,6 @@ impl Broker {
             prefixes,
             store,
             generation,
-            immutable,
         }));
         Ok(())
     }
@@ -508,7 +473,7 @@ async fn handle(
     };
     let connection = if close { "close" } else { "keep-alive" };
     let name = format!("{bucket}/{}", path.as_ref());
-    let keep = grant.may_cache(path.as_ref());
+    let keep = may_cache(path.as_ref());
     let meta = if let Some(m) = cache.head(&name).filter(|_| keep) {
         m
     } else {
@@ -674,7 +639,6 @@ mod tests {
             .unwrap();
         let generation = broker.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *broker.access.write().await = Some(Arc::new(Grant {
-            immutable: true,
             bucket: "bucket".into(),
             prefixes: vec!["allowed/".into()],
             store,
@@ -738,19 +702,21 @@ mod tests {
         let broker = Broker::start(&dir).unwrap();
         let store = Arc::new(InMemory::new());
         store
-            .put(&ObjectPath::from("allowed/file"), "abcdefghij".into())
+            .put(
+                &ObjectPath::from("allowed/results/file"),
+                "abcdefghij".into(),
+            )
             .await
             .unwrap();
         let generation = broker.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *broker.access.write().await = Some(Arc::new(Grant {
-            immutable: true,
             bucket: "bucket".into(),
             prefixes: vec!["allowed/".into()],
             store: store.clone(),
             generation,
         }));
         let mut stream = UnixStream::connect(dir.join("socket")).await.unwrap();
-        let ask = "GET /bucket/allowed/file HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n";
+        let ask = "GET /bucket/allowed/results/file HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n";
         stream.write_all(ask.as_bytes()).await.unwrap();
         let (head, body) = one_response(&mut stream).await;
         assert!(head.starts_with("HTTP/1.1 206") && head.contains("Connection: keep-alive"));
@@ -759,14 +725,14 @@ mod tests {
 
         // The object is gone from the store, and the same connection still gets the answer: it came from memory.
         store
-            .delete(&ObjectPath::from("allowed/file"))
+            .delete(&ObjectPath::from("allowed/results/file"))
             .await
             .unwrap();
         stream.write_all(ask.as_bytes()).await.unwrap();
         let (_, again) = one_response(&mut stream).await;
         assert_eq!(again, b"cde");
         // A different range of the same small object is also served from memory.
-        let other = "GET /bucket/allowed/file HTTP/1.1\r\nRange: bytes=0-1\r\n\r\n";
+        let other = "GET /bucket/allowed/results/file HTTP/1.1\r\nRange: bytes=0-1\r\n\r\n";
         stream.write_all(other.as_bytes()).await.unwrap();
         let (_, first) = one_response(&mut stream).await;
         assert_eq!(first, b"ab");

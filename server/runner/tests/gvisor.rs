@@ -264,63 +264,6 @@ async fn the_process_limit_stops_a_fork_bomb() {
     );
 }
 
-/// The second layer behind the server's parser: even a statement that got past it cannot reach a file, write one, or unlock `DuckDB`.
-#[tokio::test]
-#[ignore = "requires a configured gVisor runtime and root filesystem"]
-async fn duckdb_is_locked_down_even_if_a_statement_got_past_the_parser() {
-    let lab = lab();
-    let attacks = [
-        "SELECT * FROM read_text('/etc/hosts')",
-        "SELECT * FROM read_csv('/etc/passwd')",
-        "SELECT * FROM glob('/*')",
-        "COPY (SELECT 1) TO '/workspace/stolen.csv'",
-        "ATTACH '/workspace/other.db' AS other",
-        "INSTALL httpfs",
-        "LOAD httpfs",
-        "SET enable_external_access = true",
-        "SET allowed_directories = ['/']",
-        "SET lock_configuration = false",
-        "PRAGMA enable_external_access",
-    ];
-    for (i, sql) in attacks.iter().enumerate() {
-        // The runner's own script, pointed at a spec the test writes into the workspace.
-        let spec = serde_json::json!({"sql": sql, "limit": 10, "tables": [], "memory_mb": 256})
-            .to_string();
-        let script =
-            loamz_runner::work::RUN_SQL.replace("/inputs/job/spec.json", "/workspace/spec.json");
-        let helper = loamz_runner::work::LOAMZ_SQL;
-        let code = format!(
-            "import sys\nsys.path.insert(0, '/workspace')\nopen('/workspace/loamz_sql.py','w').write({helper:?})\nopen('/workspace/spec.json','w').write({spec:?})\nexec(compile({script:?}, 'run_sql', 'exec'))"
-        );
-        let (o, ws) = lab
-            .python(&format!("lock-{i}"), &code, 512 << 20, 64, 60)
-            .await;
-        let text = std::fs::read_to_string(ws.join("result.json")).unwrap_or_default();
-        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        assert!(
-            v["error"].is_string(),
-            "{sql} was not refused: {} {text}",
-            show(&o)
-        );
-        assert!(
-            !ws.join("stolen.csv").exists() && !ws.join("other.db").exists(),
-            "{sql} wrote a file"
-        );
-    }
-    // And a plain statement still works under the same lock.
-    let spec = serde_json::json!({"sql": "SELECT 6 * 7 AS answer", "limit": 10, "tables": [], "memory_mb": 256}).to_string();
-    let script =
-        loamz_runner::work::RUN_SQL.replace("/inputs/job/spec.json", "/workspace/spec.json");
-    let helper = loamz_runner::work::LOAMZ_SQL;
-    let code = format!(
-        "import sys\nsys.path.insert(0, '/workspace')\nopen('/workspace/loamz_sql.py','w').write({helper:?})\nopen('/workspace/spec.json','w').write({spec:?})\nexec(compile({script:?}, 'run_sql', 'exec'))"
-    );
-    let (_, ws) = lab.python("lock-ok", &code, 512 << 20, 64, 60).await;
-    let v: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(ws.join("result.json")).unwrap()).unwrap();
-    assert_eq!(v["rows"][0][0], 42, "{v}");
-}
-
 /// Even with an egress door, a sandboxed job reaches ONLY its declared Postgres via the Unix socket
 /// (with no password inside the sandbox) and cannot reach any other host or port.
 #[tokio::test]
@@ -413,7 +356,7 @@ print("EGRESS_OK")
     let bundle = lab.dir.join("egress-bundle");
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("config.json"), config.to_string()).unwrap();
-    let (cmd, clean) = lab.gv.worker_commands(&bundle, "egress-test");
+    let (cmd, clean) = lab.gv.socket_commands(&bundle, "egress-test");
     let o = run(
         cmd,
         Duration::from_secs(30),
@@ -682,7 +625,7 @@ print("TLS_EGRESS_OK")
     let bundle = lab.dir.join("egress-tls-bundle");
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("config.json"), config.to_string()).unwrap();
-    let (cmd, clean) = lab.gv.worker_commands(&bundle, "egress-tls-test");
+    let (cmd, clean) = lab.gv.socket_commands(&bundle, "egress-tls-test");
     let o = run(
         cmd,
         Duration::from_secs(30),
