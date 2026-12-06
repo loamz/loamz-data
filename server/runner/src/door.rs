@@ -4,7 +4,7 @@
 //!
 //! * the **catalog door** forwards the REST-catalog requests for the tables the run declared to the Data server, adding the run's own
 //!   token (which the sandbox never sees);
-//! * the **storage door** takes the S3 requests `DuckDB` makes, checks method, folder and operation against the lease, signs them again
+//! * the **storage door** takes the S3 requests the job makes, checks method, folder and operation against the lease, signs them again
 //!   with the lease's own credentials (the signature the sandbox made is ignored) and forwards them to the real store.
 //!
 //! Neither door passes a header through. Both refuse anything not named by the lease, and both stop working when the lease is closed.

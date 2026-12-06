@@ -19,7 +19,7 @@ use crate::{
     spec::{Sandbox, User, oci_config},
 };
 
-/// What the machine has: the sandbox runtime, a root filesystem with Python (and `DuckDB`), and a place to work.
+/// What the machine has: the sandbox runtime, a root filesystem with Python, and a place to work.
 #[derive(Clone)]
 pub struct Machine {
     pub gvisor: Gvisor,
