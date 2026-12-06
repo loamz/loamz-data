@@ -279,7 +279,7 @@ where
             target_id: lease.run.target_id.clone(),
         };
         let acquired = tokio::select! {
-            worker = self.pool.acquire(key.clone(), None, || (self.start)(key.clone())) => worker,
+            worker = self.pool.acquire(key.clone(), || (self.start)(key.clone())) => worker,
             () = &mut stop => return ended("cancelled"),
         };
         let mut worker = match acquired {
@@ -321,7 +321,7 @@ where
         );
         match outcome {
             Ok(Ok(report)) => {
-                let report = crate::exec::with_export(&worker, lease, report).await;
+                let report = with_export(&worker, lease, report).await;
                 worker.completed();
                 report
             }
@@ -336,6 +336,22 @@ where
             }
         }
     }
+}
+
+/// A whole result asked for as a file is moved out of the helper's folder now, while the helper is still ours.
+async fn with_export(worker: &Worker, lease: &Lease, mut report: Report) -> Report {
+    if report.state == "succeeded" && lease.run.spec["export"] == true {
+        let extension = if lease.run.spec["export_format"] == "parquet" {
+            "parquet"
+        } else {
+            "arrow"
+        };
+        match worker.take_export(&lease.run.id, extension).await {
+            Some(path) => report.file = Some(path),
+            None => report = Report::failed("the statement produced no result file"),
+        }
+    }
+    report
 }
 
 fn ended(state: &str) -> Report {

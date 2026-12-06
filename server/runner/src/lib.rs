@@ -25,4 +25,3 @@ pub mod pool;
 pub mod serve;
 pub mod spec;
 pub mod work;
-pub mod worker_sandbox;

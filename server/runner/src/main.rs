@@ -4,8 +4,8 @@
 //! `LOAMZ_DATA_URL` the Data server, `LOAMZ_AGENT_SECRET_FILE` the file holding the secret the account console showed once,
 //! `LOAMZ_RUNSC` and `LOAMZ_ROOTFS` the sandbox runtime and its root filesystem, `LOAMZ_SERVING_ROOTFS` (optional) the one that serves
 //! models, `LOAMZ_WORK` a folder to work in, and
-//! `LOAMZ_PLATFORM` (default `systrap`; `ptrace` where that cannot start, as on WSL2). SQL statements run on Polars Nanook when
-//! `LOAMZ_NANOOK_PROVIDER` is set (`ray`, `kubernetes`, `aws` or `serverless`; the rest of `LOAMZ_NANOOK_*` in `nanook`).
+//! `LOAMZ_PLATFORM` (default `systrap`; `ptrace` where that cannot start, as on WSL2). SQL statements run on Polars Nanook, and only
+//! when `LOAMZ_NANOOK_PROVIDER` is set (`ray`, `kubernetes`, `aws` or `serverless`; the rest of `LOAMZ_NANOOK_*` in `nanook`).
 #![allow(clippy::print_stderr)]
 
 use std::{path::PathBuf, process::ExitCode};
@@ -89,6 +89,10 @@ fn setup() -> Result<Agent, String> {
     let nanook = loamz_runner::nanook::Settings::from_vars(std::env::vars())?;
     if let Some(n) = &nanook {
         tracing::info!(provider = ?n.provider, "SQL statements run on Polars Nanook");
+    } else {
+        tracing::warn!(
+            "LOAMZ_NANOOK_PROVIDER is not set: this agent runs jobs, and refuses SQL statements"
+        );
     }
     Ok(Agent {
         data_url: need("LOAMZ_DATA_URL")?,

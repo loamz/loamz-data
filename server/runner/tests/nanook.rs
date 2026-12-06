@@ -1,5 +1,5 @@
 //! SQL on a real Polars Nanook cluster, on a local Ray cluster: the agent's helper starts it, answers statements on it, keeps it warm,
-//! refuses file reads, and stops it when closed. Ignored by default. Start Ray (`ray start --head`), then:
+//! refuses file reads and writes, and stops it when closed. Ignored by default. Start Ray (`ray start --head`), then:
 //!
 //! ```sh
 //! LOAMZ_NANOOK_PROVIDER=ray LOAMZ_NANOOK_PYTHON=<venv>/bin/python LOAMZ_NANOOK_WORKSPACE=<name> \
@@ -63,17 +63,39 @@ async fn statements_run_on_a_nanook_cluster_on_ray() {
         1,
         "the cluster stays warm"
     );
-    let refused = executor
-        .execute(
-            &lease("SELECT * FROM read_csv('/etc/passwd')"),
-            Box::pin(std::future::pending()),
-        )
-        .await;
-    assert_eq!(refused.state, "failed");
-    assert!(
-        refused.error.contains("reading files is disabled"),
-        "{}",
-        refused.error
+    // The second lock behind the server's parser: a statement that got past it still cannot read or write a file.
+    for (sql, why) in [
+        (
+            "SELECT * FROM read_csv('/etc/passwd')",
+            "reading files is disabled",
+        ),
+        (
+            "SELECT * FROM read_parquet('/etc/passwd')",
+            "reading files is disabled",
+        ),
+        (
+            "SELECT * FROM read_ipc('/etc/passwd')",
+            "reading files is disabled",
+        ),
+        (
+            "SELECT * FROM read_json('/etc/passwd')",
+            "reading files is disabled",
+        ),
+        (
+            "COPY (SELECT 1 AS a) TO '/tmp/stolen.csv'",
+            "writing files is disabled",
+        ),
+    ] {
+        let refused = executor
+            .execute(&lease(sql), Box::pin(std::future::pending()))
+            .await;
+        assert_eq!(refused.state, "failed", "{sql}");
+        assert!(refused.error.contains(why), "{sql}: {}", refused.error);
+    }
+    assert_eq!(
+        starts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a refused statement does not cost the helper"
     );
     // Closing the helper stops the cluster it started.
     executor
