@@ -33,7 +33,7 @@ parent; a table is addressed as `catalog.schema.table`.
 ## 2. Tables: the Iceberg REST catalog
 
 Loamz Data is the Iceberg REST catalog for its tables, at `/api/v1/workspaces/{ws}/iceberg/v1/`. A catalog is an Iceberg
-warehouse and a schema a namespace, so any Iceberg client works unchanged (tested with DuckDB).
+warehouse and a schema a namespace, so any Iceberg client works unchanged (tested with Polars).
 
 ```mermaid
 sequenceDiagram

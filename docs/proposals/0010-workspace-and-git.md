@@ -1,6 +1,7 @@
 # 0010: The Workspace (code editor), full plan
 
 Status: agreed 14 Nov. Owner: the lead.
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 
 Update, 6 Dec 2026: Modal (serverless compute) is removed, with no fallback: compute is the machine agent, with the Polars Nanook engine for SQL. The Modal and serverless parts below are history.
 

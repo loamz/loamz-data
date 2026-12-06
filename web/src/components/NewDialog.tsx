@@ -90,7 +90,7 @@ export function NewDialog({ ws, open, onOpenChange, parent, where, onCreated }: 
               <Button type="button" variant="secondary" size="sm" onClick={() => setColumns([...columns, { name: "", type: "string" }])}>
                 <Plus /> Add column
               </Button>
-              <span className="block text-2xs text-muted">Rows are added with SQL or any Iceberg client, such as DuckDB.</span>
+              <span className="block text-2xs text-muted">Rows are added with SQL or any Iceberg client, such as Polars.</span>
             </div>
           )}
           {kind === "catalog" && places.length > 0 && (

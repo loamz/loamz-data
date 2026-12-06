@@ -1,6 +1,6 @@
 # Python SDK and CLI
 
-The `loamz` Python package provides programmatic access to Loamz Data catalogs, SQL execution engines, and DuckDB table attachments.
+The `loamz` Python package provides programmatic access to Loamz Data catalogs, SQL execution on Polars Nanook, and Iceberg table handles.
 
 ---
 
@@ -9,8 +9,8 @@ The `loamz` Python package provides programmatic access to Loamz Data catalogs, 
 ```bash
 pip install loamz
 
-# With optional dependencies for Arrow, Pandas, and DuckDB:
-pip install "loamz[arrow,pandas,duckdb]"
+# With optional dependencies for Arrow and Pandas:
+pip install "loamz[arrow,pandas]"
 ```
 
 ---
@@ -64,10 +64,15 @@ print(f"Result: {rows.rows[0][0]:,} trips")
 df = rows.to_pandas()
 arrow_tbl = rows.to_arrow()
 
-# Direct DuckDB attachment with vended Iceberg credentials
-handle = ws.table("nyc.main.trips")
-con = handle.duckdb()
-print(con.execute("SELECT avg(fare) FROM lz.main.trips").fetchone()[0])
+# Direct Polars scan with vended Iceberg credentials
+import polars as pl
+from pyiceberg.catalog import load_catalog
+from polars.io.iceberg import IcebergCatalogConfig
+
+cat = load_catalog("loamz", type="rest", uri="<server>/api/v1/workspaces/<workspace-id>/iceberg",
+                   warehouse="nyc", token="<token>")
+trips = pl.scan_iceberg("main.trips", catalog=IcebergCatalogConfig.from_catalog(cat))
+print(pl.sql("SELECT avg(fare) FROM trips").collect().item())
 ```
 
 ---

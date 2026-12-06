@@ -34,9 +34,7 @@ access as it is now (`authorize_lease`), and adds read-only credentials for exac
 ## 6. Running it
 On the machine (`server/runner`): `agent.rs::run_one` heartbeats every 15 s; `work.rs::execute` downloads each table's files
 (`fetch_table`), writes the statement and `run_sql.py`, and starts gVisor with no network and fixed limits (`spec.rs::oci_config`,
-checked by `check.rs::verify`). Inside, `run_sql.py` opens DuckDB (one thread), creates a view per table over `iceberg_scan`, locks
-DuckDB down and writes the rows as JSON. The Polars Nanook engine is being added to the runner in a parallel branch
-(`task/data-nanook`).
+checked by `check.rs::verify`). Inside, `run_sql.py` runs the statement with Polars (`pl.sql`) over the Iceberg tables on Polars Nanook and writes the rows as JSON.
 
 ## 7. The result
 `POST /api/v1/agent/runs/{id}/complete` → `service::complete`: in one transaction it finishes the run, deletes its token and audits
@@ -44,5 +42,5 @@ DuckDB down and writes the rows as JSON. The Polars Nanook engine is being added
 done for, or an admin, and shows the rows only if they may still read every table (`require_detail`).
 
 ## Where the time goes
-Steps 1 and 6 poll; step 6 downloads whole tables and starts a sandbox, Python and DuckDB per statement; results are JSON.
+Steps 1 and 6 poll; step 6 downloads whole tables and starts a sandbox, Python and Polars per statement; results are JSON.
 proposal 0001 removes each of these.

@@ -117,8 +117,13 @@ export function TableOverview({ ws, id, catalog, owner, created }: { ws: string;
     { key: "min", header: "Smallest", width: 12, cell: (r) => r.min },
     { key: "max", header: "Largest", width: 12, cell: (r) => r.max },
   ];
-  const connect = `INSTALL iceberg; LOAD iceberg;
-ATTACH '${catalog}' AS ${catalog} (TYPE iceberg, ENDPOINT '${centralOrigin}/api/v1/workspaces/${ws}/iceberg', TOKEN '<your access token>');`;
+  const connect = `import polars as pl
+from pyiceberg.catalog import load_catalog
+from polars.io.iceberg import IcebergCatalogConfig
+
+cat = load_catalog("loamz", type="rest", uri="${centralOrigin}/api/v1/workspaces/${ws}/iceberg",
+                   warehouse="${catalog}", token="<your access token>")
+df = pl.scan_iceberg("<schema>.<table>", catalog=IcebergCatalogConfig.from_catalog(cat)).collect()`;
   return (
     <WithRail
       rail={
@@ -135,7 +140,7 @@ ATTACH '${catalog}' AS ${catalog} (TYPE iceberg, ENDPOINT '${centralOrigin}/api/
             <Popover>
               <PopoverTrigger asChild>
                 <Button variant="secondary" size="sm" className="self-start">
-                  <Copy /> DuckDB connection
+                  <Copy /> Polars connection
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-[34rem] max-w-[90vw]">

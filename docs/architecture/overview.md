@@ -32,7 +32,7 @@ Paths are under `server/server/src` unless they start with `server/` or `web/`.
 ```mermaid
 flowchart LR
   people["People<br/>web console"] --> data
-  clients["Iceberg clients<br/>DuckDB and others"] --> data
+  clients["Iceberg clients<br/>Polars and others"] --> data
   apps["Apps<br/>Loamz Agents"] --> data
   data["Loamz Data server<br/>governance + catalog"]
   data -- "verify tokens" --> idp["Keycloak"]

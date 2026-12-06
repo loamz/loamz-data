@@ -1,7 +1,7 @@
 # Proposal 0001: Fast data plane
 
 - **Status:** accepted, 12 Nov 2026. Phase 2 of the [roadmap](../product/roadmap.md). Task 1 (benchmark) is next.
-- **Update, 6 Dec 2026:** Modal (serverless compute) is removed, with no fallback: compute is the machine agent, with the Polars Nanook engine for SQL. The Modal and serverless parts below are history.
+- **Update, 6 Dec 2026:** DuckDB replaced by Polars. Modal (serverless compute) is removed, with no fallback: compute is the machine agent, with the Polars Nanook engine for SQL. The Modal and serverless parts below are history.
 - **Authors:** Ravikumar, Claude.
 
 ## Context

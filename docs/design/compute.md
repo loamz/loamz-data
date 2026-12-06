@@ -74,8 +74,7 @@ shown once and stored as a hash. Each run:
 
 ## 5. The SQL engine
 
-SQL runs on the machine, on the Polars Nanook engine, which is being added to the runner in a parallel branch (`task/data-nanook`).
-Until it lands, a statement runs on the warm DuckDB worker (section 7). Nothing runs outside the organization's machines: the
+SQL runs on the machine, on the Polars Nanook engine (`pl.sql`). Nothing runs outside the organization's machines: the
 serverless provider (Modal) was removed, so no data leaves for a provider endpoint.
 
 ## 6. Sandboxes for agents (planned)
@@ -99,7 +98,7 @@ flowchart LR
 
 - **Sandbox:** stateful. gVisor plus one mounted **workspace** folder per thread (read-write, quota); everything else read-only, `/tmp` in memory. The person can upload files into it, and download what the agent generates. Agents never write tables.
 - **Data is queried, not mounted or downloaded.** The agent calls the `loamz` SDK, which sends SQL over Arrow Flight. Governance checks the person and the agent, applies column masks and row filters when it plans the statement, audits it (thread, rows, bytes, result hash) and runs it on the warm worker next to the store. Only the answer moves.
-- **Results:** small ones come back as Arrow, which DuckDB, Polars and pandas read without copying. Large ones the worker writes as Parquet into the thread's workspace on the same host (a file hand-off, not a transfer), so they never pass through the model's context.
+- **Results:** small ones come back as Arrow, which Polars and pandas read without copying. Large ones the worker writes as Parquet into the thread's workspace on the same host (a file hand-off, not a transfer), so they never pass through the model's context.
 - **Access:** the sandbox holds no storage credentials and reaches only the Loamz socket or API. The token is read-only, short-lived, and only that sandbox can use it. Per-thread budgets (rows, bytes, CPU) go through the same admission as other runs.
 - **Speed:** the same worker, file index and caches as the SQL editor (proposal 0001, tasks 2 to 6). Results are cached by table snapshot, and shared between users only when the policy is the same.
 - **Away from the host:** the same protocol works over the network when a sandbox runs on another machine; only the file hand-off becomes a transfer.
@@ -124,14 +123,14 @@ flowchart LR
 ```
 
 - **Isolation is the same as for a one-shot run, and one more thing.** The worker has no network, no host files and no other
-  organization's data. It serves one organization only; a different organization gets a different worker. Every statement runs on a
-  **fresh DuckDB connection** (so one statement cannot see another's temporary tables or secrets), locked down before it runs:
+  organization's data. It serves one organization only; a different organization gets a different worker. Every statement runs in a
+  **fresh Polars SQLContext** (so one statement cannot see another's temporary tables or secrets), locked down before it runs:
   no local files, only the lease's folders as allowed paths, no extension loading, configuration locked.
 - **The worker never holds a key.** The credentials of a lease go to a *broker* in the agent, not into the sandbox. The broker
   accepts only `GET` and `HEAD` for the lease's table folders, honours byte ranges and `If-Match`, counts bytes, and is cleared when
   the run ends (a request in flight is cut off). The worker reaches it through one mounted Unix socket and a loopback bridge, because
-  DuckDB speaks HTTP.
-- **Reading less.** DuckDB reads Iceberg and Parquet by range through that broker, so a query that needs one column of a few row
+  the engine speaks HTTP.
+- **Reading less.** Polars reads Iceberg and Parquet by range through that broker, so a query that needs one column of a few row
   groups no longer downloads the folder.
 - **When the warm worker is wrong, it dies.** A protocol error, a timeout, a cancel or a sandbox error removes that worker; the next
   statement starts a fresh one. Workers are also recycled after a number of runs or when idle. Jobs (arbitrary Python) still use the
