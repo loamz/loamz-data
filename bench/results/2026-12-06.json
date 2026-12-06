@@ -1,0 +1,107 @@
+{
+  "engine": "polars",
+  "load_seconds": 10.3,
+  "rows": 3475205,
+  "direct": {
+    "point": {
+      "cold": 0.14,
+      "warm": 0.041,
+      "rows_returned": 1
+    },
+    "filtered_agg": {
+      "cold": 0.097,
+      "warm": 0.001,
+      "rows_returned": 1
+    },
+    "group_by": {
+      "cold": 0.121,
+      "warm": 0.026,
+      "rows_returned": 10
+    },
+    "full_scan": {
+      "cold": 0.121,
+      "warm": 0.03,
+      "rows_returned": 1
+    }
+  },
+  "catalog": {
+    "point": {
+      "cold": 0.08,
+      "warm": 0.039,
+      "rows_returned": 1
+    },
+    "filtered_agg": {
+      "cold": 0.032,
+      "warm": 0.001,
+      "rows_returned": 1
+    },
+    "group_by": {
+      "cold": 0.06,
+      "warm": 0.022,
+      "rows_returned": 10
+    },
+    "join": {
+      "cold": 0.093,
+      "warm": 0.04,
+      "rows_returned": 8
+    },
+    "full_scan": {
+      "cold": 0.08,
+      "warm": 0.029,
+      "rows_returned": 1
+    }
+  },
+  "machine": {
+    "point": {
+      "cold": 0.14,
+      "warm": 0.091,
+      "queued_ms": 4,
+      "run_ms": 69,
+      "engine": {
+        "prepare_ms": 1,
+        "run_ms": 52
+      }
+    },
+    "filtered_agg": {
+      "cold": 0.054,
+      "warm": 0.048,
+      "queued_ms": 4,
+      "run_ms": 27,
+      "engine": {
+        "prepare_ms": 1,
+        "run_ms": 10
+      }
+    },
+    "group_by": {
+      "cold": 0.089,
+      "warm": 0.076,
+      "queued_ms": 4,
+      "run_ms": 54,
+      "engine": {
+        "prepare_ms": 1,
+        "run_ms": 34
+      }
+    },
+    "join": {
+      "cold": 0.152,
+      "warm": 0.105,
+      "queued_ms": 3,
+      "run_ms": 78,
+      "engine": {
+        "prepare_ms": 2,
+        "run_ms": 57
+      }
+    },
+    "full_scan": {
+      "cold": 0.088,
+      "warm": 0.074,
+      "queued_ms": 3,
+      "run_ms": 54,
+      "engine": {
+        "prepare_ms": 1,
+        "run_ms": 36
+      }
+    }
+  },
+  "machine_start_seconds": 3.6
+}
