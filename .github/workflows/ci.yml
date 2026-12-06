@@ -135,6 +135,21 @@ jobs:
   sandbox:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      # The egress test reaches a declared PostgreSQL at 127.0.0.1:55434, as in the dev stack.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: data
+          POSTGRES_PASSWORD: data-dev-only
+          POSTGRES_DB: data
+        ports:
+          - 55434:5432
+        options: >-
+          --health-cmd "pg_isready -U data"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
@@ -148,8 +163,10 @@ jobs:
           cargo test --locked -p loamz-runner --test gvisor --no-run --message-format=json > /tmp/loamz-gvisor-build.jsonl
           python3 -c 'import json; p=[o["executable"] for line in open("/tmp/loamz-gvisor-build.jsonl") if (o:=json.loads(line)).get("target",{}).get("name")=="gvisor" and o.get("executable")]; assert len(p)==1, p; print(p[0])' > /tmp/loamz-gvisor-test-path
       - name: Verify sandbox isolation and cgroup limits
+        # A hung test must fail the step with its output (--nocapture), not wait for the job limit.
+        timeout-minutes: 10
         run: |
-          sudo env LOAMZ_RUNSC=/tmp/loamz-ci-runsc LOAMZ_ROOTFS=/tmp/loamz-ci-rootfs LOAMZ_PLATFORM=ptrace "$(cat /tmp/loamz-gvisor-test-path)" --ignored --test-threads=1
+          sudo env LOAMZ_RUNSC=/tmp/loamz-ci-runsc LOAMZ_ROOTFS=/tmp/loamz-ci-rootfs LOAMZ_PLATFORM=ptrace "$(cat /tmp/loamz-gvisor-test-path)" --ignored --test-threads=1 --nocapture
 
   rust-security:
     runs-on: ubuntu-latest
@@ -186,6 +203,9 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # scripts/dev.sh runs target/debug by default; this job builds release, so it must not compile everything again inside the readiness wait.
+      LOAMZ_BIN_DIR: target/release
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
@@ -270,8 +290,19 @@ jobs:
   sdk:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      LOAMZ_BIN_DIR: target/release
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # scripts/dev.sh also starts the web app, so it needs pnpm and Node.
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
       - run: rustup show
       - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
