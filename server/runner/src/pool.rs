@@ -77,15 +77,35 @@ impl Worker {
         self
     }
 
+    /// The worker's own folder (its result files are in `workspace/`), removed with it.
+    #[must_use]
+    pub fn with_directory(mut self, directory: std::path::PathBuf) -> Self {
+        self.directory = Some(directory);
+        self
+    }
+
     #[must_use]
     pub fn with_limits(mut self, memory_mb: u64, cpu_millis: u64) -> Self {
         self.limits = Some((memory_mb, cpu_millis));
         self
     }
 
-    async fn kill(&mut self) {
+    async fn kill(&mut self, grace: Duration) {
+        // Closing its input asks a worker to finish on its own (a Nanook helper stops its compute); one that does not, in time, is killed.
+        if let Some(input) = self.child.stdin.take()
+            && !grace.is_zero()
+        {
+            drop(input);
+            if tokio::time::timeout(grace, self.child.wait()).await.is_ok() {
+                return self.finish().await;
+            }
+        }
         let _ = self.child.start_kill();
         let _ = self.child.wait().await;
+        self.finish().await;
+    }
+
+    async fn finish(&mut self) {
         if let Some(mut cleanup) = self.cleanup.take() {
             match cleanup.status().await {
                 Ok(status) if status.success() => {}
@@ -115,6 +135,8 @@ pub struct Pool {
     workers: Mutex<HashMap<WorkerKey, Slot>>,
     max_runs: usize,
     max_idle: Duration,
+    /// How long a worker whose input is closed may take to end on its own before it is killed.
+    grace: Duration,
 }
 
 impl Pool {
@@ -124,7 +146,15 @@ impl Pool {
             workers: Mutex::new(HashMap::new()),
             max_runs: max_runs.max(1),
             max_idle,
+            grace: Duration::ZERO,
         }
+    }
+
+    /// Workers are asked to end (their input closed) and given `grace` before they are killed.
+    #[must_use]
+    pub fn with_grace(mut self, grace: Duration) -> Self {
+        self.grace = grace;
+        self
     }
 
     /// Return the existing worker or start one under the caller's sandbox policy.
@@ -149,7 +179,7 @@ impl Pool {
             {
                 return Ok(worker);
             }
-            worker.kill().await;
+            worker.kill(self.grace).await;
         }
         workers.remove(&key);
         let slot = Arc::new(Mutex::new(start().await?));
@@ -160,7 +190,7 @@ impl Pool {
     /// Remove a failed sandbox and wait until its runtime process has exited.
     pub async fn invalidate(&self, key: &WorkerKey) {
         if let Some(slot) = self.workers.lock().await.remove(key) {
-            slot.lock().await.kill().await;
+            slot.lock().await.kill(self.grace).await;
         }
     }
 
@@ -174,7 +204,7 @@ impl Pool {
                     if worker.last_used.elapsed() < self.max_idle && worker.runs < self.max_runs {
                         continue;
                     }
-                    worker.kill().await;
+                    worker.kill(self.grace).await;
                 } else {
                     continue;
                 }

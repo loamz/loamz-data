@@ -150,7 +150,7 @@ where
 }
 
 /// A whole result asked for as a file is moved out of the sandbox's folder now, while the worker is still ours.
-async fn with_export(
+pub(crate) async fn with_export(
     worker: &crate::pool::Worker,
     lease: &crate::work::Lease,
     mut report: crate::work::Report,

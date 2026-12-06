@@ -8,6 +8,7 @@ use tokio::sync::watch;
 
 use crate::{
     exec::{Executor, WarmExecutor},
+    nanook::NanookExecutor,
     pool::Pool,
     work::{Lease, Machine, Report, execute, upload_result},
 };
@@ -17,6 +18,8 @@ pub struct Agent {
     pub data_url: String,
     pub secret: String,
     pub machine: Machine,
+    /// Where SQL statements run: Polars Nanook, when the agent is given its settings.
+    pub nanook: Option<crate::nanook::Settings>,
 }
 
 impl Agent {
@@ -30,6 +33,19 @@ impl Agent {
             .timeout(Duration::from_secs(45))
             .build()
             .unwrap_or_default();
+        if let Some(settings) = self.nanook.clone() {
+            let work = self.machine.work.clone();
+            // One helper per target for the agent's life: the compute stays warm, and Nanook's own idle timeout stops a cloud one.
+            let nanook = NanookExecutor {
+                pool: Pool::new(100_000, Duration::from_hours(24))
+                    .with_grace(Duration::from_secs(15)),
+                start: move |key: crate::pool::WorkerKey| {
+                    let (settings, work) = (settings.clone(), work.clone());
+                    async move { crate::nanook::start(&settings, &work, &key).await }
+                },
+            };
+            return self.work(&http, &nanook).await;
+        }
         let machine = self.machine.clone();
         let binary = std::env::var_os("LOAMZ_WORKER_BIN")
             .map(std::path::PathBuf::from)
@@ -51,14 +67,19 @@ impl Agent {
                 }
             },
         };
+        self.work(&http, &warm).await;
+    }
+
+    /// Leases work and does it, statements on `sql`, forever.
+    async fn work<E: Executor>(&self, http: &reqwest::Client, sql: &E) {
         loop {
-            match self.lease(&http).await {
+            match self.lease(http).await {
                 // A model server lives until it is cancelled: it must not hold up the other work this machine is given.
                 Ok(Some(lease)) if lease.run.kind == "serve" => {
                     let (agent, http) = (self.clone(), http.clone());
                     tokio::spawn(async move { agent.run_serve(&http, lease).await });
                 }
-                Ok(Some(lease)) => self.run_one(&http, lease, &warm).await,
+                Ok(Some(lease)) => self.run_one(http, lease, sql).await,
                 Ok(None) => {}
                 Err(e) => {
                     tracing::warn!(error = e, "could not ask for work");
