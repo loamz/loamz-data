@@ -2067,12 +2067,7 @@ async fn maintenance_queues_a_fixed_job_scoped_to_one_table(s: Server) {
     assert_eq!(spec["table_writes"].as_array().unwrap().len(), 1);
     assert_eq!(spec["table_writes"][0]["id"], l.orders);
     assert_eq!(spec["inputs"].as_array().unwrap().len(), 0);
-    assert!(
-        spec["script"]
-            .as_str()
-            .unwrap()
-            .contains("iceberg_rewrite_data_files")
-    );
+    assert!(spec["script"].as_str().unwrap().contains("def compact("));
     assert!(
         !spec["script"]
             .as_str()
