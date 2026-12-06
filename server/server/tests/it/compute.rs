@@ -1803,7 +1803,7 @@ async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
     let policy = format!("/api/v1/workspaces/{}/securables/{}/policy", l.ws, l.orders);
     let rules = json!({
         "row_filter": "region = 'EU' AND (owner = current_principal() OR in_group('finance'))",
-        "masks": {"email": "md5(email)"},
+        "masks": {"email": "concat('***', right(email, 4))"},
     });
     s.directory.set_groups("cy", &["finance"]);
 
@@ -1826,7 +1826,7 @@ async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
     assert_eq!(s.put(&policy, &ana(), rules.clone()).await.status, 204);
     assert_eq!(
         s.get(&policy, &ana()).await.json()["masks"]["email"],
-        "md5(email)"
+        "concat('***', right(email, 4))"
     );
 
     let url = format!("/api/v1/workspaces/{}/sql/statements", l.ws);
@@ -1886,7 +1886,7 @@ async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
     );
     // A reader reads it through the rules, worked out for them: their name and groups are values by now.
     let bobs = leased_sql(bob()).await;
-    assert!(bobs.contains("md5(email)"), "{bobs}");
+    assert!(bobs.contains("concat('***', right(email, 4))"), "{bobs}");
     assert!(
         bobs.contains("owner = 'user:bob' OR false"),
         "bob is not in finance: {bobs}"
