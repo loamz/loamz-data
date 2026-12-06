@@ -27,15 +27,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeServer:
 def test_compute_ls(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["compute", "ls"]) == 0
     out = capsys.readouterr().out
-    assert "this-machine" in out and "running" in out and "nyc-warehouse" in out and "stopped" in out
+    assert "this-machine" in out and "running" in out and "nyc-machine" in out and "offline" in out
     assert cli.main(["compute", "ls", "--json"]) == 0
-    assert {c["name"]: c["state"] for c in json.loads(capsys.readouterr().out)} == {"this-machine": "running", "nyc-warehouse": "stopped"}
-
-
-def test_compute_start_and_stop(fake: FakeServer) -> None:
-    assert cli.main(["compute", "start", "nyc-warehouse"]) == 0
-    assert cli.main(["compute", "stop", "nyc-warehouse"]) == 0
-    assert [c.path.rsplit("/", 1)[-1] for c in fake.calls if c.method == "POST"] == ["start", "stop"]
+    assert {c["name"]: c["state"] for c in json.loads(capsys.readouterr().out)} == {"this-machine": "running", "nyc-machine": "offline"}
 
 
 def test_sql_uses_the_compute_option(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
@@ -91,7 +85,7 @@ def test_describe(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_errors_are_a_message_not_a_traceback(fake: FakeServer, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["compute", "start", "nope"]) == 1
+    assert cli.main(["sql", "SELECT 1", "--compute", "nope"]) == 1
     assert "not found" in capsys.readouterr().err.lower()
 
 

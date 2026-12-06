@@ -7,7 +7,7 @@ import type { ComputeAttach } from "./computeAttach";
 import type { Core } from "./core";
 import { executeSql } from "./exec";
 import { resultTableHtml } from "./html";
-import { failureText, runsLabel, sizeLabel, span, stateLabel, computeState, type Compute } from "./model";
+import { RUNS, failureText, sizeLabel, span, stateLabel, computeState, type Compute } from "./model";
 import { statements } from "./sqlContext";
 import { parseSqlNotebook, serializeSqlNotebook, stripMagic } from "./sqlnb";
 import { toTsv } from "./csv";
@@ -52,7 +52,6 @@ export class SqlNotebooks implements vscode.Disposable {
     } catch {
       return; // the status bar tells the person; a kernel picker that fails quietly is better than a message every minute
     }
-    const now = Date.now();
     const live = new Set<string>();
     for (const compute of this.computes) {
       for (const type of TYPES) {
@@ -69,9 +68,9 @@ export class SqlNotebooks implements vscode.Disposable {
           this.controllers.set(id, ctl);
         }
         ctl.label = `Loamz: ${compute.name}`;
-        const state = computeState(compute, now);
+        const state = computeState(compute);
         ctl.description = `${stateLabel[state]} · ${sizeLabel(compute)}`;
-        ctl.detail = `${runsLabel(compute)} · runs SQL cells`;
+        ctl.detail = `${RUNS} · runs SQL cells`;
       }
     }
     for (const [id, ctl] of this.controllers) {

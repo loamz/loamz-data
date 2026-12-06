@@ -123,7 +123,6 @@ export class LoamzClient {
   /** The git hosts this person has saved a token for (hosts and user names, never tokens). */
   gitSignIns = async (): Promise<{ host: string; username: string }[]> => (await this.call<{ items: { host: string; username: string }[] }>("GET", "/git-credentials")).items;
   computeTargets = async (): Promise<Compute[]> => (await this.call<{ items: Compute[] }>("GET", "/compute/targets")).items;
-  startCompute = (id: string): Promise<void> => this.call<void>("POST", `/compute/targets/${enc(id)}/start`, {});
 
   /** Runs one statement and waits up to `waitS` seconds for it; a statement still running after that comes back unfinished. */
   runStatement = (sql: string, o: { limit: number; target?: string; waitS?: number }): Promise<Run> => {

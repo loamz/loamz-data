@@ -47,7 +47,6 @@ loamz describe nyc.main.trips
 
 # Compute
 loamz compute ls
-loamz compute start nyc-warehouse        # serverless, workspace admins
 
 # Run a Python file as a job: a file on this machine, or one in a volume (catalog.schema.volume:path)
 loamz run etl/daily.py --compute this-machine --output nyc.main.results --follow
@@ -91,9 +90,9 @@ table = rows.to_arrow()
 
 # Compute: choose where statements run
 for c in ws.computes():
-    print(c.name, c.kind, c.state(int(time.time() * 1000)))
+    print(c.name, c.kind, c.state())
 ws.use_compute("this-machine")                    # the default for sql() and run() on this handle
-rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-warehouse")
+rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-machine")
 
 # Run a Python file as a job, wait for it, read what it printed
 handle = ws.run("etl/daily.py", compute="this-machine", output="nyc.main.results")
@@ -157,7 +156,7 @@ In a notebook `%load_ext loamz` adds magics (needs `loamz[notebook]`):
 ```
 %loamz_compute this-machine          # attach a compute; with no name, list them
 %sql SELECT count(*) FROM nyc.main.trips
-%sql --compute nyc-warehouse --into trips SELECT * FROM nyc.main.trips LIMIT 100
+%sql --compute nyc-machine --into trips SELECT * FROM nyc.main.trips LIMIT 100
 
 %%sql --limit 50
 SELECT region, count(*) AS orders

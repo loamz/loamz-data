@@ -18,7 +18,6 @@
       { "command": "loamz.account", "title": "Show Account", "category": "Loamz", "icon": "$(account)" },
       { "command": "loamz.gitAccount", "title": "Show Git Accounts", "category": "Loamz", "icon": "$(github)" },
       { "command": "loamz.selectCompute", "title": "Select Compute", "category": "Loamz", "icon": "$(zap)" },
-      { "command": "loamz.startCompute", "title": "Start Compute", "category": "Loamz", "icon": "$(debug-start)" },
       { "command": "loamz.runSql", "title": "Run SQL on Loamz compute", "category": "Loamz", "icon": "$(play)" },
       { "command": "loamz.runFile", "title": "Run on Loamz compute", "category": "Loamz", "icon": "$(play)" },
       { "command": "loamz.selectOutputVolume", "title": "Select Output Volume", "category": "Loamz" },

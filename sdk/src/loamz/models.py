@@ -7,9 +7,6 @@ from loamz._json import JsonObject, flag, integer, items, obj, text
 # The states a run ends in: after one of these nothing changes.
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "timed_out"})
 
-# How long a serverless warehouse stays up after its last statement (what the endpoint is deployed with).
-IDLE_STOP_MS = 60_000
-
 
 @dataclass
 class Workspace:
@@ -85,18 +82,16 @@ class Securable:
 
 @dataclass
 class Compute:
-    """A piece of compute attached to a workspace: a machine that connects out, or a serverless SQL warehouse."""
+    """A piece of compute attached to a workspace: a machine that connects out."""
 
     id: str
     name: str
-    kind: str  # "agent" (a machine) or "serverless"
+    kind: str  # "agent" (a machine)
     online: bool = False
     max_memory_mb: int = 0
     max_cpu_millis: int = 0
     last_seen_ms: int = 0
     last_used_ms: int = 0
-    starting: bool = False
-    stopped_ms: int = 0
     created_ms: int = 0
 
     @classmethod
@@ -110,18 +105,11 @@ class Compute:
             max_cpu_millis=integer(data, "max_cpu_millis"),
             last_seen_ms=integer(data, "last_seen_ms"),
             last_used_ms=integer(data, "last_used_ms"),
-            starting=flag(data, "starting"),
-            stopped_ms=integer(data, "stopped_ms"),
             created_ms=integer(data, "created_ms"),
         )
 
-    def state(self, now_ms: int) -> str:
-        """`running`, `starting`, `stopped` or `offline`, as the console shows it."""
-        if self.kind == "serverless":
-            if self.starting:
-                return "starting"
-            warm = self.last_used_ms > 0 and self.stopped_ms < self.last_used_ms and now_ms - self.last_used_ms < IDLE_STOP_MS
-            return "running" if warm else "stopped"
+    def state(self) -> str:
+        """`running` while its agent answers, else `offline`, as the console shows it."""
         return "running" if self.online else "offline"
 
 

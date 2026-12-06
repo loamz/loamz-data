@@ -313,7 +313,7 @@ class WorkspaceHandle:
     # ---- compute ----------------------------------------------------------------------------------------------------------
 
     def computes(self) -> list[Compute]:
-        """The compute attached to this workspace (machines and serverless warehouses)."""
+        """The compute attached to this workspace: machines that connect out."""
         return [Compute.from_dict(i) for i in items(self.client._send("GET", self._path("/compute/targets")))]
 
     @property
@@ -336,20 +336,6 @@ class WorkspaceHandle:
         if found is None:
             raise LoamzError(status=404, title="Not Found", detail=f"Compute '{wanted}' was not found in workspace '{self.name or self.id}'")
         return found.id
-
-    def start_compute(self, name_or_id: str | None = None) -> None:
-        """Start serverless compute now (it also starts when a statement arrives). Workspace admins."""
-        target = self.compute_id(name_or_id)
-        if target is None:
-            raise LoamzError(status=400, title="Bad Request", detail="Name the compute to start")
-        self.client._send("POST", self._path(f"/compute/targets/{target}/start"), json={})
-
-    def stop_compute(self, name_or_id: str | None = None) -> None:
-        """Stop serverless compute now. Workspace admins."""
-        target = self.compute_id(name_or_id)
-        if target is None:
-            raise LoamzError(status=400, title="Bad Request", detail="Name the compute to stop")
-        self.client._send("POST", self._path(f"/compute/targets/{target}/stop"), json={})
 
     # ---- SQL --------------------------------------------------------------------------------------------------------------
 
