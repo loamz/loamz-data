@@ -11,7 +11,6 @@ pub mod knowledge;
 pub mod model;
 pub mod pipelines;
 pub mod secrets;
-pub mod serverless;
 pub mod service;
 pub mod serving;
 pub mod sql;

@@ -1727,62 +1727,6 @@ async fn admission_is_bounded_across_server_instances(s: Server) {
 }
 both!(admission_is_bounded_across_server_instances);
 
-async fn the_kinds_of_compute_that_can_be_created_say_whether_they_are_available(s: Server) {
-    let l = lab(&s).await;
-    let r = s
-        .get(
-            &format!("/api/v1/workspaces/{}/compute/providers", l.ws),
-            &ana(),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    let items = items(&r);
-    let find = |id: &str| items.iter().find(|p| p["id"] == id).unwrap().clone();
-    assert_eq!(find("machine")["available"], true);
-    assert_eq!(
-        find("serverless")["available"],
-        false,
-        "this server has no token for a serverless endpoint"
-    );
-    assert_eq!(find("serverless")["idle_stop_s"], 60);
-
-    // Without a token, creating serverless compute says what is missing.
-    let made = s
-        .post(
-            &format!("/api/v1/workspaces/{}/compute/targets", main_ws(&s).await),
-            &ana(),
-            json!({"name": "warehouse", "kind": "serverless"}),
-        )
-        .await;
-    assert_eq!(made.status, 400);
-    assert!(made.text().contains("serverless token"));
-}
-both!(the_kinds_of_compute_that_can_be_created_say_whether_they_are_available);
-
-async fn serverless_compute_is_started_and_stopped_by_admins_and_a_machine_is_not(s: Server) {
-    let l = lab(&s).await;
-    let (_, machine) = attach(&s).await;
-    let ws = main_ws(&s).await;
-    let power = |ws: &str, id: &str, what: &str, who: Who| {
-        let (s, path) = (
-            &s,
-            format!("/api/v1/workspaces/{ws}/compute/targets/{id}/{what}"),
-        );
-        async move { s.post(&path, &who, json!({})).await }
-    };
-    // A machine is started and stopped on the machine itself.
-    for what in ["start", "stop"] {
-        let r = power(&ws, &machine, what, ana()).await;
-        assert_eq!(r.status, 400, "{what}: {}", r.text());
-        assert!(r.text().contains("on the machine itself"));
-    }
-    assert_eq!(power(&ws, "nope", "start", ana()).await.status, 404);
-    // Not for people who are not admins of the account.
-    s.assign(&l.ws, &[&bob()]).await;
-    assert_eq!(power(&ws, &machine, "stop", bob()).await.status, 403);
-}
-both!(serverless_compute_is_started_and_stopped_by_admins_and_a_machine_is_not);
-
 // ---- row filters and column masks ---------------------------------------------------------------------------------
 
 async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {

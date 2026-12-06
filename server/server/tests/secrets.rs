@@ -44,8 +44,6 @@ fn settings(storage: Storage) -> Settings {
         rate_limit_burst: 30,
         max_active_runs: 1,
         web_dir: None,
-        serverless_token: Some("loamz-data/serverless#token".parse().unwrap()),
-        serverless_endpoint: None,
         mlflow_url: None,
         ide_upstream: None,
         ide_image: None,
@@ -54,7 +52,7 @@ fn settings(storage: Storage) -> Settings {
         agent_clients: vec![],
         directory_client: "loamz-data-directory".into(),
         directory_secret: Some("loamz-data/directory#secret".parse().unwrap()),
-        metrics_token: None,
+        metrics_token: Some("loamz-data/metrics#token".parse().unwrap()),
         mlflow_door_key: None,
         airflow_url: None,
         airflow_dags_dir: None,
@@ -82,13 +80,13 @@ fn bucket() -> Storage {
     }
 }
 
-fn vault(serverless: &str) -> Fake {
+fn vault(metrics: &str) -> Fake {
     Fake(
         [
             ("loamz-data/bucket#key_id", "KEY"),
             ("loamz-data/bucket#secret", "SECRET"),
             ("loamz-data/bucket#issuer_token", "TOKEN"),
-            ("loamz-data/serverless#token", serverless),
+            ("loamz-data/metrics#token", metrics),
             ("loamz-data/directory#secret", "DIR"),
         ]
         .into_iter()
@@ -107,7 +105,7 @@ async fn every_named_secret_is_read_from_the_vault() {
     assert_eq!(got.bucket_key_id.as_deref(), Some("KEY"));
     assert_eq!(got.bucket_secret.as_deref(), Some("SECRET"));
     assert_eq!(got.bucket_issuer_token.as_deref(), Some("TOKEN"));
-    assert_eq!(got.serverless_token.as_deref(), Some(long.as_str()));
+    assert_eq!(got.metrics_token.as_deref(), Some(long.as_str()));
     assert_eq!(got.directory_secret.as_deref(), Some("DIR"));
 }
 
@@ -123,7 +121,7 @@ async fn a_secret_with_no_vault_is_an_error_that_names_the_reference_only() {
 }
 
 #[tokio::test]
-async fn a_short_serverless_token_is_refused_without_printing_it() {
+async fn a_short_metrics_token_is_refused_without_printing_it() {
     let Err(e) = settings(bucket()).resolve(Some(&vault("short"))).await else {
         panic!("too short");
     };

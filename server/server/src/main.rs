@@ -65,7 +65,6 @@ async fn run(command: &str) -> Result<(), String> {
     tokio::spawn(compute::service::work_forever(app.clone()));
     tokio::spawn(compute::knowledge::service::work_forever(app.clone()));
     tokio::spawn(compute::knowledge::service::refresh_forever(app.clone()));
-    tokio::spawn(compute::serverless::serve_forever(app.clone()));
     tokio::spawn(loamz_data_server::ai::mlflow::artifacts::sweep_forever(
         app.clone(),
     ));

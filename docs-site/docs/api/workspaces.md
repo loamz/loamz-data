@@ -2007,54 +2007,6 @@ WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a f
 
 ---
 
-## `POST` /api/v1/workspaces/{ws}/compute/targets/{id}/start
-
-**Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `org` | `path` | Yes | `string` |  |
-| `id` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-| `503` | An RFC 9457 problem document. |
-
----
-
-## `POST` /api/v1/workspaces/{ws}/compute/targets/{id}/stop
-
-**Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `org` | `path` | Yes | `string` |  |
-| `id` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-| `503` | An RFC 9457 problem document. |
-
----
-
 ## `GET` /api/v1/workspaces/{ws}/catalogs/{catalog}/compute
 
 **Which of the workspace's compute may read this catalog. An empty list means any of it.**
@@ -2169,26 +2121,6 @@ WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a f
 |---|---|
 | `200` | The events and the next cursor |
 | `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `GET` /api/v1/workspaces/{ws}/compute/providers
-
-**The kinds of compute this server can create (a serverless SQL warehouse, a machine of your own) and whether each is available.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | OK |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 

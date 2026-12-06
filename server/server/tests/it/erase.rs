@@ -204,8 +204,8 @@ async fn all_person_references_are_removed_or_tombstoned(s: Server) {
 
     let target = new_id();
     sqlx::query(
-        "INSERT INTO compute_targets (id,org_id,workspace_id,name,secret_hash,kind,endpoint,max_memory_mb,max_cpu_millis,created_by,created_ms,last_seen_ms) \
-         VALUES ($1,$2,$3,'worker',$4,'agent','',1,1,'bob',1,0)",
+        "INSERT INTO compute_targets (id,org_id,workspace_id,name,secret_hash,kind,max_memory_mb,max_cpu_millis,created_by,created_ms,last_seen_ms) \
+         VALUES ($1,$2,$3,'worker',$4,'agent',1,1,'bob',1,0)",
     )
     .bind(&target)
     .bind(ACME)
@@ -445,8 +445,8 @@ async fn an_active_run_cannot_restore_results_after_erase(s: Server) {
     let target = new_id();
     let secret = "erase-test-compute-secret";
     sqlx::query(
-        "INSERT INTO compute_targets (id,org_id,workspace_id,name,secret_hash,kind,endpoint,max_memory_mb,max_cpu_millis,created_by,created_ms,last_seen_ms) \
-         VALUES ($1,$2,$3,'worker',$4,'agent','',1,1,'ana',1,0)",
+        "INSERT INTO compute_targets (id,org_id,workspace_id,name,secret_hash,kind,max_memory_mb,max_cpu_millis,created_by,created_ms,last_seen_ms) \
+         VALUES ($1,$2,$3,'worker',$4,'agent',1,1,'ana',1,0)",
     )
     .bind(&target)
     .bind(ACME)

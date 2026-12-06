@@ -54,12 +54,10 @@ pub struct App {
     pub credential_cache: std::sync::Mutex<
         std::collections::HashMap<String, (loamz_lake::grants::Credentials, std::time::Instant)>,
     >,
-    /// Wakes the serverless worker the moment a statement is queued, instead of when it next looks.
+    /// Wakes the agents waiting for work the moment a run is queued, instead of when they next look.
     pub queued: tokio::sync::Notify,
     /// Wakes whoever is waiting for a run to end the moment it does, instead of when they next look.
     pub finished: tokio::sync::Notify,
-    /// One pooled connection to the serverless endpoints, so a statement does not pay for a new TLS handshake each time.
-    pub serverless_http: reqwest::Client,
     /// Where the upstream `MLflow` server is (loopback), reached only by the AI gateway. None: the gateway answers that `MLflow` is not set up.
     pub mlflow_url: Option<String>,
     pub storage_allow_private: bool,
@@ -70,10 +68,6 @@ pub struct App {
     pub max_json_body_bytes: usize,
     pub max_active_runs: i64,
     pub rate_limiter: super::rate_limit::RateLimiter,
-    /// The bearer token serverless endpoints accept, read from a mounted file. None: serverless compute is off.
-    pub serverless_token: Option<String>,
-    /// Where the serverless SQL endpoint is (https); with the token, it makes serverless compute creatable.
-    pub serverless_endpoint: Option<String>,
     /// One writer per organization's audit chain at a time within this process. A change and its audit entry are written in
     /// one database transaction; the chain's primary key refuses a second server writing the same entry.
     pub write: Mutex<()>,
@@ -124,10 +118,6 @@ impl App {
             credential_cache: std::sync::Mutex::default(),
             queued: tokio::sync::Notify::new(),
             finished: tokio::sync::Notify::new(),
-            serverless_http: reqwest::Client::builder()
-                .pool_idle_timeout(std::time::Duration::from_secs(90))
-                .build()
-                .unwrap_or_default(),
             mlflow_url: settings.mlflow_url.clone(),
             storage_allow_private: settings.storage_allow_private,
             storage_tls_proxy: settings.storage_tls_proxy,
@@ -140,8 +130,6 @@ impl App {
                 settings.rate_limit_per_minute,
                 settings.rate_limit_burst,
             ),
-            serverless_token: secrets.serverless_token.clone(),
-            serverless_endpoint: settings.serverless_endpoint.clone(),
             write: Mutex::new(()),
         })
     }

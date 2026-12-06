@@ -7,9 +7,6 @@ pub const LEASE_MS: i64 = 90_000;
 /// A run nobody picked up for this long is failed, so a question never waits for ever on compute that is gone.
 pub const QUEUE_MS: i64 = 600_000;
 
-/// How long serverless compute stays up after its last statement (what the endpoint is deployed with).
-pub const IDLE_STOP_MS: i64 = 60_000;
-
 pub const MAX_ROWS: i64 = 10_000;
 pub const DEFAULT_ROWS: i64 = 1_000;
 pub const MAX_TIMEOUT_S: i64 = 3_600;
@@ -17,7 +14,6 @@ pub const MAX_OUTPUT: usize = 64 * 1024;
 pub const MAX_RESULT: usize = 4 * 1024 * 1024;
 
 pub const AGENT: &str = "agent";
-pub const SERVERLESS: &str = "serverless";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -26,10 +22,8 @@ pub struct Target {
     /// The workspace it belongs to: its runs are that workspace's only.
     pub workspace_id: String,
     pub name: String,
-    /// `agent` or `serverless`.
+    /// `agent`: a machine that connects out.
     pub kind: String,
-    /// For a serverless target, the https address of the provider's endpoint.
-    pub endpoint: String,
     pub max_memory_mb: i64,
     pub max_cpu_millis: i64,
     pub created_by: String,
@@ -38,28 +32,10 @@ pub struct Target {
 }
 
 impl Target {
-    #[must_use]
-    pub fn serverless(&self) -> bool {
-        self.kind == SERVERLESS
-    }
-
-    /// A machine is online while its agent keeps asking for work. A serverless warehouse is always there to be asked: whether it is
-    /// running is [`Target::running`].
+    /// A machine is online while its agent keeps asking for work: work may be sent to it only then.
     #[must_use]
     pub fn online(&self, now: i64) -> bool {
-        self.serverless() || self.last_seen_ms > 0 && now - self.last_seen_ms < ONLINE_MS
-    }
-
-    /// Whether work may be sent to it now. A machine must be online. A serverless warehouse must have been started (by hand, which
-    /// is a positive `last_seen_ms`) or used within its idle minute, and not stopped since: it never starts itself when work arrives.
-    #[must_use]
-    pub fn running(&self, last_run_ms: i64, now: i64) -> bool {
-        if !self.serverless() {
-            return self.online(now);
-        }
-        let used = last_run_ms.max(self.last_seen_ms.max(0));
-        let stopped = (-self.last_seen_ms).max(0);
-        used > 0 && stopped < used && now - used < IDLE_STOP_MS
+        self.last_seen_ms > 0 && now - self.last_seen_ms < ONLINE_MS
     }
 }
 
@@ -271,7 +247,6 @@ mod tests {
             workspace_id: "w".into(),
             name: "oracle".into(),
             kind: AGENT.into(),
-            endpoint: String::new(),
             max_memory_mb: 2048,
             max_cpu_millis: 1000,
             created_by: String::new(),
@@ -292,37 +267,6 @@ mod tests {
             }
             .online(1),
             "never seen is not online"
-        );
-    }
-
-    #[test]
-    fn a_serverless_warehouse_runs_only_after_it_was_started_and_never_starts_itself() {
-        let w = |last_seen_ms| Target {
-            kind: SERVERLESS.into(),
-            last_seen_ms,
-            ..target()
-        };
-        let now = 1_000_000;
-        assert!(!w(0).running(0, now), "never started");
-        assert!(
-            w(now - 1000).running(0, now),
-            "started by hand a moment ago"
-        );
-        assert!(
-            !w(now - IDLE_STOP_MS - 1).running(0, now),
-            "idle past its minute"
-        );
-        assert!(
-            w(now - IDLE_STOP_MS - 1).running(now - 1000, now),
-            "used a moment ago"
-        );
-        assert!(
-            !w(-(now - 10)).running(now - 5000, now),
-            "stopped by hand after its last use"
-        );
-        assert!(
-            w(-(now - 10)).running(now - 5, now),
-            "used after being stopped, so it was started again"
         );
     }
 
