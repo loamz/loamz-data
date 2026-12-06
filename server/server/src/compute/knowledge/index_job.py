@@ -12,8 +12,7 @@ import sys
 import traceback
 import zipfile
 
-import duckdb
-import loamz
+import polars as pl
 
 SPEC = json.loads(base64.b64decode("__SPEC__"))
 MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -231,10 +230,6 @@ def digest(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def quote(identifier):
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def chunks(text, size, overlap):
     step = size - overlap
     start = 0
@@ -308,6 +303,8 @@ def add_document(source, path, data, chunk_size, chunk_overlap, outputs):
 def volume_documents(source):
     """The files the server chose for this source (it listed the folder and matched the patterns: the sandbox may read files but not list them),
     each with its size. A file that is gone by now is not an error: the next index sees what changed."""
+    import loamz
+
     fs = loamz.fs()
     address = loamz.path(source["mount"], source["folder"])[len("s3://"):]
     root = address.rstrip("/")
@@ -326,32 +323,33 @@ def volume_documents(source):
         yield path, data
 
 
+def table_copy(folder):
+    """The table the runner copied into `folder` (its whole folder: metadata and data) as a PyIceberg table read from that copy. Its
+    metadata names files by their address in the bucket; a link makes each address a path here. (loamz_doors.table_copy, which a
+    job without doors is not given.)"""
+    import tempfile
+
+    import pyarrow.fs as pafs
+    from pyiceberg.table import StaticTable
+
+    with open(os.path.join(folder, "loamz-table.json"), encoding="utf-8") as file:
+        table = StaticTable.from_metadata(os.path.join(folder, json.load(file)["metadata"]))
+    root = tempfile.mkdtemp(prefix="loamz-table-")
+    link = os.path.join(root, table.metadata.location.split("://", 1)[1].strip("/"))
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    os.symlink(os.path.abspath(folder), link)
+    local = pafs.SubTreeFileSystem(root, pafs.LocalFileSystem())
+    table.io.fs_by_scheme = lambda scheme, netloc: local
+    return table
+
+
 def table_documents(source):
-    folder = "/inputs/tables/" + source["id"]
-    with open(folder + "/loamz-table.json", encoding="utf-8") as file:
-        metadata = json.load(file)["metadata"]
-    version = os.path.basename(metadata).removesuffix(".metadata.json")
-    con = duckdb.connect(
-        ":memory:",
-        config={
-            "extension_directory": os.environ.get("DUCKDB_EXTENSIONS", "/opt/duckdb-extensions"),
-            "autoinstall_known_extensions": "false",
-            "autoload_known_extensions": "false",
-        },
-    )
-    con.execute("LOAD iceberg")
-    con.execute(
-        "CREATE VIEW source_table AS SELECT * FROM iceberg_scan(?, version = ?, allow_moved_paths = true)",
-        [folder, version],
-    )
-    text_column = quote(source["text_column"])
-    id_column = quote(source["id_column"])
-    for row_id, text in con.execute(
-        f"SELECT {id_column}, {text_column} FROM source_table"
-    ).fetchall():
+    # The runner copies a table input to /inputs/<mount>, the name the server gave it.
+    table = table_copy("/inputs/" + source["mount"])
+    rows = pl.from_arrow(table.scan(selected_fields=tuple({source["id_column"], source["text_column"]})).to_arrow())
+    for row_id, text in zip(rows[source["id_column"]], rows[source["text_column"]]):
         path = "rows/" + digest(str(row_id)) + ".txt"
         yield path, str(text).encode("utf-8")
-    con.close()
 
 
 def main():
