@@ -334,7 +334,7 @@ pub struct SqlRequest {
     #[serde(default)]
     pub export: bool,
     /// Keep the whole result as a Parquet file in one of the person's volumes, at `threads/<thread>/results/<run id>.parquet`: for code
-    /// that reads it later (Polars or PyArrow) without the rows ever passing through this server. Needs `WRITE` on the volume.
+    /// that reads it later (Polars or `PyArrow`) without the rows ever passing through this server. Needs `WRITE` on the volume.
     pub save: Option<SaveTo>,
     /// A key that makes the request safe to send again: the same key from the same person returns the run it made the first time.
     pub idempotency_key: Option<String>,
@@ -380,7 +380,7 @@ pub struct JobRequest {
     #[serde(default)]
     pub inputs: Vec<String>,
     /// Volumes the script may read in place, by id: nothing is downloaded before it starts. It reaches them through `import loamz`
-    /// (`loamz.path(name, file)` is an `s3://` address Polars and PyArrow read by range, on demand). Needs `READ` on each.
+    /// (`loamz.path(name, file)` is an `s3://` address Polars and `PyArrow` read by range, on demand). Needs `READ` on each.
     #[serde(default)]
     pub reads: Vec<String>,
     /// Folders of volumes the script imports from, in order, at most 8: each is put on `PYTHONPATH` in the sandbox (`/inputs/<name>/<path>`),

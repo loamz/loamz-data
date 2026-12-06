@@ -1,4 +1,4 @@
-//! The Iceberg REST catalog (`/api/v1/workspaces/{ws}/iceberg/v1/…`), used by PyIceberg and Polars, and the
+//! The Iceberg REST catalog (`/api/v1/workspaces/{ws}/iceberg/v1/…`), used by `PyIceberg` and Polars, and the
 //! calls the screens use. The "warehouse" a client names is a catalog, a "namespace" is a schema.
 
 use std::collections::HashMap;
