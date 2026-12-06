@@ -9,7 +9,7 @@ certificate authority (and shows an untrusted or wrongly named certificate is re
 and drops a view.
 
 Needs the dev containers up (docker compose -f deploy/dev/compose.yml up -d: Keycloak, OpenBao, RustFS, PostgreSQL), `python3 deploy/dev/seed.py`
-run once, PyIceberg with PyArrow in ~/.cache/loamz/tools-venv, gVisor (scripts/fetch-runsc.sh), `openssl`, the docker image postgres:17-alpine, and a
+run once, `uv` for the PyIceberg seed helper, gVisor (scripts/fetch-runsc.sh), `openssl`, the docker image postgres:17-alpine, and a
 sandbox filesystem that has Feast. The runner inherits LOAMZ_NANOOK_* settings for SQL:
 
   server/runner/rootfs/build.sh ~/.cache/loamz/rootfs-features
@@ -37,7 +37,6 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 CACHE = os.path.expanduser("~/.cache/loamz")
 BIN = os.path.join(ROOT, os.environ.get("LOAMZ_BIN_DIR", "target/debug"))
 ROOTFS = os.path.expanduser(os.environ.get("LOAMZ_ROOTFS", f"{CACHE}/rootfs-features"))
-TOOLS_PY = os.environ.get("LOAMZ_TOOLS_PYTHON", f"{CACHE}/tools-venv/bin/python")
 BAO, S3 = "http://127.0.0.1:8200", "http://127.0.0.1:9000"
 PG_HOST, PG_PORT, PG_USER, PG_PASS = "127.0.0.1", 55434, "data", "data-dev-only"
 ONLINE_DB = f"features_smoke_{os.getpid()}"
@@ -171,7 +170,7 @@ def latest(rows, keys, when, ttl):
 
 
 def seed(ws_path, tok, table, columns, rows):
-    done = subprocess.run([TOOLS_PY, os.path.join(ROOT, "scripts/iceberg_seed.py"), API + ws_path + "/iceberg", "ml", f"fs.{table}", columns],
+    done = subprocess.run([os.path.join(ROOT, "scripts/iceberg_seed.py"), API + ws_path + "/iceberg", "ml", f"fs.{table}", columns],
                           input=json.dumps(rows), text=True, capture_output=True, env={**os.environ, "LZ_TOKEN": tok})
     if done.returncode:
         fail(f"seeding {table}: {done.stderr[-600:]}")
