@@ -41,6 +41,16 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rust tests (SQLite)
         run: cargo test --workspace --locked
+      - name: Start RustFS (S3 and STS) for the live storage credential check
+        run: |
+          docker run -d --name loamz-test-rustfs -p 127.0.0.1:9000:9000 -e RUSTFS_ACCESS_KEY=loamz-dev -e RUSTFS_SECRET_KEY=loamz-dev-only rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+          for attempt in $(seq 1 45); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "loamz-dev:loamz-dev-only" http://127.0.0.1:9000/loamz-data)
+            if [ "$code" = 200 ] || [ "$code" = 409 ]; then exit 0; fi
+            sleep 1
+          done
+          docker logs loamz-test-rustfs
+          exit 1
       - name: Server integration tests (PostgreSQL and opt-ins)
         run: cargo test --workspace --locked --test it -- --ignored
 
@@ -241,7 +251,7 @@ jobs:
       - name: Seed sample data
         run: |
           python3 -m venv ~/.cache/loamz/modal-venv
-          ~/.cache/loamz/modal-venv/bin/pip install duckdb==1.2.0
+          ~/.cache/loamz/modal-venv/bin/pip install duckdb==2.0.0
           scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
@@ -326,7 +336,7 @@ jobs:
       - name: Seed sample data
         run: |
           python3 -m venv ~/.cache/loamz/modal-venv
-          ~/.cache/loamz/modal-venv/bin/pip install duckdb==1.2.0
+          ~/.cache/loamz/modal-venv/bin/pip install duckdb==2.0.0
           scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
