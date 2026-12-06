@@ -43,9 +43,10 @@ jobs:
         run: cargo test --workspace --locked
       - name: Start RustFS (S3 and STS) for the live storage credential check
         run: |
-          docker run -d --name loamz-test-rustfs -p 127.0.0.1:9000:9000 -e RUSTFS_ACCESS_KEY=loamz-dev -e RUSTFS_SECRET_KEY=loamz-dev-only rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+          key=loamz-dev secret=loamz-dev-only
+          docker run -d --name loamz-test-rustfs -p 127.0.0.1:9000:9000 -e RUSTFS_ACCESS_KEY=$key -e RUSTFS_SECRET_KEY=$secret rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
           for attempt in $(seq 1 45); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "loamz-dev:loamz-dev-only" http://127.0.0.1:9000/loamz-data)
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "$key:$secret" http://127.0.0.1:9000/loamz-data || true)
             if [ "$code" = 200 ] || [ "$code" = 409 ]; then exit 0; fi
             sleep 1
           done
@@ -252,7 +253,8 @@ jobs:
         run: |
           python3 -m venv ~/.cache/loamz/modal-venv
           ~/.cache/loamz/modal-venv/bin/pip install duckdb==2.0.0
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
@@ -265,7 +267,8 @@ jobs:
           pkill -f "vite" 2>/dev/null || true
       - name: Run E2E Playwright workflow tests
         run: |
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1 && curl -fsS http://localhost:5180/ > /dev/null 2>&1; then break; fi
@@ -337,7 +340,8 @@ jobs:
         run: |
           python3 -m venv ~/.cache/loamz/modal-venv
           ~/.cache/loamz/modal-venv/bin/pip install duckdb==2.0.0
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
@@ -350,7 +354,8 @@ jobs:
           pkill -f "vite" 2>/dev/null || true
       - name: Run SDK tests against dev stack
         run: |
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
