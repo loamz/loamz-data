@@ -162,7 +162,7 @@ async fn iceberg_tables_are_governed(s: Server) {
             .await
             .starts_with("metadata/00001-")
     );
-    // Every commit leaves the version hint at the current metadata file, so any Iceberg reader can find it without us.
+    // The hint for catalog-free readers names the same file as the catalog.
     let current = pointer(&s, l.orders.clone()).await;
     let folder: String = sqlx::query_scalar("SELECT folder FROM securables WHERE id = $1")
         .bind(&l.orders)
@@ -199,20 +199,16 @@ async fn iceberg_tables_are_governed(s: Server) {
         "a refused commit changes nothing"
     );
 
-    // A table made in two steps, the way DuckDB makes one: staged, then committed with everything that makes it.
-    let staged = s
-        .post(
-            &base,
-            &ana(),
-            json!({"name": "events", "stage-create": true, "schema": {"type": "struct", "fields": [{"id": 1, "name": "at", "required": false, "type": "timestamp"}]}}),
-        )
-        .await;
+    // A staged create, as in a PyIceberg create-table transaction.
+    let event = json!({"name": "events", "stage-create": true, "schema": {"type": "struct", "fields": [{"id": 1, "name": "at", "required": false, "type": "timestamp"}]}});
+    let staged = s.post(&base, &ana(), event.clone()).await;
     assert_eq!(staged.status, 200, "{}", staged.text());
     assert_eq!(
         load(ana(), "events").await.status,
         404,
         "staging keeps nothing"
     );
+    assert!(staged.json().get("metadata-location").is_none());
     let meta = staged.json()["metadata"].clone();
     let steps = json!({"requirements": [{"type": "assert-create"}], "updates": [
         {"action": "assign-uuid", "uuid": meta["table-uuid"]},
@@ -255,6 +251,11 @@ async fn iceberg_tables_are_governed(s: Server) {
         .map(|i| i["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(ids, ["orders"]);
+
+    // Staging a write also requires CREATE TABLE before it may vend storage credentials.
+    s.grant(&l.ws, &ana(), &l.schema, "user:bob", "reader")
+        .await;
+    assert_eq!(s.post(&base, &bob(), event).await.status, 403);
 
     // Dropping the catalog takes the table's bytes with it.
     assert!(s.store_dir(&l.orders).exists());

@@ -22,7 +22,7 @@ class LoamzEngineSpec(BaseEngineSpec):
     supports_catalog = supports_dynamic_catalog = supports_dynamic_schema = True
     # A statement names tables `catalog.schema.table`, so one statement may read several catalogs.
     supports_cross_catalog_queries = True
-    # Time grains as DuckDB writes them: statements run on DuckDB.
+    # Time grains for Polars SQL.
     _time_grain_expressions = {None: "{col}"} | {
         grain: "date_trunc('" + unit + "', CAST({col} AS TIMESTAMP))"
         for grain, unit in (("PT1S", "second"), ("PT1M", "minute"), ("PT1H", "hour"), ("P1D", "day"), ("P1W", "week"), ("P1M", "month"), ("P3M", "quarter"), ("P1Y", "year"))

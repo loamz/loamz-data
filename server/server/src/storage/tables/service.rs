@@ -225,9 +225,8 @@ async fn write_metadata(app: &App, id: &str, rel: &str, meta: &Value) -> Result<
     Ok(())
 }
 
-/// Points the table's version hint at its current metadata file, so any Iceberg reader can find the latest snapshot straight from
-/// the bucket with no Loamz server. The commit is already durable, so a failure here is logged: the hint then names an older
-/// snapshot, which is still a valid one, until the next commit.
+/// Publishes a filename hint for catalog-free readers. REST clients use the committed metadata pointer.
+/// The commit is already durable, so a failure to update the hint is logged.
 async fn publish_hint(app: &App, id: &str, rel: &str) {
     let hint = model::version_hint(rel);
     let put = async {
@@ -246,7 +245,7 @@ async fn publish_hint(app: &App, id: &str, rel: &str) {
 /// What a client is given to read a table.
 pub struct Loaded {
     pub id: String,
-    pub metadata_location: String,
+    pub metadata_location: Option<String>,
     pub metadata: Value,
     /// Short-lived credentials for the table's folder, if this storage can issue them; and whether they may write.
     pub credentials: Option<(Credentials, bool)>,
@@ -391,11 +390,11 @@ pub async fn load(
     )
     .await?;
     Ok(Loaded {
-        metadata_location: format!(
+        metadata_location: Some(format!(
             "{}/{}",
             app.places.uri(&entry.folder).await?,
             entry.metadata
-        ),
+        )),
         id: entry.id,
         metadata,
         credentials,
@@ -457,7 +456,7 @@ pub async fn create_under(
 
 async fn create_in(app: &App, ask: &Ask<'_>, parent: Securable, new: NewTable) -> Result<Loaded> {
     let (_, target) = catalogs::target_in(app, ask.workspace, ask.org, &parent.id).await?;
-    if target.is_read_only_system() {
+    if new.stage || target.is_read_only_system() {
         iam::require(
             app,
             ask.identity,
@@ -487,7 +486,7 @@ async fn create_in(app: &App, ask: &Ask<'_>, parent: Securable, new: NewTable) -
             .await?
             .map_or((None, None), |(c, p)| (Some(c), p));
         return Ok(Loaded {
-            metadata_location: String::new(),
+            metadata_location: None,
             id,
             metadata: meta,
             credentials,
@@ -524,7 +523,7 @@ async fn create_in(app: &App, ask: &Ask<'_>, parent: Securable, new: NewTable) -
         .await?
         .map_or((None, None), |(c, p)| (Some(c), p));
     Ok(Loaded {
-        metadata_location: format!("{location}/{rel}"),
+        metadata_location: Some(format!("{location}/{rel}")),
         id,
         metadata: meta,
         credentials,

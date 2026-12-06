@@ -5,6 +5,7 @@ Creates a throwaway database + table in 127.0.0.1:55434, starts a fresh loamz-da
 agent on free ports (without touching port 8020), creates a connection, tests it (SELECT 1 + version),
 ingests via dlt through the runner's egress door into nyc.main.<table_name>, reads it back with SQL,
 and verifies an unauthorized caller (bob) gets 404 on both the connection and the target table.
+Set LOAMZ_NANOOK_* for the runner's SQL read-back.
 """
 import json
 import os
@@ -162,21 +163,11 @@ def main() -> None:
             "LOAMZ_DATA_URL": api,
             "LOAMZ_AGENT_SECRET_FILE": secret_file,
             "LOAMZ_RUNSC": os.path.expanduser("~/.cache/loamz/runsc"),
-            "LOAMZ_ROOTFS": os.path.expanduser("~/.cache/loamz/rootfs"),
+            "LOAMZ_ROOTFS": os.path.expanduser(os.environ.get("LOAMZ_ROOTFS", "~/.cache/loamz/rootfs")),
             "LOAMZ_WORK": f"{work}/runner",
             "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace"),
             "LOAMZ_ROOTLESS": "1",
         }
-        if not runner_env.get("LOAMZ_WORKER_BIN"):
-            common = subprocess.check_output(
-                ["git", "-C", ROOT, "rev-parse", "--git-common-dir"], text=True
-            ).strip()
-            main_root = os.path.abspath(os.path.join(ROOT, common, ".."))
-            for d in [os.path.join(ROOT, BIN_DIR), os.path.join(main_root, "target/debug"), os.path.join(main_root, "target/release")]:
-                w = os.path.join(d, "loamz-worker")
-                if os.path.exists(w) and os.path.exists(os.path.join(d, "libduckdb.so")):
-                    runner_env["LOAMZ_WORKER_BIN"] = w
-                    break
         procs.append(
             subprocess.Popen(
                 [os.path.join(ROOT, BIN_DIR, "loamz-runner"), "agent"],

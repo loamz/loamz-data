@@ -1,4 +1,4 @@
-//! The Iceberg REST catalog (`/api/v1/workspaces/{ws}/iceberg/v1/…`), the way `DuckDB`, Spark and `PyIceberg` speak to a catalog, and the
+//! The Iceberg REST catalog (`/api/v1/workspaces/{ws}/iceberg/v1/…`), used by PyIceberg and Polars, and the
 //! calls the screens use. The "warehouse" a client names is a catalog, a "namespace" is a schema.
 
 use std::collections::HashMap;
@@ -61,7 +61,11 @@ fn loaded(l: &Loaded) -> Value {
         config.insert("s3.region".into(), json!(region));
         config.insert("s3.path-style-access".into(), json!("true"));
     }
-    json!({"metadata-location": l.metadata_location, "metadata": l.metadata, "config": config})
+    let mut response = json!({"metadata": l.metadata, "config": config});
+    if let Some(location) = &l.metadata_location {
+        response["metadata-location"] = json!(location);
+    }
+    response
 }
 
 async fn config(FileCtx(c): FileCtx, Query(q): Query<HashMap<String, String>>) -> Out<Json<Value>> {

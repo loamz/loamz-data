@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use serde_json::Value;
 use sqlparser::{
     ast::{Expr, VisitMut, VisitorMut},
-    dialect::DuckDbDialect,
+    dialect::GenericDialect,
     parser::Parser,
 };
 
@@ -56,11 +56,11 @@ impl VisitorMut for Binder<'_> {
     }
 }
 
-/// Parse, bind literals in the syntax tree and re-run the normal SQL guard.
+/// Parse with the dialect Polars SQL uses, bind literals in the syntax tree, then run the SQL guard.
 pub fn bind(definition: &Definition, arguments: &Value) -> Result<String, String> {
     validate_arguments(definition, arguments).map_err(str::to_owned)?;
     let object = arguments.as_object().ok_or("arguments must be an object")?;
-    let mut statements = Parser::parse_sql(&DuckDbDialect {}, &definition.body)
+    let mut statements = Parser::parse_sql(&GenericDialect {}, &definition.body)
         .map_err(|_| "the function is not valid SQL".to_owned())?;
     if statements.len() != 1 {
         return Err("the function needs one statement".into());
