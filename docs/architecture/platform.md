@@ -178,8 +178,7 @@ needs wildcard DNS and TLS, and the server serving `web/dist`. Deploy scripts li
 |---|---|
 | Rust (axum, sqlx, object_store) | the server and the runner |
 | Apache Iceberg, Parquet | table format and files; this server is the Iceberg REST catalog |
-| DuckDB | runs SQL and writes tables, in the sandbox |
-| Polars Nanook | the SQL engine on machines (being added, branch `task/data-nanook`) |
+| Polars Nanook | the SQL engine on machines (`pl.sql`, distributed over Ray, Kubernetes, AWS, or Nanook serverless) |
 | PostgreSQL (SQLite in tests) | catalog, grants, runs, audit |
 | S3-compatible store (Cloudflare R2 today; RustFS planned) | the bytes |
 | Keycloak | sign-in; an organization is a Keycloak organization |

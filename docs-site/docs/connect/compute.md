@@ -43,7 +43,7 @@ sudo ./install.sh --url https://data.loamz.com
 The installer performs the following idempotent actions:
 - Validates the host operating system (Ubuntu / Debian).
 - Creates a dedicated system user `loamz`.
-- Unpacks binaries into `/opt/loamz-agent/bin` (`loamz-runner`, `loamz-worker`, `libduckdb.so`, `runsc`).
+- Unpacks binaries into `/opt/loamz-agent/bin` (`loamz-runner`, `loamz-worker`, `runsc`).
 - Extracts the verified sandbox container rootfs to `/opt/loamz-agent/rootfs`.
 - Writes `/etc/loamz-agent/env` and writes `/etc/loamz-agent/secret` with restricted mode `0600`.
 - Configures and starts the systemd service `loamz-agent.service` (`Restart=on-failure`, `NoNewPrivileges=false`).

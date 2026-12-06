@@ -112,7 +112,7 @@ classDiagram
 
 One contract, one implementation per kind of store (the strategy pattern), chosen by the location's credential. R2 has no STS, so it
 keeps its own API. **Iceberg remote signing** (the catalog signs each request; the client never holds credentials) is the fallback for
-a store with neither, and for the strictest data. DuckDB needs vended credentials, so they are the default.
+a store with neither, and for the strictest data. Vended credentials are the default.
 
 ## 4. Today
 

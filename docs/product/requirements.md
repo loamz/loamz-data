@@ -36,7 +36,7 @@ Status: **Built** is in the code today; **Planned** names its proposal and task 
 |---|---|---|
 | D1 | Catalogs, schemas, tables, views and volumes. | Built |
 | D2 | A catalog belongs to exactly one workspace and is never shared. | Built (0002 task 4) |
-| D3 | Tables are Apache Iceberg. Loamz Data is their Iceberg REST catalog; any Iceberg client reads them (tested with DuckDB). | Built |
+| D3 | Tables are Apache Iceberg. Loamz Data is their Iceberg REST catalog; any Iceberg client reads them (tested with Polars). | Built |
 | D4 | A write commits through the catalog: the table pointer and its audit entry move in one transaction. | Built |
 | D5 | Volumes hold files of any format. | Built |
 | D6 | Functions (SQL or Python), also usable as agent tools; invoker rights, bounded execution and audited calls. | In progress |
@@ -117,7 +117,7 @@ How we know the key requirements work.
 | D4 | two engines commit to `orders` from the same snapshot | both commit at once | one succeeds; the other gets 409 and retries on the new snapshot; no half-written table is ever visible | Built |
 | S1 | a job reads `sales.main.orders` | it receives credentials | they open only that table's folder, read-only, until the run's time limit plus five minutes | Built |
 | C4 | an organization has 32 active runs (the default cap) | it submits another | 429; a slot frees when a run ends | Built |
-| S6 | the Loamz server is stopped | DuckDB reads `orders` straight from the bucket | the latest snapshot, found through the table's version hint | Built (0002 task 6) |
+| S6 | the Loamz server is stopped | Polars reads `orders` straight from the bucket | the latest snapshot, found through the table's version hint | Built (0002 task 6) |
 | H3 | the cloud usage service is down | a 20-minute run finishes | the run is unaffected; its usage event waits in the outbox and arrives once when the service returns | Planned (after beta) |
 
 ## 4. Not in scope

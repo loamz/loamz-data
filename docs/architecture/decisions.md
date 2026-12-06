@@ -1,6 +1,7 @@
 # Decisions
 
 One line each: date · decision · why. Newest last. Change one by adding a line that replaces it.
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 
 | Date | Decision | Why |
 |---|---|---|

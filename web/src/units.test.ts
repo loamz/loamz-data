@@ -475,7 +475,7 @@ describe("job runs", () => {
   });
 
   it("detects and parses server-written import jobs", () => {
-    const humanScript = "import duckdb\nprint('hello world')\n";
+    const humanScript = "import polars as pl\nprint('hello world')\n";
     expect(isImportJob(humanScript)).toBe(false);
 
     const spec = {
@@ -765,8 +765,8 @@ import { failureHeadline } from "./components/RunBits";
 
 describe("failureHeadline", () => {
   it("picks the last exception and what follows it", () => {
-    const err = 'Traceback (most recent call last):\n  File "x.py", line 2\n    boom()\n_duckdb.CatalogException: Catalog Error: Table missing does not exist!\nDid you mean "pg_tables"?\n';
-    expect(failureHeadline(err)).toBe('_duckdb.CatalogException: Catalog Error: Table missing does not exist!\nDid you mean "pg_tables"?');
+    const err = 'Traceback (most recent call last):\n  File "x.py", line 2\n    boom()\npolars.exceptions.ColumnNotFoundError: missing\nDid you mean "id"?\n';
+    expect(failureHeadline(err)).toBe('polars.exceptions.ColumnNotFoundError: missing\nDid you mean "id"?');
   });
   it("says nothing when there is no exception line", () => {
     expect(failureHeadline("killed\n")).toBeNull();

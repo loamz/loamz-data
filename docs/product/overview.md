@@ -20,7 +20,7 @@ A sales team keeps `sales.main.orders` in its workspace. Ana, an analyst, runs a
 running as the service principal `etl`, appends yesterday's orders. In the team's chat, an AI agent answers "which region grew
 last week?" acting for Ana. All three are checked by the same grants: the agent reads only what both it and Ana can, it never sees a
 storage key, and every read and commit is in the audit log. If Loamz is down, the team still reads `sales.main.orders` from its
-bucket with DuckDB.
+bucket with Polars.
 
 ## Who it is for
 

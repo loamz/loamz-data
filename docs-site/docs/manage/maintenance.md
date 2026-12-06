@@ -21,7 +21,7 @@ Frequent write and append operations create many small Parquet files and deep sn
 
 ### Compaction Verification
 Compaction runs inside an explicit transaction:
-1. DuckDB rewrites fragmented Parquet files using `iceberg_rewrite_data_files`.
+1. Polars rewrites fragmented Parquet files into compacted Iceberg data files.
 2. Before committing, the worker verifies that the **total row count** and an **order-independent content checksum** of all rows match the original table exactly.
 3. If row counts differ or any byte checksum mismatches, the transaction is rolled back immediately and no new snapshot is published.
 4. If another writer committed to the table during compaction, the catalog's compare-and-set detects the conflict and rolls back safely.
