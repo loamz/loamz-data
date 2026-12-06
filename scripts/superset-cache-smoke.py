@@ -112,10 +112,10 @@ try:
         return call("POST", w + "/securables", {"kind": kind, "parent_id": parent, "name": name})["id"]
     catalog = make("catalog", "", "cacheproof")
     schema = make("schema", catalog, "main")
-    seed = [cache / "modal-venv/bin/python", "scripts/iceberg_seed.py", api + "/api/v1" + w + "/iceberg",
+    seed = ["uv", "run", "--quiet", "--script", "scripts/iceberg_seed.py", api + "/api/v1" + w + "/iceberg",
             "cacheproof", "main.rows", "label VARCHAR"]
     subprocess.run(seed, input=json.dumps([["ana-only"], ["shared"]]), text=True, check=True,
-                   env={**os.environ, "LZ_TOKEN": ana}, timeout=30)
+                   env={**os.environ, "LZ_TOKEN": ana}, timeout=120)
     table = next(item["id"] for item in call("GET", w + f"/securables?parent_id={schema}")["items"] if item["name"] == "rows")
     call("PUT", w + f"/securables/{table}/grants", {"principal": bob_principal, "role": "reader"})
     policy = w + f"/securables/{table}/policy"
