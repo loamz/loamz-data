@@ -34,8 +34,8 @@
 - **Loamz catalog**: tables and files with fine-grained permissions, and an audit log that can't be quietly edited.
 - **Open tables**: Apache Iceberg tables in any S3-compatible object store; any Iceberg client reads them through our catalog.
 - **Compute for each job**
+  - **SQL**: fast SQL for apps and dashboards, on your own machines.
   - **Jobs**: ETL and batch pipelines.
-  - **Serverless**: fast SQL for apps and dashboards, paid only while it runs.
   - **Sandboxes**: AI agents work with your data safely, with only the access they were given.
 - **Workspace**: a project with its own people, compute and catalogs, in one interactive console.
 - **Python SDK and CLI**: inspect catalogs, run queries, and attach Iceberg tables to DuckDB with `loamz` (`pip install loamz`).
@@ -66,7 +66,7 @@ With `deploy/dev/seed.py` run once, `deploy/dev/token.py ana` prints a token. Yo
 ## How it works
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="Apps act as a principal. In a workspace, governance (grants, policies, audit) is a layer over four things: who (principals: members and service principals), compute (jobs, serverless SQL, sandboxes), data (catalog, schema, tables, volumes, functions, MLflow) and storage (credentials, locations, a root per catalog). A principal runs work on compute; compute asks and governance checks and gives short-lived, scoped access; compute reads and writes the bytes in storage directly.">
+  <img src="docs/assets/architecture.svg" alt="Apps act as a principal. In a workspace, governance (grants, policies, audit) is a layer over four things: who (principals: members and service principals), compute (SQL, jobs, sandboxes), data (catalog, schema, tables, volumes, functions, MLflow) and storage (credentials, locations, a root per catalog). A principal runs work on compute; compute asks and governance checks and gives short-lived, scoped access; compute reads and writes the bytes in storage directly.">
 </p>
 
 | | |
@@ -76,7 +76,7 @@ With `deploy/dev/seed.py` run once, `deploy/dev/token.py ana` prints a token. Yo
 | **Governance** | Decides who can do what, on which thing, across principals, compute, data and storage. Grants, policies and audit. |
 | **Catalog** | Schemas of tables (Iceberg), volumes (files), functions and MLflow (ML: experiments, models; GenAI: traces, evals, prompts). Belongs to one workspace. |
 | **Storage** | Credentials are long-lived secrets that compute never sees; compute only gets short-lived access scoped to one object. Locations are approved buckets or prefixes; each catalog has one managed root inside a location. Buckets can be shared; default storage needs no setup. |
-| **Compute** | Jobs for ETL, serverless SQL, and sandboxes for AI agents. Runs as a principal, asks governance first, then reads and writes the bytes directly. |
+| **Compute** | SQL, jobs for ETL, and sandboxes for AI agents. Runs as a principal, asks governance first, then reads and writes the bytes directly. |
 | **Apps** | Loamz Agents and connectors. Each acts as a principal, never with more access. |
 
 More in the [architecture](docs/architecture/overview.md) and the [documentation](docs/README.md).

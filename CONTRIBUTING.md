@@ -20,9 +20,7 @@ Data is stored in the RustFS container, in the bucket `loamz-data`. Another S3-c
 optionally `_STS_REGION`, `_STS_ROLE_ARN`) or `_ISSUER_TOKEN_REF` (Cloudflare R2). Every secret is a reference into OpenBao
 (`path#key`, for example `loamz-data/bucket#secret`), never a value or a file; `scripts/dev.sh` puts the dev ones into the OpenBao
 container (dev mode, root token `loamz-dev-only`). The server logs in to it with `LOAMZ_DATA_OPENBAO_ADDR` and
-`LOAMZ_DATA_OPENBAO_TOKEN_FILE`, or an AppRole (`_ROLE_ID` and `_SECRET_ID_FILE`). Serverless SQL (Modal) needs a store reachable
-from the internet, such as R2, and `LOAMZ_DATA_SERVERLESS_TOKEN_REF`; starting a warehouse costs Modal time: stop it when done
-(`scripts/serverless-close.sh`).
+`LOAMZ_DATA_OPENBAO_TOKEN_FILE`, or an AppRole (`_ROLE_ID` and `_SECRET_ID_FILE`).
 
 ## Test
 How we work in general (roles, waves, the cheapest check that gives enough confidence) is on one page: [docs/process/workflow.md](docs/process/workflow.md).

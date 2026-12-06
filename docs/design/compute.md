@@ -1,15 +1,16 @@
 # Design: compute
 
 Where work runs. The system around it: [architecture](../architecture/overview.md). What it may read: [governance](governance.md).
-Code: `compute/` (targets, runs, admission, the agent protocol, serverless dispatch), `server/runner`, `server/serverless`.
+Code: `compute/` (targets, runs, admission, the agent protocol), `server/runner`.
 
 ## 1. Kinds
 
 | kind | runs | where | status |
 |---|---|---|---|
-| Jobs | SQL statements and jobs (ETL, training, evals) | machines running `loamz-runner`, each run in a gVisor sandbox | Built |
-| Serverless SQL | SQL statements, for the SQL editor and BI | a provider endpoint (Modal), pinned near the bucket | Built |
+| Machines | SQL statements and jobs (ETL, training, evals) | machines running `loamz-runner agent`, each run in a gVisor sandbox; SQL on the Polars Nanook engine | Built; Nanook being added (branch `task/data-nanook`) |
 | Sandboxes | an agent's code, one sandbox per conversation thread | gVisor with a workspace folder | Planned |
+
+Compute is the machine agent. Serverless SQL on Modal was removed on 2026-12-06, with no fallback.
 
 ## 2. Contract
 
@@ -25,29 +26,24 @@ classDiagram
     leases work over long-poll
     connects out
   }
-  class Serverless {
-    server calls the endpoint
-    started by an admin, stops when idle
-  }
   class Sandbox {
     planned
     one per thread
     workspace folder
   }
   ComputeProvider <|.. Machine
-  ComputeProvider <|.. Serverless
   ComputeProvider <|.. Sandbox
 ```
 
-One contract, one implementation per kind, chosen by a registry from the target's kind (the strategy pattern). Today the kinds are
-`agent` and `serverless` in `compute_targets`, with a branch per kind; the trait replaces those branches when sandboxes arrive.
+One contract, one implementation per kind, chosen by a registry from the target's kind (the strategy pattern). Today the only kind
+is `agent` in `compute_targets`; the trait arrives with sandboxes.
 
 ## 3. A run
 
 ```mermaid
 stateDiagram-v2
   [*] --> queued: submitted, admitted
-  queued --> running: leased or dispatched
+  queued --> running: leased
   running --> succeeded
   running --> failed
   queued --> cancelled
@@ -62,8 +58,8 @@ stateDiagram-v2
 - **Admission:** queued and running work is capped by the lower of the server ceiling (`LOAMZ_DATA_MAX_ACTIVE_RUNS`, default 32)
   and the account admin's optional `max_active_runs` entitlement. The count is taken under a row lock, so several servers respect
   one cap. Over the cap is 429.
-- **Choosing compute:** the target asked for, else the first running one large enough; machines before serverless. A stopped
-  serverless target answers 409 "Start it first".
+- **Choosing compute:** the target asked for, else the first running one large enough. A machine whose agent is not answering
+  answers 409.
 - **Access again:** the run's inputs are checked when it starts and when its results are read. If access is lost, history keeps the
   status and timings but hides the results.
 
@@ -76,11 +72,11 @@ shown once and stored as a hash. Each run:
 2. runs in gVisor, with memory, CPU and process limits written into the sandbox's own configuration and checked before it starts;
 3. reports its result, logs and timings.
 
-## 5. Serverless SQL
+## 5. The SQL engine
 
-The server calls the provider's HTTPS endpoint with the statement and scoped credentials. It takes SQL only, over data classified
-`normal`. An admin starts it; it stops itself a minute after its last call. It is pinned to the region nearest the bucket, because an
-Iceberg read is several round trips.
+SQL runs on the machine, on the Polars Nanook engine, which is being added to the runner in a parallel branch (`task/data-nanook`).
+Until it lands, a statement runs on the warm DuckDB worker (section 7). Nothing runs outside the organization's machines: the
+serverless provider (Modal) was removed, so no data leaves for a provider endpoint.
 
 ## 6. Sandboxes for agents (planned)
 

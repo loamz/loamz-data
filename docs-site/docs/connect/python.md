@@ -77,9 +77,9 @@ print(con.execute("SELECT avg(fare) FROM lz.main.trips").fetchone()[0])
 ```python
 # Where statements run
 for c in ws.computes():
-    print(c.name, c.kind)                          # this-machine agent, nyc-warehouse serverless
+    print(c.name, c.kind, c.state())               # this-machine agent running, nyc-machine agent offline
 ws.use_compute("this-machine")                     # the default for sql() and run()
-rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-warehouse")
+rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-machine")
 
 # A Python file as a job: a file on this machine, or one in a volume ("catalog.schema.volume:path")
 handle = ws.run("etl/daily.py", output="nyc.main.results")
@@ -143,7 +143,6 @@ loamz sql "SELECT * FROM nyc.main.zones LIMIT 5" --json
 
 # Compute
 loamz compute ls
-loamz compute start nyc-warehouse
 
 # Run a Python file as a job and wait for it (exit code 1 if it fails)
 loamz run etl/daily.py --compute this-machine --output nyc.main.results --follow

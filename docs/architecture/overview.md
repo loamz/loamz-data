@@ -20,7 +20,7 @@ first, gets short-lived access scoped to one object, then reads and writes the b
 | Identity | sign-in, organizations, groups | Keycloak (OpenID Connect) | `kernel/auth.rs` |
 | Governance | principals, grants, policies, audit; the only place that decides | Rust (axum, sqlx), Postgres | `kernel/authz.rs`, `governance/` |
 | Data | the catalog tree, the Iceberg REST catalog, volumes | Apache Iceberg, Parquet | `governance/catalogs/`, `storage/` |
-| Compute | runs SQL statements and jobs | DuckDB in gVisor on machines; serverless on Modal | `compute/`, `server/runner`, `server/serverless` |
+| Compute | runs SQL statements and jobs | gVisor on machines; SQL on Polars Nanook (being added, branch `task/data-nanook`) | `compute/`, `server/runner` |
 | Storage | the bytes, and the credentials to reach them | any S3-compatible store (R2 today) | `server/lake` |
 | Secrets | every credential and token | OpenBao, read once at start (0002 task 6) | `kernel` settings |
 | Web console | catalog, SQL editor, history, compute, settings | React | `web/` |
@@ -39,10 +39,8 @@ flowchart LR
   data -- "metadata, grants, audit" --> pg[("Postgres")]
   data -- "metadata files" --> store[("Object store<br/>S3-compatible")]
   data -- "short-lived login, read secrets" --> vault[("Vault · OpenBao<br/>planned")]
-  data -- "statements" --> sls["Serverless SQL<br/>Modal"]
   runner["Machines<br/>loamz-runner, gVisor"] -- "connect out, lease work" --> data
   runner -- "bytes, scoped credentials" --> store
-  sls -- "bytes, scoped credentials" --> store
   clients -- "bytes, scoped credentials" --> store
 ```
 
@@ -95,7 +93,7 @@ the code does not yet.
    credentials never leave the server.
 4. **Secrets live only in the vault** (*target*, 0002 task 6). The catalog stores a reference; services read a secret with an
    authenticated, short-lived login and hold it in memory only. The server's own login to OpenBao is the one bootstrap secret.
-5. **Compute connects out.** The server never connects to a machine; a serverless provider endpoint is the one exception.
+5. **Compute connects out.** The server never connects to a machine.
 6. **Access is checked again** when a run starts and when its results are read.
 7. **SQL is one plain query** over tables named in full; reading files is refused.
 8. **Services form one line**: audit, orgs, workspaces, iam, catalogs, volumes, tables, compute, queries, lifecycle. Each uses only

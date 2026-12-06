@@ -118,5 +118,5 @@ a store with neither, and for the strictest data. DuckDB needs vended credential
 
 One R2 bucket, `loamz-data`, with one prefix per securable id. The server reads the bucket key and an issuer token from OpenBao at start
 (`LOAMZ_DATA_BUCKET_*_REF`, references into OpenBao). A run gets
-read-only credentials for exactly its tables' folders, valid for its time limit plus five minutes. A statement on serverless gets
-the same; a job's volume files go through the API with the job's own token. A folder store exists for tests only.
+read-only credentials for exactly its tables' folders, valid for its time limit plus five minutes; a job's volume files go through
+the API with the job's own token. A folder store exists for tests only.

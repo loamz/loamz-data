@@ -50,7 +50,7 @@ Status: **Built** is in the code today; **Planned** names its proposal and task 
 | id | requirement | status |
 |---|---|---|
 | C1 | Jobs run on machines that connect out; each run is in a gVisor sandbox. A workspace's admins attach its compute; compute belongs to one workspace. | Built |
-| C2 | Serverless SQL on a provider endpoint; an admin starts it, it stops when idle. | Built |
+| C2 | SQL on the organization's machines with the Polars Nanook engine. (Serverless SQL on a provider endpoint, Modal, was removed 6 Dec 2026.) | In progress (branch `task/data-nanook`) |
 | C3 | Sandboxes for agents: one per conversation thread, with its own workspace folder; data only through the query path. | Planned |
 | C4 | Active runs are capped per organization; several servers respect one cap. | Built |
 | C5 | SQL editor, saved queries and query history (Superset's SQL Lab, framed, with our compute picker). | Built |
