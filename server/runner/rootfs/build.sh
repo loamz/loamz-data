@@ -15,9 +15,8 @@ if [ "${1:-}" = "--serving" ]; then
   what="serving root filesystem"
 else
   dest=${1:-$HOME/.cache/loamz/rootfs}
-  duckdb=${DUCKDB_VERSION:-2.0.0}
   image=loamz-sandbox-rootfs
-  docker build --quiet -t "$image" --build-arg "DUCKDB_VERSION=$duckdb" "$here" >/dev/null
+  docker build --quiet -t "$image" "$here" >/dev/null
   needs=usr/local/bin/python3
   what="root filesystem"
 fi

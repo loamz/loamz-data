@@ -7,7 +7,7 @@ Needs the dev stack (deploy/dev; RustFS included), `cargo build --release -p loa
 
   REMOTE=ubuntu@host KEY=~/.ssh/key scripts/compute-smoke.py
       Runs the agent on that machine instead (as root, so gVisor holds each run to its memory and CPU limits). It connects out to
-      this server through an ssh reverse tunnel. Needs ~/loamz-compute/{loamz-runner,runsc,rootfs-duckdb} there (see CLAUDE.md).
+      this server through an ssh reverse tunnel. Needs ~/loamz-compute/{loamz-runner,runsc,rootfs} there (see CLAUDE.md).
 """
 import json, os, signal, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
@@ -114,7 +114,7 @@ try:
         subprocess.run(["ssh", "-i", key, "-o", "BatchMode=yes", remote, f"umask 077; cat > {home}/agent.secret"], input=t["secret"].encode(), check=True)
         agent_cmd = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-R", f"127.0.0.1:{API_PORT}:127.0.0.1:{API_PORT}", remote,
                      f"sudo env LOAMZ_DATA_URL=http://127.0.0.1:{API_PORT} LOAMZ_AGENT_SECRET_FILE={home}/agent.secret LOAMZ_RUNSC={home}/runsc "
-                     f"LOAMZ_ROOTFS={home}/rootfs-duckdb LOAMZ_WORK=/var/tmp/loamz-compute {home}/loamz-runner agent"]
+                     f"LOAMZ_ROOTFS={home}/rootfs LOAMZ_WORK=/var/tmp/loamz-compute {home}/loamz-runner agent"]
         procs.append(subprocess.Popen(agent_cmd, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     else:
         cache = os.path.expanduser("~/.cache/loamz")
