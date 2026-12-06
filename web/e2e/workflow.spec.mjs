@@ -380,15 +380,7 @@ conn.close()
     // Dialog should open
     await page.waitForSelector("[role='dialog']", { timeout: 10000 });
 
-    // Select Machine option if available
-    await page.waitForTimeout(600);
-    const machineOption = page.locator("[role='radio']").filter({ hasText: /machine/i }).first();
-    if (await machineOption.isVisible()) {
-      await machineOption.click();
-      await page.waitForTimeout(300);
-    }
-
-    const computeNameInput = page.getByPlaceholder("oracle").or(page.getByPlaceholder("warehouse")).or(page.locator("input[placeholder='oracle']")).first();
+    const computeNameInput = page.getByPlaceholder("oracle").first();
     await computeNameInput.waitFor({ state: "visible", timeout: 10000 });
     const computeName = `worker-${Date.now()}`;
     await computeNameInput.fill(computeName);

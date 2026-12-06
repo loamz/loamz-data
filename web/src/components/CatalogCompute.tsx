@@ -21,7 +21,7 @@ export function CatalogCompute({ ws, id }: { ws: string; id: string }) {
           <label key={c.id} className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm">
             <input type="checkbox" checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((p) => p !== c.id))} />
             <span className="font-medium">{c.name}</span>
-            <span className="text-xs text-muted">{c.kind === "serverless" ? "Serverless" : "Machine"}</span>
+            <span className="text-xs text-muted">Machine</span>
           </label>
         ))}
       </div>

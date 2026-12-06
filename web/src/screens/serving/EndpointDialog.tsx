@@ -56,8 +56,7 @@ export function EndpointDialog({ ws, open, onOpenChange, onDone, edit }: { ws: s
         setChoices({
           schemas: schemas.map((s) => ({ value: s.id, label: s.path || s.name })),
           models: models.map((m) => ({ value: m.path || m.name, label: m.path || m.name })),
-          // A serverless warehouse runs SQL only; an endpoint needs a machine of the workspace.
-          computes: computes.filter((c) => c.kind === "agent").map((c) => ({ value: c.name, label: c.name })),
+          computes: computes.map((c) => ({ value: c.name, label: c.name })),
           secrets: secrets.map((s) => s.name),
         });
       },
@@ -139,7 +138,7 @@ export function EndpointDialog({ ws, open, onOpenChange, onDone, edit }: { ws: s
               </Field>
             )}
           </div>
-          <Field label="Compute" hint="A machine of this workspace. Serverless SQL warehouses cannot serve a model.">
+          <Field label="Compute" hint="A machine of this workspace.">
             <Select aria-label="Compute" value={draft.compute || ANY} onValueChange={(v) => set({ compute: v === ANY ? "" : v })} options={computeOptions} />
           </Field>
           <div className="grid gap-3 sm:grid-cols-3">

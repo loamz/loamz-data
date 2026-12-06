@@ -15,7 +15,7 @@ import { centralOrigin } from "@/site";
 const quote = (n: string) => `"${n.replace(/"/g, '""')}"`;
 const scalar = (t: string | object) => typeof t === "string" && !/^(binary|fixed)/.test(t);
 
-/** The first rows of a table, read as soon as the tab opens (on the workspace's compute; a stopped warehouse starts, which takes a few seconds). */
+/** The first rows of a table, read as soon as the tab opens, on the workspace's compute. */
 export function SampleData({ ws, full }: { ws: string; full: string | null }) {
   const s = useStatement(ws);
   const result = s.run?.state === "succeeded" ? s.run.result : undefined;
@@ -26,8 +26,7 @@ export function SampleData({ ws, full }: { ws: string; full: string | null }) {
   const { start } = s;
   const { target, loaded, running } = compute;
   const [attaching, setAttaching] = useState(false);
-  // Read when the tab opens, and again when another compute is chosen: only on compute that is running. A stopped one is started
-  // by hand (Select compute), never by a read arriving.
+  // Read when the tab opens, and again when another compute is chosen: only on compute that is running.
   useEffect(() => {
     if (full && loaded && target && running) void start(`SELECT * FROM ${full} LIMIT 100`, 100, target);
   }, [full, start, target, loaded, running]);
@@ -36,9 +35,9 @@ export function SampleData({ ws, full }: { ws: string; full: string | null }) {
     return (
       <>
         <PageEmpty icon={Database} title="Sample data is not available without a running compute" action={<Button variant="secondary" onClick={() => setAttaching(true)}>Select compute</Button>}>
-          {compute.all.length === 0 ? "There is no compute yet. Create one on the Compute page." : target ? (compute.current?.starting ? `Starting ${compute.current.name}… the rows load when it is up.` : `${compute.current?.name ?? "The compute"} is stopped. Start it to read rows.`) : "Choose a compute, and start it if it is stopped."}
+          {compute.all.length === 0 ? "There is no compute yet. Create one on the Compute page." : target ? `${compute.current?.name ?? "The compute"} is offline: its agent is not answering.` : "Choose a compute."}
         </PageEmpty>
-        <AttachCompute ws={ws} compute={compute} open={attaching} onOpenChange={setAttaching} />
+        <AttachCompute compute={compute} open={attaching} onOpenChange={setAttaching} />
       </>
     );
   }
