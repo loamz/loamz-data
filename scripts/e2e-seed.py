@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Seeds a fresh server for the browser end-to-end test, through the real API, as ana (an account admin of acme):
-the account, the workspace Main, the catalog nyc with the schema main and the Iceberg table trips (300 rows, written the way any DuckDB
-client does it), and one compute target whose secret goes to <run dir>/agent.secret for the runner.
+the account, the workspace Main, the catalog nyc with the schema main and the Iceberg table trips (300 rows, written the way any Iceberg
+client does it: scripts/iceberg_seed.py, run by uv), and one compute target whose secret goes to <run dir>/agent.secret for the runner.
   scripts/e2e-seed.py http://127.0.0.1:PORT <run dir>
 Needs the dev containers up and deploy/dev/seed.py run (it signs in as ana from .dev/accounts.json)."""
 import json, os, subprocess, sys, urllib.error, urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-DUCK = os.path.expanduser("~/.cache/loamz/tools-venv/bin/python")
+SEED = ["uv", "run", "--quiet", "--script", os.path.join(ROOT, "scripts/iceberg_seed.py")]
 api, run_dir = sys.argv[1], sys.argv[2]
 
 
@@ -37,7 +37,7 @@ mk = lambda kind, parent, name: call("POST", f"{S}/securables", ana, {"kind": ki
 catalog = mk("catalog", "", "nyc")
 mk("schema", catalog, "main")
 rows = [[i, f"2025-03-{3 + i % 7:02d} {i % 24:02d}:{i % 60:02d}:00", round(1.0 + (i % 17) * 0.7, 2), round(5.0 + (i % 23) * 1.3, 2)] for i in range(300)]
-seed = subprocess.run([DUCK, os.path.join(ROOT, "scripts/iceberg_seed.py"), f"{api}{S}/iceberg", "nyc", "main.trips",
+seed = subprocess.run([*SEED, f"{api}{S}/iceberg", "nyc", "main.trips",
                        "trip_id BIGINT, pickup_ts VARCHAR, distance DOUBLE, fare DOUBLE"],
                       input=json.dumps(rows), text=True, capture_output=True, env={**os.environ, "LZ_TOKEN": ana})
 if seed.returncode:

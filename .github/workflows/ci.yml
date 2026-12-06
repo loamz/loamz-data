@@ -218,6 +218,9 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
@@ -239,8 +242,6 @@ jobs:
           pnpm exec playwright install --with-deps chromium
       - name: Seed sample data
         run: |
-          python3 -m venv ~/.cache/loamz/tools-venv
-          ~/.cache/loamz/tools-venv/bin/pip install duckdb==2.0.0
           # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
           setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
@@ -325,8 +326,6 @@ jobs:
           cargo build --release --locked -p loamz-data-server -p loamz-runner
       - name: Seed sample data
         run: |
-          python3 -m venv ~/.cache/loamz/tools-venv
-          ~/.cache/loamz/tools-venv/bin/pip install duckdb==2.0.0
           # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
           setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!

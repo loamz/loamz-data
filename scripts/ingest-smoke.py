@@ -162,7 +162,7 @@ def main() -> None:
             "LOAMZ_DATA_URL": api,
             "LOAMZ_AGENT_SECRET_FILE": secret_file,
             "LOAMZ_RUNSC": os.path.expanduser("~/.cache/loamz/runsc"),
-            "LOAMZ_ROOTFS": os.path.expanduser("~/.cache/loamz/rootfs"),
+            "LOAMZ_ROOTFS": os.path.expanduser(os.environ.get("LOAMZ_ROOTFS", "~/.cache/loamz/rootfs")),
             "LOAMZ_WORK": f"{work}/runner",
             "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace"),
             "LOAMZ_ROOTLESS": "1",
@@ -240,6 +240,25 @@ def main() -> None:
         rows = sql_run["result"]["rows"]
         assert rows == [[3, 40.0]], f"unexpected SQL rows: {rows}"
         print(f"   SQL read-back verified: rows={rows}")
+
+        print("5b. Ingesting again: append doubles the rows, merge on id puts back one row per id, replace swaps them...")
+        for mode, expected in (("append", [[6, 80.0]]), ("merge", [[3, 40.0]]), ("replace", [[3, 40.0]])):
+            body = {"connection": "pg_smoke", "source": {"tables": ["public.orders"]}, "target": "nyc.main.smoke_orders", "mode": mode}
+            if mode == "merge":
+                body["key"] = "id"
+            _, run = call(api, "POST", f"/api/v1/workspaces/{ws}/ingest", ana, body)
+            for _ in range(90):
+                _, cur = call(api, "GET", f"/api/v1/workspaces/{ws}/runs/{run['id']}", ana)
+                if cur["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
+                    break
+                time.sleep(1.0)
+            assert cur["state"] == "succeeded", f"{mode} ingest failed: {cur}"
+            _, sql_run = call(
+                api, "POST", f"/api/v1/workspaces/{ws}/sql/statements", ana,
+                {"sql": "SELECT count(*) AS n, sum(amount) AS total FROM nyc.main.smoke_orders", "wait_s": 30},
+            )
+            assert sql_run["state"] == "succeeded" and sql_run["result"]["rows"] == expected, f"{mode}: {sql_run}"
+            print(f"   {mode}: {sql_run['result']['rows']}")
 
         print("6. Verifying bob (without grant) gets 404 on connection and target...")
         st_conn, _ = call(api, "GET", f"/api/v1/workspaces/{ws}/connections/pg_smoke", bob, ok=(404,))

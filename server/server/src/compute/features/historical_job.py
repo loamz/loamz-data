@@ -5,7 +5,7 @@
 import json
 import os
 import sys
-from datetime import timedelta, timezone
+from datetime import timedelta
 
 os.environ.setdefault("HOME", "/tmp")
 os.environ["FEAST_USAGE"] = "False"
@@ -13,7 +13,7 @@ os.environ["FEAST_USAGE"] = "False"
 sys.path.insert(0, "/opt/feast")
 sys.path.insert(0, "/inputs/job")
 
-import duckdb  # noqa: E402
+import polars as pl  # noqa: E402
 from feast import Entity, FeatureStore, FeatureView, Field, FileSource, RepoConfig  # noqa: E402
 from feast.types import Bool, Float32, Float64, Int32, Int64, String  # noqa: E402
 from feast.value_type import ValueType  # noqa: E402
@@ -22,40 +22,30 @@ import loamz_doors  # noqa: E402
 SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
 FIELD = {"int32": Int32, "int64": Int64, "float32": Float32, "float64": Float64, "string": String, "bool": Bool}
 KEY = {"int32": ValueType.INT32, "int64": ValueType.INT64, "string": ValueType.STRING}
+TYPE = {"int32": pl.Int32, "int64": pl.Int64, "float32": pl.Float32, "float64": pl.Float64, "string": pl.String, "bool": pl.Boolean}
+AT = "__loamz_at"
 catalog, schema, table = SPEC["output"].split(".")
 
 
-def quote(name):
-    return '"' + name.replace('"', '""') + '"'
-
-
-def connect():
-    con = duckdb.connect(
-        ":memory:",
-        config={
-            "extension_directory": os.environ.get("DUCKDB_EXTENSIONS", "/opt/duckdb-extensions"),
-            "autoinstall_known_extensions": "false",
-            "autoload_known_extensions": "false",
-        },
-    )
-    con.execute("LOAD httpfs")
-    con.execute("LOAD iceberg")
-    con.execute("SET TimeZone = 'UTC'")
-    return con
-
-
-def scan(name):
+def read(name, columns=None):
+    """The rows of a source table the runner copied in, as a DataFrame: all its columns, or `columns` in that order."""
     folder = os.path.join("/inputs", name)
-    meta = os.path.join(folder, "loamz-table.json")
-    if not os.path.isfile(meta):
+    if not os.path.isfile(os.path.join(folder, "loamz-table.json")):
         sys.exit("a source table was not mounted")
-    version = json.load(open(meta))["metadata"].split("/")[-1].removesuffix(".metadata.json")
-    if "'" in folder or "'" in version:
-        sys.exit("a source table's name is not usable")
-    return f"iceberg_scan('{folder}', version = '{version}', allow_moved_paths = true)"
+    source = loamz_doors.table_copy(folder)
+    frame = pl.from_arrow((source.scan(selected_fields=tuple(columns)) if columns else source.scan()).to_arrow())
+    return frame.select(columns) if columns else frame
 
 
-reader = connect()
+def utc(column, dtype):
+    """A time column as a UTC timestamp: a time without a zone is taken to be UTC already."""
+    if isinstance(dtype, pl.Datetime):
+        return column.dt.replace_time_zone("UTC") if dtype.time_zone is None else column.dt.convert_time_zone("UTC")
+    if dtype == pl.Date:
+        return column.cast(pl.Datetime("us")).dt.replace_time_zone("UTC")
+    return column.cast(pl.String).str.to_datetime(time_unit="us", time_zone="UTC")
+
+
 os.makedirs("/workspace/feast", exist_ok=True)
 entities, views = {}, []
 for i, v in enumerate(SPEC["views"]):
@@ -63,26 +53,18 @@ for i, v in enumerate(SPEC["views"]):
     for e in v["entities"]:
         entities.setdefault(e["key"], Entity(name=e["key"], join_keys=[e["key"]], value_type=KEY[e["type"]]))
     path = f"/workspace/feast/view_{i}.parquet"
-    columns = [quote(e["key"]) for e in v["entities"]] + [quote(f["name"]) for f in v["features"]]
-    ts = quote(v["timestamp"])
-    not_null = " AND ".join([f"{ts} IS NOT NULL"] + [f"{quote(e['key'])} IS NOT NULL" for e in v["entities"]])
-    reader.execute(
-        f"COPY (SELECT {', '.join(columns)}, CAST({ts} AS TIMESTAMPTZ) AS {ts} FROM {scan(v['input'])} WHERE {not_null}) TO '{path}' (FORMAT parquet)"
-    )
+    keys, ts = [e["key"] for e in v["entities"]], v["timestamp"]
+    frame = read(v["input"], keys + [f["name"] for f in v["features"]] + [ts])
+    frame.filter([pl.col(c).is_not_null() for c in [ts, *keys]]).with_columns(utc(pl.col(ts), frame.schema[ts]).alias(ts)).write_parquet(path)
     views.append(
         FeatureView(
             name=v["name"],
             entities=[entities[e["key"]] for e in v["entities"]],
             schema=[Field(name=f["name"], dtype=FIELD[f["type"]]) for f in v["features"]],
-            source=FileSource(path=path, timestamp_field=v["timestamp"]),
+            source=FileSource(path=path, timestamp_field=ts),
             ttl=timedelta(hours=v["ttl_hours"]) if v["ttl_hours"] else timedelta(0),
         )
     )
-
-# Each view has its own set of keys. Ask Feast separately for each distinct (keys, time), then join its answer back to every training row.
-# Combining keys from different views in one request can collapse rows belonging to different entities in a view.
-ent = SPEC["entities"]
-at = f"CAST({quote(ent['timestamp'])} AS TIMESTAMPTZ)"
 
 store = FeatureStore(
     config=RepoConfig(
@@ -95,32 +77,27 @@ store = FeatureStore(
     )
 )
 store.apply(list(entities.values()) + views)
-catalog_endpoint, storage_endpoint = loamz_doors.start(SPEC["workspace"])
-writer = connect()
-writer.execute(
-    f"CREATE SECRET door (TYPE s3, KEY_ID 'door', SECRET 'door', ENDPOINT '{storage_endpoint}', URL_STYLE 'path', USE_SSL false, REGION 'auto')"
-)
-writer.execute(
-    f"ATTACH '{catalog}' AS lake (TYPE iceberg, ENDPOINT '{catalog_endpoint}', TOKEN 'door', ACCESS_DELEGATION_MODE 'none')"
-)
-features, joins = [], []
-types = {"int32": "INTEGER", "int64": "BIGINT", "float32": "FLOAT", "float64": "DOUBLE", "string": "VARCHAR", "bool": "BOOLEAN"}
-for i, v in enumerate(SPEC["views"]):
+
+# Each view has its own set of keys. Ask Feast separately for each distinct (keys, time), then join its answer back to every training row.
+# Combining keys from different views in one request can collapse rows belonging to different entities in a view.
+ent = SPEC["entities"]
+training = read(ent["input"])
+rows = training.with_columns(utc(pl.col(ent["timestamp"]), training.schema[ent["timestamp"]]).alias(AT))
+for v in SPEC["views"]:
     keys = [e["key"] for e in v["entities"]]
-    asked = " AND ".join([f"{quote(ent['timestamp'])} IS NOT NULL"] + [f"{quote(k)} IS NOT NULL" for k in keys])
-    entity_df = reader.execute(
-        f"SELECT DISTINCT {', '.join(quote(k) for k in keys)}, {at} AS event_timestamp FROM {scan(ent['input'])} WHERE {asked}"
-    ).fetchdf()
-    alias = f"j{i}"
-    if len(entity_df):
-        refs = [f"{v['name']}:{f['name']}" for f in v["features"]]
-        result = store.get_historical_features(entity_df=entity_df, features=refs, full_feature_names=True).to_df()
-        writer.register(alias, result)
-        on = " AND ".join([f"e.{quote(k)} = {alias}.{quote(k)}" for k in keys] + [f"CAST(e.{quote(ent['timestamp'])} AS TIMESTAMPTZ) = {alias}.event_timestamp"])
-        joins.append(f"LEFT JOIN {alias} ON {on}")
-    for f in v["features"]:
-        name = quote(f"{v['name']}__{f['name']}")
-        features.append(f"{alias}.{name}" if len(entity_df) else f"CAST(NULL AS {types[f['type']]}) AS {name}")
-rows = f"SELECT e.*, {', '.join(features)} FROM {scan(ent['input'])} e {' '.join(joins)}"
-written = writer.execute(f'CREATE TABLE lake."{schema}"."{table}" AS {rows}').fetchone()[0]
+    names = [f"{v['name']}__{f['name']}" for f in v["features"]]
+    types = [TYPE[f["type"]] for f in v["features"]]
+    asked = rows.filter([pl.col(c).is_not_null() for c in [AT, *keys]]).select(*keys, pl.col(AT).alias("event_timestamp")).unique()
+    if not asked.height:
+        rows = rows.with_columns(pl.lit(None, dtype).alias(name) for name, dtype in zip(names, types))
+        continue
+    refs = [f"{v['name']}:{f['name']}" for f in v["features"]]
+    answer = pl.from_pandas(store.get_historical_features(entity_df=asked.to_pandas(), features=refs, full_feature_names=True).to_df())
+    answer = answer.select(
+        *(pl.col(k).cast(rows.schema[k]) for k in keys),
+        pl.col("event_timestamp").cast(pl.Datetime("us", "UTC")).alias(AT),
+        *(pl.col(name).cast(dtype) for name, dtype in zip(names, types)),
+    )
+    rows = rows.join(answer, on=[*keys, AT], how="left")
+written = loamz_doors.Lake(SPEC["workspace"], catalog).create(f"{schema}.{table}", rows.drop(AT))
 print(json.dumps({"rows": written, "table": SPEC["output"]}))

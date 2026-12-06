@@ -34,7 +34,7 @@ os.makedirs(work + "/bao", exist_ok=True)
 open(work + "/bao/token", "w").write("loamz-dev-only")
 urllib.request.urlopen(urllib.request.Request(BAO + "/v1/secret/data/loamz-data/bucket", data=json.dumps({"data": {"key_id": "loamz-dev", "secret": "loamz-dev-only"}}).encode(),
                                               headers={"X-Vault-Token": "loamz-dev-only"}, method="POST")).read()
-DUCK = os.path.expanduser("~/.cache/loamz/tools-venv/bin/python")
+SEED = ["uv", "run", "--quiet", "--script", os.path.join(ROOT, "scripts/iceberg_seed.py")]
 
 
 def token(who):
@@ -97,13 +97,13 @@ try:
     mk = lambda kind, parent, name: call("POST", f"{S}/securables", ana, {"kind": kind, "parent_id": parent, "name": name})[1]["id"]
     cat = mk("catalog", "", "shop"); sch = mk("schema", cat, "main")
     out = mk("volume", sch, "results")
-    seed = subprocess.run([DUCK, os.path.join(ROOT, "scripts/iceberg_seed.py"), API + S + "/iceberg", "shop", "main.orders", "order_id BIGINT, region VARCHAR, amount BIGINT"],
+    seed = subprocess.run([*SEED, API + S + "/iceberg", "shop", "main.orders", "order_id BIGINT, region VARCHAR, amount BIGINT"],
                           input=json.dumps([[1, "north", 120], [2, "south", 80], [3, "north", 200], [4, "east", 50], [5, "south", 300]]), text=True, capture_output=True,
                           env={**os.environ, "LZ_TOKEN": ana})
     if seed.returncode:
         sys.exit("seeding failed: " + seed.stderr[-400:])
     orders = next(i["id"] for i in call("GET", f"{S}/securables?parent_id={sch}", ana)[1]["items"] if i["name"] == "orders")
-    step("an Iceberg table of 5 rows was made and filled through the catalog, as any DuckDB client would (its files are in the RustFS bucket)")
+    step("an Iceberg table of 5 rows was made and filled through the catalog, as any Iceberg client would (its files are in the RustFS bucket)")
 
     _, t = call("POST", f"{S}/compute/targets", ana, {"name": "this-machine", "max_memory_mb": 2048, "max_cpu_millis": 1000})
     secret = f"{work}/agent.secret"
@@ -118,7 +118,7 @@ try:
         procs.append(subprocess.Popen(agent_cmd, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     else:
         cache = os.path.expanduser("~/.cache/loamz")
-        aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": secret, "LOAMZ_RUNSC": f"{cache}/runsc", "LOAMZ_ROOTFS": f"{cache}/rootfs",
+        aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": secret, "LOAMZ_RUNSC": f"{cache}/runsc", "LOAMZ_ROOTFS": os.environ.get("LOAMZ_ROOTFS", f"{cache}/rootfs"),
                 "LOAMZ_WORK": f"{work}/agent", "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace")}
         procs.append(subprocess.Popen([os.path.join(ROOT, BIN_DIR, "loamz-runner"), "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(150):
@@ -154,7 +154,18 @@ try:
     _, r3 = call("POST", f"{S}/sql/statements", ana, {"sql": "SELECT nope FROM shop.main.orders", "wait_s": 60})
     step(f"a mistake in the SQL is an answer, not a crash: {r3['state']}: {r3['error'][:80]}")
 
-    job = "import duckdb, json\nc=duckdb.connect(config={'extension_directory':'/opt/duckdb-extensions','autoinstall_known_extensions':'false','autoload_known_extensions':'false'})\nc.execute('LOAD iceberg')\nv=json.load(open('/inputs/orders/loamz-table.json'))['metadata'].split('/')[-1].removesuffix('.metadata.json')\nrows,total=c.sql(f\"select count(*), sum(amount) from iceberg_scan('/inputs/orders', version='{v}', allow_moved_paths=true)\").fetchall()[0]\nopen('/workspace/summary.json','w').write(json.dumps({'rows':rows,'total':int(total)}))\nprint('rows', rows)\ntry:\n    import socket; socket.create_connection(('1.1.1.1',53),timeout=2); print('NETWORK')\nexcept OSError: print('no network')\n"
+    # A table input is the table's whole folder: its metadata names files by their address in the bucket, so a link makes that address
+    # the folder, and PyIceberg reads the current snapshot from the copy.
+    job = (
+        "import json, os, socket, tempfile\nimport polars as pl, pyarrow.fs as pafs\nfrom pyiceberg.table import StaticTable\n"
+        "t = StaticTable.from_metadata('/inputs/orders/' + json.load(open('/inputs/orders/loamz-table.json'))['metadata'])\n"
+        "root = tempfile.mkdtemp(); link = os.path.join(root, t.metadata.location.split('://', 1)[1].strip('/'))\n"
+        "os.makedirs(os.path.dirname(link)); os.symlink('/inputs/orders', link)\n"
+        "t.io.fs_by_scheme = lambda scheme, netloc: pafs.SubTreeFileSystem(root, pafs.LocalFileSystem())\n"
+        "df = pl.from_arrow(t.scan().to_arrow())\n"
+        "open('/workspace/summary.json', 'w').write(json.dumps({'rows': df.height, 'total': int(df['amount'].sum())}))\nprint('rows', df.height)\n"
+        "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=2); print('NETWORK')\nexcept OSError: print('no network')\n"
+    )
     _, j = call("POST", f"{S}/runs", ana, {"script": job, "inputs": [orders], "output": out, "timeout_s": 90})
     for _ in range(300):
         time.sleep(0.5)
@@ -305,13 +316,12 @@ try:
         f"p = loamz.path('agent_files', '{kept['path']}')\n"
         "n = pl.scan_parquet(p).select(pl.len()).collect().item()\n"
         "few = pl.scan_parquet(p).filter(pl.col('order_id') < 3).select(pl.len()).collect().item()\n"
-        "m = loamz.duckdb().execute(f\"SELECT count(*) FROM read_parquet('{p}')\").fetchone()[0]\n"
         "local = loamz.fetch('agent_files', '" + kept['path'] + "')\n"
         "# the sandbox may only read: a write and another volume's folder are refused, and no real key is in reach\n"
         "req = urllib.request.Request('http://' + loamz.endpoint() + '/loamz-data/' + p.split('/', 3)[3] + '.x', data=b'x', method='PUT')\n"
         "try:\n    urllib.request.urlopen(req); put = 200\nexcept urllib.error.HTTPError as e:\n    put = e.code\n"
         "try:\n    urllib.request.urlopen('http://' + loamz.endpoint() + '/loamz-data/elsewhere/x'); other = 200\nexcept urllib.error.HTTPError as e:\n    other = e.code\n"
-        "print(json.dumps({'rows': n, 'filtered': few, 'duckdb': m, 'fetched_bytes': os.path.getsize(local), 'put': put, 'other': other, 'keys': [v for k, v in os.environ.items() if 'loamz-dev' in v]}))\n"
+        "print(json.dumps({'rows': n, 'filtered': few, 'fetched_bytes': os.path.getsize(local), 'put': put, 'other': other, 'keys': [v for k, v in os.environ.items() if 'loamz-dev' in v]}))\n"
     )
     for attempt in (1, 2):
         _, rj = call("POST", f"{S}/runs", ana, {"script": reader, "reads": [home], "output": out, "timeout_s": 120})
@@ -320,8 +330,8 @@ try:
             print(open(f"{work}/agent.log").read()[-1500:])
             sys.exit("the job that reads the volume in place failed: " + rr["error"] + " | " + rr["stderr"][-900:])
         seen = json.loads(rr["stdout"].strip().splitlines()[-1])
-        assert seen["rows"] == seen["duckdb"] == 5 ** 6 and seen["filtered"] == 2 * 5 ** 5 and seen["put"] == 403 and seen["other"] == 403 and seen["keys"] == [], seen
-        step(f"a job read the saved result in place through the broker (Polars, DuckDB and a one-file fetch), run {attempt}: {seen['rows']} rows, a write is refused ({seen['put']}), another folder is refused ({seen['other']}), no key in its environment")
+        assert seen["rows"] == 5 ** 6 and seen["filtered"] == 2 * 5 ** 5 and seen["put"] == 403 and seen["other"] == 403 and seen["keys"] == [], seen
+        step(f"a job read the saved result in place through the broker (Polars and a one-file fetch), run {attempt}: {seen['rows']} rows, a write is refused ({seen['put']}), another folder is refused ({seen['other']}), no key in its environment")
     served = [l for l in open(f"{work}/agent.log").read().splitlines() if "storage broker for a job" in l]
     step("broker traffic per run: " + " | ".join(l.split("served_bytes")[1].split(" storage")[0].strip()[:60] for l in served[-2:]))
 
@@ -566,10 +576,11 @@ try:
     _, cnt4 = call("POST", f"{S}/sql/statements", ana, {"sql": "SELECT count(*) FROM cust.main.people", "wait_s": 60})
     assert cnt4["state"] == "succeeded" and cnt4["result"]["rows"] == [[4]], cnt4
     step(f"a table on the customer's location was written through its credential and read back: {cnt4['result']['rows']}")
-    listing = subprocess.run([DUCK, "-c", "import duckdb; c=duckdb.connect(); c.execute('INSTALL httpfs'); c.execute('LOAD httpfs'); "
-                              f"c.execute(\"CREATE SECRET (TYPE s3, KEY_ID 'loamz-dev', SECRET 'loamz-dev-only', ENDPOINT '127.0.0.1:9000', URL_STYLE 'path', USE_SSL false)\"); "
-                              f"print(c.execute(\"SELECT count(*) FROM glob('s3://loamz-data/{folder}/**')\").fetchone()[0])"], capture_output=True, text=True)
-    step(f"and its files are under the location's own folder {folder}/ in the bucket: {listing.stdout.strip() or listing.stderr[-160:]} files")
+    import pyarrow.fs as pafs
+    bucket = pafs.S3FileSystem(endpoint_override="127.0.0.1:9000", scheme="http", access_key="loamz-dev", secret_key="loamz-dev-only", region="us-east-1")
+    found = [f for f in bucket.get_file_info(pafs.FileSelector(f"loamz-data/{folder}", recursive=True)) if f.type == pafs.FileType.File]
+    assert found, f"nothing under {folder}/"
+    step(f"and its files are under the location's own folder {folder}/ in the bucket: {len(found)} files")
 
     # The doors refuse what the run did not declare, from inside the sandbox.
     probe = (

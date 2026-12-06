@@ -1,260 +1,121 @@
-# Runs as a job with one declared table write. Catalog commits and object deletes go through the two write-lease doors.
+# Compacts a table or expires its old snapshots. Runs as a job with one declared table write: it reaches the catalog and storage only
+# through the two doors of its lease (loamz_doors). Polars reads and writes the rows; PyIceberg plans and commits. Nothing here comes
+# from the person except the values in SPEC, which the server has checked.
 import hashlib
 import json
-import os
 import sys
 import time
 import urllib.parse
-import urllib.request
-
-def row_checksum(con, source, params=None):
-    digest = hashlib.sha256()
-    query = f"SELECT * FROM {source} ORDER BY ALL"
-    cursor = con.execute(query) if params is None else con.execute(query, params)
-    count = 0
-    while rows := cursor.fetchmany(1024):
-        for row in rows:
-            data = json.dumps(row, sort_keys=True, separators=(",", ":"), default=str).encode()
-            digest.update(len(data).to_bytes(8, "big"))
-            digest.update(data)
-            count += 1
-    return count, digest.hexdigest()
 
 
-def data_files(con, location):
-    return {
-        row[0]
-        for row in con.execute(
-            "SELECT file FROM glob(?)", [location.rstrip("/") + "/data/**/*.parquet"]
-        ).fetchall()
-    }
+def checksum(frame):
+    """The number of rows and a digest of them that does not depend on their order."""
+    hashes = frame.hash_rows(seed=0).sort()
+    return frame.height, hashlib.sha256(hashes.to_numpy().tobytes()).hexdigest()
 
 
-def compact(con, table):
-    con.execute("BEGIN TRANSACTION")
-    try:
-        before = row_checksum(con, table)
-        metadata = json.loads(
-            con.execute(
-                f"SELECT to_json(metadata) FROM iceberg_load_table_response({table})"
-            ).fetchone()[0]
-        )
-        before_files = data_files(con, metadata["location"])
-        rewrite = con.execute(
-            f"CALL iceberg_rewrite_data_files('{table}', min_input_files => 2)"
-        )
-        result = rewrite.fetchone()
-        columns = [column[0] for column in rewrite.description]
-        expected = {"rewritten_data_files", "added_data_files", "rewritten_bytes"}
-        if result is None or not expected.issubset(columns):
-            raise RuntimeError(f"compaction returned unexpected results: {columns}, {result}")
-        stats = dict(zip(columns, result))
-        if stats["rewritten_data_files"] == 0:
-            con.execute("ROLLBACK")
-            return before, stats
-        after_files = data_files(con, metadata["location"])
-        rewritten_files = sorted(after_files - before_files)
-        if len(rewritten_files) != stats["added_data_files"]:
-            raise RuntimeError(
-                "compaction created an unexpected number of data files: "
-                f"expected {stats['added_data_files']}, found {len(rewritten_files)}"
-            )
-        after = row_checksum(con, "read_parquet(?)", [rewritten_files])
-        if before != after:
-            raise RuntimeError(
-                f"compaction changed the table: count {before[0]} to {after[0]}, "
-                f"checksum {before[1]} to {after[1]}"
-            )
-        con.execute("COMMIT")
+def compact(lake, table):
+    """Rewrites the table's data files as one, if it has two or more, in one commit that removes exactly the files it read: a commit that
+    lands in between keeps its own files. The rows are checked to be the same before anything is committed."""
+    import polars as pl
+
+    if table.spec().fields:
+        sys.exit("compaction of a partitioned table is not supported yet")
+    tasks = list(table.scan().plan_files()) if table.current_snapshot() else []
+    if any(task.delete_files for task in tasks):
+        sys.exit("this table keeps deleted rows in delete files, which compaction does not rewrite yet")
+    old = [task.file for task in tasks]
+    frame = lake.scan(table).collect()
+    before = checksum(frame)
+    stats = {"files_rewritten": 0, "files_added": 0, "bytes_rewritten": 0}
+    if len(old) < 2:
         return before, stats
-    except Exception as error:
-        try:
-            con.execute("ROLLBACK")
-        except Exception as rollback_error:
-            raise RuntimeError(f"{error}; transaction rollback also failed: {rollback_error}") from error
-        raise
+    new = lake.write(table.metadata, frame)
+    after = checksum(pl.read_parquet(new.file_path, storage_options=lake.files))
+    if before != after:
+        table.io.delete(new.file_path)
+        raise RuntimeError(f"compaction changed the table: count {before[0]} to {after[0]}, checksum {before[1]} to {after[1]}")
+    with table.transaction() as transaction, transaction.update_snapshot().overwrite() as rewrite:
+        for data_file in old:
+            rewrite.delete_data_file(data_file)
+        rewrite.append_data_file(new)
+    stats = {
+        "files_rewritten": len(old),
+        "files_added": 1,
+        "bytes_rewritten": sum(data_file.file_size_in_bytes for data_file in old),
+    }
+    return before, stats
 
 
 def paths_to_delete(expired_paths, live_paths):
     return sorted(set(expired_paths) - set(live_paths))
 
 
-def object_key(path, bucket, prefix):
-    if path.startswith("s3://"):
-        parsed = urllib.parse.urlsplit(path)
-        if parsed.netloc != bucket:
-            raise RuntimeError("an Iceberg file is outside the table's bucket")
-        key = urllib.parse.unquote(parsed.path).lstrip("/")
-    else:
-        relative = path.lstrip("/")
-        key = relative if relative.startswith(prefix + "/") else prefix + "/" + relative
-    if not key.startswith(prefix + "/") or any(part in (".", "..") for part in key.split("/")):
+def inside(path, location):
+    """`path` if it is a file of the table at `location`; nothing outside the table's own folder is ever deleted."""
+    root, parsed = urllib.parse.urlsplit(location.rstrip("/")), urllib.parse.urlsplit(path)
+    parts = urllib.parse.unquote(parsed.path).split("/")
+    if (
+        (parsed.scheme, parsed.netloc) != (root.scheme, root.netloc)
+        or not parsed.path.startswith(root.path + "/")
+        or any(part in (".", "..") for part in parts)
+    ):
         raise RuntimeError("an Iceberg file is outside the table's folder")
-    return key
+    return path
 
 
-def snapshot_files(con, table, snapshot, bucket, prefix):
-    snapshot_id = int(snapshot["snapshot-id"])
-    paths = set()
-    manifest_list = snapshot.get("manifest-list")
-    if manifest_list:
-        paths.add(object_key(manifest_list, bucket, prefix))
-    query = f"SELECT file_path FROM iceberg_files({table}, snapshot_from_id => {snapshot_id})"
-    for row in con.execute(query).fetchall():
-        paths.add(object_key(row[0], bucket, prefix))
-
-    manifests = f"iceberg_manifests({table}, snapshot_from_id => {snapshot_id})"
-    columns = [
-        column[0]
-        for column in con.execute(f"SELECT * FROM {manifests} LIMIT 0").description
-    ]
-    if "path" not in columns:
-        raise RuntimeError(f"iceberg_manifests returned no path column: {columns}")
-    for row in con.execute(f"SELECT path FROM {manifests}").fetchall():
-        paths.add(object_key(row[0], bucket, prefix))
+def snapshot_files(io, snapshot):
+    """Every file a snapshot reaches: its manifest list, its manifests, and the data and delete files they name."""
+    paths = {snapshot.manifest_list}
+    for manifest in snapshot.manifests(io):
+        paths.add(manifest.manifest_path)
+        for entry in manifest.fetch_manifest_entry(io, discard_deleted=False):
+            paths.add(entry.data_file.file_path)
     return paths
 
 
-def send_expiry(catalog_endpoint, catalog, schema, table, metadata, snapshot_ids):
-    import loamz_doors
+def expire(lake, table, older_than):
+    """Removes the snapshots older than `older_than` seconds that no branch or tag points at, then deletes the files only they reached.
+    The commit holds only if the table has not changed since it was read."""
+    from pyiceberg.table.update import AssertRefSnapshotId, AssertTableUUID, RemoveSnapshotsUpdate
 
-    path = (
-        f"{catalog_endpoint}/v1/{urllib.parse.quote(catalog)}/namespaces/"
-        f"{urllib.parse.quote(schema)}/tables/{urllib.parse.quote(table)}"
-    )
-    requirements = [
-        {"type": "assert-table-uuid", "uuid": metadata["table-uuid"]},
-        {
-            "type": "assert-ref-snapshot-id",
-            "ref": "main",
-            "snapshot-id": metadata.get("refs", {}).get("main", {}).get("snapshot-id"),
-        },
-    ]
-    body = json.dumps(
-        {
-            "requirements": requirements,
-            "updates": [{"action": "remove-snapshots", "snapshot-ids": snapshot_ids}],
-        }
-    ).encode()
-    request = urllib.request.Request(
-        path, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        response.read()
-
-
-def expire(con, table, catalog, schema, name, workspace, catalog_endpoint, storage, older_than):
-    _, raw = con.execute(
-        f"SELECT metadata_location, to_json(metadata) "
-        f"FROM iceberg_load_table_response({table})"
-    ).fetchone()
-    metadata = json.loads(raw)
-    snapshots = metadata.get("snapshots", [])
-    current = metadata.get("current-snapshot-id")
-    refs = {
-        int(ref["snapshot-id"])
-        for ref in metadata.get("refs", {}).values()
-        if ref.get("snapshot-id") is not None
-    }
+    metadata = table.metadata
     cutoff = time.time_ns() // 1_000_000 - older_than * 1000
-    keep = []
-    remove = []
-    for snapshot in snapshots:
-        snapshot_id = int(snapshot["snapshot-id"])
-        at = snapshot.get("timestamp-ms")
-        if (
-            snapshot_id == current
-            or snapshot_id in refs
-            or at is None
-            or int(at) >= cutoff
-        ):
-            keep.append(snapshot)
-        else:
-            remove.append(snapshot)
+    protected = {ref.snapshot_id for ref in metadata.refs.values()} | {metadata.current_snapshot_id}
+    remove = [s for s in metadata.snapshots if s.snapshot_id not in protected and s.timestamp_ms < cutoff]
     if not remove:
         return 0
-
-    location = urllib.parse.urlsplit(metadata["location"])
-    if location.scheme != "s3" or not location.netloc or not location.path:
-        raise RuntimeError("the table is not stored in the configured object store")
-    bucket = location.netloc
-    prefix = urllib.parse.unquote(location.path).strip("/")
-    expired_paths = set()
-    for snapshot in remove:
-        expired_paths.update(snapshot_files(con, table, snapshot, bucket, prefix))
-    live_paths = set()
-    for snapshot in keep:
-        live_paths.update(snapshot_files(con, table, snapshot, bucket, prefix))
-
-    send_expiry(
-        catalog_endpoint,
-        catalog,
-        schema,
-        name,
-        metadata,
-        [int(snapshot["snapshot-id"]) for snapshot in remove],
+    removed = {s.snapshot_id for s in remove}
+    keep = [s for s in metadata.snapshots if s.snapshot_id not in removed]
+    expired = set().union(*(snapshot_files(table.io, s) for s in remove))
+    live = set().union(*(snapshot_files(table.io, s) for s in keep))
+    main = metadata.refs.get("main")
+    lake.catalog.commit_table(
+        table,
+        (
+            AssertTableUUID(uuid=metadata.table_uuid),
+            AssertRefSnapshotId(ref="main", snapshot_id=main.snapshot_id if main else None),
+        ),
+        (RemoveSnapshotsUpdate(snapshot_ids=sorted(removed)),),
     )
-
-    for key in paths_to_delete(expired_paths, live_paths):
-        url = f"http://{storage}/{urllib.parse.quote(bucket, safe='')}/{urllib.parse.quote(key, safe='/')}"
-        request = urllib.request.Request(url, method="DELETE")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            response.read()
+    for path in paths_to_delete(expired, live):
+        table.io.delete(inside(path, metadata.location))
     return len(remove)
 
 
 def main():
     spec = json.loads(bytes.fromhex("__SPEC__").decode())
     catalog, schema, name = spec["target"].split(".")
-    table = f'lake."{schema}"."{name}"'
     sys.path.insert(0, "/inputs/job")
-    import duckdb
     import loamz_doors
 
-    catalog_endpoint, storage_endpoint = loamz_doors.start(spec["workspace"])
-    con = duckdb.connect(
-        ":memory:",
-        config={
-            "extension_directory": os.environ.get("DUCKDB_EXTENSIONS", "/opt/duckdb-extensions"),
-            "autoinstall_known_extensions": "false",
-            "autoload_known_extensions": "false",
-        },
-    )
-    con.execute("LOAD httpfs")
-    con.execute("LOAD iceberg")
-    con.execute(
-        f"CREATE SECRET door (TYPE s3, KEY_ID 'door', SECRET 'door', ENDPOINT '{storage_endpoint}', URL_STYLE 'path', USE_SSL false, REGION 'auto')"
-    )
-    con.execute(
-        f"ATTACH '{catalog}' AS lake (TYPE iceberg, ENDPOINT '{catalog_endpoint}', TOKEN 'door', ACCESS_DELEGATION_MODE 'none')"
-    )
-
+    lake = loamz_doors.Lake(spec["workspace"], catalog)
+    table = lake.catalog.load_table(f"{schema}.{name}")
     if spec["action"] == "compact":
-        (rows, checksum), stats = compact(con, table)
-        print(
-            json.dumps(
-                {
-                    "action": "compact",
-                    "rows": rows,
-                    "checksum": checksum,
-                    "files_rewritten": stats["rewritten_data_files"],
-                    "files_added": stats["added_data_files"],
-                    "bytes_rewritten": stats["rewritten_bytes"],
-                }
-            )
-        )
+        (rows, digest), stats = compact(lake, table)
+        print(json.dumps({"action": "compact", "rows": rows, "checksum": digest, **stats}))
     else:
-        removed = expire(
-            con,
-            table,
-            catalog,
-            schema,
-            name,
-            spec["workspace"],
-            catalog_endpoint,
-            storage_endpoint,
-            spec["older_than"],
-        )
+        removed = expire(lake, table, spec["older_than"])
         print(json.dumps({"action": "expire", "snapshots_removed": removed}))
 
 

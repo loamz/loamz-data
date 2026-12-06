@@ -20,11 +20,11 @@ Frequent write and append operations create many small Parquet files and deep sn
 - **Fixed Server Script**: Maintenance runs a deterministic, server-generated script (`maintenance_job.py`). Callers cannot supply custom Python or arbitrary SQL statements.
 
 ### Compaction Verification
-Compaction runs inside an explicit transaction:
-1. DuckDB rewrites fragmented Parquet files using `iceberg_rewrite_data_files`.
-2. Before committing, the worker verifies that the **total row count** and an **order-independent content checksum** of all rows match the original table exactly.
-3. If row counts differ or any byte checksum mismatches, the transaction is rolled back immediately and no new snapshot is published.
-4. If another writer committed to the table during compaction, the catalog's compare-and-set detects the conflict and rolls back safely.
+Compaction is one commit:
+1. Polars reads the table's current rows and writes them as one Parquet file; nothing points at it yet.
+2. Before committing, the worker verifies that the **total row count** and an **order-independent content checksum** of the new file match the table exactly.
+3. If they differ, the new file is deleted and no new snapshot is published.
+4. The commit (PyIceberg, an `overwrite` snapshot) removes exactly the files that were read and adds the new one, so rows another writer appended in between are kept. Tables with partitions or delete files are not compacted yet.
 
 ### Safe Snapshot Expiry
 Snapshot expiry follows a two-stage commit-first model:
