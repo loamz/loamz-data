@@ -14,7 +14,7 @@ os.environ["FEAST_USAGE"] = "False"
 sys.path.insert(0, "/opt/feast")
 sys.path.insert(0, "/inputs/job")
 
-import duckdb  # noqa: E402
+import polars as pl  # noqa: E402
 import psycopg2  # noqa: E402
 from psycopg2.extras import execute_values  # noqa: E402
 from feast import Entity, FeatureStore, FeatureView, Field, FileSource, RepoConfig  # noqa: E402
@@ -101,40 +101,30 @@ def table_folder(name):
     return folder
 
 
-def quote(name):
-    return '"' + name.replace('"', '""') + '"'
+def utc(column, dtype):
+    """A time column as a UTC timestamp: a time without a zone is taken to be UTC already."""
+    if isinstance(dtype, pl.Datetime):
+        return column.dt.replace_time_zone("UTC") if dtype.time_zone is None else column.dt.convert_time_zone("UTC")
+    if dtype == pl.Date:
+        return column.cast(pl.Datetime("us")).dt.replace_time_zone("UTC")
+    return column.cast(pl.String).str.to_datetime(time_unit="us", time_zone="UTC")
 
 
 def export_source(folder, path):
     """Copies the columns the view needs from the source table into one Parquet file, with the timestamp as UTC."""
-    con = duckdb.connect(
-        ":memory:",
-        config={
-            "extension_directory": os.environ.get("DUCKDB_EXTENSIONS", "/opt/duckdb-extensions"),
-            "autoinstall_known_extensions": "false",
-            "autoload_known_extensions": "false",
-        },
-    )
-    con.execute("LOAD iceberg")
-    con.execute("SET TimeZone = 'UTC'")
-    version = json.load(open(os.path.join(folder, "loamz-table.json")))["metadata"].split("/")[-1].removesuffix(".metadata.json")
-    if "'" in folder or "'" in version:
-        sys.exit("the source table's name is not usable")
-    columns = [quote(e["key"]) for e in VIEW["entities"]] + [quote(f["name"]) for f in VIEW["features"]]
-    ts = quote(VIEW["timestamp"])
-    lower = SPEC["start_ms"]
-    upper = SPEC["end_ms"]
-    where = [f"{ts} IS NOT NULL"] + [f"{quote(e['key'])} IS NOT NULL" for e in VIEW["entities"]]
-    if lower is not None:
-        where.append(f"CAST({ts} AS TIMESTAMPTZ) >= epoch_ms({int(lower)})")
-    if upper is not None:
-        where.append(f"CAST({ts} AS TIMESTAMPTZ) < epoch_ms({int(upper)})")
-    scan = f"iceberg_scan('{folder}', version = '{version}', allow_moved_paths = true)"
-    con.execute(
-        f"COPY (SELECT {', '.join(columns)}, CAST({ts} AS TIMESTAMPTZ) AS {ts} FROM {scan} WHERE {' AND '.join(where)}) "
-        f"TO '{path}' (FORMAT parquet)"
-    )
-    return con.execute("SELECT count(*) FROM read_parquet(?)", [path]).fetchone()[0]
+    keys = [e["key"] for e in VIEW["entities"]]
+    ts = VIEW["timestamp"]
+    columns = keys + [f["name"] for f in VIEW["features"]] + [ts]
+    frame = pl.from_arrow(loamz_doors.table_copy(folder).scan(selected_fields=tuple(columns)).to_arrow()).select(columns)
+    stamp = utc(pl.col(ts), frame.schema[ts])
+    wanted = [pl.col(c).is_not_null() for c in [ts, *keys]]
+    if SPEC["start_ms"] is not None:
+        wanted.append(stamp >= datetime.fromtimestamp(SPEC["start_ms"] / 1000, UTC))
+    if SPEC["end_ms"] is not None:
+        wanted.append(stamp < datetime.fromtimestamp(SPEC["end_ms"] / 1000, UTC))
+    frame = frame.filter(wanted).with_columns(stamp.alias(ts))
+    frame.write_parquet(path)
+    return frame.height
 
 
 os.makedirs("/workspace/feast", exist_ok=True)
