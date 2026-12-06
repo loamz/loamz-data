@@ -52,9 +52,9 @@ call("PUT", f"{S}/securables/{nyc_main}/grants", ana, {"principal": f"user:{bob_
 # One more day of trips, as a file someone dropped into a volume (the columns of nyc.main.trips).
 rows = "\n".join(f"{1000 + i},2025-03-10 {i % 24:02d}:{(i * 7) % 60:02d}:00,{round(1.0 + (i % 17) * 0.7, 1)},{round(5.0 + (i % 23) * 1.3, 1)}" for i in range(200))
 call("PUT", f"{S}/volumes/{uploads}/files/trips_2025-03-10.csv", ana, raw=("trip_id,pickup_ts,distance,fare\n" + rows + "\n").encode())
-call("PUT", f"{S}/volumes/{uploads}/files/summary.py", ana, raw=b"import duckdb\nprint(duckdb.sql(\"select 42 as answer\").fetchall())\n")
+call("PUT", f"{S}/volumes/{uploads}/files/summary.py", ana, raw=b"import polars as pl\nprint(pl.DataFrame({'answer': [42]}))\n")
 call("PUT", f"{S}/volumes/{uploads}/files/busiest_hours.sql", ana, raw=b"SELECT hour(CAST(pickup_ts AS TIMESTAMP)) AS hour, count(*) AS trips FROM nyc.main.trips GROUP BY 1 ORDER BY trips DESC LIMIT 5;\n")
-call("PUT", f"{S}/volumes/{uploads}/files/broken.py", ana, raw=b"import duckdb\nprint(duckdb.sql('select * from missing_table'))\n")
+call("PUT", f"{S}/volumes/{uploads}/files/broken.py", ana, raw=b"import polars as pl\nprint(pl.read_parquet('missing_table.parquet'))\n")
 
 call("POST", f"{S}/imports", ana, {"target": "nyc.main.trips_mar10", "volume": uploads, "path": "trips_2025-03-10.csv"})
 time.sleep(8)
