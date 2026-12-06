@@ -35,7 +35,7 @@ What it says:
   "starting", and its `ran` time came out negative. The benchmark now uses a monotonic clock and the API clamps such differences at
   zero. With that, every query on the machine takes 1.5 to 2.3 s, so the cost is fixed, as above.
 
-Not measured yet: bytes and requests, CPU, memory, cost, a year of data, Modal, and time to first row (results are not
+Not measured yet: bytes and requests, CPU, memory, cost, a year of data, and time to first row (results are not
 streamed until 0001 task 3). Add them when the change that needs them is made.
 
 `bench/results/*.json` keeps each run. Compare a change against the last one on the same machine; do not compare across machines.

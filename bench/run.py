@@ -7,7 +7,7 @@
   machine  a SQL statement through the API, run on a compute machine in a gVisor sandbox (what a person in the SQL editor gets today).
 
 Each query runs three times per way: the first is cold (a new connection, a new sandbox), the best of the rest is warm.
-Needs the dev stack (deploy/dev/compose.yml), the release builds, the sandbox pieces, and DuckDB 2.0 (~/.cache/loamz/modal-venv).
+Needs the dev stack (deploy/dev/compose.yml), the release builds, the sandbox pieces, and DuckDB 2.0 (~/.cache/loamz/tools-venv).
 The data is the real NYC yellow taxi trips (the TLC's public Parquet files, about 60 MB and 3 million trips a month), so it has real
 skew, nulls and strings. Nothing here is a promise: it is the number every change to the query path has to beat.
 
@@ -20,7 +20,7 @@ MONTHS = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 3
 TLC = "https://d37ci6vzurychx.cloudfront.net"
 API = "http://127.0.0.1:18060"
 S3, BAO = "http://127.0.0.1:9000", "http://127.0.0.1:8200"
-DUCK = os.path.expanduser("~/.cache/loamz/modal-venv/bin/python")
+DUCK = os.path.expanduser("~/.cache/loamz/tools-venv/bin/python")
 work = tempfile.mkdtemp(prefix="loamz-bench-")
 procs = []
 

@@ -7,7 +7,7 @@ Needs the dev containers up and deploy/dev/seed.py run (it signs in as ana from 
 import json, os, subprocess, sys, urllib.error, urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-DUCK = os.path.expanduser("~/.cache/loamz/modal-venv/bin/python")
+DUCK = os.path.expanduser("~/.cache/loamz/tools-venv/bin/python")
 api, run_dir = sys.argv[1], sys.argv[2]
 
 

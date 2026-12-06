@@ -112,7 +112,7 @@ try:
         return call("POST", w + "/securables", {"kind": kind, "parent_id": parent, "name": name})["id"]
     catalog = make("catalog", "", "cacheproof")
     schema = make("schema", catalog, "main")
-    seed = [cache / "modal-venv/bin/python", "scripts/iceberg_seed.py", api + "/api/v1" + w + "/iceberg",
+    seed = [cache / "tools-venv/bin/python", "scripts/iceberg_seed.py", api + "/api/v1" + w + "/iceberg",
             "cacheproof", "main.rows", "label VARCHAR"]
     subprocess.run(seed, input=json.dumps([["ana-only"], ["shared"]]), text=True, check=True,
                    env={**os.environ, "LZ_TOKEN": ana}, timeout=30)

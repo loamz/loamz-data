@@ -3,7 +3,7 @@
 the catalog and schema are made through the API, then the rows are written through the catalog (so they land in the workspace's store).
 
 The trips are read from a folder of Parquet files (an Iceberg table's `data/` folder is one) on an S3 endpoint. Needs DuckDB 2.0
-(`~/.cache/loamz/modal-venv/bin/python` has it). Keys and the token come from the environment, never the command line:
+(`~/.cache/loamz/tools-venv/bin/python` has it). Keys and the token come from the environment, never the command line:
 
   LZ_TOKEN=… SRC_KEY=… SRC_SECRET=… scripts/nyc_week.py http://127.0.0.1:8020 <workspace name or id> [first day, default 2025-03-03]
 

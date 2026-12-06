@@ -34,7 +34,7 @@ os.makedirs(work + "/bao", exist_ok=True)
 open(work + "/bao/token", "w").write("loamz-dev-only")
 urllib.request.urlopen(urllib.request.Request(BAO + "/v1/secret/data/loamz-data/bucket", data=json.dumps({"data": {"key_id": "loamz-dev", "secret": "loamz-dev-only"}}).encode(),
                                               headers={"X-Vault-Token": "loamz-dev-only"}, method="POST")).read()
-DUCK = os.path.expanduser("~/.cache/loamz/modal-venv/bin/python")
+DUCK = os.path.expanduser("~/.cache/loamz/tools-venv/bin/python")
 
 
 def token(who):

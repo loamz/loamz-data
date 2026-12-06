@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes an Iceberg table through a Loamz Data catalog and fills it with a few rows, the way any DuckDB client would.
-Needs DuckDB 2.0 (`~/.cache/loamz/modal-venv/bin/python` has it). The token comes from the environment, never the command line.
+Needs DuckDB 2.0 (`~/.cache/loamz/tools-venv/bin/python` has it). The token comes from the environment, never the command line.
 
   LZ_TOKEN=… scripts/iceberg_seed.py http://127.0.0.1:8020/api/v1/workspaces/<ws>/iceberg <catalog> <schema.table> '<columns>' < rows.json
   LZ_TOKEN=… scripts/iceberg_seed.py <endpoint> <catalog> <schema.table> - < rows.json        (the table exists: only add the rows)

@@ -2,7 +2,7 @@
 """Puts real data into the dev workspace so there is something to look at: the NYC yellow taxi trips (the TLC's public Parquet files) as
 nyc.main.trips, and the taxi zones as nyc.main.zones, in the organization acme's workspace Main. The rows are written through the
 catalog the way any DuckDB client would, so they land in the workspace's own prefix in RustFS. Needs the dev stack running
-(scripts/dev.sh), DuckDB 2.0 (~/.cache/loamz/modal-venv) and internet. Safe to run again: it stops if the table is there.
+(scripts/dev.sh), DuckDB 2.0 (~/.cache/loamz/tools-venv) and internet. Safe to run again: it stops if the table is there.
 
   scripts/sample_data.py [months]        default 1 (January 2025, about 3.5 million trips, 60 MB)
 """
@@ -11,7 +11,7 @@ import json, os, subprocess, sys, urllib.error, urllib.request
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 API = os.environ.get("LOAMZ_API", "http://127.0.0.1:8020")
 TLC = "https://d37ci6vzurychx.cloudfront.net"
-DUCK = os.path.expanduser("~/.cache/loamz/modal-venv/bin/python")
+DUCK = os.path.expanduser("~/.cache/loamz/tools-venv/bin/python")
 months = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 1
 tok = subprocess.check_output([sys.executable, os.path.join(ROOT, "deploy/dev/token.py"), "ana"], text=True).strip().splitlines()[-1]
 
