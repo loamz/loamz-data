@@ -127,7 +127,7 @@ try:
     agent = spawn("agent", [bin_dir / "loamz-runner", "agent"], {
         "LOAMZ_DATA_URL": api, "LOAMZ_AGENT_SECRET_FILE": str(secret), "LOAMZ_RUNSC": str(cache / "runsc"),
         "LOAMZ_ROOTFS": str(cache / "rootfs"), "LOAMZ_WORK": str(work / "agent"), "LOAMZ_PLATFORM": "ptrace",
-        "LOAMZ_WORKER_BIN": os.environ.get("LOAMZ_WORKER_BIN", str(common / "target/debug/loamz-worker")),
+        **{k: v for k, v in os.environ.items() if k.startswith("LOAMZ_NANOOK_")},
     })
     end = time.monotonic() + 30
     while not call("GET", w + "/compute/targets")["items"][0]["online"]:

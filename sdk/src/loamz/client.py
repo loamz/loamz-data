@@ -9,7 +9,6 @@ from pathlib import Path
 import httpx
 
 from loamz._json import JsonObject, JsonValue, integer, items, obj, text
-from loamz.duck import TableHandle
 from loamz.errors import LoamzError
 from loamz.models import (
     Column,
@@ -20,6 +19,7 @@ from loamz.models import (
     TableDescription,
     Workspace,
 )
+from loamz.polars import TableHandle
 from loamz.sql import Rows
 
 DEFAULT_URL = "http://127.0.0.1:8020"
@@ -255,13 +255,7 @@ class WorkspaceHandle:
 
     def table(self, full_name: str) -> TableHandle:
         """Create a handle to an Iceberg table (e.g. 'catalog.schema.table')."""
-        return TableHandle(
-            full_name,
-            workspace_id=self.id,
-            base_url=self.client.base_url,
-            token=self.client.token,
-            describe=self.describe,
-        )
+        return TableHandle(full_name, self)
 
     def describe(self, full_name: str) -> TableDescription:
         """What a table is: columns with what its files recorded about each, owner, size, where it is stored.

@@ -9,11 +9,10 @@ certificate authority (and shows an untrusted or wrongly named certificate is re
 and drops a view.
 
 Needs the dev containers up (docker compose -f deploy/dev/compose.yml up -d: Keycloak, OpenBao, RustFS, PostgreSQL), `python3 deploy/dev/seed.py`
-run once, uv (it runs scripts/iceberg_seed.py), gVisor (scripts/fetch-runsc.sh), `openssl`, the docker image postgres:17-alpine, and a
-sandbox filesystem that has Feast:
+run once, `uv` for the PyIceberg seed helper, gVisor (scripts/fetch-runsc.sh), `openssl`, the docker image postgres:17-alpine, and a
+sandbox filesystem that has Feast. The runner inherits LOAMZ_NANOOK_* settings for SQL:
 
   server/runner/rootfs/build.sh ~/.cache/loamz/rootfs-features
-  scripts/heavy.sh make worker
   scripts/heavy.sh scripts/features-smoke.py      LOAMZ_BIN_DIR=<folder with loamz-data and loamz-runner>  (default target/debug)
                                                   LOAMZ_ROOTFS=<sandbox filesystem>  (default ~/.cache/loamz/rootfs-features)
                                                   LOAMZ_PLATFORM=ptrace (default; rootless machines)  KEEP_RUN=1 keeps the run folder
@@ -38,7 +37,6 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 CACHE = os.path.expanduser("~/.cache/loamz")
 BIN = os.path.join(ROOT, os.environ.get("LOAMZ_BIN_DIR", "target/debug"))
 ROOTFS = os.path.expanduser(os.environ.get("LOAMZ_ROOTFS", f"{CACHE}/rootfs-features"))
-WORKER = os.environ.get("LOAMZ_WORKER_BIN", os.path.join(ROOT, "target/release/loamz-worker"))
 SEED = ["uv", "run", "--quiet", "--script", os.path.join(ROOT, "scripts/iceberg_seed.py")]
 BAO, S3 = "http://127.0.0.1:8200", "http://127.0.0.1:9000"
 PG_HOST, PG_PORT, PG_USER, PG_PASS = "127.0.0.1", 55434, "data", "data-dev-only"
@@ -182,8 +180,6 @@ def seed(ws_path, tok, table, columns, rows):
 def main():
     if not os.path.isdir(os.path.join(ROOTFS, "opt/feast/feast")):
         sys.exit(f"{ROOTFS} has no Feast: build it with server/runner/rootfs/build.sh {ROOTFS}")
-    if not os.path.isfile(WORKER):
-        sys.exit(f"{WORKER} is missing: build it with scripts/heavy.sh make worker")
     step(f"sandbox filesystem {ROOTFS}: {open(os.path.join(ROOTFS, 'opt/feast-versions.txt')).read().split('feast==')[1].split()[0]} (Feast)")
     pg("data", f"CREATE DATABASE {ONLINE_DB}")
     os.makedirs(f"{work}/bao", exist_ok=True)
@@ -232,7 +228,7 @@ def main():
     _, target = call("POST", f"{S}/compute/targets", ana, {"name": "this-machine", "max_memory_mb": 4096, "max_cpu_millis": 2000})
     open(f"{work}/agent.secret", "w").write(target["secret"])
     os.chmod(f"{work}/agent.secret", 0o600)
-    aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": f"{work}/agent.secret", "LOAMZ_RUNSC": f"{CACHE}/runsc", "LOAMZ_ROOTFS": ROOTFS, "LOAMZ_WORKER_BIN": WORKER,
+    aenv = {**os.environ, "LOAMZ_DATA_URL": API, "LOAMZ_AGENT_SECRET_FILE": f"{work}/agent.secret", "LOAMZ_RUNSC": f"{CACHE}/runsc", "LOAMZ_ROOTFS": ROOTFS,
             "LOAMZ_WORK": f"{work}/agent", "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace"), "LOAMZ_ROOTLESS": "1"}
     procs.append(subprocess.Popen([f"{BIN}/loamz-runner", "agent"], env=aenv, stdout=open(f"{work}/agent.log", "w"), stderr=subprocess.STDOUT))
     for _ in range(150):

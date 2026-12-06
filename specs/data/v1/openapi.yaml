@@ -2566,7 +2566,7 @@ paths:
           type: string
       responses:
         '200':
-          description: OK
+          description: Iceberg table metadata. A staged create omits metadata-location until the table is committed.
         '401':
           $ref: '#/components/responses/Problem'
         '404':
@@ -4613,9 +4613,9 @@ components:
             type: string
           description: >-
             Volume ids the script reads in place: nothing is downloaded before it starts. Inside, `import loamz` gives
-            `loamz.path(volume name, file)` (an `s3://` address that Polars and pyarrow read by byte range through the
-            machine's storage broker, read-only, only these volumes), `loamz.fs()` and `loamz.fetch(volume name, file)` (one
-            file copied to /tmp). Needs READ on each volume.
+            `loamz.path(volume name, file)` (an `s3://` address that Polars and PyArrow read by byte range through the
+            machine's storage broker, read-only, only these volumes), `loamz.fs()` and
+            `loamz.fetch(volume name, file)` (one file copied to /tmp). Needs READ on each volume.
         python_path:
           type: array
           maxItems: 8
