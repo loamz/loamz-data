@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a sandbox root filesystem and unpacks it into a folder. Needs docker, and the machine's own architecture is what it builds
 # for, so run it on each kind of compute machine.
-#   server/runner/rootfs/build.sh [folder]            Python and DuckDB, for SQL and jobs   (default ~/.cache/loamz/rootfs)
+#   server/runner/rootfs/build.sh [folder]            Python, Polars and PyIceberg, for jobs (default ~/.cache/loamz/rootfs)
 #   server/runner/rootfs/build.sh --serving [folder]  Python, MLflow's scoring server and scikit-learn, for models
 #                                                     (default ~/.cache/loamz/rootfs-serving; the agent's LOAMZ_SERVING_ROOTFS)
 set -euo pipefail
@@ -19,7 +19,7 @@ else
   image=loamz-sandbox-rootfs
   docker build --quiet -t "$image" --build-arg "DUCKDB_VERSION=$duckdb" "$here" >/dev/null
   needs=usr/local/bin/python3
-  what="root filesystem (DuckDB $duckdb)"
+  what="root filesystem"
 fi
 id=$(docker create "$image")
 trap 'docker rm "$id" >/dev/null' EXIT
