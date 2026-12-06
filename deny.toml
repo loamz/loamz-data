@@ -25,6 +25,9 @@ allow = [
     "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
+    # 0BSD (quoted_printable, via lettre) and CC0-1.0 (tiny-keccak, via ahash): public-domain-style, as permissive as the ones above.
+    "0BSD",
+    "CC0-1.0",
 ]
 confidence-threshold = 0.8
 
