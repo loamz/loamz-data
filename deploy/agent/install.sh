@@ -5,7 +5,11 @@
 # Usage:
 #   sudo ./install.sh --url http://127.0.0.1:8020
 #   sudo ./install.sh --url https://data.example.com --secret agt_...
+#   sudo ./install.sh --url https://data.example.com --nanook-provider aws --nanook-workspace Loamz \
+#     --nanook-client-id-file id --nanook-client-secret-file secret
 #   sudo ./install.sh --uninstall
+#
+# SQL statements run on Polars Nanook: without --nanook-provider the agent runs jobs only and refuses statements.
 set -euo pipefail
 
 UNINSTALL=0
@@ -14,6 +18,12 @@ SECRET="${LOAMZ_AGENT_SECRET:-}"
 SECRET_FILE=""
 BUNDLE_PATH=""
 PLATFORM="${LOAMZ_PLATFORM:-}"
+NANOOK_PROVIDER=""
+NANOOK_WORKSPACE=""
+NANOOK_CLIENT_ID_FILE=""
+NANOOK_CLIENT_SECRET_FILE=""
+NANOOK_RAY_ADDRESS=""
+NANOOK_URI=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,6 +51,12 @@ while [ $# -gt 0 ]; do
       PLATFORM="$2"
       shift 2
       ;;
+    --nanook-provider) NANOOK_PROVIDER="$2"; shift 2 ;;
+    --nanook-workspace) NANOOK_WORKSPACE="$2"; shift 2 ;;
+    --nanook-client-id-file) NANOOK_CLIENT_ID_FILE="$2"; shift 2 ;;
+    --nanook-client-secret-file) NANOOK_CLIENT_SECRET_FILE="$2"; shift 2 ;;
+    --nanook-ray-address) NANOOK_RAY_ADDRESS="$2"; shift 2 ;;
+    --nanook-uri) NANOOK_URI="$2"; shift 2 ;;
     -h|--help)
       cat <<EOF
 Usage: install.sh [OPTIONS]
@@ -51,6 +67,12 @@ Options:
   --secret-file PATH  Read agent secret from file
   --platform NAME     gVisor platform: systrap or ptrace (auto-detected by default)
   --bundle PATH       Path or URL to loamz-agent-<arch>.tar.gz bundle
+  --nanook-provider P                where SQL statements run on Polars Nanook: ray, kubernetes, aws or serverless
+  --nanook-workspace NAME            the Polars Cloud workspace (ray, aws, serverless)
+  --nanook-client-id-file PATH       its service account's client id (copied; never put in the environment)
+  --nanook-client-secret-file PATH   its service account's client secret (copied; never put in the environment)
+  --nanook-ray-address HOST:PORT     the Ray cluster (ray)
+  --nanook-uri URL                   the running scheduler (kubernetes)
   --uninstall         Remove loamz-agent, its service, binaries, and configurations
 EOF
       exit 0
@@ -154,7 +176,7 @@ cleanup() {
 trap cleanup EXIT
 
 SOURCE_DIR=""
-if [ -f "$HERE/loamz-runner" ] && [ -f "$HERE/loamz-worker" ] && [ -f "$HERE/runsc" ]; then
+if [ -f "$HERE/loamz-runner" ] && [ -f "$HERE/runsc" ]; then
   SOURCE_DIR="$HERE"
 elif [ -n "$BUNDLE_PATH" ] && [ -f "$BUNDLE_PATH" ]; then
   TEMP_DIR="$(mktemp -d)"
@@ -199,8 +221,6 @@ mkdir -p /opt/loamz-agent/bin /opt/loamz-agent/rootfs /var/lib/loamz-agent/work 
 
 # Install binaries
 cp -p "$SOURCE_DIR/loamz-runner" /opt/loamz-agent/bin/
-cp -p "$SOURCE_DIR/loamz-worker" /opt/loamz-agent/bin/
-cp -p "$SOURCE_DIR/libduckdb.so" /opt/loamz-agent/bin/
 cp -p "$SOURCE_DIR/runsc" /opt/loamz-agent/bin/
 if [ -f "$SOURCE_DIR/install.sh" ]; then
   cp -p "$SOURCE_DIR/install.sh" /opt/loamz-agent/
@@ -252,6 +272,46 @@ LOAMZ_PLATFORM=${PLATFORM}
 EOF
 chmod 644 /etc/loamz-agent/env
 
+# Polars Nanook: a Python for the helper that runs statements, and the service account as files only root reads.
+if [ -n "$NANOOK_PROVIDER" ]; then
+  case "$NANOOK_PROVIDER" in
+    ray|kubernetes|aws|serverless) ;;
+    *) echo "Error: --nanook-provider must be ray, kubernetes, aws or serverless." >&2; exit 1 ;;
+  esac
+  if command -v apt-get >/dev/null 2>&1 && ! python3 -m venv --help >/dev/null 2>&1; then
+    apt-get update -qq && apt-get install -y -qq python3 python3-venv
+  fi
+  PACKAGES="polars==2.2.0 polars-nanook==0.14.1 pyiceberg[pyarrow]==0.12.0"
+  if [ "$NANOOK_PROVIDER" = ray ]; then PACKAGES="$PACKAGES polars-nanook-ray==0.3.0"; fi
+  python3 -m venv /opt/loamz-agent/nanook
+  # shellcheck disable=SC2086
+  /opt/loamz-agent/nanook/bin/pip install --quiet $PACKAGES
+  {
+    echo "LOAMZ_NANOOK_PROVIDER=${NANOOK_PROVIDER}"
+    echo "LOAMZ_NANOOK_PYTHON=/opt/loamz-agent/nanook/bin/python"
+  } >> /etc/loamz-agent/env
+  if [ "$NANOOK_PROVIDER" = kubernetes ]; then
+    if [ -z "$NANOOK_URI" ]; then echo "Error: --nanook-uri is required for kubernetes." >&2; exit 1; fi
+    echo "LOAMZ_NANOOK_URI=${NANOOK_URI}" >> /etc/loamz-agent/env
+  else
+    if [ -z "$NANOOK_WORKSPACE" ] || [ ! -f "$NANOOK_CLIENT_ID_FILE" ] || [ ! -f "$NANOOK_CLIENT_SECRET_FILE" ]; then
+      echo "Error: --nanook-workspace, --nanook-client-id-file and --nanook-client-secret-file are required for ${NANOOK_PROVIDER}." >&2
+      exit 1
+    fi
+    install -m 600 -o root -g root "$NANOOK_CLIENT_ID_FILE" /etc/loamz-agent/nanook-client-id
+    install -m 600 -o root -g root "$NANOOK_CLIENT_SECRET_FILE" /etc/loamz-agent/nanook-client-secret
+    {
+      echo "LOAMZ_NANOOK_WORKSPACE=${NANOOK_WORKSPACE}"
+      echo "LOAMZ_NANOOK_CLIENT_ID_FILE=/etc/loamz-agent/nanook-client-id"
+      echo "LOAMZ_NANOOK_CLIENT_SECRET_FILE=/etc/loamz-agent/nanook-client-secret"
+    } >> /etc/loamz-agent/env
+    if [ "$NANOOK_PROVIDER" = ray ]; then
+      if [ -z "$NANOOK_RAY_ADDRESS" ]; then echo "Error: --nanook-ray-address is required for ray." >&2; exit 1; fi
+      echo "LOAMZ_NANOOK_RAY_ADDRESS=${NANOOK_RAY_ADDRESS}" >> /etc/loamz-agent/env
+    fi
+  fi
+fi
+
 # Write agent secret (mode 0600)
 (
   umask 077
@@ -280,4 +340,4 @@ if [ -f "$SERVICE_SRC" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/sy
   sleep 1
 fi
 
-echo "loamz-agent: healthy and listening for work from ${DATA_URL} (platform: ${PLATFORM})"
+echo "loamz-agent: healthy and listening for work from ${DATA_URL} (platform: ${PLATFORM}, SQL on Nanook: ${NANOOK_PROVIDER:-none})"
