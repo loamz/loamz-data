@@ -167,8 +167,8 @@ conn.close()
     // answer is read only once that column is shown.
     let counts = 0;
     const countThroughApi = async (table) => {
-      // The workspace site signs in through the account site first; the token is there once it has come back.
-      await page.waitForFunction(() => sessionStorage.getItem("loamz-data-session"), null, { timeout: 20000 });
+      // The workspace site signs in through the account site first; the token is there once the page has come back.
+      await page.waitForFunction((origin) => location.origin === origin && sessionStorage.getItem("loamz-data-session"), wsOrigin, { timeout: 30000 });
       return page.evaluate(
         async ({ ws, sql }) => {
           const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
@@ -184,7 +184,7 @@ conn.close()
           if (run.state !== "succeeded") throw new Error(`statement ${run.state}: ${run.error}`);
           return String(run.result.rows[0][0]);
         },
-        { ws: new URL(page.url()).hostname.match(/^w-([0-9a-f-]+)\./)[1], sql: `SELECT count(*) AS n FROM ${table}` },
+        { ws: new URL(wsOrigin).hostname.match(/^w-([0-9a-f-]+)\./)[1], sql: `SELECT count(*) AS n FROM ${table}` },
       );
     };
     const countInLab = async (table) => {

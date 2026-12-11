@@ -279,6 +279,8 @@ jobs:
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1 && curl -fsS http://localhost:5180/ > /dev/null 2>&1; then break; fi
             sleep 1
           done
+          # Statements need the agent; if it never connects, its log says why.
+          scripts/dev-agent.py --wait || { cat /tmp/dev.log; exit 1; }
           pnpm --dir web test:e2e
       - name: Teardown stack
         if: always()
@@ -376,6 +378,8 @@ jobs:
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
             sleep 1
           done
+          # Statements need the agent; if it never connects, its log says why.
+          scripts/dev-agent.py --wait || { cat /tmp/dev.log; exit 1; }
           cd sdk && uv run --all-extras pytest -v
       - name: Build SDK wheel
         working-directory: sdk
