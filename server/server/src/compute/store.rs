@@ -5,7 +5,7 @@ use sqlx::{Any, Executor, Row};
 use super::model::{Run, RunFilter, Target};
 use crate::kernel::error::{Error, Result};
 
-const TARGET: &str = "id, org_id, workspace_id, name, kind, endpoint, max_memory_mb, max_cpu_millis, created_by, created_ms, last_seen_ms";
+const TARGET: &str = "id, org_id, workspace_id, name, kind, max_memory_mb, max_cpu_millis, created_by, created_ms, last_seen_ms";
 /// What a read of a run adds: whether a schedule fired it, and which.
 const RUN_READ: &str = "id, org_id, workspace_id, kind, requested_by, on_behalf_of, target_id, state, title, spec, result, stdout, stderr, exit_code, error, cancel, lease_until, created_ms, started_ms, finished_ms, thread_key";
 const RUN: &str = "id, org_id, workspace_id, kind, requested_by, on_behalf_of, target_id, state, title, spec, result, stdout, stderr, exit_code, error, cancel, lease_until, created_ms, started_ms, finished_ms, thread_key";
@@ -17,7 +17,6 @@ fn target(r: &sqlx::any::AnyRow) -> std::result::Result<Target, sqlx::Error> {
         workspace_id: r.try_get("workspace_id")?,
         name: r.try_get("name")?,
         kind: r.try_get("kind")?,
-        endpoint: r.try_get("endpoint")?,
         max_memory_mb: r.try_get("max_memory_mb")?,
         max_cpu_millis: r.try_get("max_cpu_millis")?,
         created_by: r.try_get("created_by")?,
@@ -61,14 +60,13 @@ pub async fn insert_target<'e, E: Executor<'e, Database = Any>>(
     secret_hash: &str,
 ) -> Result<()> {
     sqlx::query(&format!(
-        "INSERT INTO compute_targets ({TARGET}, secret_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"
+        "INSERT INTO compute_targets ({TARGET}, secret_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
     ))
     .bind(&t.id)
     .bind(&t.org_id)
     .bind(&t.workspace_id)
     .bind(&t.name)
     .bind(&t.kind)
-    .bind(&t.endpoint)
     .bind(t.max_memory_mb)
     .bind(t.max_cpu_millis)
     .bind(&t.created_by)
@@ -804,19 +802,6 @@ pub async fn tokens_delete_expired<'e, E: Executor<'e, Database = Any>>(
     Ok(())
 }
 
-/// Every serverless target of every organization (the provider worker serves them all).
-pub async fn serverless_targets<'e, E: Executor<'e, Database = Any>>(e: E) -> Result<Vec<Target>> {
-    let rows = sqlx::query(&format!(
-        "SELECT {TARGET} FROM compute_targets WHERE kind = 'serverless'"
-    ))
-    .fetch_all(e)
-    .await?;
-    rows.iter()
-        .map(target)
-        .collect::<std::result::Result<_, _>>()
-        .map_err(Into::into)
-}
-
 /// When each target of a workspace last finished a run (0 for none), by target id.
 pub async fn last_used<'e, E: Executor<'e, Database = Any>>(
     e: E,
@@ -824,28 +809,6 @@ pub async fn last_used<'e, E: Executor<'e, Database = Any>>(
 ) -> Result<std::collections::HashMap<String, i64>> {
     let rows = sqlx::query(
         "SELECT target_id, MAX(finished_ms) AS at FROM runs WHERE workspace_id = $1 AND finished_ms > 0 GROUP BY target_id",
-    )
-    .bind(workspace)
-    .fetch_all(e)
-    .await?;
-    rows.iter()
-        .map(|r| {
-            Ok((
-                r.try_get::<String, _>("target_id")?,
-                r.try_get::<i64, _>("at")?,
-            ))
-        })
-        .collect::<std::result::Result<_, sqlx::Error>>()
-        .map_err(Into::into)
-}
-
-/// For each target of a workspace with a statement or job not yet finished: when the oldest of them was asked for.
-pub async fn unfinished_since<'e, E: Executor<'e, Database = Any>>(
-    e: E,
-    workspace: &str,
-) -> Result<std::collections::HashMap<String, i64>> {
-    let rows = sqlx::query(
-        "SELECT target_id, MIN(created_ms) AS at FROM runs WHERE workspace_id = $1 AND state IN ('queued','running') GROUP BY target_id",
     )
     .bind(workspace)
     .fetch_all(e)

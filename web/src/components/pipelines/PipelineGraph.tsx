@@ -189,7 +189,7 @@ export function PipelineGraph({
         </div>
       )}
 
-      {/* Selected Step Detail Drawer/Modal */}
+      {/* Selected step detail */}
       {selectedStep && (
         <div className="mt-4 rounded-lg border border-border bg-background p-4 shadow-sm">
           <div className="mb-3 flex items-center justify-between border-b border-border pb-2">

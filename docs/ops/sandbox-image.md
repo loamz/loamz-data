@@ -8,8 +8,8 @@ It is `server/runner/rootfs/Dockerfile`, on Python 3.12, with these pinned (`/op
 
 | package | why |
 | --- | --- |
-| duckdb 2.0.0 (and its httpfs, avro, iceberg extensions) | SQL, and reading tables |
-| polars 2.1.0, pyarrow 26.0.1, pandas 3.1.1, numpy 2.5.4, matplotlib 3.11.2 | what a job analyses data with |
+| polars 2.1.0, pyiceberg 0.12.0, pyarrow 26.0.1 | what a job reads and writes tables with: Polars the rows, PyIceberg the catalog and commits |
+| pandas 3.1.1, numpy 2.5.4, matplotlib 3.11.2 | what a job analyses data with, beside Polars |
 | pypdf 7.2.0 | reads PDF files for a knowledge base (pure Python) |
 | python-docx 1.2.0, lxml 6.2.0, typing_extensions 4.16.0 | reads Word (.docx) files for a knowledge base |
 | dlt 1.9.0, psycopg2-binary, SQLAlchemy | reads a database for an ingest job; psycopg2 also writes the feature store's online values |

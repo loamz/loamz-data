@@ -6,6 +6,7 @@
 #   scripts/e2e-run.sh
 # Needs the dev containers up (docker compose -f deploy/dev/compose.yml up -d) and `python3 deploy/dev/seed.py` run once on this computer
 # (people for Keycloak); a worktree without its own .dev/accounts.json uses the main checkout's.
+# The runner inherits the LOAMZ_NANOOK_* settings for SQL from the environment.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 if [ -z "${HEAVY_INSIDE:-}" ]; then HEAVY_INSIDE=1 exec scripts/heavy.sh "$0" "$@"; fi
@@ -30,14 +31,6 @@ api_port=$(free_port); flight_port=$(free_port); mlflow_port=$(free_port); airfl
 api=http://127.0.0.1:$api_port
 BIN=${LOAMZ_BIN_DIR:-target/debug}
 [ -x "$BIN/loamz-data" ] && [ -x "$BIN/loamz-runner" ] || cargo build -p loamz-data-server -p loamz-runner
-# SQL runs in a warm sandbox worker (loamz-worker with libduckdb.so beside it): this tree's, else the main checkout's (`make worker` builds it).
-main_tree="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
-worker=""
-for d in "$PWD/$BIN" "$main_tree/target/debug" "$main_tree/target/release"; do
-  if [ -x "$d/loamz-worker" ] && [ -f "$d/libduckdb.so" ]; then worker="$d/loamz-worker"; break; fi
-done
-[ -n "$worker" ] || { echo "e2e: no loamz-worker; run scripts/heavy.sh make worker, then copy it and libduckdb.so to target/debug" >&2; exit 2; }
-export LOAMZ_WORKER_BIN="$worker"
 [ -d web/node_modules ] || (cd web && pnpm install --frozen-lockfile)
 
 pids=()
@@ -134,7 +127,7 @@ wait_for "$api/readyz" "${pids[-1]}" 60 "$run/server.log" "the server"
 timeout 120 python3 scripts/e2e-seed.py "$api" "$run"
 
 cache=${LOAMZ_CACHE:-$HOME/.cache/loamz}
-env LOAMZ_DATA_URL="$api" LOAMZ_AGENT_SECRET_FILE="$run/agent.secret" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="$cache/rootfs" LOAMZ_WORK="$run/agent" \
+env LOAMZ_DATA_URL="$api" LOAMZ_AGENT_SECRET_FILE="$run/agent.secret" LOAMZ_RUNSC="$cache/runsc" LOAMZ_ROOTFS="${LOAMZ_ROOTFS:-$cache/rootfs}" LOAMZ_WORK="$run/agent" \
   LOAMZ_PLATFORM="${LOAMZ_PLATFORM:-ptrace}" setsid "$BIN/loamz-runner" agent >"$run/agent.log" 2>&1 &
 pids+=($!)
 DATA_URL="$api" VITE_OIDC_AUTHORITY=http://127.0.0.1:8082/realms/loamz setsid pnpm --dir web exec vite --host localhost --port 5180 --strictPort >"$run/vite.log" 2>&1 &

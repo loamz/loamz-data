@@ -2,21 +2,21 @@
 """Spike for the agent sandbox (proposal 0006): can ordinary Python readers use the runner's storage broker as their S3 endpoint?
 
 What it checks, against a real RustFS (deploy/dev) and the real broker (server/runner/examples/broker_spike.rs):
-  1. Polars, DuckDB and pyarrow read Parquet through a loopback port in front of the broker's Unix socket (path-style, plain http,
-     placeholder keys), exactly as a sandbox would.
+  1. Polars and pyarrow read Parquet through a loopback port in front of the broker's Unix socket (path-style, plain http,
+     placeholder keys), exactly as a sandbox would. The files are in a `results` folder: the only kind the broker remembers.
   2. Range reads: a one-column or a filtered read fetches a fraction of the file (bytes the broker took from storage).
   3. Cache: what a second read costs, for a small file (served whole from memory) and a large one (read by ranges).
   4. Isolation: nothing outside the leased folder is served; writes and deletes are refused; the readers hold no real credential.
 
   python3 bench/broker_readers.py            needs: the dev stack up, `cargo build -p loamz-runner --examples`, and a Python with
-                                             polars, pyarrow and duckdb (set SPIKE_PY, or it makes ~/.cache/loamz/spike-venv)
+                                             polars and pyarrow (set SPIKE_PY, or it makes ~/.cache/loamz/spike-venv)
 """
 import json, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 S3 = "http://127.0.0.1:9000"
 KEY, SECRET, BUCKET = "loamz-dev", "loamz-dev-only", "loamz-data"
-FOLDER = f"spike-{int(time.time())}"
+FOLDER = f"spike-{int(time.time())}/results"
 
 
 def venv_python():
@@ -27,7 +27,7 @@ def venv_python():
     py = home + "/bin/python"
     if not os.path.exists(py):
         subprocess.run(["uv", "venv", home], check=True)
-        subprocess.run(["uv", "pip", "install", "--python", py, "polars", "pyarrow", "duckdb"], check=True)
+        subprocess.run(["uv", "pip", "install", "--python", py, "polars", "pyarrow"], check=True)
     return py
 
 
@@ -35,12 +35,9 @@ def venv_python():
 READERS = r'''
 import json, sys, time
 port, bucket, folder, big, small = sys.argv[1:6]
-import polars as pl, pyarrow.dataset as ds, pyarrow.fs as pafs, duckdb
+import polars as pl, pyarrow.dataset as ds, pyarrow.fs as pafs
 opts = {"aws_endpoint_url": f"http://127.0.0.1:{port}", "aws_access_key_id": "placeholder", "aws_secret_access_key": "placeholder",
         "aws_region": "auto", "aws_allow_http": "true"}
-con = duckdb.connect()
-con.execute("INSTALL httpfs; LOAD httpfs")
-con.execute(f"CREATE SECRET (TYPE s3, KEY_ID 'placeholder', SECRET 'placeholder', ENDPOINT '127.0.0.1:{port}', URL_STYLE 'path', USE_SSL false, REGION 'auto')")
 fs = pafs.S3FileSystem(endpoint_override=f"127.0.0.1:{port}", scheme="http", access_key="placeholder", secret_key="placeholder", region="auto")
 which, name, kind = sys.argv[6:9]
 path = f"{bucket}/{folder}/{name}"
@@ -50,11 +47,6 @@ if which == "polars":
     out = {"full": lambda: lf.select(pl.len()).collect().item(),
            "column": lambda: lf.select(pl.col("val").sum()).collect().item(),
            "filter": lambda: lf.filter(pl.col("id") < 1000).select(pl.col("val").max()).collect().item()}[kind]()
-elif which == "duckdb":
-    q = {"full": "SELECT count(*) FROM read_parquet('s3://%s')",
-         "column": "SELECT sum(val) FROM read_parquet('s3://%s')",
-         "filter": "SELECT max(val) FROM read_parquet('s3://%s') WHERE id < 1000"}[kind]
-    out = con.execute(q % path).fetchone()[0]
 else:
     d = ds.dataset(path, filesystem=fs, format="parquet")
     out = {"full": lambda: d.count_rows(),
@@ -99,9 +91,10 @@ def main():
     py = venv_python()
     tmp = tempfile.mkdtemp(prefix="loamz-spike-")
     # 1. data: a large file of many row groups (~100 MB) and a small one (~10 MB), written locally then uploaded to RustFS
-    gen = (f"import duckdb; c=duckdb.connect(); "
-           f"c.execute(\"COPY (SELECT i AS id, (i%100) AS grp, random() AS val, md5(i::VARCHAR)||md5((i*7)::VARCHAR) AS txt FROM range({{n}}) t(i)) "
-           f"TO '{{p}}' (FORMAT parquet, ROW_GROUP_SIZE 100000)\")")
+    gen = ("import polars as pl; n={n}; i=pl.int_range(0, n, dtype=pl.Int64, eager=True); "
+           "pl.DataFrame({{'id': i, 'grp': i % 100, 'val': pl.Series(range(n)).shuffle(seed=7) / n, "
+           "'txt': i.cast(pl.String).hash().cast(pl.String) + (i * 7).cast(pl.String).hash().cast(pl.String)}})"
+           ".write_parquet('{p}', row_group_size=100000)")
     for name, n in (("big.parquet", 3_000_000), ("small.parquet", 300_000)):
         subprocess.run([py, "-c", gen.format(n=n, p=f"{tmp}/{name}")], check=True)
     up = (f"import pyarrow.fs as f, sys; fs=f.S3FileSystem(endpoint_override='127.0.0.1:9000', scheme='http', access_key='{KEY}', secret_key='{SECRET}', region='auto'); "
@@ -133,7 +126,7 @@ def main():
         return json.loads(r.stdout.strip().splitlines()[-1])
 
     for name in ("big.parquet", "small.parquet"):
-        for which in ("polars", "duckdb", "pyarrow"):
+        for which in ("polars", "pyarrow"):
             for kind in ("full", "column", "filter"):
                 p, d = run_broker()                      # a new broker: cold cache
                 try:
@@ -173,7 +166,7 @@ def main():
             "the bucket root": call("GET", ""),
             "write": call("PUT", f"{FOLDER}/new.bin", b"x"),
             "delete": call("DELETE", f"{FOLDER}/small.parquet"),
-            "path trick": call("GET", f"{FOLDER}/../loamz-data/x"),
+            "path trick": call("GET", f"{FOLDER}/../../loamz-data/x"),
         }
         print("isolation (status codes):", checked)
     finally:

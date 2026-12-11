@@ -5,6 +5,7 @@
 //! - `door`: the two narrow doors a write lease gives a sandbox (the catalog's routes, and signed storage requests).
 //! - `exec`: starts the sandbox, waits, and kills it hard when time is up or when asked to.
 //! - `work`: one piece of work: fetch what it declared with its own token, run it, say how it ended.
+//! - `nanook`: SQL statements on Polars Nanook, through a helper that keeps the compute warm.
 //! - `serve`: a model server in its own sandbox that lives until the Data server cancels it, and the relay of scoring calls to it.
 //! - `agent`: a machine's connection to a Data server: ask for work, do it, report.
 //!
@@ -19,8 +20,8 @@ pub mod door;
 pub mod egress;
 pub mod exec;
 pub mod fetch;
+pub mod nanook;
 pub mod pool;
 pub mod serve;
 pub mod spec;
 pub mod work;
-pub mod worker_sandbox;

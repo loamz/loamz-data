@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from fake_server import CODE, MACHINE, NYC, OUT, TRIPS, WAREHOUSE, WS, FakeServer
+from fake_server import CODE, MACHINE, NYC, NYC_MACHINE, OUT, TRIPS, WS, FakeServer
 
 import loamz
 from loamz import Client, LoamzError
@@ -54,8 +54,8 @@ def test_sql_compute_argument_beats_the_default_and_unknown_compute_is_refused()
     fake = FakeServer()
     ws = make(fake).workspace("Main")
     ws.use_compute("this-machine")
-    ws.sql("SELECT 1", compute="nyc-warehouse")
-    assert fake.last("POST", "/sql/statements").body["target"] == WAREHOUSE
+    ws.sql("SELECT 1", compute="nyc-machine")
+    assert fake.last("POST", "/sql/statements").body["target"] == NYC_MACHINE
     with pytest.raises(LoamzError) as e:
         ws.sql("SELECT 1", compute="nope")
     assert e.value.status == 404
@@ -77,16 +77,12 @@ def test_sql_waits_for_a_running_statement_and_a_timed_out_one_does_not_hang() -
     assert "took too long" in e.value.detail
 
 
-def test_computes_with_their_state_and_start_stop() -> None:
+def test_computes_with_their_state() -> None:
     fake = FakeServer()
     ws = make(fake).workspace("Main")
     found = {c.name: c for c in ws.computes()}
-    assert found["this-machine"].state(0) == "running"
-    assert found["nyc-warehouse"].state(0) == "stopped"
-    ws.start_compute("nyc-warehouse")
-    ws.stop_compute("nyc-warehouse")
-    assert fake.last("POST", "/start").path.endswith(f"/compute/targets/{WAREHOUSE}/start")
-    assert fake.last("POST", "/stop").path.endswith(f"/compute/targets/{WAREHOUSE}/stop")
+    assert found["this-machine"].state() == "running"
+    assert found["nyc-machine"].state() == "offline"
 
 
 def test_run_a_local_file_with_everything_resolved(tmp_path: Path) -> None:
@@ -181,13 +177,13 @@ def test_a_name_that_is_not_there_is_a_404() -> None:
 def test_the_default_session_uses_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeServer()
     monkeypatch.setattr("loamz.session.Client", lambda: make(fake))
-    monkeypatch.setenv("LOAMZ_COMPUTE", "nyc-warehouse")
+    monkeypatch.setenv("LOAMZ_COMPUTE", "nyc-machine")
     assert loamz.workspace.name == "Main"
-    assert loamz.workspace.compute == "nyc-warehouse"
+    assert loamz.workspace.compute == "nyc-machine"
     assert len(loamz.sql("SELECT 3 AS n")) == 1
-    assert fake.last("POST", "/sql/statements").body["target"] == WAREHOUSE
+    assert fake.last("POST", "/sql/statements").body["target"] == NYC_MACHINE
     assert loamz.workspace.whoami().email == "ana@acme.test"
-    assert [c.name for c in loamz.computes()] == ["this-machine", "nyc-warehouse"]
+    assert [c.name for c in loamz.computes()] == ["this-machine", "nyc-machine"]
     loamz.workspace.use_compute("this-machine")
     loamz.sql("SELECT 3 AS n")
     assert fake.last("POST", "/sql/statements").body["target"] == MACHINE

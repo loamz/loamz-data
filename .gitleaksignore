@@ -1,0 +1,2 @@
+# The development-only RustFS key (loamz-dev, the same as deploy/dev/compose.yml) in a curl line of an earlier commit of this branch; the line is gone.
+0141052bde384e179f4c3c93017b7de8daf852eb:.github/workflows/ci.yml:curl-auth-user:48

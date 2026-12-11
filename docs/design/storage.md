@@ -112,11 +112,11 @@ classDiagram
 
 One contract, one implementation per kind of store (the strategy pattern), chosen by the location's credential. R2 has no STS, so it
 keeps its own API. **Iceberg remote signing** (the catalog signs each request; the client never holds credentials) is the fallback for
-a store with neither, and for the strictest data. DuckDB needs vended credentials, so they are the default.
+a store with neither, and for the strictest data. Vended credentials are the default.
 
 ## 4. Today
 
 One R2 bucket, `loamz-data`, with one prefix per securable id. The server reads the bucket key and an issuer token from OpenBao at start
 (`LOAMZ_DATA_BUCKET_*_REF`, references into OpenBao). A run gets
-read-only credentials for exactly its tables' folders, valid for its time limit plus five minutes. A statement on serverless gets
-the same; a job's volume files go through the API with the job's own token. A folder store exists for tests only.
+read-only credentials for exactly its tables' folders, valid for its time limit plus five minutes; a job's volume files go through
+the API with the job's own token. A folder store exists for tests only.

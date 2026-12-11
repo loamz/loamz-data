@@ -42,7 +42,6 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.commands.registerCommand("loamz.selectCompute", () => attach.select()),
-    vscode.commands.registerCommand("loamz.startCompute", () => attach.start()),
     vscode.commands.registerCommand("loamz.selectOutputVolume", () => selectOutputVolume(core)),
     // a change of the server, workspace or token file in the settings starts everything over
     vscode.workspace.onDidChangeConfiguration((e) => {

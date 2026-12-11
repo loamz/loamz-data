@@ -1,11 +1,12 @@
 #![allow(clippy::expect_used)]
-//! A measuring tool for the storage broker, not part of the product: starts a broker for one folder of a bucket with the given key,
-//! and writes how many bytes it has read from storage, and how many reads its cache answered, to `<dir>/stats.json` every 100 ms.
+//! A measuring tool for the storage broker, not part of the product: starts a broker for one folder of a bucket with the given key, as
+//! for a job that reads it, and writes how many bytes it has served, and how many reads its cache answered, to `<dir>/stats.json` every
+//! 100 ms. Only files under a `results` folder are cached.
 //!
 //!     `broker_spike <dir> <endpoint> <bucket> <key id> <secret> <folder>`
 //!
 //! `bench/broker_readers.py` puts a loopback port in front of `<dir>/socket` (as the sandbox does) and reads Parquet through it with
-//! Polars, `DuckDB` and pyarrow.
+//! Polars and pyarrow.
 
 use std::{path::Path, time::Duration};
 
@@ -25,10 +26,10 @@ async fn main() {
     let broker = Broker::start(dir).expect("the broker could not start");
     let storage = json!({
         "bucket": a[3], "endpoint": a[2], "key_id": a[4], "secret": a[5], "session_token": "",
-        "tables": {"t": {"folder": a[6]}},
+        "read_prefixes": [format!("{}/", a[6].trim_end_matches('/'))],
     });
     broker
-        .authorize(Some(&storage), &json!({"tables": [{"id": "t"}]}))
+        .authorize_reads(&storage)
         .await
         .expect("the grant was refused");
     loop {

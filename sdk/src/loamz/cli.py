@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from collections.abc import Sequence
 
 from loamz._json import JsonObject
@@ -35,10 +34,10 @@ def _print_json(value: object) -> None:
     print(json.dumps(value, indent=2))
 
 
-def _compute_row(c: Compute, now_ms: int) -> list[str]:
+def _compute_row(c: Compute) -> list[str]:
     gb = c.max_memory_mb / 1024
     size = f"{c.max_cpu_millis / 1000:g} CPU · {gb:g} GB"
-    return [c.name, c.kind, c.state(now_ms), size, c.id]
+    return [c.name, c.kind, c.state(), size, c.id]
 
 
 def _run_row(r: Run) -> list[str]:
@@ -105,14 +104,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--compute", "-c", default=None, help="Compute name or id (default: LOAMZ_COMPUTE, else the server chooses)")
     p.add_argument("--json", action="store_true", help="Output as JSON")
 
-    p = sub.add_parser("compute", parents=[common], help="List, start or stop compute")
+    p = sub.add_parser("compute", parents=[common], help="List compute")
     csub = p.add_subparsers(dest="compute_command", required=True)
     cp = csub.add_parser("ls", parents=[common], help="List the workspace's compute")
     cp.add_argument("--json", action="store_true", help="Output as JSON")
-    cp = csub.add_parser("start", parents=[common], help="Start serverless compute now (workspace admins)")
-    cp.add_argument("name", help="Compute name or id")
-    cp = csub.add_parser("stop", parents=[common], help="Stop serverless compute now (workspace admins)")
-    cp.add_argument("name", help="Compute name or id")
 
     p = sub.add_parser("run", parents=[common], help="Run a Python file as a job on a compute")
     p.add_argument("file", help="A file on this machine, or one in a volume as catalog.schema.volume:path/to/file.py")
@@ -206,7 +201,6 @@ def _command(args: argparse.Namespace, client: Client) -> int:
         return 0
 
     ws = client.workspace(getattr(args, "workspace", None))
-    now_ms = int(time.time() * 1000)
 
     if args.command == "ls":
         return _ls(ws, args.target, args.json)
@@ -250,18 +244,11 @@ def _command(args: argparse.Namespace, client: Client) -> int:
         return 0
 
     if args.command == "compute":
-        if args.compute_command == "ls":
-            found = ws.computes()
-            if args.json:
-                _print_json([{"id": c.id, "name": c.name, "kind": c.kind, "state": c.state(now_ms)} for c in found])
-            else:
-                print(_format_table(["Name", "Kind", "State", "Size", "ID"], [_compute_row(c, now_ms) for c in found]))
-        elif args.compute_command == "start":
-            ws.start_compute(args.name)
-            print(f"starting {args.name}")
+        found = ws.computes()
+        if args.json:
+            _print_json([{"id": c.id, "name": c.name, "kind": c.kind, "state": c.state()} for c in found])
         else:
-            ws.stop_compute(args.name)
-            print(f"stopped {args.name}")
+            print(_format_table(["Name", "Kind", "State", "Size", "ID"], [_compute_row(c) for c in found]))
         return 0
 
     if args.command == "secrets":

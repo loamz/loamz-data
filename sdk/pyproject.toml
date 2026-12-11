@@ -20,8 +20,9 @@ arrow = [
 pandas = [
     "pandas",
 ]
-duckdb = [
-    "duckdb>=2",
+polars = [
+    "polars>=1.44.2",
+    "pyiceberg[pyarrow]>=0.12",
 ]
 sqlalchemy = [
     "sqlalchemy>=1.4",
@@ -33,7 +34,8 @@ notebook = [
 all = [
     "pyarrow",
     "pandas",
-    "duckdb>=2",
+    "polars>=1.44.2",
+    "pyiceberg[pyarrow]>=0.12",
     "ipython",
 ]
 

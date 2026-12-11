@@ -38,10 +38,6 @@ pub struct Settings {
     pub max_active_runs: i64,
     /// The built web app, served by this server when set.
     pub web_dir: Option<PathBuf>,
-    /// The token serverless compute endpoints expect, by reference.
-    pub serverless_token: Option<SecretRef>,
-    /// The https address of the deployed serverless SQL endpoint (Modal), so compute can be created without typing it.
-    pub serverless_endpoint: Option<String>,
     /// The upstream `MLflow` server's address (`LOAMZ_DATA_MLFLOW_URL`), which must be reachable only from this server.
     pub mlflow_url: Option<String>,
     /// The one code editor of a development machine (`LOAMZ_DATA_IDE_UPSTREAM`, such as `127.0.0.1:3100`). None: no editor is set up here.
@@ -115,7 +111,6 @@ pub struct Secrets {
     pub bucket_secret: Option<String>,
     /// R2's management token.
     pub bucket_issuer_token: Option<String>,
-    pub serverless_token: Option<String>,
     pub directory_secret: Option<String>,
     pub metrics_token: Option<String>,
     pub mlflow_door_key: Option<String>,
@@ -193,13 +188,6 @@ impl Settings {
             if let Some(Vending::R2 { token }) = vending {
                 out.bucket_issuer_token = Some(fetch(vault, token).await?);
             }
-        }
-        if let Some(r) = &self.serverless_token {
-            let t = fetch(vault, r).await?;
-            if t.len() < 32 {
-                return Err("the serverless token must be at least 32 characters".into());
-            }
-            out.serverless_token = Some(t);
         }
         if let Some(r) = &self.directory_secret {
             out.directory_secret = Some(fetch(vault, r).await?);
@@ -553,8 +541,6 @@ impl Settings {
             rate_limit_burst,
             max_active_runs,
             web_dir: var("LOAMZ_DATA_WEB_DIR").map(Into::into),
-            serverless_token: reference("LOAMZ_DATA_SERVERLESS_TOKEN_REF")?,
-            serverless_endpoint: var("LOAMZ_DATA_SERVERLESS_ENDPOINT"),
             mlflow_url: var("LOAMZ_DATA_MLFLOW_URL"),
             ide_upstream: var("LOAMZ_DATA_IDE_UPSTREAM"),
             ide_image: ide_image(),

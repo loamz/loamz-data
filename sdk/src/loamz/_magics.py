@@ -71,12 +71,12 @@ def run_sql(session: Session, call: SqlCall) -> Rows:
     return session.sql(call.statement, limit=call.limit, compute=call.compute)
 
 
-def describe_computes(session: Session, now_ms: int) -> str:
+def describe_computes(session: Session) -> str:
     """A short list of the compute, marking the attached one."""
     attached = session.compute
     lines = []
     for c in session.computes():
         mark = "*" if attached in (c.name, c.id) else " "
-        lines.append(f"{mark} {c.name}  {c.kind}  {c.state(now_ms)}")
+        lines.append(f"{mark} {c.name}  {c.kind}  {c.state()}")
     header = f"attached: {attached}" if attached else "attached: none (the server chooses)"
     return "\n".join([header, *lines])

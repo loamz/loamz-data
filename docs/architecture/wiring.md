@@ -12,7 +12,6 @@ the code, the deploy repo and the running development stack.
 | Data server | Postgres (SQLite in development) | catalogs, grants, audit, runs | `LOAMZ_DATA_DATABASE_URL` | server not ready |
 | Data server | the bucket | table and volume bytes; mints per-run credentials by STS | key in OpenBao `loamz-data/bucket` | reads and writes fail; tables stay readable straight from the bucket |
 | Data server | MLflow | the gateway forwards allowed calls | none: MLflow listens on this computer only | MLflow calls answer 503 |
-| Data server | Modal (serverless SQL) | statements over data classified normal | token, by reference in OpenBao | serverless compute refuses work |
 | Runner (a machine) | Data server | connects out, leases work, reports | its agent secret (shown once, hash kept) | no work runs there |
 | Runner | the bucket | only through two narrow doors, with a lease's credentials | leased, folder-scoped, expires | the run fails |
 | Loamz Agents | Data server | acts for a person | token exchange; client `loamz-agents` in Keycloak | agents cannot act |

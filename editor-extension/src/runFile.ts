@@ -7,7 +7,7 @@ import type { JobRequest } from "./client";
 import type { ComputeAttach } from "./computeAttach";
 import { runUrl } from "./config";
 import type { Core } from "./core";
-import { cannotRunFiles, follow, readyToRun } from "./exec";
+import { follow, readyToRun } from "./exec";
 import { failureText, formatRunOutput, stateWords, type Run } from "./model";
 import { volumeForFile } from "./settings";
 
@@ -50,12 +50,7 @@ export function registerRunFile(core: Core, attach: ComputeAttach, reveal: (run:
     if (doc.isDirty && !(await doc.save())) return;
     const compute = await attach.ensure();
     if (!compute) return;
-    const no = cannotRunFiles(compute);
-    if (no) {
-      void vscode.window.showErrorMessage(`Loamz: ${no}`);
-      return;
-    }
-    if (!(await readyToRun(attach, compute))) return;
+    if (!readyToRun(compute)) return;
     const output = await ensureOutputVolume(core);
     if (!output) return;
 

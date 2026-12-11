@@ -8,7 +8,7 @@ How a tool is added: [integrating a tool](../process/integrating-a-tool.md). Loa
 | Identity, orgs, groups | Keycloak (Apache-2.0) | built | | lead | |
 | Secrets | OpenBao (MPL-2.0) | built | | lead | |
 | Governed tables, volumes, catalog, audit | Iceberg, our catalog | built | | lead | |
-| SQL and jobs, sandboxes | DuckDB, gVisor | built | | lead | |
+| SQL and jobs, sandboxes | Polars (`pl.sql`, Polars Nanook), gVisor | built | | lead | |
 | Editor and terminal | OpenVSCode Server (MIT) | built | | lead, Antigravity | notebooks: wave 4 |
 | Experiments, models, prompts, traces, evals | MLflow 3.18 (Apache-2.0) | built, framed | | lead | grants for datasets, judges, review queues for non-admins still open |
 | Pipelines (batch workflows) | Airflow 3.4 (Apache-2.0) | built | | lead, Antigravity | our own screens, quality, lineage, alerts, Airflow history drop |
@@ -23,7 +23,7 @@ How a tool is added: [integrating a tool](../process/integrating-a-tool.md). Loa
 | Data quality | checks as pipeline steps | built | 3 | Codex, Antigravity | quality tab on tables, expectation conditions |
 | Event workflows (email, webhook, file arrives) | Loamz Agents triggers and connectors (MCP) | in Agents | | Agents repo | writes into Data; can start a pipeline |
 | Notebooks | Jupyter kernels on our compute | not built (the first version was a stand-in and was removed) | 4 | lead, Antigravity | inside the editor |
-| Ingestion connectors, federated reads | dlt (Apache-2.0), DuckDB scanners | not built (the first version was removed) | 4 | Codex | an import step source; external Postgres and MySQL |
+| Ingestion connectors, federated reads | dlt (Apache-2.0), Polars scanners | not built (the first version was removed) | 4 | Codex | an import step source; external Postgres and MySQL |
 | Lineage | edges from parsed SQL and declared job reads and writes (OpenLineage later) | built | 4 | Codex, Antigravity | a Lineage tab, up/down/both graph view |
 | Python environments | uv, per workspace | proposed | 4 | lead | |
 | Apps hosting | Streamlit, Gradio behind the door | proposed | 5 | lead, Antigravity | per-app grants |

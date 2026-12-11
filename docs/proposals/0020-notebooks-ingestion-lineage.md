@@ -1,6 +1,7 @@
 # 0020: Notebooks, ingestion with egress, lineage
 
 Status: proposed 15 Nov 2026. Owner: the lead (kernel relay, egress door), Codex (connectors, lineage), Antigravity (pages and extension surfaces). Lineage is Wave A; ingestion and notebooks Wave C.
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 
 ## Lineage (Wave A, Codex)
 

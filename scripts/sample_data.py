@@ -1,17 +1,24 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["polars==2.1.0", "pyiceberg[pyarrow]==0.12.0"]
+# ///
 """Puts real data into the dev workspace so there is something to look at: the NYC yellow taxi trips (the TLC's public Parquet files) as
 nyc.main.trips, and the taxi zones as nyc.main.zones, in the organization acme's workspace Main. The rows are written through the
-catalog the way any DuckDB client would, so they land in the workspace's own prefix in RustFS. Needs the dev stack running
-(scripts/dev.sh), DuckDB 2.0 (~/.cache/loamz/modal-venv) and internet. Safe to run again: it stops if the table is there.
+catalog the way any Iceberg client would (PyIceberg, with Polars reading the files), so they land in the workspace's own prefix in RustFS.
+Needs the dev stack running (scripts/dev.sh), uv and internet. Safe to run again: it stops if the table is there.
 
   scripts/sample_data.py [months]        default 1 (January 2025, about 3.5 million trips, 60 MB)
 """
 import json, os, subprocess, sys, urllib.error, urllib.request
+from datetime import datetime
+
+import polars as pl
+from pyiceberg.catalog.rest import RestCatalog
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 API = os.environ.get("LOAMZ_API", "http://127.0.0.1:8020")
 TLC = "https://d37ci6vzurychx.cloudfront.net"
-DUCK = os.path.expanduser("~/.cache/loamz/modal-venv/bin/python")
 months = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 1
 tok = subprocess.check_output([sys.executable, os.path.join(ROOT, "deploy/dev/token.py"), "ana"], text=True).strip().splitlines()[-1]
 
@@ -44,18 +51,33 @@ if not schema:
 if any(t["name"] == "trips" for t in items(schema)):
     sys.exit("nyc.main.trips is already there")
 
-files = ", ".join(f"'{TLC}/trip-data/yellow_tripdata_2025-{m:02d}.parquet'" for m in range(1, months + 1))
-code = f"""
-import duckdb
-c = duckdb.connect(); c.execute("INSTALL iceberg; INSTALL httpfs; LOAD iceberg; LOAD httpfs;")
-c.execute("ATTACH 'nyc' AS lz (TYPE iceberg, ENDPOINT '{API}{W}/iceberg', TOKEN '{tok}')")
-c.execute("CREATE TABLE lz.main.zones (zone INTEGER, borough VARCHAR, name VARCHAR, service_zone VARCHAR)")
-c.execute("INSERT INTO lz.main.zones SELECT LocationID, Borough, Zone, service_zone FROM read_csv('{TLC}/misc/taxi_zone_lookup.csv')")
-c.execute("CREATE TABLE lz.main.trips (pickup_ts TIMESTAMP, dropoff_ts TIMESTAMP, zone INTEGER, dropoff_zone INTEGER, passengers INTEGER, distance DOUBLE, fare DOUBLE, tip DOUBLE, total DOUBLE)")
-c.execute("INSERT INTO lz.main.trips SELECT tpep_pickup_datetime, tpep_dropoff_datetime, PULocationID, DOLocationID, passenger_count, trip_distance, fare_amount, tip_amount, total_amount FROM read_parquet([{files}]) WHERE tpep_pickup_datetime >= TIMESTAMP '2025-01-01'")
-print(c.execute("SELECT count(*) FROM lz.main.trips").fetchone()[0])
-"""
-r = subprocess.run([DUCK, "-c", code], capture_output=True, text=True)
-if r.returncode:
-    sys.exit("DuckDB failed: " + r.stderr[-500:])
-print(f"nyc.main.trips: {int(r.stdout.strip().splitlines()[-1]):,} trips, and nyc.main.zones, in acme / Main")
+catalog = RestCatalog("nyc", uri=f"{API}{W}/iceberg", warehouse="nyc", token=tok)
+
+
+def create(name, frame):
+    table = catalog.create_table(name, schema=frame.to_arrow(compat_level=pl.CompatLevel.oldest()).schema)
+    frame.write_iceberg(table, mode="append")
+
+
+if not catalog.table_exists("main.zones"):
+    zones = pl.read_csv(f"{TLC}/misc/taxi_zone_lookup.csv")
+    create("main.zones", zones.select(zone=pl.col("LocationID").cast(pl.Int32), borough="Borough", name="Zone", service_zone="service_zone"))
+files = [f"{TLC}/trip-data/yellow_tripdata_2025-{m:02d}.parquet" for m in range(1, months + 1)]
+trips = (
+    pl.scan_parquet(files)
+    .filter(pl.col("tpep_pickup_datetime") >= datetime(2025, 1, 1))
+    .select(
+        pickup_ts=pl.col("tpep_pickup_datetime").cast(pl.Datetime("us")),
+        dropoff_ts=pl.col("tpep_dropoff_datetime").cast(pl.Datetime("us")),
+        zone=pl.col("PULocationID").cast(pl.Int32),
+        dropoff_zone=pl.col("DOLocationID").cast(pl.Int32),
+        passengers=pl.col("passenger_count").cast(pl.Int32),
+        distance=pl.col("trip_distance").cast(pl.Float64),
+        fare=pl.col("fare_amount").cast(pl.Float64),
+        tip=pl.col("tip_amount").cast(pl.Float64),
+        total=pl.col("total_amount").cast(pl.Float64),
+    )
+    .collect()
+)
+create("main.trips", trips)
+print(f"nyc.main.trips: {trips.height:,} trips, and nyc.main.zones, in acme / Main")

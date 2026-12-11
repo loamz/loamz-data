@@ -199,7 +199,7 @@ async fn go(
         .map_err(io)?;
 
     // A container of this name left by an agent that died is removed first.
-    let (_, stale) = machine.gvisor.worker_commands(&bundle, &lease.run.id);
+    let (_, stale) = machine.gvisor.socket_commands(&bundle, &lease.run.id);
     let mut stale = stale;
     let _ = stale
         .stdin(Stdio::null())
@@ -207,7 +207,7 @@ async fn go(
         .stderr(Stdio::null())
         .status()
         .await;
-    let (mut command, clean) = machine.gvisor.worker_commands(&bundle, &lease.run.id);
+    let (mut command, clean) = machine.gvisor.socket_commands(&bundle, &lease.run.id);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

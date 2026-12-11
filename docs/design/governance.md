@@ -164,7 +164,7 @@ flowchart LR
   R -- no --> Q["queue as written"]
   R -- yes --> W["rewrite: the table becomes<br/>(SELECT * REPLACE masks FROM t WHERE filter)<br/>AS its own name"]
   W --> Q
-  Q --> C["any compute: machine, serverless, warm worker"]
+  Q --> C["any compute: machine, warm worker"]
 ```
 
 - **A rule is a small expression.** It may use the table's columns, values, comparisons, a short list of plain functions

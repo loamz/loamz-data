@@ -1,5 +1,7 @@
 # Handoff: work for other agents
 
+Update, 6 Dec 2026: DuckDB replaced by Polars.
+
 Tasks that can be done in parallel by another coding agent (Codex, Antigravity, anyone) without colliding with the others: each owns its
 own files. Give an agent one task, in its own worktree and branch:
 

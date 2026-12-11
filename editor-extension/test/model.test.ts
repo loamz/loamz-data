@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveConfig, runUrl } from "../src/config";
 import { toCsv, toTsv } from "../src/csv";
 import { escapeHtml, resultTableHtml } from "../src/html";
-import { ageText, computeState, failureText, gitStatus, runIcon, runsLabel, sizeLabel } from "../src/model";
+import { ageText, computeState, failureText, gitStatus, runIcon, sizeLabel } from "../src/model";
 
 describe("toCsv", () => {
   it("quotes what needs quoting and doubles quotes", () => {
@@ -51,24 +51,13 @@ describe("resolveConfig", () => {
 });
 
 describe("compute words", () => {
-  const now = 1_000_000;
   it("a machine is running when it answers, offline when not", () => {
-    expect(computeState({ kind: "agent", online: true, last_used_ms: 0, stopped_ms: 0, starting: false }, now)).toBe("running");
-    expect(computeState({ kind: "agent", online: false, last_used_ms: 0, stopped_ms: 0, starting: false }, now)).toBe("offline");
+    expect(computeState({ online: true })).toBe("running");
+    expect(computeState({ online: false })).toBe("offline");
   });
-  it("a serverless warehouse is running for a minute after its last use", () => {
-    const w = { kind: "serverless" as const, online: true, stopped_ms: 0, starting: false };
-    expect(computeState({ ...w, last_used_ms: now - 10_000 }, now)).toBe("running");
-    expect(computeState({ ...w, last_used_ms: now - 120_000 }, now)).toBe("stopped");
-    expect(computeState({ ...w, last_used_ms: 0 }, now)).toBe("stopped");
-    expect(computeState({ ...w, last_used_ms: now - 10_000, stopped_ms: now - 5_000 }, now)).toBe("stopped");
-    expect(computeState({ ...w, last_used_ms: 0, starting: true }, now)).toBe("starting");
-  });
-  it("sizes and what each runs", () => {
+  it("sizes", () => {
     expect(sizeLabel({ max_cpu_millis: 1000, max_memory_mb: 2048 })).toBe("1 CPU · 2 GB");
     expect(sizeLabel({ max_cpu_millis: 4000, max_memory_mb: 1536 })).toBe("4 CPUs · 1.5 GB");
-    expect(runsLabel({ kind: "agent" })).toBe("SQL and jobs");
-    expect(runsLabel({ kind: "serverless" })).toBe("SQL only (serverless)");
   });
   it("ages", () => {
     expect(ageText(1000, 1000 + 10_000)).toBe("just now");

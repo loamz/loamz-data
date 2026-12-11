@@ -20,15 +20,13 @@ export interface SearchHit extends Securable {
 export interface Compute {
   id: string;
   name: string;
-  /** `agent`: a machine that connects out. `serverless`: started when work arrives. */
-  kind: "agent" | "serverless";
+  /** `agent`: a machine that connects out. */
+  kind: "agent";
   online: boolean;
   max_memory_mb: number;
   max_cpu_millis: number;
   last_seen_ms: number;
   last_used_ms: number;
-  starting: boolean;
-  stopped_ms: number;
 }
 
 export type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
@@ -67,19 +65,14 @@ export interface TableColumn {
 
 export const isRunning = (r: Pick<Run, "state">): boolean => r.state === "queued" || r.state === "running";
 
-/** How long a serverless warehouse stays up after its last statement. */
-export const IDLE_STOP_MS = 60_000;
+export type ComputeState = "running" | "offline";
 
-export type ComputeState = "running" | "starting" | "stopped" | "offline";
-
-/** A machine is running when its agent answers; a serverless warehouse is running for a minute after its last statement, else stopped. */
-export function computeState(c: Pick<Compute, "kind" | "online" | "last_used_ms" | "stopped_ms" | "starting">, now: number): ComputeState {
-  if (c.kind === "serverless" && c.starting) return "starting";
-  if (c.kind === "serverless") return c.last_used_ms > 0 && c.stopped_ms < c.last_used_ms && now - c.last_used_ms < IDLE_STOP_MS ? "running" : "stopped";
+/** A machine is running while its agent answers. */
+export function computeState(c: Pick<Compute, "online">): ComputeState {
   return c.online ? "running" : "offline";
 }
 
-export const stateLabel: Record<ComputeState, string> = { running: "Running", starting: "Starting", stopped: "Stopped", offline: "Offline" };
+export const stateLabel: Record<ComputeState, string> = { running: "Running", offline: "Offline" };
 
 export function sizeLabel(c: Pick<Compute, "max_memory_mb" | "max_cpu_millis">): string {
   const cpu = c.max_cpu_millis / 1000;
@@ -88,12 +81,7 @@ export function sizeLabel(c: Pick<Compute, "max_memory_mb" | "max_cpu_millis">):
 }
 
 /** What a piece of compute can run, in plain words. */
-export function runsLabel(c: Pick<Compute, "kind">): string {
-  return c.kind === "serverless" ? "SQL only (serverless)" : "SQL and jobs";
-}
-
-/** Whether a statement can start on it now (a stopped serverless warehouse is started by the person first). */
-export const canRunNow = (state: ComputeState): boolean => state === "running";
+export const RUNS = "SQL and jobs";
 
 export function ageText(ms: number, now: number): string {
   const s = Math.round((now - ms) / 1000);

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 try:
     from IPython.core.interactiveshell import InteractiveShell
     from IPython.core.magic import Magics, line_cell_magic, line_magic, magics_class
@@ -44,7 +42,7 @@ class LoamzMagics(Magics):
             workspace.handle.compute_id(name)  # refuses a name that is not there
             workspace.use_compute(name)
             return f"attached: {name}"
-        return describe_computes(workspace, int(time.time() * 1000))
+        return describe_computes(workspace)
 
 
 def load_ipython_extension(ipython: InteractiveShell) -> None:

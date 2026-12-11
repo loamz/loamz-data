@@ -7,7 +7,7 @@ Python client library and command-line interface for Loamz Data.
 ```bash
 pip install loamz
 # Optional extras:
-pip install "loamz[arrow,pandas,duckdb]"
+pip install "loamz[arrow,pandas,polars]"
 pip install "loamz[notebook]"   # IPython and pandas, for the %sql magics
 ```
 
@@ -47,7 +47,6 @@ loamz describe nyc.main.trips
 
 # Compute
 loamz compute ls
-loamz compute start nyc-warehouse        # serverless, workspace admins
 
 # Run a Python file as a job: a file on this machine, or one in a volume (catalog.schema.volume:path)
 loamz run etl/daily.py --compute this-machine --output nyc.main.results --follow
@@ -91,9 +90,9 @@ table = rows.to_arrow()
 
 # Compute: choose where statements run
 for c in ws.computes():
-    print(c.name, c.kind, c.state(int(time.time() * 1000)))
+    print(c.name, c.kind, c.state())
 ws.use_compute("this-machine")                    # the default for sql() and run() on this handle
-rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-warehouse")
+rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-machine")
 
 # Run a Python file as a job, wait for it, read what it printed
 handle = ws.run("etl/daily.py", compute="this-machine", output="nyc.main.results")
@@ -105,11 +104,9 @@ for r in ws.runs(state="failed", limit=10):
 # What a table is
 print(ws.table("nyc.main.trips").describe())
 
-# Direct DuckDB Iceberg integration
-handle = ws.table("nyc.main.trips")
-con = handle.duckdb()
-res = con.execute("SELECT count(*) FROM lz.main.trips").fetchall()
-print(res)
+# Read through the Iceberg catalog with Polars
+lazy = ws.table("nyc.main.trips").scan()
+print(lazy.select("trip_id").limit(10).collect())
 ```
 
 ## Bring data in
@@ -124,11 +121,10 @@ rows = client.workspace("Main").table("nyc.main.trips").import_file("trips.parqu
 ```
 
 The file is read on your machine and written straight to the table's storage with short-lived credentials from the catalog, so
-the data does not pass through the server. You need permission to create (or modify) the table. A table with row or column rules
+the data does not pass through the server. Local import loads the file into memory. You need permission to create (or modify) the table. A table with row or column rules
 cannot be written this way by someone the rules apply to.
 
-A file that is already in a volume (uploaded from the console, or by a job) is imported on the workspace's own compute instead, with
-no local DuckDB:
+A file that is already in a volume (uploaded from the console, or by a job) is imported on the workspace's compute:
 
 ```sh
 loamz import-volume uploads.main.incoming trips.csv nyc.main.trips          # a new table
@@ -146,6 +142,7 @@ With the environment set, `import loamz` is enough:
 ```python
 import loamz
 
+lazy = loamz.polars.scan("nyc.main.trips")   # points to the workspace set by the environment
 loamz.workspace.name                       # the workspace
 loamz.workspace.use_compute("this-machine")
 df = loamz.sql("SELECT * FROM nyc.main.trips LIMIT 10").to_pandas()
@@ -157,7 +154,7 @@ In a notebook `%load_ext loamz` adds magics (needs `loamz[notebook]`):
 ```
 %loamz_compute this-machine          # attach a compute; with no name, list them
 %sql SELECT count(*) FROM nyc.main.trips
-%sql --compute nyc-warehouse --into trips SELECT * FROM nyc.main.trips LIMIT 100
+%sql --compute nyc-machine --into trips SELECT * FROM nyc.main.trips LIMIT 100
 
 %%sql --limit 50
 SELECT region, count(*) AS orders

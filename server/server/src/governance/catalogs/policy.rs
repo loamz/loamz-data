@@ -13,7 +13,7 @@ use sqlparser::{
         Expr, FunctionArg, FunctionArgExpr, FunctionArguments, Value, Visit, VisitMut, Visitor,
         VisitorMut,
     },
-    dialect::DuckDbDialect,
+    dialect::GenericDialect,
     parser::Parser,
     tokenizer::Token,
 };
@@ -29,7 +29,8 @@ fn column(arg: &FunctionArg) -> Option<&Expr> {
     }
 }
 
-/// Functions a rule may call. They only compute a value from their arguments.
+/// Functions a rule may call. They only compute a value from their arguments, and Polars SQL (the engine statements run on) has
+/// each of them: it has no hashing function (`md5`, `sha256`, `hash`), so a mask hides a value with these instead.
 const FUNCTIONS: &[&str] = &[
     "lower",
     "upper",
@@ -37,8 +38,6 @@ const FUNCTIONS: &[&str] = &[
     "concat",
     "coalesce",
     "nullif",
-    "md5",
-    "sha256",
     "left",
     "right",
     "substr",
@@ -53,7 +52,6 @@ const FUNCTIONS: &[&str] = &[
     "rtrim",
     "round",
     "abs",
-    "hash",
     "year",
     "month",
     "date_trunc",
@@ -88,7 +86,7 @@ fn parse(text: &str) -> Result<Expr, String> {
     if text.len() > MAX_RULE {
         return Err("a rule is at most 1000 characters".into());
     }
-    let mut parser = Parser::new(&DuckDbDialect {})
+    let mut parser = Parser::new(&GenericDialect {})
         .try_with_sql(text)
         .map_err(|e| format!("this rule is not valid SQL: {e}"))?;
     let expr = parser
@@ -303,11 +301,19 @@ mod tests {
         let p = policy(
             "region = 'EU' AND (amount < 1000 OR in_group('finance'))",
             &[
-                ("email", "md5(email)"),
+                ("email", "regexp_replace(email, '^[^@]+', '***')"),
                 ("card", "concat('****', right(card, 4))"),
             ],
         );
         validate(&p).unwrap();
+    }
+
+    #[test]
+    fn functions_the_engine_does_not_have_are_refused() {
+        for rule in ["md5(email)", "sha256(email)", "hash(email)"] {
+            let e = validate(&policy("", &[("email", rule)])).unwrap_err();
+            assert!(e.contains("is not allowed"), "{rule}: {e}");
+        }
     }
 
     #[test]

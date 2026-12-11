@@ -41,7 +41,7 @@ The sidebar can be collapsed to icon-only mode using the toggle button on its ou
 Located at the very top of the sidebar, the **+ New** button provides quick shortcuts to create workspace resources:
 
 - **SQL query**: Opens a blank query tab and navigates immediately to the SQL editor.
-- **Job**: Launches the New Job modal to configure an one-off script or SQL job.
+- **Job**: Opens the New Job dialog to configure an one-off script or SQL job.
 - **Ingest**: Opens the file import wizard to ingest data from web addresses (HTTPS) or attached storage volumes.
 - **Table**: Opens the import dialog configured for table creation from structured files.
 

@@ -766,8 +766,6 @@ async fn build_with_rate_limit(
         rate_limit_burst: rate_limit.burst,
         max_active_runs,
         web_dir: None,
-        serverless_token: None,
-        serverless_endpoint: Some("https://sql.example.test/run".into()),
         mlflow_url,
         ide_upstream: None,
         ide_image: None,

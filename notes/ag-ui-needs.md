@@ -3,7 +3,7 @@
 Items needed from the Data or Agents servers so the console never fakes unsupported behavior:
 
 1. **Compute — AI Agent Sandboxes (`sandbox` compute kind)**:
-   - Currently `GET/POST /api/v1/workspaces/{ws}/compute/targets` only supports `kind: "serverless" | "agent"` (SQL serverless warehouses and connected Data machines running gVisor).
+   - Currently `GET/POST /api/v1/workspaces/{ws}/compute/targets` only supports `kind: "agent"` (connected Data machines running gVisor; serverless compute was removed 6 Dec 2026).
    - To support a dedicated **Sandboxes** compute type/tab for AI Agents (isolated code execution / browser / workspace sandboxes), the Data or Agents server needs a `sandbox` compute kind (or dedicated `/sandboxes` resource) with lifecycle (`start`/`stop`/`idle_timeout`), image/runtime, and agent binding.
 
 2. **Superset Frame Bridge (`server/src/work/superset/door.rs`)**:

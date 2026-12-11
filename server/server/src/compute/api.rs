@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    model::{IDLE_STOP_MS, Run, RunFilter, Target, is_terminal},
+    model::{Run, RunFilter, Target, is_terminal},
     service::{self, Ctx, ImportRequest, JobRequest, Report, SqlRequest},
 };
 use crate::{
@@ -110,20 +110,8 @@ fn waited(r: &Run, queued: bool) -> i64 {
     }
 }
 
-fn target_view(t: &Target, now: i64, last_run_ms: i64, unfinished_since: i64) -> Value {
-    // A serverless target's `last_seen_ms` is when it was last started (positive) or stopped (negative) by hand; it is in use from
-    // then or from its last run, whichever is later.
-    let (started, stopped) = if t.serverless() {
-        (t.last_seen_ms.max(0), (-t.last_seen_ms).max(0))
-    } else {
-        (0, 0)
-    };
-    // Serverless compute is starting when something is waiting on it and it had been idle (stopped or past its idle minute) when
-    // that was asked for: the first statement after a stop pays for the start.
-    let last_used = last_run_ms.max(started);
-    let was_cold = unfinished_since > 0
-        && (last_used == 0 || unfinished_since - last_used > IDLE_STOP_MS || stopped >= last_used);
-    json!({"starting": t.serverless() && was_cold, "id": t.id, "name": t.name, "kind": t.kind, "online": t.online(now), "max_memory_mb": t.max_memory_mb, "max_cpu_millis": t.max_cpu_millis, "last_seen_ms": t.last_seen_ms.max(0), "last_used_ms": last_run_ms.max(started), "stopped_ms": stopped, "created_ms": t.created_ms})
+fn target_view(t: &Target, now: i64, last_run_ms: i64) -> Value {
+    json!({"id": t.id, "name": t.name, "kind": t.kind, "online": t.online(now), "max_memory_mb": t.max_memory_mb, "max_cpu_millis": t.max_cpu_millis, "last_seen_ms": t.last_seen_ms, "last_used_ms": last_run_ms, "created_ms": t.created_ms})
 }
 
 async fn listed(
@@ -133,27 +121,11 @@ async fn listed(
 ) -> Result<Vec<Value>> {
     let now = now_ms();
     let used = service::last_used(app, workspace).await?;
-    let waiting = service::unfinished_since(app, workspace).await?;
     Ok(service::targets(app, identity, workspace)
         .await?
         .iter()
-        .map(|t| {
-            target_view(
-                t,
-                now,
-                used.get(&t.id).copied().unwrap_or(0),
-                waiting.get(&t.id).copied().unwrap_or(0),
-            )
-        })
+        .map(|t| target_view(t, now, used.get(&t.id).copied().unwrap_or(0)))
         .collect())
-}
-
-fn provider_view(p: &service::Provider) -> Value {
-    json!({"id": p.id, "name": p.name, "description": p.description, "available": p.available, "max_memory_mb": p.max_memory_mb, "max_cpu_millis": p.max_cpu_millis, "idle_stop_s": p.idle_stop_s})
-}
-
-async fn providers(State(app): State<Shared>, _c: WsCtx) -> Json<Value> {
-    Json(json!({"items": service::providers(&app).iter().map(provider_view).collect::<Vec<_>>()}))
 }
 
 // ---- people ------------------------------------------------------------------------------------------------------
@@ -384,10 +356,6 @@ async fn cancel_run(State(app): State<Shared>, c: WsCtx) -> Result<(StatusCode, 
 #[derive(Deserialize)]
 struct NewTarget {
     name: String,
-    /// `agent` (default) or `serverless`.
-    kind: Option<String>,
-    /// For serverless: the https address of the provider's endpoint.
-    endpoint: Option<String>,
     max_memory_mb: Option<i64>,
     max_cpu_millis: Option<i64>,
 }
@@ -399,19 +367,6 @@ async fn attach(
     body: Bytes,
 ) -> Result<(StatusCode, Json<Value>)> {
     let req: NewTarget = body_json(&body)?;
-    if req.kind.as_deref() == Some(super::model::SERVERLESS) {
-        let t = service::add_serverless(
-            &app,
-            &c.identity,
-            &c.workspace.id,
-            &req.name,
-            req.endpoint.as_deref(),
-            req.max_memory_mb.unwrap_or(2048),
-            req.max_cpu_millis.unwrap_or(1000),
-        )
-        .await?;
-        return Ok((StatusCode::CREATED, Json(target_view(&t, now_ms(), 0, 0))));
-    }
     let e = service::add_target(
         &app,
         &c.identity,
@@ -421,7 +376,7 @@ async fn attach(
         req.max_cpu_millis.unwrap_or(1000),
     )
     .await?;
-    let mut v = target_view(&e.target, now_ms(), 0, 0);
+    let mut v = target_view(&e.target, now_ms(), 0);
     v["secret"] = json!(e.secret);
     Ok((StatusCode::CREATED, Json(v)))
 }
@@ -429,33 +384,9 @@ async fn attach(
 async fn rotate(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
     let e =
         service::new_secret(&app, &c.identity, &c.workspace.id, &param(&c.params, "id")?).await?;
-    let mut v = target_view(&e.target, now_ms(), 0, 0);
+    let mut v = target_view(&e.target, now_ms(), 0);
     v["secret"] = json!(e.secret);
     Ok(Json(v))
-}
-
-async fn start(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
-    service::power(
-        &app,
-        &c.identity,
-        &c.workspace.id,
-        &param(&c.params, "id")?,
-        true,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn stop(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
-    service::power(
-        &app,
-        &c.identity,
-        &c.workspace.id,
-        &param(&c.params, "id")?,
-        false,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn detach(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
@@ -563,7 +494,6 @@ pub fn routes() -> Routes {
         .merge(super::connections::api::routes())
         .merge(super::events::routes())
         .get("/api/v1/workspaces/{ws}/compute/targets", list_targets)
-        .get("/api/v1/workspaces/{ws}/compute/providers", providers)
         .get("/api/v1/workspaces/{ws}/quota", get_quota)
         .put("/api/v1/workspaces/{ws}/quota", set_quota)
         .get(
@@ -594,8 +524,6 @@ pub fn routes() -> Routes {
             "/api/v1/workspaces/{ws}/compute/targets/{id}/secret",
             rotate,
         )
-        .post("/api/v1/workspaces/{ws}/compute/targets/{id}/start", start)
-        .post("/api/v1/workspaces/{ws}/compute/targets/{id}/stop", stop)
         .delete("/api/v1/workspaces/{ws}/compute/targets/{id}", detach)
         .post("/api/v1/agent/lease", lease)
         .post("/api/v1/agent/runs/{id}/heartbeat", heartbeat)

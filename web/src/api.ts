@@ -296,18 +296,14 @@ export const tableInfo = (ws: string, id: string) => json<TableInfo>(send("GET",
 export interface Compute {
   id: string;
   name: string;
-  /** `agent`: a machine that connects out. `serverless`: a provider's endpoint, started when work arrives. */
-  kind: "agent" | "serverless";
+  /** `agent`: a machine that connects out. */
+  kind: "agent";
   online: boolean;
   max_memory_mb: number;
   max_cpu_millis: number;
   last_seen_ms: number;
-  /** When it last finished some work (0 for never): a serverless warehouse is running for a minute after this. */
+  /** When it last finished some work (0 for never). */
   last_used_ms: number;
-  /** Serverless compute that is starting up after someone started it. */
-  starting: boolean;
-  /** When a serverless warehouse was last stopped by hand (0 for never): it is stopped if that is after its last use. */
-  stopped_ms: number;
   created_ms: number;
   /** Only in the answer to attaching it or giving it a new secret, and only once. */
   secret?: string;
@@ -384,20 +380,8 @@ export const run = (ws: string, id: string) => json<Run>(send("GET", `${W(ws)}/r
 export const cancelRun = (ws: string, id: string) => json<Run>(send("POST", `${W(ws)}/runs/${enc(id)}/cancel`, {}));
 
 // Compute, in the account console
-export interface Provider {
-  id: "serverless" | "machine";
-  name: string;
-  description: string;
-  available: boolean;
-  max_memory_mb: number;
-  max_cpu_millis: number;
-  idle_stop_s: number;
-}
-export const providers = async (ws: string) => (await json<{ items: Provider[] }>(send("GET", `${W(ws)}/compute/providers`))).items;
-export const attachCompute = (ws: string, b: { name: string; kind?: "agent" | "serverless"; endpoint?: string; max_memory_mb: number; max_cpu_millis: number }) => json<Compute>(send("POST", `${W(ws)}/compute/targets`, b));
+export const attachCompute = (ws: string, b: { name: string; max_memory_mb: number; max_cpu_millis: number }) => json<Compute>(send("POST", `${W(ws)}/compute/targets`, b));
 export const newComputeSecret = (ws: string, id: string) => json<Compute>(send("POST", `${W(ws)}/compute/targets/${enc(id)}/secret`, {}));
-export const startCompute = (ws: string, id: string) => none(send("POST", `${W(ws)}/compute/targets/${enc(id)}/start`, {}));
-export const stopCompute = (ws: string, id: string) => none(send("POST", `${W(ws)}/compute/targets/${enc(id)}/stop`, {}));
 export const detachCompute = (ws: string, id: string) => none(send("DELETE", `${W(ws)}/compute/targets/${enc(id)}`));
 
 /** The caller's code editor in a workspace: opens or wakes it and sets the cookie that lets the page frame it. */

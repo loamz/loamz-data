@@ -162,7 +162,7 @@ async fn iceberg_tables_are_governed(s: Server) {
             .await
             .starts_with("metadata/00001-")
     );
-    // Every commit leaves the version hint at the current metadata file, so any Iceberg reader can find it without us.
+    // The hint for catalog-free readers names the same file as the catalog.
     let current = pointer(&s, l.orders.clone()).await;
     let folder: String = sqlx::query_scalar("SELECT folder FROM securables WHERE id = $1")
         .bind(&l.orders)
@@ -199,20 +199,16 @@ async fn iceberg_tables_are_governed(s: Server) {
         "a refused commit changes nothing"
     );
 
-    // A table made in two steps, the way DuckDB makes one: staged, then committed with everything that makes it.
-    let staged = s
-        .post(
-            &base,
-            &ana(),
-            json!({"name": "events", "stage-create": true, "schema": {"type": "struct", "fields": [{"id": 1, "name": "at", "required": false, "type": "timestamp"}]}}),
-        )
-        .await;
+    // A staged create, as in a PyIceberg create-table transaction.
+    let event = json!({"name": "events", "stage-create": true, "schema": {"type": "struct", "fields": [{"id": 1, "name": "at", "required": false, "type": "timestamp"}]}});
+    let staged = s.post(&base, &ana(), event.clone()).await;
     assert_eq!(staged.status, 200, "{}", staged.text());
     assert_eq!(
         load(ana(), "events").await.status,
         404,
         "staging keeps nothing"
     );
+    assert!(staged.json().get("metadata-location").is_none());
     let meta = staged.json()["metadata"].clone();
     let steps = json!({"requirements": [{"type": "assert-create"}], "updates": [
         {"action": "assign-uuid", "uuid": meta["table-uuid"]},
@@ -255,6 +251,11 @@ async fn iceberg_tables_are_governed(s: Server) {
         .map(|i| i["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(ids, ["orders"]);
+
+    // Staging a write also requires CREATE TABLE before it may vend storage credentials.
+    s.grant(&l.ws, &ana(), &l.schema, "user:bob", "reader")
+        .await;
+    assert_eq!(s.post(&base, &bob(), event).await.status, 403);
 
     // Dropping the catalog takes the table's bytes with it.
     assert!(s.store_dir(&l.orders).exists());
@@ -1727,62 +1728,6 @@ async fn admission_is_bounded_across_server_instances(s: Server) {
 }
 both!(admission_is_bounded_across_server_instances);
 
-async fn the_kinds_of_compute_that_can_be_created_say_whether_they_are_available(s: Server) {
-    let l = lab(&s).await;
-    let r = s
-        .get(
-            &format!("/api/v1/workspaces/{}/compute/providers", l.ws),
-            &ana(),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    let items = items(&r);
-    let find = |id: &str| items.iter().find(|p| p["id"] == id).unwrap().clone();
-    assert_eq!(find("machine")["available"], true);
-    assert_eq!(
-        find("serverless")["available"],
-        false,
-        "this server has no token for a serverless endpoint"
-    );
-    assert_eq!(find("serverless")["idle_stop_s"], 60);
-
-    // Without a token, creating serverless compute says what is missing.
-    let made = s
-        .post(
-            &format!("/api/v1/workspaces/{}/compute/targets", main_ws(&s).await),
-            &ana(),
-            json!({"name": "warehouse", "kind": "serverless"}),
-        )
-        .await;
-    assert_eq!(made.status, 400);
-    assert!(made.text().contains("serverless token"));
-}
-both!(the_kinds_of_compute_that_can_be_created_say_whether_they_are_available);
-
-async fn serverless_compute_is_started_and_stopped_by_admins_and_a_machine_is_not(s: Server) {
-    let l = lab(&s).await;
-    let (_, machine) = attach(&s).await;
-    let ws = main_ws(&s).await;
-    let power = |ws: &str, id: &str, what: &str, who: Who| {
-        let (s, path) = (
-            &s,
-            format!("/api/v1/workspaces/{ws}/compute/targets/{id}/{what}"),
-        );
-        async move { s.post(&path, &who, json!({})).await }
-    };
-    // A machine is started and stopped on the machine itself.
-    for what in ["start", "stop"] {
-        let r = power(&ws, &machine, what, ana()).await;
-        assert_eq!(r.status, 400, "{what}: {}", r.text());
-        assert!(r.text().contains("on the machine itself"));
-    }
-    assert_eq!(power(&ws, "nope", "start", ana()).await.status, 404);
-    // Not for people who are not admins of the account.
-    s.assign(&l.ws, &[&bob()]).await;
-    assert_eq!(power(&ws, &machine, "stop", bob()).await.status, 403);
-}
-both!(serverless_compute_is_started_and_stopped_by_admins_and_a_machine_is_not);
-
 // ---- row filters and column masks ---------------------------------------------------------------------------------
 
 async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
@@ -1803,7 +1748,7 @@ async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
     let policy = format!("/api/v1/workspaces/{}/securables/{}/policy", l.ws, l.orders);
     let rules = json!({
         "row_filter": "region = 'EU' AND (owner = current_principal() OR in_group('finance'))",
-        "masks": {"email": "md5(email)"},
+        "masks": {"email": "concat('***', right(email, 4))"},
     });
     s.directory.set_groups("cy", &["finance"]);
 
@@ -1826,7 +1771,7 @@ async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
     assert_eq!(s.put(&policy, &ana(), rules.clone()).await.status, 204);
     assert_eq!(
         s.get(&policy, &ana()).await.json()["masks"]["email"],
-        "md5(email)"
+        "concat('***', right(email, 4))"
     );
 
     let url = format!("/api/v1/workspaces/{}/sql/statements", l.ws);
@@ -1886,7 +1831,7 @@ async fn rules_apply_to_everyone_who_does_not_manage_the_table(s: Server) {
     );
     // A reader reads it through the rules, worked out for them: their name and groups are values by now.
     let bobs = leased_sql(bob()).await;
-    assert!(bobs.contains("md5(email)"), "{bobs}");
+    assert!(bobs.contains("concat('***', right(email, 4))"), "{bobs}");
     assert!(
         bobs.contains("owner = 'user:bob' OR false"),
         "bob is not in finance: {bobs}"
@@ -2122,12 +2067,7 @@ async fn maintenance_queues_a_fixed_job_scoped_to_one_table(s: Server) {
     assert_eq!(spec["table_writes"].as_array().unwrap().len(), 1);
     assert_eq!(spec["table_writes"][0]["id"], l.orders);
     assert_eq!(spec["inputs"].as_array().unwrap().len(), 0);
-    assert!(
-        spec["script"]
-            .as_str()
-            .unwrap()
-            .contains("iceberg_rewrite_data_files")
-    );
+    assert!(spec["script"].as_str().unwrap().contains("def compact("));
     assert!(
         !spec["script"]
             .as_str()

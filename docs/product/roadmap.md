@@ -24,7 +24,7 @@ only; billing is by hand.
 | | Compaction and snapshot expiry | ✅ | | |
 | | Import from S3, data quality checks | | 📅 | |
 | | Materialized views, sharing across organizations | | | ❓ |
-| **Compute** | SQL on machines and serverless, fast | ✅ | | |
+| **Compute** | SQL on machines, fast (Polars Nanook being added) | ✅ | | |
 | | Jobs, schedules, ingest, alerts | ✅ | | |
 | | Functions as agent tools | ✅ | | |
 | | Multi-step workflows | ✅ | | |
