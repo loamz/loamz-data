@@ -15,7 +15,7 @@ use crate::{
     check::verify,
     door::{CatalogGrant, Doors, StorageGrant},
     egress::{EgressDoors, EgressGrant},
-    exec::{Gvisor, prepare_workspace, private_dir},
+    exec::{Gvisor, hand_to_sandbox, prepare_workspace, private_dir},
     spec::{Sandbox, User, oci_config},
 };
 
@@ -515,6 +515,15 @@ pub const LOAMZ_DOORS: &str = include_str!("sandbox/loamz_doors.py");
 /// `import loamz` in a job that may read volumes: their `s3://` addresses and readers, behind the storage broker.
 pub const LOAMZ_PKG: &str = include_str!("sandbox/loamz_pkg.py");
 
+/// Who the code runs as in the sandbox: nobody, or, without root, the agent's own user mapped to root.
+fn sandbox_user(machine: &Machine) -> User {
+    if machine.gvisor.rootless {
+        User::MappedRoot
+    } else {
+        User::Nobody
+    }
+}
+
 /// Starts the storage broker for a job that may read volumes: a private socket the sandbox is given, a grant for exactly the folders
 /// the lease names, and the cache every job on this machine shares.
 async fn open_read_broker(
@@ -522,36 +531,27 @@ async fn open_read_broker(
     machine: &Machine,
     dir: &Path,
 ) -> Result<crate::broker::Broker, String> {
-    use std::os::unix::fs::PermissionsExt;
     let io = |e: std::io::Error| e.to_string();
     let storage = lease
         .storage
         .as_ref()
         .ok_or("this server cannot give this machine access to storage")?;
-    let user = if machine.gvisor.rootless {
-        User::MappedRoot
-    } else {
-        User::Nobody
-    };
-    tokio::fs::create_dir_all(dir).await.map_err(io)?;
-    if user == User::Nobody {
-        std::os::unix::fs::chown(dir, Some(user.uid()), Some(user.uid())).map_err(io)?;
-    }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
+    private_dir(dir).map_err(io)?;
     let broker =
         crate::broker::Broker::start_with_cache(dir, crate::broker::shared_cache()).map_err(io)?;
-    let socket = dir.join("socket");
-    if user == User::Nobody {
-        std::os::unix::fs::chown(&socket, Some(user.uid()), Some(user.uid())).map_err(io)?;
-    }
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
+    hand_to_sandbox(dir, sandbox_user(machine)).map_err(io)?;
     broker.authorize_reads(storage).await?;
     Ok(broker)
 }
 
 /// Opens a write lease's two doors in `dir`, from what the server put in the lease: the run's declared tables, and credentials for the
 /// folders it may use.
-async fn open_doors(lease: &Lease, data_url: &str, dir: &Path) -> Result<Doors, String> {
+async fn open_doors(
+    lease: &Lease,
+    data_url: &str,
+    user: User,
+    dir: &Path,
+) -> Result<Doors, String> {
     let io = |e: std::io::Error| e.to_string();
     private_dir(dir).map_err(io)?;
     let storage = lease
@@ -595,6 +595,7 @@ async fn open_doors(lease: &Lease, data_url: &str, dir: &Path) -> Result<Doors, 
         }
     }
     let doors = Doors::start(dir).map_err(io)?;
+    hand_to_sandbox(dir, user).map_err(io)?;
     doors
         .open(
             StorageGrant {
@@ -675,7 +676,7 @@ async fn go(
             .as_array()
             .is_some_and(|a| !a.is_empty());
     let doors = if writing {
-        Some(open_doors(lease, data_url, &dir.join("doors")).await?)
+        Some(open_doors(lease, data_url, sandbox_user(machine), &dir.join("doors")).await?)
     } else {
         None
     };
@@ -692,7 +693,10 @@ async fn go(
     };
     let has_egress = lease.run.kind == "job" && !lease.egress.is_empty();
     let egress_doors = if has_egress {
-        Some(EgressDoors::start(&dir.join("egress"), &lease.egress).map_err(|e| e.to_string())?)
+        let folder = dir.join("egress");
+        let doors = EgressDoors::start(&folder, &lease.egress).map_err(|e| e.to_string())?;
+        hand_to_sandbox(&folder, sandbox_user(machine)).map_err(|e| e.to_string())?;
+        Some(doors)
     } else {
         None
     };
@@ -884,11 +888,7 @@ async fn sandboxed(
 ) -> Result<Report, String> {
     let io = |e: std::io::Error| e.to_string();
     let doors = staged.doors;
-    let user = if machine.gvisor.rootless {
-        User::MappedRoot
-    } else {
-        User::Nobody
-    };
+    let user = sandbox_user(machine);
     prepare_workspace(workspace, user).map_err(io)?;
     // A job that commits its outputs leaves them in /workspace/out; anything else in /workspace is discarded with the sandbox.
     if lease.run.spec["commit"].is_object() {

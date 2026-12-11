@@ -197,6 +197,23 @@ pub fn prepare_workspace(path: &std::path::Path, user: crate::spec::User) -> std
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
 }
 
+/// Hands a door's folder and the sockets in it to the sandbox's user, closed to everyone else. Connecting to a socket needs write
+/// permission on it, so without this a root agent's door cannot be reached from a `Nobody` sandbox.
+///
+/// # Errors
+/// The folder or a socket could not be handed over.
+pub fn hand_to_sandbox(dir: &std::path::Path, user: crate::spec::User) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for entry in std::fs::read_dir(dir)? {
+        let socket = entry?.path();
+        if user == crate::spec::User::Nobody {
+            std::os::unix::fs::chown(&socket, Some(user.uid()), Some(user.uid()))?;
+        }
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    }
+    prepare_workspace(dir, user)
+}
+
 /// A folder only the current user can enter.
 ///
 /// # Errors

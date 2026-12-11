@@ -8,7 +8,7 @@ use std::{path::PathBuf, time::Duration};
 
 use loamz_runner::{
     check::verify,
-    exec::{Gvisor, Outcome, prepare_workspace, run},
+    exec::{Gvisor, Outcome, hand_to_sandbox, prepare_workspace, run},
     spec::{Sandbox, User, oci_config},
 };
 
@@ -47,6 +47,14 @@ fn lab() -> Lab {
 }
 
 impl Lab {
+    fn user(&self) -> User {
+        if self.rootless {
+            User::MappedRoot
+        } else {
+            User::Nobody
+        }
+    }
+
     /// Runs python code with the given limits; returns the outcome and the workspace folder.
     async fn python(
         &self,
@@ -57,11 +65,7 @@ impl Lab {
         seconds: u64,
     ) -> (Outcome, PathBuf) {
         let ws = self.dir.join(format!("{name}-ws"));
-        let user = if self.rootless {
-            User::MappedRoot
-        } else {
-            User::Nobody
-        };
+        let user = self.user();
         prepare_workspace(&ws, user).unwrap();
         let sandbox = Sandbox {
             rootfs: self.rootfs.clone(),
@@ -286,13 +290,10 @@ async fn egress_door_reaches_declared_postgres_and_nothing_else() {
         allowed_hosts: vec!["127.0.0.1".into()],
     };
     let doors = EgressDoors::start(&egress_dir, &[grant]).unwrap();
+    hand_to_sandbox(&egress_dir, lab.user()).unwrap();
 
     let ws = lab.dir.join("egress-ws");
-    let user = if lab.rootless {
-        User::MappedRoot
-    } else {
-        User::Nobody
-    };
+    let user = lab.user();
     prepare_workspace(&ws, user).unwrap();
     let job_dir = lab.dir.join("egress-job");
     std::fs::create_dir_all(&job_dir).unwrap();
@@ -347,7 +348,7 @@ print("EGRESS_OK")
         secrets: vec![],
         args: vec!["python3".into(), "-c".into(), code.into()],
         memory_bytes: 256 << 20,
-        pids_max: 32,
+        pids_max: 256,
         cpu_millis: 1000,
         user,
     };
@@ -565,13 +566,10 @@ async fn egress_door_speaks_tls_upstream_and_verifies_custom_ca() {
         allowed_hosts: vec!["127.0.0.1".into()],
     };
     let doors = EgressDoors::start(&egress_dir, &[grant]).unwrap();
+    hand_to_sandbox(&egress_dir, lab.user()).unwrap();
 
     let ws = lab.dir.join("egress-tls-ws");
-    let user = if lab.rootless {
-        User::MappedRoot
-    } else {
-        User::Nobody
-    };
+    let user = lab.user();
     prepare_workspace(&ws, user).unwrap();
     let job_dir = lab.dir.join("egress-tls-job");
     std::fs::create_dir_all(&job_dir).unwrap();
@@ -616,7 +614,7 @@ print("TLS_EGRESS_OK")
         secrets: vec![],
         args: vec!["python3".into(), "-c".into(), code.into()],
         memory_bytes: 256 << 20,
-        pids_max: 32,
+        pids_max: 256,
         cpu_millis: 1000,
         user,
     };
