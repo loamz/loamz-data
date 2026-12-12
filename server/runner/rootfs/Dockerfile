@@ -1,5 +1,5 @@
 # The sandbox's root filesystem: Python with Polars and PyIceberg, nothing else that the code does not need. The sandbox mounts it read-only.
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 ARG FEAST_VERSION=0.68.0
 # What code in a sandbox analyses data with, and what jobs read and write tables with (Polars, PyIceberg with pyarrow); what a knowledge base
 # reads PDF and Word files with (pypdf is pure Python; python-docx reads the file's XML with lxml); and what an ingest job reads a database with

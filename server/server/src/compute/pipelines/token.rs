@@ -73,7 +73,8 @@ pub(crate) async fn token_for(app: &Shared, ctx: &WsCtx) -> Result<String> {
             nbf: seconds - 5,
             exp: seconds + TOKEN_SECONDS,
         },
-        &EncodingKey::from_secret(key.as_bytes()),
+        &EncodingKey::from_secret(key.as_bytes())
+            .map_err(|_| Error::Internal("the key for Airflow cannot be used".into()))?,
     )
     .map_err(|_| Error::Internal("a token for Airflow could not be made".into()))?;
     kept.lock()
@@ -104,7 +105,8 @@ pub(crate) fn system_token(app: &crate::kernel::state::App, dag: &str) -> Result
             nbf: now - 5,
             exp: now + TOKEN_SECONDS,
         },
-        &EncodingKey::from_secret(key.as_bytes()),
+        &EncodingKey::from_secret(key.as_bytes())
+            .map_err(|_| Error::Internal("the key for Airflow cannot be used".into()))?,
     )
     .map_err(|_| Error::Internal("a token for Airflow could not be made".into()))
 }

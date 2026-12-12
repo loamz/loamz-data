@@ -182,17 +182,8 @@ jobs:
           key: cargo-audit-0.22.1-${{ runner.os }}-${{ runner.arch }}
       - if: steps.audit-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --locked --version 0.22.1
-      # rsa is currently used only by the local test-key generator (and is locked for an unused SQLx backend).
-      # Fail if it ever becomes a runtime or build dependency; the upstream timing advisory has no fixed release.
-      - name: Keep the test-only RSA crate out of deployed code
-        run: |
-          cargo tree --locked --workspace --all-features --target all --edges normal,build --prefix none > /tmp/loamz-runtime-dependencies
-          if grep -q '^rsa v' /tmp/loamz-runtime-dependencies; then
-            echo 'rsa is now a runtime or build dependency; review RUSTSEC-2023-0071'
-            exit 1
-          fi
-      # RUSTSEC-2026-0459 is the C SQLite in sqlx 0.8 (development and tests; deployments run PostgreSQL): leave it with the sqlx 0.9 upgrade.
-      - run: cargo audit --file Cargo.lock --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
+      # RUSTSEC-2026-0459 is the C SQLite that sqlx bundles (development and tests; deployments run PostgreSQL): sqlx does not take the fix yet.
+      - run: cargo audit --file Cargo.lock --ignore RUSTSEC-2026-0459
 
   supply:
     runs-on: ubuntu-latest

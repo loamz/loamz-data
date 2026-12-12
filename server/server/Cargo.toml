@@ -19,7 +19,7 @@ async-trait = "0.1"
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
 axum = "0.8"
 futures-util = "0.3"
-jsonwebtoken = { version = "9", default-features = false, features = ["use_pem"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -59,8 +59,7 @@ yaml_serde = "0.10"
 [dev-dependencies]
 base64 = "0.22"
 http-body-util = "0.1"
-rand = "0.8"
-rsa = { version = "0.9", features = ["pem"] }
+aws-lc-rs = "1"
 tower = { version = "0.5", features = ["util"] }
 serde_yaml = "0.9"
 

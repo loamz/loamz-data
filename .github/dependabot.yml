@@ -45,7 +45,7 @@ updates:
       actions-minor-patch:
         update-types: [minor, patch]
   - package-ecosystem: docker
-    directory: /server/runner/rootfs
+    directories: [/server/runner/rootfs, /deploy/ide]
     schedule:
       interval: monthly
     open-pull-requests-limit: 2
