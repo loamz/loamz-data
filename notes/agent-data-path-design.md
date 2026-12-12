@@ -1,18 +1,16 @@
-# How much data does a taxi question move?
+# Getting a governed query into Python
 
-**Review draft · 1 of 2 · Measured baseline**
+**1 of 2 · What happens today**
 
-The ten answers each fit in 225 bytes. The biggest saving is inside Data. Finding the first and last pickup read 16.35 MB for two timestamps. Counting trips already skipped Parquet entirely.
+A Python fit on 1,000 trips took five SQL pages and 125 MB of reads. The model would receive 12,065 bytes of rows and schema. **Zero bytes reach Python directly.** A model could copy rows into code by hand.
 
-### What runs today
+### The gap in Rust
 
-- Agents at `7f5ab591`, under `rs/crates/server/src`, holds the run token and catalog scope in `platform/data/tools.rs`. Describe returns columns. Query submits SQL, polls if needed and returns up to 50 rows by default, 200 maximum. `tools.rs` clips at 20,000 characters. Neither limit meters cumulative bytes. `code.rs` and `../../sandbox/src/lib.rs` describe a separate gVisor interpreter. The old design's metered Data socket is unverified.
-- Data at `fd31d774`, under `server/`, rewrites reads for filters and masks in `server/src/compute/sql.rs`. The runner's `runner/src/nanook/nanook_sql.py` registers leased Iceberg scans, collects limit plus one remotely or exports the full result. Its direct reads bypass the job socket in `runner/src/broker.rs`. Broker counters alone miss them.
-- `server/src/bi/flight.rs` serves authenticated Arrow results. Proposal 0006 describes signed downloads. Neither is a run-scoped continuation in the Agents query tool.
+Agents `c854a1f9`, paths under `rs/crates/`. The sandbox starts with `--network=none` (sandbox/src/exec.rs). It has no Data path. In server/src, code.rs can mount a conversation folder, but startup.rs passes platform.uploads(). Data inherits None from platform/mod.rs (see platform/data/mod.rs). Without a mount, sandbox/src/files.rs makes a private workspace.
 
-### One cold query per question
+The old “slice 1 built” socket and meter did not survive the Rust move. **Nothing caps cumulative query result bytes per run.** platform/data/tools.rs returns 50 rows by default, at most 200. tools.rs clips each answer at 20,000 characters. budget.rs limits model tokens.
 
-| Question about nyc.main.trips | Answer B | Store B | Answer cap B | Store cap B |
+| Question about nyc.main.trips | Tool B | Store B | Delivery cap B | Store cap B |
 |---|---:|---:|---:|---:|
 | 1 How many trips? | 78 | 8,544 | 128 | 16,384 |
 | 2 First and last pickup? | 225 | 16,350,311 | 256 | 16,384 |
@@ -24,24 +22,36 @@ The ten answers each fit in 225 bytes. The biggest saving is inside Data. Findin
 | 8 Trips per passenger count? | 211 | 838,804 | 256 | 950,000 |
 | 9 Mean total from zone 132? | 81 | 8,602,864 | 128 | 9,500,000 |
 | 10 Top three destinations from 132? | 140 | 5,993,191 | 192 | 6,600,000 |
+| 11 Plot mean fare by half-mile | 618 | 8,983,768 | 4,096 | 10,000,000 |
+| 12 Which Q7 zone leads on mean tip? | 326 | 9,227,217 | 512 | 10,200,000 |
+| 13 Fit fare on distance in Python | 12,065 | 125,316,955 | 24,576 | 28,000,000 |
+| 14 All 261 pickup zone counts | 2,803 | 5,514,216 | 8,192 | 3,100,000 |
 
-I ran local Polars 2.2.0 SQL on the January 2025 TLC file using the projection and Iceberg write in `scripts/sample_data.py`. The 3,475,205 rows occupied one 56,912,690-byte Parquet file. A counting proxy summed RustFS response bodies including metadata and repeated ranges. Answer bytes count the compact UTF-8 tool result once, using the runner's preview and the Agents JSON shape. No sandbox transfer. This excludes HTTP envelopes, model replay and remote Nanook execution. [SQL and method](agent-data-path-handoff.md).
+[Method and SQL](agent-data-path-handoff.md) · January 2025 TLC sample, 3,475,205 trips. Local Polars 2.2.0 on Iceberg. Tool bytes sum compact UTF-8 query answers once. Store bytes sum cold RustFS bodies including metadata and repeats. Q12 includes Q7. Q14 took two calls. I plotted Q11 and fit Q13 locally from the JSON. No live model, sandbox or distributed Nanook run.
+
+Caps are proposed for this fixture. Delivery includes tool replies plus file bytes. Q11, Q13 and Q14 target one export each including its storage read. Q2–3 target later metadata work.
 
 <div style="break-after: page"></div>
 
-## Choosing the cheapest correct answer
+## First slice for review · Query to /workspace
 
-**Review draft · 2 of 2 · Proposed Rust changes**
+**2 of 2 · Keep the sandbox offline**
 
-Tell the model “Describe only if the schema is unknown. Ask for one aggregate or a bounded ranking. Request bins for plots. Refer to a previous result by ID. Ask for a slice only for work that needs individual values.” Data decides from the parsed statement and current permissions. The model cannot select a weaker policy or raise a limit.
+Tell the model “Ask for aggregates inline. For plots, group into bins first. For Python or more than 200 rows, request a file with only the columns and rows needed. Read it once. Never paste pages into code.” Keep Q12 inline using the five zone IDs. For Q13 request the first 1,000 qualifying trips in one ordered query.
 
-1. **Use exact metadata.** Authorize and audit through the statement path. Pin the snapshot. Keep Polars' count plan for Q1. For Q3 reuse the SELECT and restriction checks in `server/server/src/storage/tables/service.rs::column_stats` and the field IDs in `manifests.rs`. Require complete live-file metrics, no deletes, no rules and an unchanged field type. Fall back on uncertainty. For Q2 require a trusted writer that guarantees exact timestamp extrema. A second seed's file metrics matched SQL, including the last pickup on February 1 at 00:00:44. That match alone cannot certify other writers.
-2. **Push computation into Polars.** Otherwise run the governed lazy plan with projection, predicates, grouping and top K. Return the small answer inline. Q4–10 allow roughly 10% storage headroom on this fixture. Q2–3 target metadata only. Restricted queries have separate scan budgets. Never disclose unrestricted statistics or cost hints.
-3. **Keep intermediates in Data.** For explicit reuse or oversized results, save private Arrow under a run quota. Return an opaque ID and schema. Bind it to organization, workspace, principal, agent run, source snapshots and effective policy. Reauthorize every read, including cache hits, and before release. On mismatch return 404 and discard. Expire after 15 minutes or run end, whichever comes first. Delete on close and sweep orphans. Polars can scan the result for the next step.
-4. **Bound exceptions.** Only the Agents host holds the Data token. It relays an authorized projection and row range through run-local IPC. No signed URLs or credentials reach code or model. Reserve bytes atomically across calls and retries before delivery. On overflow return a bounded request to aggregate. Record actual object reads at storage egress by question, including workers and scratch. Count every delivered tool payload and slice.
+### Delivery
 
-Skip a second lazy language and worker UDFs to keep one governed planner. Defer sketches, rollups, prefetch and shared caches until workloads justify approximation or invalidation costs. These small answers give no reason to add mmap, colocated sandboxes, parallel Flight or another MCP surface.
+1. Add `query(output="file")` for conversations. The Rust Agents host submits `export:true` as the user with the run’s catalog scope. Data applies grants, filters and masks before Polars executes. Return **only schema, row count and path** such as `/workspace/q7.arrow`. No previews, tokens or signed links in model output, sandbox or logs.
+2. Reuse Data’s Arrow IPC stream. Fetch via the authenticated result-link endpoint, then GET only from the configured store without forwarding credentials or following redirects. Recheck Data run detail immediately before publishing. Pin user, organization, workspace, conversation, agent run and Data run. Audit delivery and denial.
+3. Propose **8 MiB per agent run**, shared across parallel calls and retries. Atomically reserve declared file size plus reply before GET. Bound the stream, verify length and Arrow schema, and charge partial transfers. Meter inline answers too. On overflow discard staging and request fewer columns or aggregation. Keep the model receipt under 512 B on these examples. Count storage separately at object egress, including export reads.
+4. Wire a shared root for Data mode. Give the conversation a fresh run-specific interpreter and private `/workspace` directory outside downloadable uploads. Stage outside the mount, then publish atomically under a host-generated name with no symlink traversal or overwrite. Add PyArrow to sandbox/rootfs/requirements.in for stream reads. Fail closed without this mount.
 
-### First slice for approval
+### Revocation and cleanup
 
-Recognize only Q3's single-table `COUNT(*) WHERE field IS NULL` shape. Sum complete null counts in Rust. Preserve the existing result schema and audit. In a cold integration test compare against forced Polars on the same snapshot, assert **540,149**, no Parquet GET, ≤16,384 store bytes and ≤128 tool bytes. Fail on missing counters or either overrun. Test a filter, a mask, missing metrics and deletes against governed SQL, and revoked SELECT for 404. No handles or new API in this slice.
+A file is readable until access to the workspace ends. Recheck every source run before each Python call and before releasing output. Poll during execution. On denial, policy change, failed check, cancellation, conversation deletion, run end or 15-minute expiry, stop the interpreter, discard pending output and delete the entire run directory including copies. Enforce expiry independently in the sandbox and sweep abandoned files on restart. No reuse across runs. Previously released answers cannot be recalled.
+
+### Proof before expansion
+
+Run Q13 through real Agents, Data and offline Python. Verify one masked, filtered export against governed SQL, receipt keys, both byte caps and no credentials. Race two saves against the remaining budget. Revoke SELECT mid-call and verify 404, stopped interpreter, no output or files. Repeat cleanup after expiry and crash.
+
+Later, certify exact Q2 bounds and complete Q3 null counts. Defer shared caches and persistent handles until reuse warrants reauthorization costs. A second query language, Flight client or sandbox socket adds no value to this transfer.
