@@ -1,0 +1,4 @@
+- [x] Check both Rust paths and the earlier plan.
+- [x] Measure ten taxi questions and set budgets.
+- [x] Write two pages with the first slice and proof.
+- [x] Record handoff and commit for review.
