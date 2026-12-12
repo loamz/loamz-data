@@ -65,3 +65,9 @@ SELECT zone, count(*) n FROM T WHERE zone > 204 GROUP BY zone ORDER BY zone;
 | Q14 | 2,056 + 747 | 2 × 2,757,108 | 200 + 61 distinct zones, counts summed to 3,475,205 |
 
 For the proposed Q13 test use LIMIT 1000 without OFFSET and compare the fit on this unrestricted fixture. Test policy parity separately with restricted rows and masked values. Per-question delivery caps count each exported file once plus the compact query receipt or inline answers. The model receives only the receipt on file delivery. Storage caps include metadata, source reads and the host's read of the exported object. All caps are targets, not measured export performance.
+
+## First-slice verification
+
+The local comparison used Q13 with one LIMIT 1000 query and wrote the same Arrow IPC stream format as Nanook. The file was 16,368 bytes. Cold RustFS reads totaled 25,079,756 bytes including the authenticated export GET. The offline gVisor test read this file with PyArrow and reproduced the baseline coefficients. The local comparison combines actual object reads with a separate sandbox test.
+
+Data integration coverage exercises authenticated streaming, revocation, and deletion after the retention boundary. Data keeps its export for 24 hours from completion and deletes it on the next eligible cleanup pass or on cleanup after erasure.

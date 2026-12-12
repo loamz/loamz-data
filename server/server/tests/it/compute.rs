@@ -1466,7 +1466,7 @@ async fn completed_results_require_current_input_access(s: Server) {
     upload.commit().await.unwrap();
     let finished_ms: i64 = sqlx::query_scalar(
         "UPDATE runs SET result_bytes = $1, result_folder = 'results' WHERE id = $2 RETURNING finished_ms",
-    ).bind(bytes.len() as i64).bind(&id).fetch_one(s.app.db.pool()).await.unwrap();
+    ).bind(i64::try_from(bytes.len()).unwrap()).bind(&id).fetch_one(s.app.db.pool()).await.unwrap();
     let result_path = format!("{path}/result");
     let arrow = || async {
         s.send_with_header(
