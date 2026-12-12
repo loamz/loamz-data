@@ -27,9 +27,9 @@ fn row(r: &sqlx::any::AnyRow) -> Result<Task> {
 }
 
 pub async fn insert<'e, E: Executor<'e, Database = Any>>(e: E, t: &Task) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO tasks ({COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
-    ))
+    )))
     .bind(&t.id)
     .bind(&t.org_id)
     .bind(&t.kind)
@@ -51,9 +51,9 @@ pub async fn get<'e, E: Executor<'e, Database = Any>>(
     org: &str,
     id: &str,
 ) -> Result<Option<Task>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM tasks WHERE org_id = $1 AND id = $2"
-    ))
+    )))
     .bind(org)
     .bind(id)
     .fetch_optional(e)
@@ -71,10 +71,12 @@ pub async fn lease(c: &mut sqlx::AnyConnection, now: i64, until: i64) -> Result<
     if taken.rows_affected() != 1 {
         return Ok(None);
     }
-    let r = sqlx::query(&format!("SELECT {COLUMNS} FROM tasks WHERE id = $1"))
-        .bind(&id)
-        .fetch_one(&mut *c)
-        .await?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM tasks WHERE id = $1"
+    )))
+    .bind(&id)
+    .fetch_one(&mut *c)
+    .await?;
     row(&r).map(Some)
 }
 
@@ -151,9 +153,9 @@ pub async fn erase_person(
         ("storage_credentials", "created_by"),
         ("storage_locations", "created_by"),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET {column} = $3 WHERE org_id = $1 AND {column} = $2"
-        ))
+        )))
         .bind(org)
         .bind(subject)
         .bind(tombstone)

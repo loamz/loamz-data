@@ -98,7 +98,7 @@ pub const AUDIT_ROWS: &str =
 
 pub async fn rows<'e>(
     executor: impl Executor<'e, Database = Any>,
-    query: &str,
+    query: &'static str,
     ws: &str,
     table: &str,
 ) -> Result<Vec<AnyRow>> {

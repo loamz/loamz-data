@@ -286,7 +286,7 @@ async fn all_person_references_are_removed_or_tombstoned(s: Server) {
         ("tasks", "last_error", "bob"),
     ] {
         let query = format!("SELECT COUNT(*) FROM {table} WHERE {column} = $1");
-        let count: i64 = sqlx::query_scalar(&query)
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query.as_str()))
             .bind(value)
             .fetch_one(s.app.db.pool())
             .await

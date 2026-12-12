@@ -201,9 +201,9 @@ pub async fn insert_upload(
     now: i64,
     until: i64,
 ) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO mlflow_uploads ({UPLOAD}, created_ms, expires_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
-    ))
+    )))
     .bind(&u.id)
     .bind(&u.org_id)
     .bind(&u.workspace_id)
@@ -249,9 +249,9 @@ pub async fn expired_uploads<'e, E: Executor<'e, Database = Any>>(
     e: E,
     now: i64,
 ) -> Result<Vec<Upload>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {UPLOAD} FROM mlflow_uploads WHERE expires_ms < $1 ORDER BY created_ms LIMIT 50"
-    ))
+    )))
     .bind(now)
     .fetch_all(e)
     .await?;
@@ -263,9 +263,9 @@ pub async fn uploads_of_run<'e, E: Executor<'e, Database = Any>>(
     e: E,
     run_id: &str,
 ) -> Result<Vec<Upload>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {UPLOAD} FROM mlflow_uploads WHERE run_id = $1"
-    ))
+    )))
     .bind(run_id)
     .fetch_all(e)
     .await?;

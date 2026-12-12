@@ -62,9 +62,9 @@ pub async fn replace(
 /// A database failure.
 pub async fn forget(app: &App, workspace: &str, endpoint: &str) -> Result<()> {
     for table in ["gateway_access", "gateway_endpoint_meta"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE workspace_id = $1 AND endpoint_id = $2"
-        ))
+        )))
         .bind(workspace)
         .bind(endpoint)
         .execute(app.db.pool())

@@ -116,10 +116,12 @@ pub async fn delete(c: &mut sqlx::AnyConnection, id: &str) -> Result<()> {
         "mlflow_ui_sessions",
         "mlflow_ui_tickets",
     ] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE workspace_id = $1"))
-            .bind(id)
-            .execute(&mut *c)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE workspace_id = $1"
+        )))
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
     }
     sqlx::query("DELETE FROM workspaces WHERE id = $1")
         .bind(id)
@@ -228,7 +230,7 @@ pub async fn forget_principal(
     principal: &str,
 ) -> Result<()> {
     for table in ["workspace_members", "entitlements"] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE principal = $1 AND workspace_id IN (SELECT id FROM workspaces WHERE org_id = $2)")).bind(principal).bind(org).execute(&mut *c).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE principal = $1 AND workspace_id IN (SELECT id FROM workspaces WHERE org_id = $2)"))).bind(principal).bind(org).execute(&mut *c).await?;
     }
     Ok(())
 }
@@ -261,9 +263,9 @@ pub async fn insert_service_principal<'e, E: Executor<'e, Database = Any>>(
     sp: &ServicePrincipal,
     secret_hash: &str,
 ) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO service_principals ({SP_COLUMNS}, secret_hash) VALUES ($1,$2,$3,$4,$5,$6,$7)"
-    ))
+    )))
     .bind(&sp.id)
     .bind(&sp.org_id)
     .bind(&sp.workspace_id)
@@ -280,9 +282,9 @@ pub async fn service_principals<'e, E: Executor<'e, Database = Any>>(
     e: E,
     workspace: &str,
 ) -> Result<Vec<ServicePrincipal>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SP_COLUMNS} FROM service_principals WHERE workspace_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(workspace)
     .fetch_all(e)
     .await?;
@@ -294,9 +296,9 @@ pub async fn service_principal_by_secret<'e, E: Executor<'e, Database = Any>>(
     e: E,
     secret_hash: &str,
 ) -> Result<Option<ServicePrincipal>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SP_COLUMNS} FROM service_principals WHERE secret_hash = $1"
-    ))
+    )))
     .bind(secret_hash)
     .fetch_optional(e)
     .await?;
@@ -408,9 +410,9 @@ pub async fn delete_editor_session(c: &mut sqlx::AnyConnection, id_hash: &str) -
 }
 
 pub async fn insert_editor_session(c: &mut sqlx::AnyConnection, s: &EditorSession) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO editor_sessions ({SESSION_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
-    ))
+    )))
     .bind(&s.id_hash)
     .bind(&s.org_id)
     .bind(&s.workspace_id)
@@ -446,9 +448,9 @@ pub async fn editor_session_by_hash<'e, E: Executor<'e, Database = Any>>(
     e: E,
     id_hash: &str,
 ) -> Result<Option<EditorSession>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SESSION_COLUMNS} FROM editor_sessions WHERE id_hash = $1"
-    ))
+    )))
     .bind(id_hash)
     .fetch_optional(e)
     .await?;
@@ -532,9 +534,9 @@ pub async fn git_credentials<'e, E: Executor<'e, Database = Any>>(
     person: &str,
     workspace: &str,
 ) -> Result<Vec<GitCredential>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {GIT_COLUMNS} FROM git_credentials WHERE person = $1 AND workspace_id = $2 ORDER BY host"
-    ))
+    )))
     .bind(person)
     .bind(workspace)
     .fetch_all(e)
@@ -548,9 +550,9 @@ pub async fn git_credential_of<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     host: &str,
 ) -> Result<Option<GitCredential>> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {GIT_COLUMNS} FROM git_credentials WHERE person = $1 AND workspace_id = $2 AND host = $3"
-    ))
+    )))
     .bind(person)
     .bind(workspace)
     .bind(host)
@@ -573,9 +575,9 @@ pub async fn put_git_credential(
     .bind(&g.host)
     .execute(&mut *c)
     .await?;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO git_credentials (person, workspace_id, {GIT_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7)"
-    ))
+    )))
     .bind(person)
     .bind(workspace)
     .bind(&g.host)
@@ -628,9 +630,9 @@ pub async fn delete_git_credentials_of_person(
 
 /// The sessions of `MLflow`'s framed screens: the same columns as an editor session, in a table of their own.
 pub async fn insert_ui_session(c: &mut sqlx::AnyConnection, s: &EditorSession) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO mlflow_ui_sessions ({SESSION_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
-    ))
+    )))
     .bind(&s.id_hash)
     .bind(&s.org_id)
     .bind(&s.workspace_id)
@@ -648,9 +650,9 @@ pub async fn ui_session_by_hash<'e, E: Executor<'e, Database = Any>>(
     e: E,
     id_hash: &str,
 ) -> Result<Option<EditorSession>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SESSION_COLUMNS} FROM mlflow_ui_sessions WHERE id_hash = $1"
-    ))
+    )))
     .bind(id_hash)
     .fetch_optional(e)
     .await?;
@@ -736,9 +738,9 @@ pub async fn insert_ui_ticket(c: &mut sqlx::AnyConnection, s: &EditorSession) ->
         .bind(s.created_ms)
         .execute(&mut *c)
         .await?;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO mlflow_ui_tickets ({SESSION_COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"
-    ))
+    )))
     .bind(&s.id_hash)
     .bind(&s.org_id)
     .bind(&s.workspace_id)
@@ -757,9 +759,9 @@ pub async fn take_ui_ticket(
     c: &mut sqlx::AnyConnection,
     id_hash: &str,
 ) -> Result<Option<EditorSession>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SESSION_COLUMNS} FROM mlflow_ui_tickets WHERE id_hash = $1"
-    ))
+    )))
     .bind(id_hash)
     .fetch_optional(&mut *c)
     .await?;

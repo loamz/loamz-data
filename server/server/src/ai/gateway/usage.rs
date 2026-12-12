@@ -256,7 +256,7 @@ pub async fn rollup(
         "SELECT CAST({key} AS TEXT) AS k, CAST({label} AS TEXT) AS l, COUNT(*) AS n, CAST(COALESCE(SUM(input_tokens), 0) AS BIGINT) AS i, CAST(COALESCE(SUM(output_tokens), 0) AS BIGINT) AS o, CAST(COALESCE(SUM(cost_microusd), 0) AS BIGINT) AS c \
          FROM gateway_calls WHERE workspace_id = $1 AND at_ms >= $2 AND at_ms < $3 AND ($4 = '' OR person = $4) GROUP BY {key} ORDER BY {key}"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(ws)
         .bind(since_ms)
         .bind(until_ms)

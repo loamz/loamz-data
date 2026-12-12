@@ -146,7 +146,7 @@ pub async fn get_connection(
     name: &str,
 ) -> Result<Option<ConnectionRow>> {
     let q = format!("SELECT {COLS} FROM connections WHERE workspace_id = $1 AND name = $2");
-    let row = sqlx::query(&q)
+    let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
         .bind(workspace)
         .bind(name)
         .fetch_optional(pool)
@@ -156,6 +156,9 @@ pub async fn get_connection(
 
 pub async fn list_connections(pool: &sqlx::AnyPool, workspace: &str) -> Result<Vec<ConnectionRow>> {
     let q = format!("SELECT {COLS} FROM connections WHERE workspace_id = $1 ORDER BY name");
-    let rows = sqlx::query(&q).bind(workspace).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
+        .bind(workspace)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }

@@ -45,10 +45,10 @@ fn row(r: &sqlx::any::AnyRow) -> Result<Securable> {
 pub async fn insert<'e, E: Executor<'e, Database = Any>>(e: E, s: &Securable) -> Result<()> {
     let description_folded = s.description.as_deref().unwrap_or("").to_lowercase();
     let owner_folded = s.owner.to_lowercase();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO securables ({COLUMNS}, description_folded, owner_folded)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)"
-    ))
+    )))
     .bind(&s.id)
     .bind(&s.org_id)
     .bind(&s.workspace_id)
@@ -104,7 +104,7 @@ pub async fn search_candidates<'e, E: Executor<'e, Database = Any>>(
     e: E,
     search: CandidateSearch<'_>,
 ) -> Result<Vec<Securable>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM securables
          WHERE org_id = $1 AND workspace_id = $2 AND state = 'active'
            AND ($3 = '' OR kind = $3)
@@ -116,7 +116,7 @@ pub async fn search_candidates<'e, E: Executor<'e, Database = Any>>(
              OR owner_folded LIKE $6 ESCAPE '\\')
            AND ($7 = '' OR name > $7 OR (name = $7 AND id > $8))
          ORDER BY name, id LIMIT $9"
-    ))
+    )))
     .bind(search.org)
     .bind(search.workspace)
     .bind(search.kind)
@@ -151,9 +151,9 @@ pub async fn get<'e, E: Executor<'e, Database = Any>>(
     org: &str,
     id: &str,
 ) -> Result<Option<Securable>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM securables WHERE org_id = $1 AND id = $2"
-    ))
+    )))
     .bind(org)
     .bind(id)
     .fetch_optional(e)
@@ -187,9 +187,9 @@ pub async fn children<'e, E: Executor<'e, Database = Any>>(
     org: &str,
     parent: &str,
 ) -> Result<Vec<Securable>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM securables WHERE org_id = $1 AND parent_id = $2 ORDER BY name"
-    ))
+    )))
     .bind(org)
     .bind(parent)
     .fetch_all(e)
@@ -223,7 +223,7 @@ pub async fn has_descendant(
              SELECT CASE WHEN EXISTS (SELECT 1 FROM descendants WHERE id IN ({placeholders}))
                THEN CAST(1 AS BIGINT) ELSE CAST(0 AS BIGINT) END"
         );
-        let mut query = sqlx::query_scalar::<_, i64>(&query)
+        let mut query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(query.as_str()))
             .bind(org)
             .bind(parent)
             .bind(depth);
@@ -242,9 +242,9 @@ pub async fn owned_by<'e, E: Executor<'e, Database = Any>>(
     org: &str,
     owner: &str,
 ) -> Result<Vec<Securable>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM securables WHERE org_id = $1 AND owner = $2 ORDER BY created_ms"
-    ))
+    )))
     .bind(org)
     .bind(owner)
     .fetch_all(e)
@@ -301,9 +301,9 @@ pub async fn child_by_name<'e, E: Executor<'e, Database = Any>>(
     parent: &str,
     name: &str,
 ) -> Result<Option<Securable>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM securables WHERE org_id = $1 AND workspace_id = $2 AND parent_id = $3 AND name = $4"
-    ))
+    )))
     .bind(org)
     .bind(workspace)
     .bind(parent)
