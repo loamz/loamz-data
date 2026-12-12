@@ -59,3 +59,11 @@ The governed data platform of Loamz, in Rust. Docs start at `docs/README.md`: `d
 - `scripts/compute-smoke.py`: a query and a job, end to end, without a browser. With `REMOTE=user@host KEY=…` the agent runs on that machine instead.
 - `scripts/budget.sh`: idle memory under 30 MB, ready under 200 ms. `scripts/smoke.sh`: the governance path with `curl`.
 - `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.35 -p loamz-data-server -p loamz-runner`: the ARM builds.
+
+## Stack (owner rule, 2026-12-12)
+
+One backend language and one web stack, chosen for low memory and CPU use:
+
+- **Backend: Rust.** Every server and service we write. No Go, and no new Python or Node services.
+- **Web: TypeScript + React, built by Vite into static files** that Caddy or a Rust server serves. No Next.js, no server rendering, no Node at runtime.
+- **Python only as an attachment:** the document reader, the tools we run (MLflow, Airflow, Superset) and user code in sandboxes. SDKs are written in their users' language.
