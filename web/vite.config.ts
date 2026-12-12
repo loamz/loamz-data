@@ -1,12 +1,14 @@
 import tailwindcss from "@tailwindcss/vite";
-import react from "@vitejs/plugin-react";
+import babel from "@rolldown/plugin-babel";
+import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 // In development the page and the Data API share one origin through this proxy, so the browser needs no CORS rule.
 // In production the same is done by whatever serves the page (the Data server, or a Cloudflare route to it).
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // The React Compiler adds the memoising that would otherwise be written by hand.
+  plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
     proxy: {
