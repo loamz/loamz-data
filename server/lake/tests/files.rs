@@ -1,24 +1,22 @@
 //! A volume is a folder, and a caller's path never leaves it.
 #![allow(clippy::unwrap_used)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use loamz_lake::files::{FileError, Volumes};
 use tokio::io::AsyncReadExt;
 
+/// A folder of its own for each test: tests run at once, and two can read the same clock.
 fn volumes() -> (Volumes, std::path::PathBuf) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "lake-files-{}-{}",
         std::process::id(),
-        rand_suffix()
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
+    let _ = std::fs::remove_dir_all(&dir); // left by an earlier run with the same process id
     std::fs::create_dir_all(&dir).unwrap();
     (Volumes::new(&dir), dir)
-}
-
-fn rand_suffix() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
 }
 
 async fn put(v: &Volumes, vol: &str, rel: &str, body: &[u8]) -> Result<u64, FileError> {
