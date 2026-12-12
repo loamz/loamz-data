@@ -14,7 +14,9 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
+use utoipa::{OpenApi, ToSchema};
 
 use super::endpoints::endpoints_of;
 use crate::{
@@ -28,6 +30,7 @@ use crate::{
         error::{Error, Result},
         http::Routes,
         now_ms,
+        openapi::Problem,
         state::{App, Shared},
     },
 };
@@ -104,7 +107,79 @@ pub(super) async fn usable(app: &App, c: &WsCtx) -> Result<Vec<Value>> {
         .collect())
 }
 
-async fn models(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+struct GatewayModelList {
+    object: &'static str,
+    data: Vec<GatewayModelEntry>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayModelEntry {
+    #[schema(value_type = Option<String>, required = true)]
+    id: Value,
+    object: &'static str,
+    kind: String,
+    #[schema(value_type = Option<String>, required = true)]
+    provider: Value,
+    #[schema(value_type = Option<String>, required = true)]
+    model: Value,
+    #[schema(required = true)]
+    budget_left_usd: Option<f64>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct ChatRequest {
+    model: String,
+    messages: Vec<std::collections::BTreeMap<String, Value>>,
+    stream: Option<bool>,
+    #[serde(flatten)]
+    options: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct ChatCompletion {
+    id: String,
+    object: String,
+    created: i64,
+    model: String,
+    choices: Vec<std::collections::BTreeMap<String, Value>>,
+    usage: Option<std::collections::BTreeMap<String, Value>>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct EmbeddingRequest {
+    model: String,
+    /// A text string or a batch of input strings.
+    input: Value,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct Embeddings {
+    object: String,
+    data: Vec<Embedding>,
+    model: Option<String>,
+    usage: Option<std::collections::BTreeMap<String, Value>>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, clippy::struct_field_names)] // `embedding` is the wire name
+struct Embedding {
+    object: String,
+    embedding: Vec<f32>,
+    index: usize,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/v1/models", operation_id = "gateway_models", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "The endpoints the caller may use",
+    description = "`{object: list, data: [{id, provider, model, kind, budget_left_usd}]}`.",
+    responses((status = 200, description = "Done", body = GatewayModelList), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn models(State(app): State<Shared>, c: WsCtx) -> Result<Json<GatewayModelList>> {
     if !enabled(&app) {
         return Err(not_set_up());
     }
@@ -115,16 +190,19 @@ async fn models(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
             .await?
             .unwrap_or_else(|| (String::new(), "chat".into()));
         let first = &e["model_mappings"][0]["model_definition"];
-        data.push(json!({
-            "id": e["name"],
-            "object": "model",
-            "provider": first["provider"],
-            "model": first["model_name"],
-            "kind": kind,
-            "budget_left_usd": Value::Null,
-        }));
+        data.push(GatewayModelEntry {
+            id: e["name"].clone(),
+            object: "model",
+            provider: first["provider"].clone(),
+            model: first["model_name"].clone(),
+            kind,
+            budget_left_usd: None,
+        });
     }
-    Ok(Json(json!({"object": "list", "data": data})))
+    Ok(Json(GatewayModelList {
+        object: "list",
+        data,
+    }))
 }
 
 /// Before a call: the budgets that cover it (the workspace's, the person's, the endpoint's) must not be used up.
@@ -215,10 +293,22 @@ pub(super) async fn forward(
     Ok(response.into_response())
 }
 
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/gateway/v1/chat/completions", operation_id = "gateway_chat", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")), request_body = ChatRequest,
+    summary = "Call a chat model through the AI gateway, as the caller",
+    description = "OpenAI shape in and out (`stream: true` streams). `model` is the endpoint's name. The caller must be a workspace admin or have been given access to the endpoint; anyone else gets 404. The call is made to MLflow as the person, which holds them to its own roles and traces the call.",
+    responses((status = 200, description = "Done", content((ChatCompletion = "application/json"), (String = "text/event-stream"))), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 400, description = "Invalid request.", body = Problem, content_type = "application/problem+json"), (status = 429, description = "The call would exceed its budget.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The gateway is unavailable.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn chat(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<Response> {
     forward(&app, &c, &body, false).await
 }
 
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/gateway/v1/embeddings", operation_id = "gateway_embeddings", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")), request_body = EmbeddingRequest,
+    summary = "Embed text through an AI gateway endpoint, as the caller",
+    description = "`{model: <endpoint name>, input: [...]}`; same access rules as chat.",
+    responses((status = 200, description = "Done", body = Embeddings), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 400, description = "Invalid request.", body = Problem, content_type = "application/problem+json"), (status = 429, description = "The call would exceed its budget.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The gateway is unavailable.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn embeddings(State(app): State<Shared>, c: WsCtx, body: Bytes) -> Result<Response> {
     forward(&app, &c, &body, true).await
 }
@@ -230,3 +320,8 @@ pub fn routes() -> Routes {
         .post("/api/v1/workspaces/{ws}/gateway/v1/embeddings", embeddings)
         .get("/api/v1/workspaces/{ws}/gateway/v1/models", models)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(models, chat, embeddings), components(schemas(Problem)))]
+pub struct Doc;

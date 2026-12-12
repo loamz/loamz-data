@@ -35,18 +35,15 @@ import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { JobRuns } from "./screens/JobRuns";
 import { AgentsArea, inAgents } from "./components/AgentsArea";
-import { AgentChat, agentsChatUrl } from "./screens/agents/AgentChat";
+import { AgentFrame, agentConsolePath, agentsConsoleUrl } from "./components/AgentFrame";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
 import { KindList } from "./screens/ai/KindList";
 
 // The code editor is the heaviest part of the app and only two screens use it, so they are loaded when first opened.
-const Workflows = lazy(() => import("./screens/workflows/Workflows").then((m) => ({ default: m.Workflows })));
-const Agents = lazy(() => import("./screens/agents/Agents").then((m) => ({ default: m.Agents })));
 const Serving = lazy(() => import("./screens/serving/Serving").then((m) => ({ default: m.Serving })));
 const Features = lazy(() => import("./screens/features/Features").then((m) => ({ default: m.Features })));
-const Knowledge = lazy(() => import("./screens/knowledge/Knowledge").then((m) => ({ default: m.Knowledge })));
 const Gateway = lazy(() => import("./screens/gateway/Gateway").then((m) => ({ default: m.Gateway })));
 const Compute = lazy(() => import("./screens/Compute").then((m) => ({ default: m.Compute })));
 const DashboardsView = lazy(() => import("./screens/DashboardsView").then((m) => ({ default: m.DashboardsView })));
@@ -151,7 +148,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     // The Agents app's chat, framed with its own sidebar; there only when its address is configured.
-    { to: { screen: "agents", ws, id: null, view: "chat" }, label: "Chat", icon: MessageSquare, active: route.screen === "agents" && route.view === "chat", show: !!agentsChatUrl, group: "agents" },
+    { to: { screen: "agents", ws, id: null, view: "chat" }, label: "Chat", icon: MessageSquare, active: route.screen === "agents" && route.view === "chat", show: !!agentsConsoleUrl, group: "agents" },
     // Our own screens, with a second sidebar: agents, tools, knowledge, workflows, runs and approvals.
     { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: inAgents(route), show: true, group: "agents" },
     { to: { screen: "mlflow-view", ws, to: "", genai: true }, label: "MLflow GenAI", icon: Activity, active: ["prompts", "mlflow-prompt", "gateway"].includes(route.screen) || (route.screen === "mlflow-view" && !!route.genai), show: true, group: "agents" },
@@ -227,12 +224,15 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
-                {route.screen === "agents" &&
-                  (route.view === "chat" ? <AgentChat ws={ws} /> : <Agents ws={ws} id={route.id} view={route.view} />)}
+                {(route.screen === "agents" || route.screen === "knowledge" || route.screen === "workflows") && (
+                  <AgentFrame
+                    ws={ws}
+                    path={agentConsolePath(route)}
+                    title={route.screen === "knowledge" ? "Knowledge" : route.screen === "workflows" ? "Workflows" : "Agents"}
+                  />
+                )}
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
-                {route.screen === "knowledge" && <Knowledge ws={ws} id={route.id} />}
-                {route.screen === "workflows" && <Workflows ws={ws} id={route.id} tab={route.tab} run={route.run} />}
                 {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}
                 {route.screen === "compute" && <Compute ws={ws} me={me} />}
                 {route.screen === "mlflow-experiment" && <MlflowExperiment key={route.id} ws={ws} id={route.id} />}

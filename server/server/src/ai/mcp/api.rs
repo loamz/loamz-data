@@ -13,8 +13,10 @@ use hmac::{Hmac, Mac};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
+use serde_json::Value;
 use sha2::Sha256;
 use tokio::sync::Semaphore;
+use utoipa::{OpenApi, ToSchema};
 
 use super::service::Handler;
 use crate::{
@@ -24,6 +26,7 @@ use crate::{
         error::{Error, Result},
         http::Routes,
         new_secret,
+        openapi::{Problem, Signed},
         state::Shared,
     },
 };
@@ -156,15 +159,96 @@ impl Door {
     }
 }
 
+/// An MCP request or notification using JSON-RPC 2.0.
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct McpMessage {
+    jsonrpc: String,
+    id: Option<Value>,
+    method: String,
+    params: Option<std::collections::BTreeMap<String, Value>>,
+}
+
+/// A JSON-RPC reply. The result depends on the MCP method and the tool.
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct McpReply {
+    jsonrpc: String,
+    id: Value,
+    result: Option<Value>,
+    error: Option<McpError>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct McpError {
+    code: i64,
+    message: String,
+    data: Option<Value>,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/mcp", operation_id = "mcp_message", tag = "mcp",
+    params(("ws" = String, Path, description = "The workspace id."),
+           ("Mcp-Session-Id" = Option<String>, Header, description = "Use the returned session id on later messages."),
+           ("MCP-Protocol-Version" = Option<String>, Header, description = "The negotiated protocol version.")),
+    request_body = McpMessage,
+    summary = "Send an MCP message.",
+    responses(
+        (status = 200, description = "An MCP JSON-RPC result.",
+            content((McpReply = "application/json"), (String = "text/event-stream")),
+            headers(("Mcp-Session-Id" = String, description = "The scoped session id on initialization."))),
+        (status = 202, description = "Notification accepted."),
+        Signed,
+        (status = 403, description = "The HTTP origin or host is refused."),
+        (status = 413, description = "The MCP request exceeds the body limit."),
+        (status = 429, description = "Too many sessions.", body = Problem, content_type = "application/problem+json")
+    )
+)]
+async fn message(door: &Door, app: Shared, ctx: WsCtx, request: Request) -> Result<Response> {
+    door.dispatch(app, ctx, request).await
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/mcp", operation_id = "mcp_close", tag = "mcp",
+    params(("ws" = String, Path, description = "The workspace id."),
+           ("Mcp-Session-Id" = String, Header, description = "The session to close.")),
+    summary = "Close the MCP session.",
+    responses((status = 202, description = "Session closed."), Signed)
+)]
+async fn close(door: &Door, app: Shared, ctx: WsCtx, request: Request) -> Result<Response> {
+    door.dispatch(app, ctx, request).await
+}
+
 #[must_use]
 pub fn routes() -> Routes {
     let door = Arc::new(Door::new());
-    let handle = move |State(app): State<Shared>, ctx: WsCtx, request: Request| {
-        let door = door.clone();
-        async move { door.dispatch(app, ctx, request).await }
-    };
+    let posts = door.clone();
+    let reads = door.clone();
     Routes::new()
-        .post(PATH, handle.clone())
-        .get(PATH, handle.clone())
-        .delete(PATH, handle)
+        .post(
+            PATH,
+            move |State(app): State<Shared>, ctx: WsCtx, request: Request| {
+                let door = posts.clone();
+                async move { message(&door, app, ctx, request).await }
+            },
+        )
+        .get(
+            PATH,
+            move |State(app): State<Shared>, ctx: WsCtx, request: Request| {
+                let door = reads.clone();
+                async move { door.dispatch(app, ctx, request).await }
+            },
+        )
+        .delete(
+            PATH,
+            move |State(app): State<Shared>, ctx: WsCtx, request: Request| {
+                let door = door.clone();
+                async move { close(&door, app, ctx, request).await }
+            },
+        )
 }
+
+#[derive(OpenApi)]
+#[openapi(paths(message, close), components(schemas(Problem)))]
+pub struct Doc;

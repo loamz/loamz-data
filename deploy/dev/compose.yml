@@ -90,6 +90,7 @@ services:
     volumes:
       - ${LOAMZ_SUPERSET_REDIS_ACL:-/dev/null}:/etc/redis/superset.acl:ro
     networks: [superset-cache]
+    ports: ["127.0.0.1::6379"] # a free port; lib-superset.sh asks Docker which
 
   # The door in front of the Workspace editors (one container per person, started by the Data server from the image `loamz-ide:dev`,
   # built by scripts/build-ide-image.sh). Shares the private network `loamz-ide` with the editors (nothing else reaches them) and reaches the Data server through the host gateway.

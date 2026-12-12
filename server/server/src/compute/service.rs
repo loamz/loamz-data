@@ -341,7 +341,7 @@ pub struct SqlRequest {
 }
 
 /// Where a statement's whole result is saved.
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct SaveTo {
     /// The volume's id.
     pub volume: String,
@@ -350,14 +350,16 @@ pub struct SaveTo {
 }
 
 /// A file in a volume.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, utoipa::ToSchema)]
+#[schema(as = JobFile)]
 pub struct FileRef {
     pub volume: String,
     pub path: String,
 }
 
 /// A folder of a volume the script may import from (`from common.clean import tidy`): the empty path is the volume's root.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, utoipa::ToSchema)]
+#[schema(as = PythonDirectory)]
 pub struct PythonDir {
     pub volume: String,
     #[serde(default)]
@@ -367,7 +369,8 @@ pub struct PythonDir {
 /// The most a file that is run may be.
 const MAX_SCRIPT_FILE: usize = 256 * 1024;
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, utoipa::ToSchema)]
+#[schema(as = Job)]
 pub struct JobRequest {
     #[serde(default)]
     pub title: String,
@@ -1227,7 +1230,7 @@ async fn checked_table_writes(app: &App, ctx: &Ctx<'_>, names: &[String]) -> Res
 
 /// What a person asks for to bring a file in as a table. The file is a volume's file (`volume` and `path`), or an address that the
 /// machine downloads (`url`): exactly one of the two.
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct ImportRequest {
     /// The table to make or add to, as `catalog.schema.table`.
     pub target: String,

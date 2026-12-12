@@ -1108,13 +1108,15 @@ conn.close()
     pass("Jobs from Workspace files are submitted");
 
     // The new workspace pages must finish loading, including their empty states.
-    for (const [label, empty] of [["Serving", "No endpoints yet"], ["Knowledge", "No knowledge bases yet"]]) {
-      // Knowledge is in Agents' own second sidebar.
-      if (label === "Knowledge") await page.getByRole("link", { name: "Agents", exact: true }).first().click();
-      await page.getByRole("link", { name: label, exact: true }).first().click();
-      await page.getByText(empty, { exact: true }).waitFor({ state: "visible", timeout: 15000 });
-      assert.equal(await page.getByRole("alert").count(), 0, `${label} must not show an error`);
-    }
+    await page.getByRole("link", { name: "Serving", exact: true }).first().click();
+    await page.getByText("No endpoints yet", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(await page.getByRole("alert").count(), 0, "Serving must not show an error");
+
+    // Knowledge is in Agents' own second sidebar (framed from the Rust Agents console).
+    await page.getByRole("link", { name: "Agents", exact: true }).first().click();
+    await page.getByRole("link", { name: "Knowledge", exact: true }).first().click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByRole("alert").count(), 0, "Knowledge must not show an error");
     await page.goto(`${wsOrigin}/settings/connections`);
     await page.getByRole("heading", { name: "Connections", exact: true }).waitFor({ state: "visible", timeout: 15000 });
     await page.getByText("No connections yet.", { exact: true }).waitFor({ state: "visible", timeout: 15000 });

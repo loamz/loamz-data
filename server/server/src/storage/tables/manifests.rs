@@ -122,14 +122,18 @@ pub fn data_files(manifest: &[u8]) -> Result<Vec<FileStats>, String> {
 }
 
 /// One column of the table, over all its files.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
 pub struct ColumnStat {
     pub id: i64,
     pub name: String,
     /// `None` when some file did not record it: unknown, which is not zero.
+    #[schema(required = true)]
     pub values: Option<i64>,
+    #[schema(required = true)]
     pub nulls: Option<i64>,
+    #[schema(required = true)]
     pub min: Option<String>,
+    #[schema(required = true)]
     pub max: Option<String>,
 }
 

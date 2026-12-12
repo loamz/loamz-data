@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     model::{
@@ -130,13 +130,16 @@ pub async fn list(
     identity: &Identity,
     sides: &[Side],
     workspace: &str,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<super::model::ListedConnection>> {
     let (w, standing) = open(app, identity, workspace).await?;
     let rows = store::list_connections(app.db.pool(), workspace).await?;
     let is_admin =
         standing.is_admin() && identity.confined_to.is_none() && identity.scope.is_none();
     if is_admin {
-        return Ok(rows.into_iter().map(|r| json!(r.to_view())).collect());
+        return Ok(rows
+            .into_iter()
+            .map(|r| super::model::ListedConnection::Settings(r.to_view()))
+            .collect());
     }
     let mut out = Vec::new();
     for r in rows {
@@ -151,7 +154,7 @@ pub async fn list(
         )
         .await?
         {
-            out.push(json!(r.to_summary()));
+            out.push(super::model::ListedConnection::Summary(r.to_summary()));
         }
     }
     Ok(out)
@@ -389,7 +392,7 @@ pub async fn list_grants(
     sides: &[Side],
     workspace: &str,
     name: &str,
-) -> Result<Value> {
+) -> Result<super::model::ConnectionGrants> {
     let org = admin(app, identity, workspace, "list connection grants").await?;
     let row = store::get_connection(app.db.pool(), workspace, name)
         .await?
@@ -398,11 +401,14 @@ pub async fn list_grants(
     let grants = iam::list(app, identity, &org, sides, &target)
         .await
         .map_err(|_| Error::NotFound("no such connection".into()))?;
-    let items: Vec<Value> = grants
+    let items = grants
         .into_iter()
-        .map(|(principal, privileges)| json!({ "principal": principal, "privileges": privileges }))
+        .map(|(principal, privileges)| super::model::ConnectionGrant {
+            principal,
+            privileges,
+        })
         .collect();
-    Ok(json!({ "items": items }))
+    Ok(super::model::ConnectionGrants { items })
 }
 
 /// Assigns or revokes `USE_CONNECTION` (or `MANAGE`) on a connection (admin only; 404 otherwise).

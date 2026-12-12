@@ -69,10 +69,11 @@ impl<'de> Deserialize<'de> for ConditionOp {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, utoipa::ToSchema)]
 pub struct AlertCondition {
     #[serde(default)]
     pub column: String,
+    #[schema(value_type = String)]
     pub op: ConditionOp,
     #[serde(default)]
     pub value: serde_json::Value,
@@ -158,7 +159,8 @@ fn values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
+#[schema(as = NotifyConfig)]
 #[serde(tag = "kind")]
 pub enum NotifyConfig {
     #[serde(rename = "webhook")]
@@ -170,7 +172,7 @@ pub enum NotifyConfig {
     Email { to: Vec<String> },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Alert {
     pub id: String,
     pub org_id: String,
@@ -193,7 +195,7 @@ pub struct Alert {
     pub updated_ms: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AlertHistoryItem {
     pub id: String,
     pub alert_id: String,
@@ -205,7 +207,8 @@ pub struct AlertHistoryItem {
     pub error: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema)]
+#[schema(as = NewAlert)]
 pub struct Draft {
     pub name: String,
     pub sql: String,
@@ -217,7 +220,8 @@ pub struct Draft {
     pub shared: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema)]
+#[schema(as = UpdateAlert)]
 pub struct UpdateDraft {
     pub name: Option<String>,
     pub sql: Option<String>,

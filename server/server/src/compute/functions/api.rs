@@ -1,5 +1,5 @@
 //! Function tool discovery and invocation.
-use super::service;
+use super::service::{self, FunctionTool};
 use crate::{
     compute::{
         model::is_terminal,
@@ -9,6 +9,7 @@ use crate::{
     kernel::{
         error::{Error, Result},
         http::{Routes, json as body_json},
+        openapi::{Problem, Signed},
         state::Shared,
     },
 };
@@ -19,21 +20,50 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::time::Duration;
+use utoipa::{OpenApi, ToSchema};
 
-async fn list(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
-    Ok(Json(json!({"items": service::list(&app, &ctx).await?})))
+#[derive(Serialize, ToSchema)]
+struct FunctionTools {
+    items: Vec<FunctionTool>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, ToSchema)]
+struct FunctionCall {
+    id: String,
+    state: String,
+    /// The function's JSON value, or the SQL result object.
+    result: Value,
+    error: String,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/functions", operation_id = "functions_list", tag = "functions", params(("ws" = String, Path)),
+    summary = "List callable functions",
+    responses((status = 200, description = "Visible functions the caller may execute", body = FunctionTools), Signed)
+)]
+async fn list(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<FunctionTools>> {
+    Ok(Json(FunctionTools {
+        items: service::list(&app, &ctx).await?,
+    }))
+}
+
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct Call {
+    #[schema(value_type = std::collections::BTreeMap<String, Value>)]
     arguments: Value,
     wait_s: Option<u64>,
 }
 
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/functions/{id}/call", operation_id = "functions_call", tag = "functions", params(("ws" = String, Path), ("id" = String, Path)), request_body = Call,
+    summary = "Call a function as the caller",
+    description = "Requires EXECUTE and the caller's own rights on every input. Arguments are limited to 64 KiB; at most eight calls per caller may be active.",
+    responses((status = 200, description = "Finished function run", body = FunctionCall), (status = 202, description = "Function run is pending", body = FunctionCall), Signed)
+)]
 async fn call(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Response> {
     let request: Call = body_json(&body)?;
     let id = ctx
@@ -69,7 +99,12 @@ async fn call(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Resp
     let result: Value = serde_json::from_str(&run.result).unwrap_or(Value::Null);
     Ok((
         status,
-        Json(json!({"id": run.id, "state":run.state, "result":result, "error":run.error})),
+        Json(FunctionCall {
+            id: run.id,
+            state: run.state,
+            result,
+            error: run.error,
+        }),
     )
         .into_response())
 }
@@ -80,3 +115,8 @@ pub fn routes() -> Routes {
         .get("/api/v1/workspaces/{ws}/functions", list)
         .post("/api/v1/workspaces/{ws}/functions/{id}/call", call)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(list, call), components(schemas(Problem)))]
+pub struct Doc;

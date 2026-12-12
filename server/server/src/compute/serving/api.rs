@@ -7,16 +7,22 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::{OpenApi, ToSchema};
 
-use super::{relay, service};
+use super::{
+    model::Definition,
+    relay,
+    service::{self, ServingEndpoint, ServingPower},
+};
 use crate::{
     compute::api::Agent,
     governance::context::WsCtx,
     kernel::{
         error::{Error, Result},
         http::{Routes, json as body_json},
+        openapi::Problem,
         state::Shared,
     },
 };
@@ -28,24 +34,68 @@ fn id(ctx: &WsCtx) -> Result<&str> {
         .ok_or_else(|| Error::NotFound("not found".into()))
 }
 
-async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+struct ServingEndpoints {
+    items: Vec<ServingEndpoint>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct ServingLogs {
+    lines: Vec<String>,
+}
+
+/// The JSON protocol of the model being served (for example, dataframe records or instances).
+#[derive(ToSchema)]
+#[allow(dead_code)]
+struct ScoringPayload(Value);
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/serving/{id}", operation_id = "serving_get", tag = "serving",
+    summary = "Read a serving endpoint definition and current state. Requires SELECT.",
+    description = "last_request_ms is the latest call time. requests_24h and errors_24h cover the previous 24 hours. p50_ms and p95_ms are nearest-rank latencies over completed calls in that window. Time and latency fields are null when unavailable. served_version is the model version the current run loaded (an alias is fixed to one version at the run's first request for files), null until then.",
+    responses((status = 200, description = "Endpoint id, name, definition and current state (stopped, starting, ready or failed)", body = ServingEndpoint), (status = 404, description = "Endpoint not found", body = Problem, content_type = "application/problem+json"))
+)]
+async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<ServingEndpoint>> {
     Ok(Json(service::get(&app, &ctx, id(&ctx)?).await?))
 }
 
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/serving/{id}", operation_id = "serving_put", tag = "serving", request_body = Definition,
+    summary = "Replace a stopped serving endpoint definition. Requires MODIFY.",
+    description = "Only the owner can change the model reference or environment.",
+    responses((status = 204, description = "Definition replaced"), (status = 400, description = "Invalid definition", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Endpoint not found", body = Problem, content_type = "application/problem+json"))
+)]
 async fn put(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<StatusCode> {
     service::update(&app, &ctx, id(&ctx)?, body_json(&body)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
-    Ok(Json(json!({"items": service::list(&app, &ctx).await?})))
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/serving", operation_id = "serving_list", tag = "serving",
+    summary = "List endpoints the caller has SELECT on.",
+    responses((status = 200, description = "Visible endpoints and their current state", body = ServingEndpoints))
+)]
+async fn list(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<ServingEndpoints>> {
+    Ok(Json(ServingEndpoints {
+        items: service::list(&app, &ctx).await?,
+    }))
 }
 
-async fn start(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/serving/{id}/start", operation_id = "serving_start", tag = "serving",
+    summary = "Start a serving run on workspace compute. Requires MODIFY.",
+    responses((status = 200, description = "Endpoint id and current state", body = ServingPower), (status = 404, description = "Endpoint or model unavailable to the caller or owner", body = Problem, content_type = "application/problem+json"), (status = 409, description = "Endpoint is stopping or no eligible compute is available", body = Problem, content_type = "application/problem+json"), (status = 429, description = "Active run limit reached", body = Problem, content_type = "application/problem+json"))
+)]
+async fn start(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<ServingPower>> {
     Ok(Json(service::start(&app, &ctx, id(&ctx)?).await?))
 }
 
-async fn stop(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/serving/{id}/stop", operation_id = "serving_stop", tag = "serving",
+    summary = "Cancel the current serving run. Requires MODIFY.",
+    responses((status = 200, description = "Endpoint id and current state", body = ServingPower), (status = 404, description = "Endpoint not found", body = Problem, content_type = "application/problem+json"))
+)]
+async fn stop(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<ServingPower>> {
     Ok(Json(service::stop(&app, &ctx, id(&ctx)?).await?))
 }
 
@@ -54,6 +104,12 @@ struct LogsParams {
     tail: Option<usize>,
 }
 
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/serving/{id}/logs", operation_id = "serving_logs", tag = "serving", params(("tail" = Option<i64>, Query, description = "Number of lines, capped at 200. Lines are returned oldest first.")),
+    summary = "Read the tail of the current serve run's recorded stdout.",
+    description = "Requires the endpoint owner to retain access to the run's model.",
+    responses((status = 200, description = "The requested log lines, or an empty list when no stdout is available.", body = ServingLogs), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn logs(
     State(app): State<Shared>,
     ctx: WsCtx,
@@ -62,11 +118,17 @@ async fn logs(
     let lines = service::logs(&app, &ctx, id(&ctx)?, query.tail.unwrap_or(200)).await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"lines": lines})),
+        Json(ServingLogs { lines }),
     )
         .into_response())
 }
 
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/serving/{id}/invocations", operation_id = "serving_invoke", tag = "serving", request_body = ScoringPayload,
+    summary = "Score one request through a serving endpoint. Requires EXECUTE.",
+    description = "Accepts a JSON object up to 4 MiB. Wakes a stopped endpoint as its owner and waits up to 60 seconds. Each endpoint admits eight calls at once.",
+    responses((status = 200, description = "The model scoring result.", body = ScoringPayload), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 413, description = "The request did not complete.", body = Problem, content_type = "application/problem+json"), (status = 429, description = "The request did not complete.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The service is not available.", body = Problem, content_type = "application/problem+json"), (status = 504, description = "The request did not complete.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn invoke(
     State(app): State<Shared>,
     ctx: WsCtx,
@@ -141,3 +203,11 @@ pub fn routes() -> Routes {
         .post("/api/v1/agent/serve/{run}/next", next)
         .post("/api/v1/agent/serve/{run}/respond/{id}", respond)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(
+    paths(list, get, put, logs, start, stop, invoke),
+    components(schemas(Problem))
+)]
+pub struct Doc;

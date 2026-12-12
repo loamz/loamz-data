@@ -202,15 +202,9 @@ async fn list(caller: &Caller) -> Result<Vec<Tool>> {
         }
     }
     for function in functions::service::list(app, ctx).await? {
-        let name = function["name"]
-            .as_str()
-            .ok_or_else(|| Error::Internal("function tool has no name".into()))?;
-        let description = function["description"].as_str().unwrap_or_default();
-        tools.push(tool(
-            name.to_owned(),
-            description.to_owned(),
-            &function["input_schema"],
-        )?);
+        let schema = serde_json::to_value(function.input_schema)
+            .map_err(|_| Error::Internal("could not encode the function tool schema".into()))?;
+        tools.push(tool(function.name, function.description, &schema)?);
     }
     Ok(tools)
 }
@@ -270,7 +264,7 @@ async fn dispatch(caller: &Caller, name: &str, args: Value) -> Result<Value> {
         model::SQL => sql(caller, input(args)?).await,
         model::KNOWLEDGE => {
             let args: model::KnowledgeInput = input(args)?;
-            knowledge::service::search(
+            let found = knowledge::service::search(
                 app,
                 ctx,
                 &args.id,
@@ -281,11 +275,15 @@ async fn dispatch(caller: &Caller, name: &str, args: Value) -> Result<Value> {
                     path_prefix: String::new(),
                 },
             )
-            .await
+            .await?;
+            serde_json::to_value(found)
+                .map_err(|_| Error::Internal("could not encode knowledge search".into()))
         }
         model::PIPELINE => {
             let args: model::PipelineInput = input(args)?;
-            pipelines::overview::run(app, ctx, &args.id).await
+            let run = pipelines::overview::run(app, ctx, &args.id).await?;
+            serde_json::to_value(run)
+                .map_err(|_| Error::Internal("could not encode the pipeline run".into()))
         }
         _ => function(caller, name, &args).await,
     }

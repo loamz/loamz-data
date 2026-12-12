@@ -4,10 +4,14 @@
 #![allow(clippy::too_many_lines)]
 
 use axum::{Json, extract::State};
-use serde_json::{Value, json};
+use serde::Serialize;
 use sqlx::Row;
+use utoipa::{OpenApi, ToSchema};
 
-use super::{model::StepKind, store};
+use super::{
+    model::{Expect, OnFail, StepKind},
+    store,
+};
 use crate::{
     compute::{service as compute, sql},
     governance::{
@@ -19,11 +23,54 @@ use crate::{
         authz::Privilege,
         error::{Error, Result},
         http::Routes,
+        openapi::Problem,
         state::Shared,
     },
 };
 
-pub async fn table_quality(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+pub struct TableQuality {
+    table_id: String,
+    checks: Vec<QualityCheck>,
+    history: Vec<QualityHistory>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct QualityCheck {
+    pipeline_id: String,
+    pipeline_name: String,
+    step_id: String,
+    sql: String,
+    #[schema(required = true)]
+    expect: Option<Expect>,
+    on_fail: OnFail,
+    #[schema(required = true)]
+    latest: Option<QualityResult>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct QualityResult {
+    run_key: String,
+    passed: bool,
+    value: String,
+    at_ms: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct QualityHistory {
+    pipeline_id: String,
+    pipeline_name: String,
+    step_id: String,
+    #[serde(flatten)]
+    result: QualityResult,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/tables/{id}/quality", operation_id = "pipelines_table_quality", tag = "pipelines", params(("ws" = String, Path), ("id" = String, Path)),
+    summary = "Quality checks that name this table with their latest result and history",
+    responses((status = 200, description = "Quality checks and run history", body = TableQuality), (status = 404, description = "Not found", body = Problem, content_type = "application/problem+json"))
+)]
+async fn table_quality(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<TableQuality>> {
     let id = ctx
         .params
         .get("id")
@@ -105,7 +152,7 @@ pub async fn table_quality(State(app): State<Shared>, ctx: WsCtx) -> Result<Json
         }
     }
 
-    let mut checks_json = Vec::new();
+    let mut checks = Vec::new();
     let mut all_history = Vec::new();
 
     for (p_id, p_name, step) in &matched_checks {
@@ -132,23 +179,23 @@ pub async fn table_quality(State(app): State<Shared>, ctx: WsCtx) -> Result<Json
 
         let latest = latest_row.map(|r| {
             let passed: i64 = r.try_get("passed").unwrap_or(0);
-            json!({
-                "run_key": r.try_get::<String, _>("run_key").unwrap_or_default(),
-                "passed": passed != 0,
-                "value": r.try_get::<String, _>("value").unwrap_or_default(),
-                "at_ms": r.try_get::<i64, _>("at_ms").unwrap_or(0),
-            })
+            QualityResult {
+                run_key: r.try_get("run_key").unwrap_or_default(),
+                passed: passed != 0,
+                value: r.try_get("value").unwrap_or_default(),
+                at_ms: r.try_get("at_ms").unwrap_or(0),
+            }
         });
 
-        checks_json.push(json!({
-            "pipeline_id": p_id,
-            "pipeline_name": p_name,
-            "step_id": step.id,
-            "sql": step.sql,
-            "expect": step.expect,
-            "on_fail": step.on_fail.unwrap_or_default(),
-            "latest": latest,
-        }));
+        checks.push(QualityCheck {
+            pipeline_id: p_id.clone(),
+            pipeline_name: p_name.clone(),
+            step_id: step.id.clone(),
+            sql: step.sql.clone(),
+            expect: step.expect.clone(),
+            on_fail: step.on_fail.unwrap_or_default(),
+            latest,
+        });
 
         // History rows for this check (up to 30)
         let hist_rows = sqlx::query(
@@ -162,34 +209,36 @@ pub async fn table_quality(State(app): State<Shared>, ctx: WsCtx) -> Result<Json
         for hr in hist_rows {
             let passed: i64 = hr.try_get("passed").unwrap_or(0);
             let at_ms: i64 = hr.try_get("at_ms").unwrap_or(0);
-            all_history.push((
-                at_ms,
-                json!({
-                    "pipeline_id": p_id,
-                    "pipeline_name": p_name,
-                    "step_id": step.id,
-                    "run_key": hr.try_get::<String, _>("run_key").unwrap_or_default(),
-                    "passed": passed != 0,
-                    "value": hr.try_get::<String, _>("value").unwrap_or_default(),
-                    "at_ms": at_ms,
-                }),
-            ));
+            all_history.push(QualityHistory {
+                pipeline_id: p_id.clone(),
+                pipeline_name: p_name.clone(),
+                step_id: step.id.clone(),
+                result: QualityResult {
+                    run_key: hr.try_get("run_key").unwrap_or_default(),
+                    passed: passed != 0,
+                    value: hr.try_get("value").unwrap_or_default(),
+                    at_ms,
+                },
+            });
         }
     }
 
-    // Sort all history items by at_ms DESC and take top 30
-    all_history.sort_by_key(|b| std::cmp::Reverse(b.0));
+    all_history.sort_by_key(|item| std::cmp::Reverse(item.result.at_ms));
     all_history.truncate(30);
-    let history_json: Vec<Value> = all_history.into_iter().map(|(_, item)| item).collect();
 
-    Ok(Json(json!({
-        "table_id": id,
-        "checks": checks_json,
-        "history": history_json,
-    })))
+    Ok(Json(TableQuality {
+        table_id: id.clone(),
+        checks,
+        history: all_history,
+    }))
 }
 
 #[must_use]
 pub fn routes() -> Routes {
     Routes::new().get("/api/v1/workspaces/{ws}/tables/{id}/quality", table_quality)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(table_quality), components(schemas(Problem)))]
+pub struct Doc;

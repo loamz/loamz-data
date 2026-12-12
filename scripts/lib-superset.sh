@@ -3,7 +3,8 @@
 # connections are `loamz://` (the SQL driver in sdk/src/loamz/sqlalchemy), under /superset-ui. Sourced by dev.sh and e2e-run.sh.
 #   superset_start <folder> <port>      starts it in the background; sets SUPERSET_PID; the door key is <folder>/key
 # Needs ~/.cache/loamz/superset-venv-7 (scripts/build-superset.sh; docs/ops/superset.md).
-# Launch only this run's Redis. No shared dev container is stopped or reconfigured.
+# Launch only this run's Redis. No shared dev container is stopped or reconfigured. It is its own Compose project, so that runs
+# never touch each other's; the dev stack names its project (LOAMZ_SUPERSET_PROJECT) so that its Redis is listed with the rest.
 superset_redis_start() {
   local dir=$1 project
   mkdir -p "$dir"
@@ -11,10 +12,13 @@ superset_redis_start() {
   (umask 077; python3 -c 'import secrets; print(secrets.token_hex(32))' >"$dir/redis.password")
   printf 'user default on >%s ~* &* +@all\n' "$(cat "$dir/redis.password")" >"$dir/redis.acl"
   chmod 0444 "$dir/redis.acl" # Redis's container user needs it. The parent directory is private.
-  project=loamz-superset-$(python3 -c 'import secrets; print(secrets.token_hex(6))')
+  project=${LOAMZ_SUPERSET_PROJECT:-loamz-superset-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}
   printf '%s' "$project" >"$dir/redis.project"
   LOAMZ_SUPERSET_REDIS_ACL=$dir/redis.acl docker compose -f deploy/dev/compose.yml -p "$project" --profile superset \
-    run --rm -d --no-deps --publish 127.0.0.1::6379 superset-redis >"$dir/redis.id" || return
+    up -d --no-deps superset-redis || return
+  # `up`, not `run`: Docker Desktop lists a `run` container on its own, outside its project.
+  LOAMZ_SUPERSET_REDIS_ACL=$dir/redis.acl docker compose -f deploy/dev/compose.yml -p "$project" --profile superset \
+    ps -q superset-redis >"$dir/redis.id" || return
   LOAMZ_SUPERSET_REDIS_PORT=$(docker port "$(cat "$dir/redis.id")" 6379/tcp) || return
   LOAMZ_SUPERSET_REDIS_PORT=${LOAMZ_SUPERSET_REDIS_PORT##*:}
   [[ "$LOAMZ_SUPERSET_REDIS_PORT" =~ ^[0-9]+$ ]] || return 1
@@ -24,7 +28,7 @@ superset_redis_start() {
 superset_redis_stop() {
   local dir=$1
   if [ -s "$dir/redis.id" ]; then
-    docker stop "$(cat "$dir/redis.id")" >/dev/null 2>&1 || true
+    docker rm --force --volumes "$(cat "$dir/redis.id")" >/dev/null 2>&1 || true
   fi
   if [ -s "$dir/redis.project" ]; then
     docker network rm "$(cat "$dir/redis.project")_superset-cache" >/dev/null 2>&1 || true

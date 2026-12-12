@@ -7,7 +7,8 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use serde::Serialize;
+use utoipa::{OpenApi, ToSchema};
 
 use super::editor;
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
     kernel::{
         error::{Error, Result},
         http::Routes,
+        openapi::Problem,
         state::Shared,
     },
 };
@@ -27,14 +29,27 @@ fn set_cookie(value: &str, max_age_s: i64) -> String {
     format!("{COOKIE}={value}; Max-Age={max_age_s}; Path=/ide/; HttpOnly; Secure; SameSite=Strict")
 }
 
+#[derive(Serialize, ToSchema)]
+struct EditorSession {
+    state: &'static str,
+    expires_ms: i64,
+    url: &'static str,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/ide/session", operation_id = "ide_open", tag = "ide", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "Open the caller's code editor in the workspace (a session), or renew it.",
+    description = "The caller must be a person in the workspace. Replaces any session the caller had here: a new cookie and a new editor token (`et_…`, the person's rights in this workspace alone, 12 hours, handed to the editor and never returned). Sets the cookie `loamz_ide` (HttpOnly, Secure, SameSite=Strict, path `/ide/`) that the proxy's sign-in check reads. Answers `state` (`starting`, `running` or `failed`), `expires_ms` and `url` (`/ide/` on the same site). An editor token cannot open a session.",
+    responses((status = 200, description = "The session, and the cookie", body = EditorSession, headers(("Set-Cookie" = String, description = "The workspace editor session cookie."))), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The editor is not set up on this server", body = Problem, content_type = "application/problem+json"))
+)]
 async fn open(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
     let opened = editor::open_session(&app, &c.identity, &c.workspace.id).await?;
     let seconds = ((opened.expires_ms - crate::kernel::now_ms()) / 1000).max(0);
-    let mut response = Json(json!({
-        "state": opened.state.as_str(),
-        "expires_ms": opened.expires_ms,
-        "url": "/ide/",
-    }))
+    let mut response = Json(EditorSession {
+        state: opened.state.as_str(),
+        expires_ms: opened.expires_ms,
+        url: "/ide/",
+    })
     .into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
@@ -48,6 +63,12 @@ async fn open(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
     Ok(response)
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/ide/session", operation_id = "ide_stop", tag = "ide", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "Stop the caller's code editor and end the session.",
+    description = "Fine when there is none. Clears the cookie.",
+    responses((status = 204, description = "Stopped", headers(("Set-Cookie" = String, description = "The workspace editor session cookie."))), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn stop(State(app): State<Shared>, c: WsCtx) -> Result<Response> {
     editor::close_session(&app, &c.identity, &c.workspace.id).await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -104,3 +125,8 @@ pub fn routes() -> Routes {
         .delete("/api/v1/workspaces/{ws}/ide/session", stop)
         .get("/api/v1/ide/auth", auth)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(open, stop), components(schemas(Problem)))]
+pub struct Doc;

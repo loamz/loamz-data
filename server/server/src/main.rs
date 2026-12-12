@@ -24,8 +24,23 @@ async fn main() -> ExitCode {
         .with(logs)
         .init();
     let command = std::env::args().nth(1).unwrap_or_default();
+    if command == "openapi" {
+        // The API document as the annotations and the committed text make it; needs no database. `loamz-data openapi > specs/data/v1/openapi.yaml`.
+        return match loamz_data_server::openapi::refreshed()
+            .and_then(|doc| yaml_serde::to_string(&doc).map_err(|e| e.to_string()))
+        {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("loamz-data: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if command != "serve" && command != "migrate" {
-        eprintln!("usage: loamz-data serve | migrate");
+        eprintln!("usage: loamz-data serve | migrate | openapi");
         return ExitCode::from(2);
     }
     match run(&command).await {

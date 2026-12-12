@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{compute::model::valid_target_name, governance::catalogs::model::valid_name};
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(as = ServingDefinition)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub model: String,
@@ -112,7 +113,8 @@ pub(in crate::compute) struct ServeSpec {
     pub resolved: Option<Resolved>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[schema(as = ServingState)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum State {
     Stopped,

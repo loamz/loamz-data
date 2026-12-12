@@ -24,6 +24,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
+use utoipa::{OpenApi, ToSchema};
 
 use super::{
     model::{dag_id, resolve_params},
@@ -40,6 +41,7 @@ use crate::{
         authz::Privilege,
         error::{Error, Result},
         http::{Routes, json as body_json},
+        openapi::Problem,
         state::Shared,
     },
 };
@@ -92,7 +94,7 @@ fn map_trigger(run_type: Option<&str>, triggered_by: Option<&str>) -> &'static s
 /// How many of a pipeline's newest runs the list shows as dots.
 const RECENT_RUNS: usize = 5;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct LastRunSummary {
     pub id: String,
     pub state: String,
@@ -100,7 +102,7 @@ pub struct LastRunSummary {
     pub duration_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PipelineSummaryItem {
     pub id: String,
     pub name: String,
@@ -122,7 +124,7 @@ pub struct PipelineSummaryItem {
 }
 
 /// The counts above the list, over every pipeline the caller can see.
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, ToSchema)]
 pub struct ListSummary {
     pub total: usize,
     pub paused: usize,
@@ -141,12 +143,41 @@ pub struct ListPipelinesParams {
     pub limit: Option<usize>,
 }
 
+#[derive(Serialize, ToSchema)]
+struct Pipelines {
+    items: Vec<PipelineSummaryItem>,
+    summary: ListSummary,
+}
+
+#[derive(Serialize, ToSchema)]
+struct PipelineRuns {
+    items: Vec<PipelineRunItem>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PipelineTriggered {
+    id: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct Backfill {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<Value>,
+    runs: usize,
+}
+
 /// Lists pipelines in a workspace that the caller has SELECT on, with their summary and Airflow run status.
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/pipelines", operation_id = "pipelines_list_pipelines", tag = "pipelines",
+    summary = "List pipelines in a workspace with their overview status",
+    description = "Each item has `state`: `starting` (made, and Airflow has not read its file yet: a few seconds), `active` or `paused`; `paused` stays as a boolean. `tags` are the definition's labels (at most 10, each 1 to 40 of a-z, 0-9, `-_.:`); `failed_runs_24h` counts its runs that failed in the last 24 hours; `recent_runs` is the states of its newest five runs, newest first (`success`, `failed`, `running`, `queued`), for the dots. `?state=` takes `starting`, `active`, `paused` or a last run state. A pipeline is active from the moment it is made. The answer also has `summary` over every pipeline the caller can see, whatever the filters: `total`, `paused`, `starting`, `running` (newest run running or queued), `failed_pipelines_24h` and `failed_runs_24h` (runs that failed in the last 24 hours).",
+    responses((status = 200, description = "Pipelines list", body = Pipelines))
+)]
 async fn list_pipelines(
     State(app): State<Shared>,
     ctx: WsCtx,
     Query(params): Query<ListPipelinesParams>,
-) -> Result<Json<Value>> {
+) -> Result<Json<Pipelines>> {
     let ws = &ctx.workspace.id;
     let pool = app.db.pool();
 
@@ -396,10 +427,10 @@ async fn list_pipelines(
         items.truncate(limit);
     }
 
-    Ok(Json(json!({ "items": items, "summary": summary })))
+    Ok(Json(Pipelines { items, summary }))
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct StepRunItem {
     pub id: String,
     pub state: String,
@@ -409,7 +440,7 @@ pub struct StepRunItem {
     pub finished_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct PipelineRunItem {
     pub id: String,
     pub state: String,
@@ -430,11 +461,16 @@ pub struct ListRunsParams {
 }
 
 /// Lists runs of a pipeline with their steps and linked Loamz run ids. Needs SELECT.
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/pipelines/{id}/runs", operation_id = "pipelines_list_pipeline_runs", tag = "pipelines",
+    summary = "List runs of a pipeline with step details",
+    responses((status = 200, description = "Pipeline runs", body = PipelineRuns))
+)]
 async fn list_pipeline_runs(
     State(app): State<Shared>,
     ctx: WsCtx,
     Query(params): Query<ListRunsParams>,
-) -> Result<Json<Value>> {
+) -> Result<Json<PipelineRuns>> {
     let id = ctx
         .params
         .get("id")
@@ -469,7 +505,7 @@ async fn list_pipeline_runs(
         resp.status(),
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN
     ) {
-        return Ok(Json(json!({ "items": [] })));
+        return Ok(Json(PipelineRuns { items: vec![] }));
     }
     if !resp.status().is_success() {
         tracing::warn!(
@@ -596,15 +632,21 @@ async fn list_pipeline_runs(
         });
     }
 
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(PipelineRuns { items }))
 }
 
 /// Triggers a pipeline run. Needs EXECUTE. Unpauses nothing; returns 409 if paused.
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/pipelines/{id}/runs", operation_id = "pipelines_trigger_pipeline", tag = "pipelines", request_body = Option<RunRequest>,
+    summary = "Trigger a pipeline run",
+    description = "Needs EXECUTE. The body may give `params` (`{\"params\": {\"day\": \"2026-11-28\"}}`); every parameter without a default must be given, and values are checked against their types (400 says which). Runs started this way have trigger `api`.",
+    responses((status = 202, description = "Run triggered", body = PipelineTriggered), (status = 400, description = "A parameter is missing", body = Problem, content_type = "application/problem+json"), (status = 409, description = "The pipeline is paused, or is starting (Airflow has not read it yet; try again in a few seconds). The `detail` says which.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn trigger_pipeline(
     State(app): State<Shared>,
     ctx: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<PipelineTriggered>)> {
     let id = ctx
         .params
         .get("id")
@@ -620,7 +662,7 @@ async fn trigger_pipeline(
     ))
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct RunRequest {
     #[serde(default)]
@@ -628,7 +670,7 @@ struct RunRequest {
 }
 
 /// Shared pipeline trigger for workspace API clients. Requires SELECT and EXECUTE.
-pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn run(app: &Shared, ctx: &WsCtx, id: &str) -> Result<PipelineTriggered> {
     run_with(app, ctx, id, &serde_json::Map::new()).await
 }
 
@@ -641,7 +683,7 @@ pub async fn run_with(
     ctx: &WsCtx,
     id: &str,
     given: &serde_json::Map<String, Value>,
-) -> Result<Value> {
+) -> Result<PipelineTriggered> {
     // Requires SELECT (404 if not visible) then EXECUTE
     let (_entry, def) = service::get(app, ctx, id).await?;
     let values = resolve_params(&def, given).map_err(Error::Invalid)?;
@@ -739,10 +781,17 @@ pub async fn run_with(
     .await?;
     uow.commit().await?;
 
-    Ok(json!({ "id": run_id }))
+    Ok(PipelineTriggered {
+        id: run_id.to_owned(),
+    })
 }
 
 /// Cancels a running pipeline run. Needs EXECUTE.
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/cancel", operation_id = "pipelines_cancel_pipeline_run", tag = "pipelines",
+    summary = "Cancel a pipeline run",
+    responses((status = 204, description = "Run cancelled"))
+)]
 async fn cancel_pipeline_run(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode> {
     let id = ctx
         .params
@@ -809,6 +858,11 @@ async fn cancel_pipeline_run(State(app): State<Shared>, ctx: WsCtx) -> Result<St
 }
 
 /// Retries a step in a run (clears the task instance and downstream). Needs EXECUTE.
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/pipelines/{id}/runs/{run}/steps/{step}/retry", operation_id = "pipelines_retry_step", tag = "pipelines",
+    summary = "Retry a pipeline step",
+    responses((status = 204, description = "Step retried"))
+)]
 async fn retry_step(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode> {
     let id = ctx
         .params
@@ -886,6 +940,11 @@ async fn retry_step(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode>
 }
 
 /// Pauses a pipeline. Needs EXECUTE.
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/pipelines/{id}/pause", operation_id = "pipelines_pause_pipeline", tag = "pipelines",
+    summary = "Pause a pipeline",
+    responses((status = 204, description = "Pipeline paused"))
+)]
 async fn pause_pipeline(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode> {
     let id = ctx
         .params
@@ -948,6 +1007,11 @@ async fn pause_pipeline(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusC
 }
 
 /// Resumes a pipeline. Needs EXECUTE.
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/pipelines/{id}/resume", operation_id = "pipelines_resume_pipeline", tag = "pipelines",
+    summary = "Resume a pipeline",
+    responses((status = 204, description = "Pipeline resumed"))
+)]
 async fn resume_pipeline(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode> {
     let id = ctx
         .params
@@ -1045,7 +1109,7 @@ pub async fn state_of(app: &Shared, ctx: &WsCtx, id: &str) -> &'static str {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct BackfillRequest {
     from: String,
@@ -1100,11 +1164,17 @@ fn refused_or_starting(status: reqwest::StatusCode, answer: &Value) -> Result<()
 }
 
 /// Runs a scheduled pipeline for past periods, through Airflow's backfills. Needs EXECUTE.
+#[utoipa::path(
+    post, path = "/api/v1/workspaces/{ws}/pipelines/{id}/backfills", operation_id = "pipelines_backfill_pipeline", tag = "pipelines", request_body = BackfillRequest,
+    summary = "Run a scheduled pipeline for past periods",
+    description = "Needs EXECUTE. One run for each period the schedule would have run between `from` and `to` (at most 100 runs); the runs show with trigger `backfill`. A pipeline with no schedule has no periods: 409.",
+    responses((status = 200, description = "With dry_run: {runs}", body = Backfill), (status = 202, description = "The backfill is started: {id, runs}", body = Backfill), (status = 400, description = "The range or a parameter is not valid", body = Problem, content_type = "application/problem+json"), (status = 404, description = "No such pipeline", body = Problem, content_type = "application/problem+json"), (status = 409, description = "The pipeline has no schedule", body = Problem, content_type = "application/problem+json"))
+)]
 async fn backfill_pipeline(
     State(app): State<Shared>,
     ctx: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<Backfill>)> {
     let id = ctx
         .params
         .get("id")
@@ -1187,7 +1257,13 @@ async fn backfill_pipeline(
         )));
     }
     if request.dry_run {
-        return Ok((StatusCode::OK, Json(json!({ "runs": periods }))));
+        return Ok((
+            StatusCode::OK,
+            Json(Backfill {
+                id: None,
+                runs: periods,
+            }),
+        ));
     }
     let (status, answer) = answer_of(ask("").await).await?;
     refused_or_starting(status, &answer)?;
@@ -1203,7 +1279,10 @@ async fn backfill_pipeline(
     uow.commit().await?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(json!({ "id": answer["id"], "runs": periods })),
+        Json(Backfill {
+            id: Some(answer["id"].clone()),
+            runs: periods,
+        }),
     ))
 }
 
@@ -1240,3 +1319,20 @@ pub fn routes() -> Routes {
             resume_pipeline,
         )
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        list_pipelines,
+        list_pipeline_runs,
+        trigger_pipeline,
+        backfill_pipeline,
+        cancel_pipeline_run,
+        retry_step,
+        pause_pipeline,
+        resume_pipeline
+    ),
+    components(schemas(Problem))
+)]
+pub struct Doc;

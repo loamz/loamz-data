@@ -2213,6 +2213,24 @@ async fn an_agent_acting_for_a_person(s: Server) {
         (201, json!("user:bob"))
     );
 
+    // The workspace says whom the pair stands for: what both may do together is not an admin's, but the person's own standing is told, so
+    // the agent's server knows whom to show an admin's pages to.
+    let here = format!("/api/v1/workspaces/{ws}");
+    for (who, person_admin) in [
+        (ana(), true),
+        (ana().acting_as("agent-2"), true),
+        (bob(), false),
+        (for_bob.clone(), false),
+    ] {
+        let got = s.get(&here, &who).await.json();
+        assert_eq!(got["person_admin"], person_admin, "{got}");
+    }
+    assert_eq!(
+        s.get(&here, &ana().acting_as("agent-2")).await.json()["admin"],
+        false,
+        "the pair is not an admin"
+    );
+
     // Both identities are in the audit trail.
     let trail = items(
         &s.get(&format!("/api/v1/orgs/{ACME}/audit?limit=500"), &ana())

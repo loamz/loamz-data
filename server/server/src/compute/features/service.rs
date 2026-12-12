@@ -109,16 +109,10 @@ async fn table_of(app: &App, ctx: &WsCtx, name: &str) -> Result<Source> {
         sides: &ctx.sides,
     };
     let described = tables::describe(app, &ask, &entry.id).await?;
-    let columns = described["columns"]
-        .as_array()
+    let columns = described
+        .columns
         .into_iter()
-        .flatten()
-        .filter_map(|c| {
-            Some((
-                c["name"].as_str()?.to_owned(),
-                c["type"].as_str()?.to_owned(),
-            ))
-        })
+        .filter_map(|c| Some((c.name.as_str()?.to_owned(), c.kind.as_str()?.to_owned())))
         .collect();
     Ok(Source { entry, columns })
 }
@@ -231,22 +225,73 @@ async fn can(app: &App, ctx: &WsCtx, privilege: Privilege, target: &Target) -> R
     iam::may(app, &ctx.identity, ctx.org(), &ctx.sides, privilege, target).await
 }
 
-async fn summary(app: &App, ctx: &WsCtx, entry: &Securable, target: &Target) -> Result<Value> {
-    let def = store::get(app.db.pool(), &entry.id).await?;
-    let modify = can(app, ctx, Privilege::Modify, target).await?;
-    Ok(json!({
-        "id": entry.id,
-        "name": catalogs::display_path(app, &entry.org_id, entry).await?,
-        "parent_id": entry.parent_id,
-        "owner": entry.owner,
-        "definition": shown(&def, modify),
-        "online": def.online,
-        "can_modify": modify,
-        "last_materialized_ms": store::last_materialized(app.db.pool(), &entry.id).await?,
-    }))
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct FeatureView {
+    id: String,
+    name: String,
+    parent_id: String,
+    owner: String,
+    definition: Definition,
+    online: bool,
+    can_modify: bool,
+    #[schema(required = true)]
+    last_materialized_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<OnlineStore>,
 }
 
-pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(tag = "state", rename_all = "lowercase")]
+enum OnlineStore {
+    None,
+    Ready {
+        entities: i64,
+        #[schema(required = true)]
+        written_ms: Option<i64>,
+    },
+    Unreachable,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct FeatureRun {
+    run_id: String,
+    op: String,
+    state: String,
+    requested_by: String,
+    created_ms: i64,
+    started_ms: i64,
+    finished_ms: i64,
+    #[schema(required = true)]
+    rows: Option<i64>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct OnlineValues {
+    rows: Vec<Map<String, Value>>,
+}
+
+async fn summary(
+    app: &App,
+    ctx: &WsCtx,
+    entry: &Securable,
+    target: &Target,
+) -> Result<FeatureView> {
+    let def = store::get(app.db.pool(), &entry.id).await?;
+    let modify = can(app, ctx, Privilege::Modify, target).await?;
+    Ok(FeatureView {
+        id: entry.id.clone(),
+        name: catalogs::display_path(app, &entry.org_id, entry).await?,
+        parent_id: entry.parent_id.clone(),
+        owner: entry.owner.clone(),
+        definition: shown(&def, modify),
+        online: def.online,
+        can_modify: modify,
+        last_materialized_ms: store::last_materialized(app.db.pool(), &entry.id).await?,
+        store: None,
+    })
+}
+
+pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<FeatureView>> {
     let mut out = Vec::new();
     for id in store::ids(app.db.pool(), &ctx.workspace.id).await? {
         let (entry, target) =
@@ -263,22 +308,23 @@ pub async fn list(app: &App, ctx: &WsCtx) -> Result<Vec<Value>> {
 }
 
 /// One view, and how much the online store holds of it (when it has one and answers).
-pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<Value> {
+pub async fn get(app: &App, ctx: &WsCtx, id: &str) -> Result<FeatureView> {
     let (entry, target) = view(app, ctx, id, Privilege::Select).await?;
     let mut out = summary(app, ctx, &entry, &target).await?;
     let def = store::get(app.db.pool(), id).await?;
-    out["store"] = match def.connection.as_deref().filter(|_| def.online) {
-        None => json!({"state": "none"}),
+    out.store = Some(match def.connection.as_deref().filter(|_| def.online) {
+        None => OnlineStore::None,
         Some(name) => match connections::server_link(app, &ctx.workspace.id, name).await {
             Ok(link) => match online::summary(&link, id).await {
-                Ok((entities, at)) => {
-                    json!({"state": "ready", "entities": entities, "written_ms": at})
-                }
-                Err(_) => json!({"state": "unreachable"}),
+                Ok((entities, at)) => OnlineStore::Ready {
+                    entities,
+                    written_ms: at,
+                },
+                Err(_) => OnlineStore::Unreachable,
             },
-            Err(_) => json!({"state": "unreachable"}),
+            Err(_) => OnlineStore::Unreachable,
         },
-    };
+    });
     Ok(out)
 }
 
@@ -335,7 +381,7 @@ pub async fn forget(app: &App, id: &str) -> Result<()> {
 }
 
 /// The jobs that touched a view, newest first: what it did, how it went, how many rows.
-pub async fn history(app: &App, ctx: &WsCtx, id: &str) -> Result<Vec<Value>> {
+pub async fn history(app: &App, ctx: &WsCtx, id: &str) -> Result<Vec<FeatureRun>> {
     view(app, ctx, id, Privilege::Select).await?;
     Ok(store::history(app.db.pool(), id, 50)
         .await?
@@ -347,15 +393,21 @@ pub async fn history(app: &App, ctx: &WsCtx, id: &str) -> Result<Vec<Value>> {
                 .rev()
                 .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
                 .and_then(|v| v["rows"].as_i64());
-            json!({
-                "run_id": h.run_id, "op": h.op, "state": h.state, "requested_by": h.requested_by,
-                "created_ms": h.created_ms, "started_ms": h.started_ms, "finished_ms": h.finished_ms, "rows": rows,
-            })
+            FeatureRun {
+                run_id: h.run_id,
+                op: h.op,
+                state: h.state,
+                requested_by: h.requested_by,
+                created_ms: h.created_ms,
+                started_ms: h.started_ms,
+                finished_ms: h.finished_ms,
+                rows,
+            }
         })
         .collect())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct MaterializeRequest {
     /// Values from this time (epoch milliseconds) on; none: from the start of the data.
     #[serde(default)]
@@ -438,7 +490,7 @@ pub async fn materialize(app: &App, ctx: &WsCtx, id: &str, req: MaterializeReque
     submit(app, ctx, job).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct HistoricalRequest {
     /// The table of who and when: one row per training example, with the entities' key columns and a timestamp.
     pub entity_table: String,
@@ -651,7 +703,7 @@ pub async fn historical(app: &App, ctx: &WsCtx, req: HistoricalRequest) -> Resul
     submit(app, ctx, job).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct OnlineRequest {
     pub views: Vec<String>,
     pub entities: Vec<Map<String, Value>>,
@@ -659,7 +711,7 @@ pub struct OnlineRequest {
 
 /// The newest stored values of some entities, from the online stores of the views named. Needs `SELECT` on each view; a view the person may
 /// not see is not there. The connection is the view's own, used by the server for this one purpose: it was checked when the view was made.
-pub async fn read_online(app: &App, ctx: &WsCtx, req: OnlineRequest) -> Result<Value> {
+pub async fn read_online(app: &App, ctx: &WsCtx, req: OnlineRequest) -> Result<OnlineValues> {
     if req.views.is_empty() || req.views.len() > MAX_ONLINE_VIEWS {
         return Err(Error::Invalid(format!(
             "name between 1 and {MAX_ONLINE_VIEWS} views"
@@ -744,5 +796,5 @@ pub async fn read_online(app: &App, ctx: &WsCtx, req: OnlineRequest) -> Result<V
         }
         stored.clear();
     }
-    Ok(json!({"rows": rows}))
+    Ok(OnlineValues { rows })
 }

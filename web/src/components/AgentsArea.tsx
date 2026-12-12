@@ -1,4 +1,4 @@
-import { BookOpen, Bot, CircleCheck, History, PanelLeft, Waypoints, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpen, Bot, CircleCheck, GraduationCap, History, PanelLeft, Settings, Waypoints, Wrench, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Button, SidebarItem, cn } from "@/design";
 import { Collapsed } from "@/design/layout/Workbench";
@@ -22,6 +22,7 @@ function groups(ws: string, route: Route): { label: string; entries: Entry[] }[]
       entries: [
         { label: "Agents", icon: Bot, to: { screen: "agents", ws, id: null }, active: !!agents && !agents.view },
         { label: "Tools", icon: Wrench, to: { screen: "agents", ws, id: null, view: "tools" }, active: agents?.view === "tools" },
+        { label: "Skills", icon: GraduationCap, to: { screen: "agents", ws, id: null, view: "skills" }, active: agents?.view === "skills" },
         { label: "Knowledge", icon: BookOpen, to: { screen: "knowledge", ws, id: null }, active: route.screen === "knowledge" },
         { label: "Workflows", icon: Waypoints, to: { screen: "workflows", ws, id: null, tab: "steps", run: null }, active: route.screen === "workflows" && !approvals },
       ],
@@ -33,6 +34,8 @@ function groups(ws: string, route: Route): { label: string; entries: Entry[] }[]
         { label: "Approvals", icon: CircleCheck, to: { screen: "workflows", ws, id: null, tab: "approvals", run: null }, active: approvals },
       ],
     },
+    // Budget, audit, the workflow identity and erasing a person; the Agents screen itself says who may see them.
+    { label: "MANAGE", entries: [{ label: "Settings", icon: Settings, to: { screen: "agents", ws, id: null, view: "settings" }, active: agents?.view === "settings" }] },
   ];
 }
 

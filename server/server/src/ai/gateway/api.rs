@@ -7,8 +7,8 @@ use axum::{
     extract::{Query, State},
     http::StatusCode,
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use utoipa::{OpenApi, ToSchema};
 
 use super::{budgets, endpoints::endpoints_of, usage};
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
         error::{Error, Result},
         http::{Routes, json as body_json},
         now_ms,
+        openapi::Problem,
         state::{App, Shared},
     },
 };
@@ -42,6 +43,65 @@ fn only(c: &WsCtx) -> Option<&str> {
     }
 }
 
+#[derive(Serialize, ToSchema)]
+struct UsageTotal {
+    requests: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cost_usd: f64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct UsageRow {
+    key: String,
+    label: String,
+    #[serde(flatten)]
+    total: UsageTotal,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayUsage {
+    items: Vec<UsageRow>,
+    total: UsageTotal,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayTrace {
+    id: String,
+    endpoint: String,
+    person: String,
+    at_ms: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cost_usd: f64,
+    latency_ms: i64,
+    status: String,
+    mlflow_trace_id: String,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayTraces {
+    items: Vec<GatewayTrace>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayBudget {
+    id: String,
+    scope: String,
+    #[schema(required = true)]
+    target: Option<String>,
+    amount_usd: f64,
+    period: String,
+    action: String,
+    spent_usd: f64,
+    resets_ms: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct GatewayBudgets {
+    items: Vec<GatewayBudget>,
+}
+
 #[derive(Deserialize)]
 struct UsageQuery {
     by: Option<String>,
@@ -49,11 +109,17 @@ struct UsageQuery {
     until_ms: Option<i64>,
 }
 
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/usage", operation_id = "gateway_usage_of", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "Gateway usage by person, endpoint or day",
+    description = "Query `by` (person, endpoint, day), `since_ms`, `until_ms` (default the last 30 days). Workspace admins see everyone's; a member sees only their own. Counted once per call from MLflow's traces; cost is estimated from token counts with a price table (0 for a model with no price).",
+    responses((status = 200, description = "Done", body = GatewayUsage), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn usage_of(
     State(app): State<Shared>,
     c: WsCtx,
     Query(q): Query<UsageQuery>,
-) -> Result<Json<Value>> {
+) -> Result<Json<GatewayUsage>> {
     let by = q.by.as_deref().unwrap_or("person");
     if !matches!(by, "person" | "endpoint" | "day") {
         return Err(Error::Invalid("group by person, endpoint or day".into()));
@@ -76,13 +142,32 @@ async fn usage_of(
             t.3 + r.cost_microusd,
         )
     });
-    let items: Vec<Value> = rows
-        .iter()
-        .map(|r| json!({"key": if by == "person" { format!("user:{}", r.key) } else { r.key.clone() }, "label": r.label, "requests": r.requests, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens, "cost_usd": usd(r.cost_microusd)}))
+    let items = rows
+        .into_iter()
+        .map(|r| UsageRow {
+            key: if by == "person" {
+                format!("user:{}", r.key)
+            } else {
+                r.key
+            },
+            label: r.label,
+            total: UsageTotal {
+                requests: r.requests,
+                input_tokens: r.input_tokens,
+                output_tokens: r.output_tokens,
+                cost_usd: usd(r.cost_microusd),
+            },
+        })
         .collect();
-    Ok(Json(
-        json!({"items": items, "total": {"requests": total.0, "input_tokens": total.1, "output_tokens": total.2, "cost_usd": usd(total.3)}}),
-    ))
+    Ok(Json(GatewayUsage {
+        items,
+        total: UsageTotal {
+            requests: total.0,
+            input_tokens: total.1,
+            output_tokens: total.2,
+            cost_usd: usd(total.3),
+        },
+    }))
 }
 
 #[derive(Deserialize)]
@@ -92,11 +177,17 @@ struct TracesQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/traces", operation_id = "gateway_traces", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "The newest gateway calls",
+    description = "Query `endpoint`, `person` (admins only), `limit` (up to 200). Admins see everyone's; a member only their own.",
+    responses((status = 200, description = "Done", body = GatewayTraces), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn traces(
     State(app): State<Shared>,
     c: WsCtx,
     Query(q): Query<TracesQuery>,
-) -> Result<Json<Value>> {
+) -> Result<Json<GatewayTraces>> {
     let person = match only(&c) {
         Some(own) => Some(own.to_owned()),
         None => q
@@ -112,11 +203,22 @@ async fn traces(
         q.limit.unwrap_or(50).clamp(1, 200),
     )
     .await?;
-    let items: Vec<Value> = calls
-        .iter()
-        .map(|k| json!({"id": k.trace_id, "endpoint": k.endpoint, "person": format!("user:{}", k.person), "at_ms": k.at_ms, "input_tokens": k.input_tokens, "output_tokens": k.output_tokens, "cost_usd": usd(k.cost_microusd), "latency_ms": k.latency_ms, "status": k.status, "mlflow_trace_id": k.trace_id}))
+    let items = calls
+        .into_iter()
+        .map(|k| GatewayTrace {
+            id: k.trace_id.clone(),
+            mlflow_trace_id: k.trace_id,
+            endpoint: k.endpoint,
+            person: format!("user:{}", k.person),
+            at_ms: k.at_ms,
+            input_tokens: k.input_tokens,
+            output_tokens: k.output_tokens,
+            cost_usd: usd(k.cost_microusd),
+            latency_ms: k.latency_ms,
+            status: k.status,
+        })
         .collect();
-    Ok(Json(json!({"items": items})))
+    Ok(Json(GatewayTraces { items }))
 }
 
 fn admin(c: &WsCtx) -> Result<()> {
@@ -127,26 +229,36 @@ fn admin(c: &WsCtx) -> Result<()> {
     }
 }
 
-async fn budget_view(app: &App, ws: &str, b: &budgets::Budget) -> Result<Value> {
+async fn budget_view(app: &App, ws: &str, b: &budgets::Budget) -> Result<GatewayBudget> {
     let now = now_ms();
     let spent = budgets::spent(app, ws, b, now).await?;
-    Ok(json!({
-        "id": b.id, "scope": b.scope, "target": if b.target.is_empty() { Value::Null } else { json!(b.target) },
-        "amount_usd": usd(b.amount_microusd), "period": b.period, "action": b.action,
-        "spent_usd": usd(spent), "resets_ms": budgets::window(&b.period, now).1,
-    }))
+    Ok(GatewayBudget {
+        id: b.id.clone(),
+        scope: b.scope.clone(),
+        target: (!b.target.is_empty()).then(|| b.target.clone()),
+        amount_usd: usd(b.amount_microusd),
+        period: b.period.clone(),
+        action: b.action.clone(),
+        spent_usd: usd(spent),
+        resets_ms: budgets::window(&b.period, now).1,
+    })
 }
 
-async fn list_budgets(State(app): State<Shared>, c: WsCtx) -> Result<Json<Value>> {
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/gateway/budgets", operation_id = "gateway_list_budgets", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")),
+    summary = "Budgets with what each has spent (workspace admins)",
+    responses((status = 200, description = "Done", body = GatewayBudgets), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
+async fn list_budgets(State(app): State<Shared>, c: WsCtx) -> Result<Json<GatewayBudgets>> {
     admin(&c)?;
     let mut items = Vec::new();
     for b in budgets::list(&app, &c.workspace.id).await? {
         items.push(budget_view(&app, &c.workspace.id, &b).await?);
     }
-    Ok(Json(json!({"items": items})))
+    Ok(Json(GatewayBudgets { items }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct BudgetBody {
     id: Option<String>,
@@ -157,11 +269,17 @@ struct BudgetBody {
     action: String,
 }
 
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/gateway/budgets", operation_id = "gateway_put_budget", tag = "gateway", params(("ws" = String, Path, description = "A workspace id.")), request_body = BudgetBody,
+    summary = "Create a budget, or replace it when `id` is given (workspace admins)",
+    description = "`{id?, scope: workspace|person|endpoint, target (user:<id> or an endpoint id), amount_usd, period: day|week|month, action: alert|reject}`. Spend is what the rollup counted, so it can lag about half a minute; `reject` answers 429 once the window's spend reaches the amount.",
+    responses((status = 201, description = "Done", body = GatewayBudget), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 200, description = "Budget updated.", body = GatewayBudget))
+)]
 async fn put_budget(
     State(app): State<Shared>,
     c: WsCtx,
     body: Bytes,
-) -> Result<(StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<GatewayBudget>)> {
     admin(&c)?;
     let req: BudgetBody = body_json(&body)?;
     let ws = c.workspace.id.as_str();
@@ -217,6 +335,11 @@ async fn put_budget(
     ))
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/gateway/budgets/{id}", operation_id = "gateway_delete_budget", tag = "gateway", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
+    summary = "Delete a budget (workspace admins)",
+    responses((status = 204, description = "Done"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+)]
 async fn delete_budget(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
     admin(&c)?;
     let id = c.params.get("id").ok_or_else(gone)?.clone();
@@ -246,3 +369,11 @@ pub fn routes() -> Routes {
             delete_budget,
         )
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(
+    paths(usage_of, traces, list_budgets, put_budget, delete_budget),
+    components(schemas(Problem))
+)]
+pub struct Doc;

@@ -6,8 +6,9 @@ use axum::{
     extract::{FromRequestParts, State},
     http::{StatusCode, header::AUTHORIZATION, request::Parts},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::{OpenApi, ToSchema};
 
 use super::{model::Definition, overview, service};
 use crate::{
@@ -15,38 +16,78 @@ use crate::{
     kernel::{
         error::{Error, Result},
         http::{Routes, json as body_json},
+        openapi::Problem,
         state::Shared,
     },
 };
 
-async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+struct Pipeline {
+    id: String,
+    name: String,
+    owner: String,
+    #[schema(required = true)]
+    schedule: Option<String>,
+    state: &'static str,
+    paused: bool,
+    definition: Definition,
+}
+
+#[derive(Serialize, ToSchema)]
+struct PipelineUpdated {
+    id: String,
+    name: String,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/workspaces/{ws}/pipelines/{id}", operation_id = "pipelines_get", tag = "pipelines", params(("ws" = String, Path), ("id" = String, Path)),
+    summary = "A pipeline's definition",
+    description = "Needs SELECT on the pipeline. A pipeline is made with `POST /securables` (kind `pipeline`, a `definition`); its steps and dependencies are data, and Airflow runs them (proposal 0014). The answer has `state` (`starting`, `active` or `paused`).",
+    responses((status = 200, description = "The pipeline and its definition", body = Pipeline), (status = 404, description = "No such pipeline", body = Problem, content_type = "application/problem+json"))
+)]
+async fn get(State(app): State<Shared>, ctx: WsCtx) -> Result<Json<Pipeline>> {
     let id = ctx
         .params
         .get("id")
         .ok_or_else(|| Error::NotFound("not found".into()))?;
     let (entry, definition) = service::get(&app, &ctx, id).await?;
     let state = overview::state_of(&app, &ctx, id).await;
-    Ok(Json(json!({
-        "id": entry.id,
-        "name": entry.name,
-        "owner": entry.owner,
-        "schedule": definition.schedule,
-        "state": state,
-        "paused": state == "paused",
-        "definition": definition
-    })))
+    Ok(Json(Pipeline {
+        id: entry.id,
+        name: entry.name,
+        owner: entry.owner,
+        schedule: definition.schedule.clone(),
+        state,
+        paused: state == "paused",
+        definition,
+    }))
 }
 
-async fn put(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Json<Value>> {
+#[utoipa::path(
+    put, path = "/api/v1/workspaces/{ws}/pipelines/{id}", operation_id = "pipelines_put", tag = "pipelines", params(("ws" = String, Path), ("id" = String, Path)), request_body = Definition,
+    summary = "Replace a pipeline's definition",
+    description = "Needs MODIFY. The definition is checked against the published limits (50 steps, 200 dependencies, no cycles, five-field cron) and Airflow's file is written again.",
+    responses((status = 200, description = "Saved", body = PipelineUpdated), (status = 400, description = "The definition is not valid", body = Problem, content_type = "application/problem+json"), (status = 404, description = "No such pipeline", body = Problem, content_type = "application/problem+json"))
+)]
+async fn put(State(app): State<Shared>, ctx: WsCtx, body: Bytes) -> Result<Json<PipelineUpdated>> {
     let id = ctx
         .params
         .get("id")
         .ok_or_else(|| Error::NotFound("not found".into()))?;
     let definition: Definition = body_json(&body)?;
     let entry = service::update(&app, &ctx, id, definition).await?;
-    Ok(Json(json!({"id": entry.id, "name": entry.name})))
+    Ok(Json(PipelineUpdated {
+        id: entry.id,
+        name: entry.name,
+    }))
 }
 
+#[utoipa::path(
+    delete, path = "/api/v1/workspaces/{ws}/pipelines/{id}", operation_id = "pipelines_delete", tag = "pipelines", params(("ws" = String, Path), ("id" = String, Path)),
+    summary = "Delete a pipeline and erase its Airflow history",
+    description = "Needs MANAGE or MODIFY. Removes the pipeline definition, deletes its Airflow file, and erases its DAG run history in Airflow.",
+    responses((status = 204, description = "Deleted"), (status = 404, description = "No such pipeline", body = Problem, content_type = "application/problem+json"))
+)]
 async fn delete(State(app): State<Shared>, ctx: WsCtx) -> Result<StatusCode> {
     let id = ctx
         .params
@@ -121,3 +162,8 @@ pub fn routes() -> Routes {
         .post("/api/v1/airflow/steps", dispatch)
         .get("/api/v1/airflow/steps/{run_id}", step_status)
 }
+
+/// This area's part of the `OpenAPI` document.
+#[derive(OpenApi)]
+#[openapi(paths(get, put, delete), components(schemas(Problem)))]
+pub struct Doc;
