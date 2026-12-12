@@ -33,3 +33,10 @@ you did not do. Do not commit to `main`: work on your own branch. Run `make hook
 - Builds are incremental: after the first compile of your worktree, an edit rebuilds in seconds. Never `touch`, `cargo clean` or build `--release` to "make sure"; that throws the cache away and costs minutes of every core. Keep one worktree per task and close the others.
 - To run one subject fast: `scripts/heavy.sh cargo test --workspace --test it -- mlflow::` (the server's integration tests are one binary, `it`, with a module per subject).
 
+## Stack (owner rule, 2026-12-12)
+
+One backend language and one web stack, chosen for low memory and CPU use:
+
+- **Backend: Rust.** Every server and service we write. No Go, and no new Python or Node services.
+- **Web: TypeScript + React, built by Vite into static files** that Caddy or a Rust server serves. No Next.js, no server rendering, no Node at runtime.
+- **Python only as an attachment:** the document reader, the tools we run (MLflow, Airflow, Superset) and user code in sandboxes. SDKs are written in their users' language.
