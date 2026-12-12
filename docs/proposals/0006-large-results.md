@@ -26,7 +26,7 @@ flowchart LR
 - The runner puts the file in the same store and location as the first table, under `results/`, with a write credential for that one
   key (the tables' credentials stay read-only). A failed upload fails the run. The Data server never carries the bytes.
 - The server only authorizes and signs. A statement needs at least one table, and a storage that can sign.
-- Files are removed 24 hours after the run ends, or at once for an erased run.
+- The Data reaper checks about once a minute. It deletes exports older than 24 hours from run completion, and deletes exports from erased runs on its next pass. Agents deleting its local file does not delete the Data export. An authorized client can also request an authenticated stream with the Arrow media type in its Accept header.
 
 ## Built (14 Nov): jobs read storage through the broker; planned: the commit of outputs and the agents' switch
 

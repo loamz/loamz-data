@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use axum::{
     Json,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{FromRequestParts, Path, Query, State},
-    http::{StatusCode, header::AUTHORIZATION, request::Parts},
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
@@ -469,22 +469,42 @@ async fn get_run(State(app): State<Shared>, c: WsCtx) -> Result<Json<RunView>> {
     Ok(Json(view))
 }
 
+const ARROW_STREAM: &str = "application/vnd.apache.arrow.stream";
+
 /// A statement's whole result: an Arrow IPC stream kept in the storage beside the data. The answer is a short-lived signed address;
 /// the reader fetches it without any credential of ours (the bytes go from the bucket to the reader, not through this server).
 #[utoipa::path(
     get, path = "/api/v1/workspaces/{ws}/runs/{id}/result", operation_id = "compute_get_result", tag = "compute", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
     summary = "Get a short-lived address for a run's complete Arrow result.",
-    description = "Requires current run-detail access. The address expires after a short time and is not included in run views.",
-    responses((status = 200, description = "The signed address, byte count, format, and expiry time.", body = ResultLink), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
+    description = "Requires current run-detail access. Send Accept: application/vnd.apache.arrow.stream to download directly. Data removes the export on its first cleanup pass more than 24 hours after completion, or on cleanup after erasure.",
+    responses((status = 200, description = "The signed address or complete Arrow stream.", content((ResultLink = "application/json"), (String = "application/vnd.apache.arrow.stream"))), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
 )]
-async fn get_result(State(app): State<Shared>, c: WsCtx) -> Result<Json<ResultLink>> {
-    let (url, bytes) = service::result_link(&app, &ctx(&c), &param(&c.params, "id")?).await?;
+async fn get_result(State(app): State<Shared>, c: WsCtx, headers: HeaderMap) -> Result<Response> {
+    let id = param(&c.params, "id")?;
+    let context = ctx(&c);
+    if headers
+        .get(axum::http::header::ACCEPT)
+        .is_some_and(|value| value == ARROW_STREAM)
+    {
+        let (stream, bytes) = service::open_result(&app, &context, &id).await?;
+        return Ok((
+            [
+                ("content-type", ARROW_STREAM.to_owned()),
+                ("content-length", bytes.to_string()),
+                ("cache-control", "no-store".to_owned()),
+            ],
+            Body::from_stream(stream),
+        )
+            .into_response());
+    }
+    let (url, bytes) = service::result_link(&app, &context, &id).await?;
     Ok(Json(ResultLink {
         url,
         bytes,
-        format: "application/vnd.apache.arrow.stream",
+        format: ARROW_STREAM,
         expires_ms: now_ms() + service::RESULT_LINK_MS,
-    }))
+    })
+    .into_response())
 }
 
 /// Deletes a thread's files in a volume (`threads/<thread>/`): the thread is closed to new work, its running job is cancelled, then its

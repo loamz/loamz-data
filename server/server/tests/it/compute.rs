@@ -1445,6 +1445,50 @@ async fn completed_results_require_current_input_access(s: Server) {
     );
     let path = format!("/api/v1/workspaces/{}/runs/{id}", l.ws);
     assert_eq!(s.get(&path, &bob()).await.json()["result"]["rows"][0][0], 7);
+    let file = format!("{id}.arrow");
+    let batch = arrow_array::RecordBatch::try_from_iter([(
+        "id",
+        std::sync::Arc::new(arrow_array::Int64Array::from(vec![7])) as arrow_array::ArrayRef,
+    )])
+    .unwrap();
+    let mut bytes = Vec::new();
+    let mut writer = arrow_ipc::writer::StreamWriter::try_new(&mut bytes, &batch.schema()).unwrap();
+    writer.write(&batch).unwrap();
+    writer.finish().unwrap();
+    drop(writer);
+    let mut upload = s
+        .app
+        .places
+        .begin_put("results", &file, 1024)
+        .await
+        .unwrap();
+    upload.write(&bytes).await.unwrap();
+    upload.commit().await.unwrap();
+    let finished_ms: i64 = sqlx::query_scalar(
+        "UPDATE runs SET result_bytes = $1, result_folder = 'results' WHERE id = $2 RETURNING finished_ms",
+    ).bind(i64::try_from(bytes.len()).unwrap()).bind(&id).fetch_one(s.app.db.pool()).await.unwrap();
+    let result_path = format!("{path}/result");
+    let arrow = || async {
+        s.send_with_header(
+            "GET",
+            &result_path,
+            Some(&token(&bob())),
+            Body::empty(),
+            Some(("accept", "application/vnd.apache.arrow.stream")),
+        )
+        .await
+    };
+    let downloaded = arrow().await;
+    assert_eq!(downloaded.status, 200);
+    assert_eq!(downloaded.bytes, bytes);
+    assert_eq!(downloaded.cache_control, "no-store");
+    let deadline = finished_ms + 24 * 60 * 60 * 1000;
+    compute::expire_results(&s.app, deadline).await.unwrap();
+    assert_eq!(
+        arrow().await.status,
+        200,
+        "download and retention boundary keep the export"
+    );
     assert_eq!(
         s.delete(
             &format!(
@@ -1469,13 +1513,16 @@ async fn completed_results_require_current_input_access(s: Server) {
             && view.get("stderr").is_none()
             && view.get("result").is_none()
     );
-    let result_folder = format!("results/{id}");
-    sqlx::query("UPDATE runs SET result_bytes = 1, result_folder = $2 WHERE id = $1")
-        .bind(&id)
-        .bind(result_folder)
-        .execute(s.app.db.pool())
-        .await
-        .unwrap();
+    assert_eq!(
+        arrow().await.status,
+        404,
+        "revoked access hides the Arrow stream"
+    );
+    compute::expire_results(&s.app, deadline + 1).await.unwrap();
+    assert!(
+        s.app.places.open("results", &file).await.is_err(),
+        "the first expiry pass deletes the object"
+    );
     assert_eq!(
         s.get(
             &format!("/api/v1/workspaces/{}/runs/{id}/result", l.ws),
