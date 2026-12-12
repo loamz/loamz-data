@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1 --port 5180",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "size": "FIRST_LOAD_KB=245 node scripts/check-size.mjs",
+    "size": "FIRST_LOAD_KB=220 node scripts/check-size.mjs",
     "test:browser": "node e2e/history-smoke.mjs",
     "test:e2e": "node e2e/workflow.spec.mjs",
     "design:sync": "bash scripts/sync-design.sh"
