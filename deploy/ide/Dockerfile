@@ -1,6 +1,6 @@
 # The Workspace editor: OpenVSCode Server (MIT) with Python, git, the loamz SDK and CLI, the Loamz extension and the notebook and Python
 # extensions from Open VSX. Built by scripts/build-ide-image.sh (it stages sdk/ and the .vsix beside this file). One container per person.
-FROM gitpod/openvscode-server:1.105.1
+FROM gitpod/openvscode-server:1.105.1@sha256:5e7b8750749f282940a799ed59ccd02fac698ef6744f9113ac01c0ef8e76485e
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pip python3-venv git ca-certificates curl openssh-client \

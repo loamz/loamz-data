@@ -10,12 +10,20 @@ use std::{
 };
 
 use async_trait::async_trait;
+use aws_lc_rs::{
+    encoding::{AsDer, Pkcs8V1Der},
+    rsa::{KeyPair, KeySize},
+    signature::KeyPair as _,
+};
 use axum::{
     Router,
     body::Body,
     http::{Request, header},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use loamz_data_server::{
@@ -32,7 +40,6 @@ use loamz_data_server::{
     router, shared,
 };
 use loamz_lake::sql::Db;
-use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -49,27 +56,28 @@ struct Keys {
     other_pem: String,
 }
 
+fn pem(key: &KeyPair) -> String {
+    let der = AsDer::<Pkcs8V1Der>::as_der(key).expect("der");
+    format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", // pragma: allowlist secret (a format string; the key is made at run time)
+        STANDARD.encode(der.as_ref())
+    )
+}
+
 fn keys() -> &'static Keys {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::thread_rng();
-        let key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let other = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let public = key.to_public_key();
+        let key = KeyPair::generate(KeySize::Rsa2048).expect("key");
+        let other = KeyPair::generate(KeySize::Rsa2048).expect("key");
+        let public = key.public_key();
         let jwks = json!({"keys": [{
             "kid": "k1", "kty": "RSA", "use": "sig", "alg": "RS256",
-            "n": URL_SAFE_NO_PAD.encode(public.n().to_bytes_be()),
-            "e": URL_SAFE_NO_PAD.encode(public.e().to_bytes_be()),
+            "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
+            "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero()),
         }]});
         Keys {
-            pem: key
-                .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
-                .unwrap()
-                .to_string(),
-            other_pem: other
-                .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
-                .unwrap()
-                .to_string(),
+            pem: pem(&key),
+            other_pem: pem(&other),
             jwks: jwks.to_string(),
         }
     })

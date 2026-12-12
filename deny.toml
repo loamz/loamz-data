@@ -3,8 +3,6 @@
 
 [advisories]
 ignore = [
-    # RUSTSEC-2023-0071: RSA timing side-channel in rsa crate (used only by local test-key generation)
-    "RUSTSEC-2023-0071",
     # RUSTSEC-2026-0459: SQLite CVE-2026-119375 in libsqlite3-sys 0.30 bundled by sqlx-sqlite; local vector only
     "RUSTSEC-2026-0459",
     # RUSTSEC-2024-0449: unsafe-libyaml unmaintained; pulled in by serde_yaml in dev-dependencies
