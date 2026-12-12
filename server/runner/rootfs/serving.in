@@ -1,6 +1,6 @@
 # What the serving sandbox scores a scikit-learn model with. Lock: see serving.txt.
-mlflow-skinny==3.18.0
-scikit-learn==1.9.1
+mlflow-skinny==3.18.1
+scikit-learn==1.10.0
 skops==0.16.0
 numpy==2.5.4
 pandas==3.1.1
