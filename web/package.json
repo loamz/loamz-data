@@ -1,11 +1,12 @@
 {
   "name": "loamz-data-web",
   "private": true,
+  "license": "Apache-2.0",
   "version": "0.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5180",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/notices.mjs",
     "test": "vitest run",
     "size": "FIRST_LOAD_KB=220 node scripts/check-size.mjs",
     "test:browser": "node e2e/history-smoke.mjs",
