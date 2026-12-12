@@ -72,26 +72,25 @@ loamz sql "SELECT count(*) FROM nyc.main.trips"
 
 ---
 
-## 5. Query from Python or DuckDB
+## 5. Query from Python or Polars
 
-Loamz Data serves an Apache Iceberg REST catalog. You can attach it directly to DuckDB with standard Iceberg credentials:
+Loamz Data serves an Apache Iceberg REST catalog. You can scan and query it directly from Polars with standard Iceberg credentials:
 
 ```python
-import duckdb
+import polars as pl
+from pyiceberg.catalog import load_catalog
+from polars.io.iceberg import IcebergCatalogConfig
 
-con = duckdb.connect()
-con.execute("INSTALL iceberg; INSTALL httpfs; LOAD iceberg; LOAD httpfs;")
-
-# Attach the catalog through the workspace endpoint
-con.execute("""
-    ATTACH 'nyc' AS lz (
-        TYPE iceberg,
-        ENDPOINT 'http://127.0.0.1:8020/api/v1/workspaces/<workspace-id>/iceberg',
-        TOKEN 'your_token_here'
-    )
-""")
+cat = load_catalog(
+    "loamz",
+    type="rest",
+    uri="http://127.0.0.1:8020/api/v1/workspaces/<workspace-id>/iceberg",
+    warehouse="nyc",
+    token="your_token_here",
+)
 
 # Query the table directly with zero server compute overhead
-results = con.execute("SELECT count(*) FROM lz.main.trips").fetchone()
-print(f"Total trips: {results[0]:,}")
+trips = pl.scan_iceberg("main.trips", catalog=IcebergCatalogConfig.from_catalog(cat))
+total = pl.sql("SELECT count(*) AS n FROM trips").collect()["n"][0]
+print(f"Total trips: {total:,}")
 ```

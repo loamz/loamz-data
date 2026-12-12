@@ -2,6 +2,7 @@
 
 - **Status:** accepted, 13 Nov 2026. Phase 1 of the [roadmap](../product/roadmap.md).
 - **Authors:** Ravikumar, Claude.
+- **Update, 6 Dec 2026:** DuckDB replaced by Polars.
 
 ## Context
 

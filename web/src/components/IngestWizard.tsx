@@ -100,7 +100,7 @@ export function IngestWizard({
   const [rowCount, setRowCount] = useState<number | null>(null);
   const [targetTableId, setTargetTableId] = useState<string | null>(null);
 
-  // Reset and initialize state whenever modal opens
+  // Reset and initialize state whenever the dialog opens
   useEffect(() => {
     if (!open) {
       setRun(null);

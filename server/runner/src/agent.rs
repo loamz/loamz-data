@@ -7,7 +7,8 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::{
-    exec::{Executor, WarmExecutor},
+    exec::Executor,
+    nanook::NanookExecutor,
     pool::Pool,
     work::{Lease, Machine, Report, execute, upload_result},
 };
@@ -17,6 +18,8 @@ pub struct Agent {
     pub data_url: String,
     pub secret: String,
     pub machine: Machine,
+    /// Where SQL statements run: Polars Nanook, when the agent is given its settings.
+    pub nanook: Option<crate::nanook::Settings>,
 }
 
 impl Agent {
@@ -30,35 +33,28 @@ impl Agent {
             .timeout(Duration::from_secs(45))
             .build()
             .unwrap_or_default();
-        let machine = self.machine.clone();
-        let binary = std::env::var_os("LOAMZ_WORKER_BIN")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::current_exe()
-                    .ok()
-                    .map(|p| p.with_file_name("loamz-worker"))
-            });
-        let warm = WarmExecutor {
-            pool: Pool::new(100, Duration::from_mins(5)),
-            start: move |_key: crate::pool::WorkerKey, limits: crate::work::Limits| {
-                let machine = machine.clone();
-                let binary = binary.clone();
-                async move {
-                    let binary = binary.ok_or_else(|| {
-                        std::io::Error::other("the SQL worker path is unavailable")
-                    })?;
-                    crate::worker_sandbox::start(&machine, limits, &binary).await
-                }
+        let work = self.machine.work.clone();
+        // One helper per target for the agent's life: the compute stays warm, and Nanook's own idle timeout stops a cloud one.
+        let nanook = self.nanook.clone().map(|settings| NanookExecutor {
+            pool: Pool::new(100_000, Duration::from_hours(24)).with_grace(Duration::from_secs(15)),
+            start: move |key: crate::pool::WorkerKey| {
+                let (settings, work) = (settings.clone(), work.clone());
+                async move { crate::nanook::start(&settings, &work, &key).await }
             },
-        };
+        });
+        self.work(&http, nanook.as_ref()).await;
+    }
+
+    /// Leases work and does it, statements on `sql`, forever.
+    async fn work<E: Executor>(&self, http: &reqwest::Client, sql: Option<&E>) {
         loop {
-            match self.lease(&http).await {
+            match self.lease(http).await {
                 // A model server lives until it is cancelled: it must not hold up the other work this machine is given.
                 Ok(Some(lease)) if lease.run.kind == "serve" => {
                     let (agent, http) = (self.clone(), http.clone());
                     tokio::spawn(async move { agent.run_serve(&http, lease).await });
                 }
-                Ok(Some(lease)) => self.run_one(&http, lease, &warm).await,
+                Ok(Some(lease)) => self.run_one(http, lease, sql).await,
                 Ok(None) => {}
                 Err(e) => {
                     tracing::warn!(error = e, "could not ask for work");
@@ -83,7 +79,7 @@ impl Agent {
         }
     }
 
-    async fn run_one<E: Executor>(&self, http: &reqwest::Client, lease: Lease, warm: &E) {
+    async fn run_one<E: Executor>(&self, http: &reqwest::Client, lease: Lease, sql: Option<&E>) {
         let id = lease.run.id.clone();
         tracing::info!(run = id, kind = lease.run.kind, "starting");
         // While it works, keep telling the server so; the answer says whether the person has cancelled it.
@@ -92,16 +88,22 @@ impl Agent {
         let (_never_ready, ready_rx) = watch::channel(false);
         let beat = self.heartbeats(http, &id, stop_tx, ready_rx);
         let stop = wait_for_stop(stop_rx);
-        let mut report =
-            if lease.run.spec["function_id"].is_string() && self.machine.gvisor.rootless {
-                crate::work::Report::failed(
-                    "functions require compute that enforces memory and process limits",
-                )
-            } else if lease.run.kind == "sql" {
-                warm.execute(&lease, Box::pin(stop)).await
-            } else {
-                execute(&lease, &self.machine, &self.data_url, stop).await
-            };
+        let mut report = if lease.run.spec["function_id"].is_string()
+            && self.machine.gvisor.rootless
+        {
+            crate::work::Report::failed(
+                "functions require compute that enforces memory and process limits",
+            )
+        } else if lease.run.kind == "sql" {
+            match sql {
+                Some(nanook) => nanook.execute(&lease, Box::pin(stop)).await,
+                None => crate::work::Report::failed(
+                    "this compute has no SQL engine: its agent runs statements on Polars Nanook (LOAMZ_NANOOK_PROVIDER)",
+                ),
+            }
+        } else {
+            execute(&lease, &self.machine, &self.data_url, stop).await
+        };
         // A whole result goes to the bucket the data is in, before the report says the run is done; if it cannot be put there, the run
         // has failed. The Data server never carries it.
         if let Some(path) = report.file.take() {

@@ -1,4 +1,4 @@
-//! The Iceberg REST catalog (`/api/v1/workspaces/{ws}/iceberg/v1/…`), the way `DuckDB`, Spark and `PyIceberg` speak to a catalog, and the
+//! The Iceberg REST catalog (`/api/v1/workspaces/{ws}/iceberg/v1/…`), used by `PyIceberg` and Polars, and the
 //! calls the screens use. The "warehouse" a client names is a catalog, a "namespace" is a schema.
 
 use std::collections::{BTreeMap, HashMap};
@@ -54,8 +54,8 @@ fn param(c: &WsCtx, name: &str) -> Result<String> {
 
 #[derive(Serialize, ToSchema)]
 struct IcebergTable {
-    #[serde(rename = "metadata-location")]
-    metadata_location: String,
+    #[serde(rename = "metadata-location", skip_serializing_if = "Option::is_none")]
+    metadata_location: Option<String>,
     /// The Iceberg v2 metadata object.
     #[schema(value_type = BTreeMap<String, Value>)]
     metadata: Value,

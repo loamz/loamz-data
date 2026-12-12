@@ -1,15 +1,17 @@
 //! What a SQL statement reads, worked out by a real parser. Authorization of a query rests on this: every table it names is looked
 //! up in the catalog and checked, and the statement is refused if it names anything that is not a catalog table.
+//!
+//! Statements run on Polars SQL, which parses with the same parser and its generic dialect: what this file reads and writes is what
+//! the engine reads.
 
 use std::{collections::HashMap, collections::HashSet, ops::ControlFlow};
 
 use sqlparser::{
     ast::{
-        Expr, Ident, ObjectName, ObjectNamePart, Query, Select, SelectItem,
-        SelectItemQualifiedWildcardKind, SetExpr, Statement, TableFactor, Visit, VisitMut, Visitor,
-        VisitorMut,
+        Expr, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, Visit, VisitMut,
+        Visitor, VisitorMut,
     },
-    dialect::DuckDbDialect,
+    dialect::GenericDialect,
     parser::Parser,
 };
 
@@ -99,7 +101,7 @@ fn parts(name: &ObjectName) -> Option<Vec<String>> {
 /// # Errors
 /// Why the statement is refused, in words for the person who wrote it.
 pub fn analyze(sql: &str) -> Result<Analysis, String> {
-    let statements = Parser::parse_sql(&DuckDbDialect {}, sql)
+    let statements = Parser::parse_sql(&GenericDialect {}, sql)
         .map_err(|e| format!("this is not valid SQL: {e}"))?;
     let [statement] = statements.as_slice() else {
         return Err(if statements.is_empty() {
@@ -183,7 +185,7 @@ pub fn guard<S: std::hash::BuildHasher>(
     if rules.is_empty() {
         return Ok(sql.to_owned());
     }
-    let mut statements = Parser::parse_sql(&DuckDbDialect {}, sql)
+    let mut statements = Parser::parse_sql(&GenericDialect {}, sql)
         .map_err(|e| format!("this is not valid SQL: {e}"))?;
     let mut wrap = Wrap {
         rules,
@@ -231,7 +233,7 @@ fn derived(name: &ObjectName, alias: &str, rule: &Resolved) -> Result<TableFacto
         "SELECT 1 FROM (SELECT *{replace} FROM {name}{filter}) AS {}",
         quote(alias)
     );
-    let parsed = Parser::parse_sql(&DuckDbDialect {}, &text)
+    let parsed = Parser::parse_sql(&GenericDialect {}, &text)
         .map_err(|_| "the table's rules could not be applied".to_owned())?;
     if let [Statement::Query(q)] = parsed.as_slice()
         && let SetExpr::Select(select) = q.body.as_ref()
@@ -278,75 +280,6 @@ impl<S: std::hash::BuildHasher> VisitorMut for Wrap<'_, S> {
     }
 }
 
-// DuckDB reserves "system" for its built-in database. The private name starts with
-// an underscore, which is forbidden for Loamz catalog names.
-const SYSTEM_ALIAS: &str = "_loamz_system";
-
-#[must_use]
-pub(super) fn execution_name(name: &str) -> Option<String> {
-    name.strip_prefix("system.")
-        .map(|suffix| format!("{SYSTEM_ALIAS}.{suffix}"))
-}
-
-pub(super) fn execution_sql(sql: &str) -> Result<String, String> {
-    let mut statements = Parser::parse_sql(&DuckDbDialect {}, sql)
-        .map_err(|e| format!("the execution statement could not be parsed: {e}"))?;
-    let [statement] = statements.as_mut_slice() else {
-        return Err("expected one execution statement".into());
-    };
-    let _ = VisitMut::visit(statement, &mut SystemAlias);
-    Ok(statement.to_string())
-}
-
-struct SystemAlias;
-
-fn rename_system(catalog: &mut Ident) {
-    if catalog.value.eq_ignore_ascii_case("system") {
-        catalog.value = SYSTEM_ALIAS.into();
-    }
-}
-
-fn rename_system_name(name: &mut ObjectName) {
-    if let [ObjectNamePart::Identifier(catalog), _, _] = name.0.as_mut_slice() {
-        rename_system(catalog);
-    }
-}
-
-impl VisitorMut for SystemAlias {
-    type Break = ();
-
-    fn pre_visit_relation(&mut self, name: &mut ObjectName) -> ControlFlow<()> {
-        rename_system_name(name);
-        ControlFlow::Continue(())
-    }
-
-    fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
-        match expr {
-            Expr::CompoundIdentifier(parts) => {
-                if let [catalog, _, _, _, ..] = parts.as_mut_slice() {
-                    rename_system(catalog);
-                }
-            }
-            Expr::QualifiedWildcard(name, _) => rename_system_name(name),
-            _ => {}
-        }
-        ControlFlow::Continue(())
-    }
-
-    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<()> {
-        for item in &mut select.projection {
-            if let SelectItem::QualifiedWildcard(
-                SelectItemQualifiedWildcardKind::ObjectName(name),
-                _,
-            ) = item
-            {
-                rename_system_name(name);
-            }
-        }
-        ControlFlow::Continue(())
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -366,25 +299,25 @@ mod tests {
     }
 
     #[test]
-    fn system_catalog_uses_a_private_name_only_in_execution_sql() {
-        let source = r#"SELECT "SYSTEM".compute.runs.*, system.compute.runs.id, 'system.compute.runs'
+    fn the_system_catalog_is_read_by_its_own_name() {
+        let source = r#"SELECT "SYSTEM".compute.runs.state, system.compute.runs.id, 'system.compute.runs'
             FROM "SYSTEM".compute.runs WHERE id IN (SELECT id FROM system.compute.runs)"#;
         assert_eq!(
             analyze(source).unwrap().relations,
             [rel("system", "compute", "runs")]
         );
-        let issued = execution_sql(source).unwrap();
-        assert_eq!(issued.matches(SYSTEM_ALIAS).count(), 4, "{issued}");
-        assert!(issued.contains("'system.compute.runs'"), "{issued}");
     }
 
     #[test]
     fn a_table_with_rules_is_read_only_through_them() {
-        let rules = rule(Some("region = 'EU'"), &[("email", "md5(email)")]);
+        let rules = rule(
+            Some("region = 'EU'"),
+            &[("email", "concat('***', right(email, 4))")],
+        );
         let sql = guard("SELECT * FROM sales.raw.orders", &rules).unwrap();
         assert_eq!(
             sql,
-            "SELECT * FROM (SELECT * REPLACE ((md5(email)) AS \"email\") FROM sales.raw.orders WHERE (region = 'EU')) AS \"orders\""
+            "SELECT * FROM (SELECT * REPLACE ((concat('***', right(email, 4))) AS \"email\") FROM sales.raw.orders WHERE (region = 'EU')) AS \"orders\""
         );
     }
 
@@ -536,9 +469,16 @@ mod tests {
     }
 
     #[test]
-    fn duckdb_syntax_is_understood() {
-        assert!(analyze("SELECT * EXCLUDE (secret) FROM a.b.c").is_ok());
-        assert!(analyze("FROM a.b.c SELECT count(*)").is_ok());
-        assert!(analyze("SELECT list_transform([1,2,3], x -> x * 2)").is_ok());
+    fn polars_sql_syntax_is_understood() {
+        for sql in [
+            "SELECT * EXCLUDE (secret) FROM a.b.c",
+            "FROM a.b.c SELECT count(*)",
+            "SELECT region, count(*) FROM a.b.c GROUP BY ALL ORDER BY ALL",
+            "SELECT * FROM a.b.c QUALIFY row_number() OVER (PARTITION BY k ORDER BY v) = 1",
+            "SELECT count(*) FILTER (WHERE v > 1), ts::DATE, DATE '2025-03-01' FROM a.b.c",
+            "SELECT [1, 2, 3] AS l, {'a': 1} AS s",
+        ] {
+            assert!(analyze(sql).is_ok(), "{sql}");
+        }
     }
 }

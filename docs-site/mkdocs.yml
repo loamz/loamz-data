@@ -55,7 +55,7 @@ nav:
       - Bring Data In: connect/bring-data-in.md
       - Large Results: connect/large-results.md
       - Functions: connect/functions.md
-      - DuckDB: connect/duckdb.md
+      - Polars: connect/polars.md
       - Python SDK & CLI: connect/python.md
       - Compute & Runners: connect/compute.md
   - Management & Automation:

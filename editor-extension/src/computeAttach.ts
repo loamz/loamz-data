@@ -1,12 +1,11 @@
-// Attach compute: which machine or serverless warehouse the person's SQL and files run on. A status bar item shows it and opens the picker;
+// Attach compute: which machine the person's SQL and files run on. A status bar item shows it and opens the picker;
 // the choice is kept in `.loamz/settings.json` and given to terminals as LOAMZ_COMPUTE.
 
 import * as vscode from "vscode";
-import { ApiError } from "./client";
 import type { Core } from "./core";
-import { canRunNow, computeState, runsLabel, sizeLabel, stateLabel, type Compute, type ComputeState } from "./model";
+import { RUNS, computeState, sizeLabel, stateLabel, type Compute, type ComputeState } from "./model";
 
-const ICONS: Record<ComputeState, string> = { running: "vm-running", starting: "sync~spin", stopped: "debug-stop", offline: "circle-slash" };
+const ICONS: Record<ComputeState, string> = { running: "vm-running", offline: "circle-slash" };
 
 interface Pick extends vscode.QuickPickItem {
   compute: Compute;
@@ -91,15 +90,15 @@ export class ComputeAttach implements vscode.Disposable {
         this.item.tooltip = "This compute was removed. Click to pick another.";
         return;
       }
-      const state = computeState(found, Date.now());
+      const state = computeState(found);
       this.item.text = `$(zap) Compute: ${found.name}${state === "running" ? "" : ` (${stateLabel[state].toLowerCase()})`}`;
-      this.item.tooltip = `${found.name}: ${stateLabel[state]} · ${sizeLabel(found)} · ${runsLabel(found)}. Click to change.`;
+      this.item.tooltip = `${found.name}: ${stateLabel[state]} · ${sizeLabel(found)} · ${RUNS}. Click to change.`;
     } catch {
       /* the status stays as it was: the call itself has told the person if it matters */
     }
   }
 
-  /** Shows the list and attaches the one picked. A stopped serverless warehouse is offered a start. */
+  /** Shows the list and attaches the one picked. */
   async select(): Promise<Compute | undefined> {
     let list: Compute[];
     try {
@@ -112,25 +111,19 @@ export class ComputeAttach implements vscode.Disposable {
       void vscode.window.showInformationMessage("Loamz: this workspace has no compute yet. An admin adds it under Compute in the console.");
       return undefined;
     }
-    const now = Date.now();
     const cur = this.current?.id;
     const items: Pick[] = list.map((c) => {
-      const state = computeState(c, now);
+      const state = computeState(c);
       return {
         label: `$(${ICONS[state]}) ${c.name}`,
         description: `${stateLabel[state]} · ${sizeLabel(c)}${c.id === cur ? " · attached" : ""}`,
-        detail: runsLabel(c),
+        detail: RUNS,
         compute: c,
       };
     });
     const picked = await vscode.window.showQuickPick(items, { title: "Attach compute", placeHolder: "Where should SQL and files run?", matchOnDescription: true });
     if (!picked) return undefined;
     await this.attach(picked.compute);
-    const state = computeState(picked.compute, Date.now());
-    if (state === "stopped") {
-      const go = await vscode.window.showInformationMessage(`${picked.compute.name} is stopped. Start it now?`, "Start");
-      if (go) await this.start(picked.compute);
-    }
     return picked.compute;
   }
 
@@ -156,47 +149,5 @@ export class ComputeAttach implements vscode.Disposable {
       return list[0];
     }
     return this.select();
-  }
-
-  /** Starts a serverless warehouse and waits until it is not starting any more. */
-  async start(target?: Compute): Promise<boolean> {
-    let c = target;
-    if (!c) {
-      const list = await this.list(true).catch((e: unknown) => {
-        this.core.report(e, "listing compute");
-        return [] as Compute[];
-      });
-      const stopped = list.filter((x) => x.kind === "serverless" && computeState(x, Date.now()) === "stopped");
-      if (!stopped.length) {
-        void vscode.window.showInformationMessage("Loamz: no serverless compute is stopped.");
-        return false;
-      }
-      const pick = await vscode.window.showQuickPick(
-        stopped.map((x) => ({ label: x.name, description: sizeLabel(x), compute: x })),
-        { title: "Start compute" },
-      );
-      c = pick?.compute;
-    }
-    if (!c) return false;
-    const chosen = c;
-    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Starting ${chosen.name}…` }, async () => {
-      try {
-        await this.core.call((cl) => cl.startCompute(chosen.id));
-      } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409)) {
-          this.core.report(e, "starting compute");
-          return false;
-        }
-      }
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        const now = (await this.list(true).catch(() => [] as Compute[])).find((x) => x.id === chosen.id);
-        if (now && computeState(now, Date.now()) !== "starting" && i >= 1) {
-          void this.refreshStatus();
-          return canRunNow(computeState(now, Date.now())) || now.kind === "serverless";
-        }
-      }
-      return false;
-    });
   }
 }

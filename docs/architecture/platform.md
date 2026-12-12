@@ -57,7 +57,7 @@ flowchart TB
 |---|---|---|---|
 | identity | Keycloak (OpenID Connect); machines hold their own secret; jobs carry a scoped job token; apps reach Data by token exchange | federation and MFA: Keycloak supports both; production configuration and enforcement are not yet verified | before production |
 | secrets | OpenBao, read once at start and held in memory; development runs it in compose | OpenBao: AppRole login, deny-by-default policies, leases with TTL, an audit device, a three-node Raft cluster, snapshots kept outside it, seal and recovery keys kept apart, a tested restore | before production |
-| isolation | compute connects out; each run in gVisor with memory, CPU and process limits; warm workers serve one tenant | all outbound traffic denied by default. Sandboxes reach only the Loamz API: they read data through the query path, never storage. Jobs and serverless reach the Loamz API and only the storage endpoints they were given credentials for. Private networking between services | before production |
+| isolation | compute connects out; each run in gVisor with memory, CPU and process limits; warm workers serve one tenant | all outbound traffic denied by default. Sandboxes reach only the Loamz API: they read data through the query path, never storage. Jobs reach the Loamz API and only the storage endpoints they were given credentials for. Private networking between services | before production |
 | scheduling | an active-run cap per organization; leases, retries, cancellation, reaping | quotas per workspace; sandbox lifecycle (create, idle, stop, delete) | before production |
 | audit and observability | a tamper-evident audit chain for every change and refusal; run timings | metrics and traces for every request and run; one view of who read what, with which query | early |
 | usage | run timings (`queued_ms`, `run_ms`) | durable usage events per workspace: compute time, bytes read, storage; cost allocation (section 3) | before charging |
@@ -79,7 +79,7 @@ Who runs it, and where the bytes and compute are:
 | mode | who runs the server, Postgres, Keycloak, OpenBao | bytes | compute | status |
 |---|---|---|---|---|
 | Development | you, with `docker compose` | R2 today, RustFS planned | your machine | built |
-| **Loamz Cloud** | us: many organizations in one Postgres, one `orgs` row each, `org_id` on every table | default storage, or the organization's own bucket | our serverless, or the organization's machines | planned |
+| **Loamz Cloud** | us: many organizations in one Postgres, one `orgs` row each, `org_id` on every table | default storage, or the organization's own bucket | the organization's machines | planned |
 | **Self-hosted** | the customer, all of it: the same binary and migrations, deployed with `loamz-deploy`; usually one organization | theirs | theirs | planned, after the beta |
 | **Hybrid** | us for the control plane; the customer keeps the bytes and the compute | their bucket, reached through a role in their own account that trusts our server (no long-lived key held by us) | their machines, which connect out: no inbound firewall hole | under consideration |
 
@@ -165,7 +165,6 @@ flowchart LR
     srv --> pgp[("Postgres")]
     srv --> kc["Keycloak"]
     srv --> r2[("object store")]
-    srv --> modal["Modal"]
     m["customer machines<br/>loamz-runner"] --> caddy
   end
 ```
@@ -179,13 +178,12 @@ needs wildcard DNS and TLS, and the server serving `web/dist`. Deploy scripts li
 |---|---|
 | Rust (axum, sqlx, object_store) | the server and the runner |
 | Apache Iceberg, Parquet | table format and files; this server is the Iceberg REST catalog |
-| DuckDB | runs SQL and writes tables, in the sandbox or on serverless |
+| Polars Nanook | the SQL engine on machines (`pl.sql`, distributed over Ray, Kubernetes, AWS, or Nanook serverless) |
 | PostgreSQL (SQLite in tests) | catalog, grants, runs, audit |
 | S3-compatible store (Cloudflare R2 today; RustFS planned) | the bytes |
 | Keycloak | sign-in; an organization is a Keycloak organization |
 | OpenBao (planned) | secrets |
 | gVisor | the sandbox for each run on a machine |
-| Modal | serverless SQL |
 | React, Tailwind, Radix | the web console |
 
 ## 6. Constraints and risks
@@ -196,5 +194,4 @@ needs wildcard DNS and TLS, and the server serving `web/dist`. Deploy scripts li
 | RustFS's STS is young (session policies) | vended credentials may fail | test it first (0002 task 1); R2's own API stays |
 | agent sandboxes need a query path into gVisor | the design is unproven | a spike before building (proposal 0001, sandboxes) |
 | the vault is down | no new credentials can be issued | issued ones work until they expire; the server caches secrets in memory; a highly available vault later |
-| serverless costs per second | idle cost | stops when idle; only an admin starts it |
 | two developers | scope creep | a proposal and a benchmark before anything big |

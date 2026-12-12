@@ -3,13 +3,34 @@
 The baseline every change to the query path has to beat ([proposal 0001](../docs/proposals/0001-fast-data-plane.md), task 1).
 `bench/run.py [months]` loads the real NYC yellow taxi trips (the TLC's public Parquet files, three months by default) through the
 catalog, checks that every way sees every row, then times five queries three ways, three times each (the first run is cold, the best of
-the rest is warm).
+the rest is warm). Everything runs on Polars, the one engine.
 
 | way | what it is |
 |---|---|
-| direct | DuckDB reads the table straight from the bucket with the bucket's own key: the best case, no governance |
-| catalog | DuckDB attaches our REST catalog: the catalog's round trips, and credentials limited to the table's folder |
-| machine | a SQL statement through the API, run on a compute machine in a gVisor sandbox (what the SQL editor does today) |
+| direct | Polars reads the table straight from the bucket with the bucket's own key: the best case, no governance |
+| catalog | Polars reads the table loaded through our REST catalog (pyiceberg): the catalog's round trips, and credentials limited to the table's folder |
+| machine | a SQL statement through the API, run by a compute agent on its warm Polars Nanook compute (what the SQL editor does) |
+
+## Polars Nanook (6 December 2026)
+
+3.5 million real trips (January 2025, `bench/run.py 1`), RustFS, the server and a local Ray head on one computer (WSL2); debug builds
+of the server and the agent. Seconds; the machine column is the best of three through the API.
+
+| query | direct cold | direct warm | catalog cold | catalog warm | machine |
+|---|--:|--:|--:|--:|--:|
+| point (`WHERE id = …`) | 0.14 | 0.04 | 0.08 | 0.04 | 0.09 |
+| filtered aggregate | 0.10 | 0.00 | 0.03 | 0.00 | 0.05 |
+| group by | 0.12 | 0.03 | 0.06 | 0.02 | 0.08 |
+| join (with the 265-row zone table) | n/a | n/a | 0.09 | 0.04 | 0.10 |
+| full scan | 0.12 | 0.03 | 0.08 | 0.03 | 0.07 |
+
+- The machine path is 0.05 to 0.10 s: about 4 ms queued, 10 to 57 ms on Nanook. Its first statement starts the Nanook cluster on Ray
+  (3.6 s here); after that the compute stays warm for the agent's life.
+- Not comparable with the sections below: those were three months on release builds with DuckDB, and DuckDB and its worker are gone.
+  Run `bench/run.py` (three months, release builds) before quoting a number against them. Not measured yet: a cloud Nanook compute
+  (`aws`, `serverless`), a remote bucket, many statements at once.
+
+The sections below are the earlier record (DuckDB for direct and catalog, the DuckDB worker for the machine).
 
 ## Baseline: 11.2 million real trips (January to March 2025), 13 November 2026
 
@@ -35,7 +56,7 @@ What it says:
   "starting", and its `ran` time came out negative. The benchmark now uses a monotonic clock and the API clamps such differences at
   zero. With that, every query on the machine takes 1.5 to 2.3 s, so the cost is fixed, as above.
 
-Not measured yet: bytes and requests, CPU, memory, cost, a year of data, Modal, and time to first row (results are not
+Not measured yet: bytes and requests, CPU, memory, cost, a year of data, and time to first row (results are not
 streamed until 0001 task 3). Add them when the change that needs them is made.
 
 `bench/results/*.json` keeps each run. Compare a change against the last one on the same machine; do not compare across machines.
@@ -67,6 +88,9 @@ The gap to reading the bucket directly (the "direct" and "catalog" columns) is n
 bridge. Not measured yet: bytes and requests, CPU, memory, a larger table, a customer's remote bucket (network time will dominate).
 
 ## Agent sandbox reads through the broker (`bench/broker_readers.py`, 14 Nov 2026)
+
+`bench/broker_readers.py` now reads with Polars and pyarrow only, from a `results` folder: the broker grants a job's folders and
+remembers only result files (it no longer serves tables). The record below is as it was measured, with DuckDB as a third reader.
 
 Can Polars, DuckDB and pyarrow read Parquet through the runner's storage broker, as a code sandbox would (a loopback port in front of
 the broker's Unix socket, path-style, plain http, placeholder keys)? RustFS on this machine, a 233 MB file of 30 row groups and a

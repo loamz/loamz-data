@@ -22,8 +22,8 @@ def test_parse_line_magic_options_come_first() -> None:
 
 
 def test_parse_cell_magic_takes_options_from_the_line_and_the_statement_from_the_cell() -> None:
-    call = parse_sql("--compute nyc-warehouse --into trips", "\nSELECT *\nFROM nyc.main.trips\n")
-    assert (call.statement, call.compute, call.into) == ("SELECT *\nFROM nyc.main.trips", "nyc-warehouse", "trips")
+    call = parse_sql("--compute nyc-machine --into trips", "\nSELECT *\nFROM nyc.main.trips\n")
+    assert (call.statement, call.compute, call.into) == ("SELECT *\nFROM nyc.main.trips", "nyc-machine", "trips")
 
 
 def test_parse_refuses_an_empty_statement_and_stray_words_before_a_cell() -> None:
@@ -47,8 +47,8 @@ def test_run_sql_uses_the_attached_compute(monkeypatch: pytest.MonkeyPatch) -> N
     session.use_compute("this-machine")
     rows = run_sql(session, parse_sql("SELECT 3 AS n", None))
     assert rows.rows == [[3]] and fake.last("POST", "/sql/statements").body["target"] == MACHINE
-    listing = describe_computes(session, 0)
-    assert "attached: this-machine" in listing and "* this-machine" in listing and "  nyc-warehouse" in listing
+    listing = describe_computes(session)
+    assert "attached: this-machine" in listing and "* this-machine" in listing and "  nyc-machine" in listing
 
 
 def test_the_magics_run_in_ipython(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -116,7 +116,7 @@ async function toggle() {
       ...now.items.map((c) => ({
         id: c.id,
         name: c.name,
-        detail: `${c.kind === "serverless" ? "Serverless" : "Machine"} · ${c.up ? "running" : "stopped"}`,
+        detail: `Machine · ${c.up ? "running" : "offline"}`,
       })),
     ];
     for (const o of options) {

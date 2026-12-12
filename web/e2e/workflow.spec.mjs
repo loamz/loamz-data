@@ -10,6 +10,9 @@
  *  6. Add a compute target.
  *  7. Upload CSV to volume, import as new table, query in SQL, and append more rows.
  *  8. AI kinds and function: create function through API, verify in tree, open grants, verify MLflow tracking address in empty experiments.
+ *
+ * LOAMZ_E2E_CONSOLE_ONLY=1 (CI) stops after step 7 and counts rows through the API: the steps that need Superset, MLflow, Airflow or the
+ * editor run where scripts/e2e-run.sh starts all of them.
  */
 import assert from "node:assert/strict";
 import { execFileSync, execSync } from "node:child_process";
@@ -30,9 +33,20 @@ if (!fs.existsSync(accountsFile)) {
 const accounts = JSON.parse(fs.readFileSync(accountsFile, "utf-8"));
 console.log("Using accountsFile:", accountsFile);
 const SITE = process.env.LOAMZ_SITE || "http://localhost:5180";
+const CONSOLE_ONLY = process.env.LOAMZ_E2E_CONSOLE_ONLY === "1";
 const WS_HOST_REGEX = /^http:\/\/w-[0-9a-f-]{36}\.localhost:5180/;
 
 let stepsPassed = 0;
+function report(pageErrors) {
+  console.log(`\nALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})${CONSOLE_ONLY ? ", console steps only" : ""}`);
+  // Filter out harmless client favicon/network 404s
+  const fatalErrors = pageErrors.filter((e) => !e.includes("favicon") && !e.includes("404"));
+  if (fatalErrors.length > 0) {
+    console.error("Browser errors encountered during run:", fatalErrors);
+    process.exitCode = 1;
+  }
+}
+
 function pass(name) {
   stepsPassed += 1;
   console.log(`  ✓ [Step ${stepsPassed}] ${name}`);
@@ -62,9 +76,7 @@ async function run() {
         });
         const dbPath = path.join(ROOT, ".dev", "data.db");
         if (fs.existsSync(dbPath)) {
-          const secFile = path.join(ROOT, ".dev", "agent.secret");
-          const secVal = fs.existsSync(secFile) ? fs.readFileSync(secFile, "utf-8").trim() : "";
-          const pyScript = `import sqlite3, time, hashlib, uuid
+          const pyScript = `import sqlite3, time
 conn = sqlite3.connect(${JSON.stringify(dbPath)})
 c = conn.cursor()
 now = int(time.time() * 1000)
@@ -72,9 +84,6 @@ c.execute("INSERT OR REPLACE INTO account_admins VALUES ('acme', 'user:${anaUser
 for row in c.execute("SELECT id FROM workspaces WHERE org_id='acme'").fetchall():
     ws_id = row[0]
     c.execute("INSERT OR REPLACE INTO workspace_members VALUES (?, 'user:${anaUser.id}', 'admin', ?)", (ws_id, now))
-    if ${JSON.stringify(secVal)}:
-        sec_hash = hashlib.sha256(${JSON.stringify(secVal)}.encode()).hexdigest()
-        c.execute("INSERT OR REPLACE INTO compute_targets VALUES (?, 'acme', ?, 'this-machine', ?, 'agent', '', 2048, 1000, 'user:${anaUser.id}', ?, ?)", (str(uuid.uuid4()), ws_id, sec_hash, now, now))
 conn.commit()
 conn.close()
 `;
@@ -157,7 +166,29 @@ conn.close()
     // Counts a table's rows in SQL Lab, inside the frame. SQL Lab keeps a tab's last results, so each count has its own column name and the
     // answer is read only once that column is shown.
     let counts = 0;
+    const countThroughApi = async (table) => {
+      // The workspace site signs in through the account site first; the token is there once the page has come back.
+      await page.waitForFunction((origin) => location.origin === origin && sessionStorage.getItem("loamz-data-session"), wsOrigin, { timeout: 30000 });
+      return page.evaluate(
+        async ({ ws, sql }) => {
+          const tok = JSON.parse(sessionStorage.getItem("loamz-data-session") || "null")?.access;
+          const headers = { "Content-Type": "application/json", Authorization: `Bearer ${tok}` };
+          const base = `/api/v1/workspaces/${ws}`;
+          const first = await fetch(`${base}/sql/statements`, { method: "POST", headers, body: JSON.stringify({ sql, wait_s: 60 }) });
+          let run = await first.json();
+          if (!first.ok) throw new Error(`statement refused: ${JSON.stringify(run)}`);
+          for (let i = 0; i < 120 && ["queued", "running"].includes(run.state); i++) {
+            await new Promise((r) => setTimeout(r, 1000));
+            run = await (await fetch(`${base}/runs/${run.id}`, { headers })).json();
+          }
+          if (run.state !== "succeeded") throw new Error(`statement ${run.state}: ${run.error}`);
+          return String(run.result.rows[0][0]);
+        },
+        { ws: new URL(wsOrigin).hostname.match(/^w-([0-9a-f-]+)\./)[1], sql: `SELECT count(*) AS n FROM ${table}` },
+      );
+    };
     const countInLab = async (table) => {
+      if (CONSOLE_ONLY) return countThroughApi(table);
       const column = `rows_${++counts}`;
       // SQL Lab has its own address; the sidebar's Analytics opens Superset, whose menu leads to it too. It loads itself again once the compute
       // picker has put the database in the address, and shows either the editor or "Add a new tab" (hidden copies of both exist): open it, wait
@@ -380,15 +411,7 @@ conn.close()
     // Dialog should open
     await page.waitForSelector("[role='dialog']", { timeout: 10000 });
 
-    // Select Machine option if available
-    await page.waitForTimeout(600);
-    const machineOption = page.locator("[role='radio']").filter({ hasText: /machine/i }).first();
-    if (await machineOption.isVisible()) {
-      await machineOption.click();
-      await page.waitForTimeout(300);
-    }
-
-    const computeNameInput = page.getByPlaceholder("oracle").or(page.getByPlaceholder("warehouse")).or(page.locator("input[placeholder='oracle']")).first();
+    const computeNameInput = page.getByPlaceholder("oracle").first();
     await computeNameInput.waitFor({ state: "visible", timeout: 10000 });
     const computeName = `worker-${Date.now()}`;
     await computeNameInput.fill(computeName);
@@ -669,6 +692,7 @@ conn.close()
     assert.equal(Number(count3.replace(/,/g, "")), 1, `Expected 1 row after replace import, got ${count3}`);
 
     pass(`Imported CSV into new table ${testImportTable} (2 rows), appended rows (3 rows), and replaced rows (1 row)`);
+    if (CONSOLE_ONLY) return report(pageErrors);
 
     // -------------------------------------------------------------------------
     // 8. AI kinds and function: create function through API, verify in tree,
@@ -1137,18 +1161,9 @@ conn.close()
       await viewerContext.close();
     }
 
-    console.log(`\n=================================================`);
-    console.log(`ALL E2E WORKFLOW TESTS PASSED (${stepsPassed}/${stepsPassed})!`);
-    console.log(`=================================================\n`);
+    report(pageErrors);
   } finally {
     await browser.close();
-  }
-
-  // Filter out harmless client favicon/network 404s
-  const fatalErrors = pageErrors.filter((e) => !e.includes("favicon") && !e.includes("404"));
-  if (fatalErrors.length > 0) {
-    console.error("Browser errors encountered during run:", fatalErrors);
-    process.exit(1);
   }
 }
 

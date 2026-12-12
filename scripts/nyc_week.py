@@ -1,16 +1,22 @@
-#!/usr/bin/env python3
-"""Puts one week of NYC yellow taxi trips into a Loamz Data workspace as the table nyc.main.yellow_trips, the way any DuckDB client would:
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["polars==2.1.0", "pyiceberg[pyarrow]==0.12.0"]
+# ///
+"""Puts one week of NYC yellow taxi trips into a Loamz Data workspace as the table nyc.main.yellow_trips, the way any Iceberg client would:
 the catalog and schema are made through the API, then the rows are written through the catalog (so they land in the workspace's store).
 
-The trips are read from a folder of Parquet files (an Iceberg table's `data/` folder is one) on an S3 endpoint. Needs DuckDB 2.0
-(`~/.cache/loamz/modal-venv/bin/python` has it). Keys and the token come from the environment, never the command line:
+The trips are read with Polars from a folder of Parquet files (an Iceberg table's `data/` folder is one) on an S3 endpoint, and written
+with PyIceberg; `uv` fetches both. Keys and the token come from the environment, never the command line:
 
   LZ_TOKEN=… SRC_KEY=… SRC_SECRET=… scripts/nyc_week.py http://127.0.0.1:8020 <workspace name or id> [first day, default 2025-03-03]
 
 SRC_ENDPOINT (default 127.0.0.1:8333, no TLS) and SRC_PREFIX (default s3://warehouse/main.nyc/yellow_trips/data) say where they are.
 A week is seven days from the first day, by pickup time. Run once: the table is not replaced."""
 import datetime as dt, json, os, re, sys, urllib.request
-import duckdb
+
+import polars as pl
+from pyiceberg.catalog.rest import RestCatalog
 
 base, which = sys.argv[1].rstrip("/"), sys.argv[2]
 first = dt.date.fromisoformat(sys.argv[3]) if len(sys.argv) > 3 else dt.date(2025, 3, 3)
@@ -39,19 +45,22 @@ def ensure(kind: str, parent: str, name: str) -> str:
 catalog = ensure("catalog", "", "nyc")
 ensure("schema", catalog, "main")
 
-con = duckdb.connect()
-con.execute("INSTALL iceberg; INSTALL httpfs; LOAD iceberg; LOAD httpfs;")
-con.execute(
-    "CREATE SECRET src (TYPE s3, KEY_ID ?, SECRET ?, ENDPOINT ?, URL_STYLE 'path', USE_SSL false, SCOPE ?)",
-    [os.environ["SRC_KEY"], os.environ["SRC_SECRET"], os.environ.get("SRC_ENDPOINT", "127.0.0.1:8333"), "s3://" + prefix.split("/")[2]],
+source = {
+    "aws_endpoint_url": "http://" + os.environ.get("SRC_ENDPOINT", "127.0.0.1:8333"),
+    "aws_access_key_id": os.environ["SRC_KEY"],
+    "aws_secret_access_key": os.environ["SRC_SECRET"],
+    "aws_region": "us-east-1",
+    "aws_allow_http": "true",
+}
+start = dt.datetime.combine(first, dt.time())
+week = (
+    pl.scan_parquet(f"{prefix}/**/*.parquet", storage_options=source)
+    .filter(pl.col("tpep_pickup_datetime").is_between(start, start + dt.timedelta(days=7), closed="left"))
+    .collect()
 )
-files = f"{prefix}/**/*.parquet"
-columns = ", ".join(f'"{n}" {t}' for n, t, *_ in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{files}')").fetchall())
-con.execute(f"ATTACH 'nyc' AS lz (TYPE iceberg, ENDPOINT '{base}{W}/iceberg', TOKEN '{token}')")
-con.execute(f"CREATE TABLE lz.main.yellow_trips ({columns})")
-con.execute(
-    f"INSERT INTO lz.main.yellow_trips SELECT * FROM read_parquet('{files}') WHERE tpep_pickup_datetime >= ? AND tpep_pickup_datetime < ?",
-    [first.isoformat(), (first + dt.timedelta(days=7)).isoformat()],
-)
-n = con.execute("SELECT count(*) FROM lz.main.yellow_trips").fetchone()[0]
-print(f"nyc.main.yellow_trips: {n:,} trips from {first} for seven days")
+# Iceberg keeps times in microseconds.
+week = week.cast({n: pl.Datetime("us", t.time_zone) for n, t in week.schema.items() if isinstance(t, pl.Datetime) and t.time_unit == "ns"})
+lake = RestCatalog("nyc", uri=f"{base}{W}/iceberg", warehouse="nyc", token=token)
+table = lake.create_table("main.yellow_trips", schema=week.to_arrow(compat_level=pl.CompatLevel.oldest()).schema)
+week.write_iceberg(table, mode="append")
+print(f"nyc.main.yellow_trips: {week.height:,} trips from {first} for seven days")

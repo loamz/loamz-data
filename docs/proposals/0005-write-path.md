@@ -2,6 +2,7 @@
 
 Status: proposed 13 Nov 2026, for Codex's review. Part of the beta (workstream W7 in [0003](0003-beta.md)).
 **Built (13 and 14 Nov):** the job's `table_writes`, the narrowed token, write credentials in the lease, both doors, and `POST /imports`
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 from a volume file or an `https://` address (`runner/src/fetch.rs`) with modes create, append and replace; compaction and snapshot
 expiry through `POST /tables/{id}/maintenance`, and schedules for either action; the console's import dialog. All proven in gVisor
 against RustFS by `scripts/compute-smoke.py`. **Not built yet:** import from an S3 location (a signed https address already works).

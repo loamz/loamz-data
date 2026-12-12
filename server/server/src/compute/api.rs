@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use utoipa::{OpenApi, ToSchema};
 
 use super::{
-    model::{IDLE_STOP_MS, Run, RunFilter, Target as TargetRow, is_terminal},
+    model::{Run, RunFilter, Target as TargetRow, is_terminal},
     service::{self, Ctx, ImportRequest, JobRequest, Report, SqlRequest},
 };
 use crate::{
@@ -160,7 +160,6 @@ fn waited(r: &Run, queued: bool) -> i64 {
 
 #[derive(Serialize, ToSchema)]
 struct ComputeTarget {
-    starting: bool,
     id: String,
     name: String,
     kind: String,
@@ -169,7 +168,6 @@ struct ComputeTarget {
     max_cpu_millis: i64,
     last_seen_ms: i64,
     last_used_ms: i64,
-    stopped_ms: i64,
     created_ms: i64,
     /// Returned only when a new machine secret is issued.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,11 +180,6 @@ struct ComputeTargets {
 }
 
 #[derive(Serialize, ToSchema)]
-struct ComputeProviders {
-    items: Vec<service::Provider>,
-}
-
-#[derive(Serialize, ToSchema)]
 struct ResultLink {
     url: String,
     bytes: i64,
@@ -194,30 +187,16 @@ struct ResultLink {
     expires_ms: i64,
 }
 
-fn target_view(t: &TargetRow, now: i64, last_run_ms: i64, unfinished_since: i64) -> ComputeTarget {
-    // A serverless target's `last_seen_ms` is when it was last started (positive) or stopped (negative) by hand; it is in use from
-    // then or from its last run, whichever is later.
-    let (started, stopped) = if t.serverless() {
-        (t.last_seen_ms.max(0), (-t.last_seen_ms).max(0))
-    } else {
-        (0, 0)
-    };
-    // Serverless compute is starting when something is waiting on it and it had been idle (stopped or past its idle minute) when
-    // that was asked for: the first statement after a stop pays for the start.
-    let last_used = last_run_ms.max(started);
-    let was_cold = unfinished_since > 0
-        && (last_used == 0 || unfinished_since - last_used > IDLE_STOP_MS || stopped >= last_used);
+fn target_view(t: &TargetRow, now: i64, last_run_ms: i64) -> ComputeTarget {
     ComputeTarget {
-        starting: t.serverless() && was_cold,
         id: t.id.clone(),
         name: t.name.clone(),
         kind: t.kind.clone(),
         online: t.online(now),
         max_memory_mb: t.max_memory_mb,
         max_cpu_millis: t.max_cpu_millis,
-        last_seen_ms: t.last_seen_ms.max(0),
-        last_used_ms: last_used,
-        stopped_ms: stopped,
+        last_seen_ms: t.last_seen_ms,
+        last_used_ms: last_run_ms,
         created_ms: t.created_ms,
         secret: None,
     }
@@ -230,30 +209,11 @@ async fn listed(
 ) -> Result<Vec<ComputeTarget>> {
     let now = now_ms();
     let used = service::last_used(app, workspace).await?;
-    let waiting = service::unfinished_since(app, workspace).await?;
     Ok(service::targets(app, identity, workspace)
         .await?
         .iter()
-        .map(|t| {
-            target_view(
-                t,
-                now,
-                used.get(&t.id).copied().unwrap_or(0),
-                waiting.get(&t.id).copied().unwrap_or(0),
-            )
-        })
+        .map(|t| target_view(t, now, used.get(&t.id).copied().unwrap_or(0)))
         .collect())
-}
-
-#[utoipa::path(
-    get, path = "/api/v1/workspaces/{ws}/compute/providers", operation_id = "compute_providers", tag = "compute", params(("ws" = String, Path)),
-    summary = "The kinds of compute this server can create (a serverless SQL warehouse, a machine of your own) and whether each is available.",
-    responses((status = 200, description = "OK", body = ComputeProviders), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"))
-)]
-async fn providers(State(app): State<Shared>, _c: WsCtx) -> Json<ComputeProviders> {
-    Json(ComputeProviders {
-        items: service::providers(&app),
-    })
 }
 
 // ---- people ------------------------------------------------------------------------------------------------------
@@ -559,19 +519,15 @@ async fn cancel_run(State(app): State<Shared>, c: WsCtx) -> Result<(StatusCode, 
 // ---- the workspace admins' ---------------------------------------------------------------------------------------
 
 #[derive(Deserialize, ToSchema)]
-struct Target {
+struct NewTarget {
     name: String,
-    /// `agent` (default) or `serverless`.
-    kind: Option<String>,
-    /// For serverless: the https address of the provider's endpoint.
-    endpoint: Option<String>,
     max_memory_mb: Option<i64>,
     max_cpu_millis: Option<i64>,
 }
 
 /// The secret is in this answer and nowhere else, ever again.
 #[utoipa::path(
-    post, path = "/api/v1/workspaces/{ws}/compute/targets", operation_id = "compute_attach", tag = "compute", params(("ws" = String, Path, description = "A workspace id.")), request_body = Target,
+    post, path = "/api/v1/workspaces/{ws}/compute/targets", operation_id = "compute_attach", tag = "compute", params(("ws" = String, Path, description = "A workspace id.")), request_body = NewTarget,
     summary = "Attach compute to this workspace. Workspace admins.",
     description = "The answer carries the agent's secret, once. Only a hash of it is kept.",
     responses((status = 201, description = "Attached, with its secret", body = ComputeTarget), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 409, description = "The change conflicts with current state.", body = Problem, content_type = "application/problem+json"))
@@ -581,20 +537,7 @@ async fn attach(
     c: WsCtx,
     body: Bytes,
 ) -> Result<(StatusCode, Json<ComputeTarget>)> {
-    let req: Target = body_json(&body)?;
-    if req.kind.as_deref() == Some(super::model::SERVERLESS) {
-        let t = service::add_serverless(
-            &app,
-            &c.identity,
-            &c.workspace.id,
-            &req.name,
-            req.endpoint.as_deref(),
-            req.max_memory_mb.unwrap_or(2048),
-            req.max_cpu_millis.unwrap_or(1000),
-        )
-        .await?;
-        return Ok((StatusCode::CREATED, Json(target_view(&t, now_ms(), 0, 0))));
-    }
+    let req: NewTarget = body_json(&body)?;
     let e = service::add_target(
         &app,
         &c.identity,
@@ -604,7 +547,7 @@ async fn attach(
         req.max_cpu_millis.unwrap_or(1000),
     )
     .await?;
-    let mut v = target_view(&e.target, now_ms(), 0, 0);
+    let mut v = target_view(&e.target, now_ms(), 0);
     v.secret = Some(e.secret);
     Ok((StatusCode::CREATED, Json(v)))
 }
@@ -617,43 +560,9 @@ async fn attach(
 async fn rotate(State(app): State<Shared>, c: WsCtx) -> Result<Json<ComputeTarget>> {
     let e =
         service::new_secret(&app, &c.identity, &c.workspace.id, &param(&c.params, "id")?).await?;
-    let mut v = target_view(&e.target, now_ms(), 0, 0);
+    let mut v = target_view(&e.target, now_ms(), 0);
     v.secret = Some(e.secret);
     Ok(Json(v))
-}
-
-#[utoipa::path(
-    post, path = "/api/v1/workspaces/{ws}/compute/targets/{id}/start", operation_id = "compute_start", tag = "compute", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
-    summary = "Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.",
-    responses((status = 204, description = "Done"), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The service is not available.", body = Problem, content_type = "application/problem+json"))
-)]
-async fn start(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
-    service::power(
-        &app,
-        &c.identity,
-        &c.workspace.id,
-        &param(&c.params, "id")?,
-        true,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(
-    post, path = "/api/v1/workspaces/{ws}/compute/targets/{id}/stop", operation_id = "compute_stop", tag = "compute", params(("ws" = String, Path, description = "A workspace id."), ("id" = String, Path)),
-    summary = "Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.",
-    responses((status = 204, description = "Done"), (status = 400, description = "The request is not valid.", body = Problem, content_type = "application/problem+json"), (status = 401, description = "No valid token.", body = Problem, content_type = "application/problem+json"), (status = 403, description = "The caller lacks permission.", body = Problem, content_type = "application/problem+json"), (status = 404, description = "Not found.", body = Problem, content_type = "application/problem+json"), (status = 503, description = "The service is not available.", body = Problem, content_type = "application/problem+json"))
-)]
-async fn stop(State(app): State<Shared>, c: WsCtx) -> Result<StatusCode> {
-    service::power(
-        &app,
-        &c.identity,
-        &c.workspace.id,
-        &param(&c.params, "id")?,
-        false,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
@@ -766,7 +675,6 @@ pub fn routes() -> Routes {
         .merge(super::connections::api::routes())
         .merge(super::events::routes())
         .get("/api/v1/workspaces/{ws}/compute/targets", list_targets)
-        .get("/api/v1/workspaces/{ws}/compute/providers", providers)
         .get("/api/v1/workspaces/{ws}/quota", get_quota)
         .put("/api/v1/workspaces/{ws}/quota", set_quota)
         .get(
@@ -797,8 +705,6 @@ pub fn routes() -> Routes {
             "/api/v1/workspaces/{ws}/compute/targets/{id}/secret",
             rotate,
         )
-        .post("/api/v1/workspaces/{ws}/compute/targets/{id}/start", start)
-        .post("/api/v1/workspaces/{ws}/compute/targets/{id}/stop", stop)
         .delete("/api/v1/workspaces/{ws}/compute/targets/{id}", detach)
         .post("/api/v1/agent/lease", lease)
         .post("/api/v1/agent/runs/{id}/heartbeat", heartbeat)
@@ -810,7 +716,6 @@ pub fn routes() -> Routes {
 #[openapi(
     paths(
         list_targets,
-        providers,
         get_quota,
         set_quota,
         catalog_policy,
@@ -826,8 +731,6 @@ pub fn routes() -> Routes {
         cancel_run,
         attach,
         rotate,
-        start,
-        stop,
         detach
     ),
     components(schemas(Problem))

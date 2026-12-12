@@ -1,0 +1,32 @@
+# HANDOFF: ag-polars-only
+
+- **Changed:**
+  - `web/src/components/TableTab.tsx`: replaced `"DuckDB connection"` and its `INSTALL iceberg; ATTACH ...` snippet with `"Polars connection"` and the `load_catalog` + `pl.scan_iceberg(..., catalog=IcebergCatalogConfig.from_catalog(cat)).collect()` snippet.
+  - `web/src/components/NewDialog.tsx`: updated the New table helper text to name Polars instead of DuckDB.
+  - `web/src/units.test.ts`: replaced the two DuckDB sample strings (`humanScript` and `failureHeadline` traceback) with Polars equivalents.
+  - `docs-site/`: replaced `docs/connect/duckdb.md` with `docs/connect/polars.md` (covering `pyiceberg` + `pl.scan_iceberg`, `pl.sql` / `SQLContext`, and Nanook `.remote(ctx)`), updated `mkdocs.yml`, and updated all 9 remaining `docs-site/docs/` pages naming DuckDB (`index.md`, `console/compute.md`, `start/first-steps.md`, `manage/maintenance.md`, `api/workspaces.md`, `connect/python.md`, `connect/large-results.md`, `connect/compute.md`, `connect/bring-data-in.md`).
+  - `README.md`: replaced the DuckDB badge, SDK bullet, and `"Use it from DuckDB"` section with Polars.
+  - `docs/`: updated current-state pages (`ops/sandbox-image.md`, `architecture/platform.md`, `architecture/overview.md`, `design/life-of-a-query.md`, `design/storage.md`, `design/data.md`, `design/compute.md`, `product/requirements.md`, `product/platform-map.md`, `product/overview.md`) to Polars / Polars Nanook; added `"Update, 6 Dec 2026: DuckDB replaced by Polars."` at the top of historical docs without rewriting them.
+  - `notes/ag-polars-only/`: before/after light and dark screenshots of the table `"Use it elsewhere"` popover and the New table dialog.
+- **History files still matching `grep -rniE 'duckdb' web/src docs-site docs README.md`:**
+  - `docs/proposals/0001-fast-data-plane.md`
+  - `docs/proposals/0002-foundation.md`
+  - `docs/proposals/0003-beta.md`
+  - `docs/proposals/0005-write-path.md`
+  - `docs/proposals/0006-large-results.md`
+  - `docs/proposals/0010-workspace-and-git.md`
+  - `docs/proposals/0018-knowledge-bases.md`
+  - `docs/proposals/0020-notebooks-ingestion-lineage.md`
+  - `docs/architecture/decisions.md`
+  - `docs/handoff.md`
+- **Decisions and why:**
+  - Kept `<schema>.<table>` as the placeholder in `TableTab.tsx`'s Polars snippet because `TableOverview` receives `catalog` and `ws` (not `schema`/`table`), and `Catalog.tsx` is outside the brief's owned paths.
+  - Captured UI screenshots against `vite` dev server with Playwright `/api/v1/**` route mocks so both states are deterministic and repeatable without seeding the dev database.
+- **Known limitations:** None in the owned files; server/SDK/script references to DuckDB are handled on `task/cx-polars-only`, `task/data-nanook`, and `task/data-polars-jobs`.
+- **Not tested:** Did not run the Polars connection snippet against a live Iceberg REST server in this task (brief notes it is already proven against the dev stack); did not run `scripts/full-check.sh` since only `web/` and docs changed.
+- **Risks introduced:** Low — text, code-snippet, and doc-only changes; `TableTab.tsx` preserves layout/sizing (`w-[34rem] max-w-[90vw]`).
+- **Checks run and why:**
+  - `cd web && pnpm test && pnpm build`: 15 test files, 155/155 tests passed; `tsc --noEmit && vite build` passed.
+  - `cd docs-site && mkdocs build --strict`: passed with 0 errors/warnings.
+  - `grep -rniEl 'duckdb' web/src docs-site docs README.md`: returned only the 10 historical files listed above.
+- **Report:** Not applicable (`scripts/full-check.sh` was not run for this web + docs change).

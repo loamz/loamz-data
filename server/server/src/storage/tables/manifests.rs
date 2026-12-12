@@ -185,7 +185,7 @@ mod tests {
         ])
     }
 
-    /// A manifest like the ones `DuckDB` writes, with two files over `id` (1) and `region` (2).
+    /// An Iceberg manifest, with two files over `id` (1) and `region` (2).
     fn manifest() -> Vec<u8> {
         let schema = Schema::parse_str(
             r#"{"type":"record","name":"manifest_entry","fields":[

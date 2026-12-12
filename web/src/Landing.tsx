@@ -140,7 +140,7 @@ export function Landing({ notice }: { notice?: string }) {
         <section id="next" aria-labelledby="next-title">
           <h2 id="next-title" className="mb-3 text-2xl font-semibold">On the way</h2>
           <p className="max-w-3xl text-muted">
-            A SQL editor and serverless warehouses for ad-hoc queries, job compute for daily pipelines, and isolated sandboxes where an agent can analyse data without ever touching your storage. They run on compute you attach, close to the data, and use the same access rules as everything else.
+            A SQL editor for ad-hoc queries, job compute for daily pipelines, and isolated sandboxes where an agent can analyse data without ever touching your storage. They run on compute you attach, close to the data, and use the same access rules as everything else.
           </p>
         </section>
       </main>

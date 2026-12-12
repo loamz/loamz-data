@@ -1,6 +1,7 @@
 # Proposal 0006: large results as Arrow
 
 Status: first part built 14 Nov 2026 (the Arrow file and its signed link); the agent-sandbox part is planned below.
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 
 ## Problem
 

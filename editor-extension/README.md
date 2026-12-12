@@ -6,9 +6,9 @@ A VS Code extension for the Workspace editor (OpenVSCode Server). It is how code
 
 | | How |
 |---|---|
-| **Attach compute** | Status bar `⚡ Compute: <name>`; click, or `Loamz: Select Compute`. Lists the workspace's compute with state, size and what it runs. The choice is kept in `.loamz/settings.json` and given to terminals as `LOAMZ_COMPUTE`. A stopped serverless warehouse is offered a start (`Loamz: Start Compute`). If a workspace has only one compute, it is attached for you. |
+| **Attach compute** | Status bar `⚡ Compute: <name>`; click, or `Loamz: Select Compute`. Lists the workspace's compute with state, size and what it runs. The choice is kept in `.loamz/settings.json` and given to terminals as `LOAMZ_COMPUTE`. If a workspace has only one compute, it is attached for you. |
 | **Run SQL** | ▶ in the title of a `.sql` file, `Ctrl+Enter`, or `Loamz: Run SQL on Loamz compute`. Runs the selection, or the statement the cursor is in. Rows appear in the **Loamz Results** panel: click a header to sort, Copy, Export CSV. Errors are shown in plain words. |
-| **Run file** | ▶ in the title of a `.py` file, or the Explorer's right-click menu. A file inside a code volume (listed in `.loamz/settings.json`) runs in place and can import its neighbours; any other file is sent as the script. Needs a machine (serverless compute runs SQL only) and an output volume (asked once, kept). |
+| **Run file** | ▶ in the title of a `.py` file, or the Explorer's right-click menu. A file inside a code volume (listed in `.loamz/settings.json`) runs in place and can import its neighbours; any other file is sent as the script. Needs an output volume (asked once, kept). |
 | **Runs view** | Recent statements and jobs, with state and age. Click for the output; inline: Open in Console, Cancel. |
 | **Catalog view** | catalogs → schemas → tables (with columns), views, volumes. Inline: Insert full name, Preview rows (`SELECT * … LIMIT 100`). The search icon finds a table by words. |
 | **SQL notebooks** | New file type `.sqlnb` (`Loamz: New SQL Notebook`), and SQL cells in `.ipynb`. The kernel picker lists `Loamz: <compute>`; SQL cells run there and render a table. Python cells are not handled by this extension. |

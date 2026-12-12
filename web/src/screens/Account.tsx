@@ -5,7 +5,6 @@ import * as api from "@/api";
 import { AgentCommand } from "@/components/AgentCommand";
 import { CreateCompute } from "@/components/CreateCompute";
 import { Invitation } from "@/components/Invitation";
-import { PowerButton } from "@/components/PowerButton";
 import { computeState, stateLabel } from "@/computeState";
 import { Principal } from "@/components/Principal";
 import { PrincipalField } from "@/components/PrincipalField";

@@ -15,11 +15,11 @@ use crate::{
     check::verify,
     door::{CatalogGrant, Doors, StorageGrant},
     egress::{EgressDoors, EgressGrant},
-    exec::{Gvisor, prepare_workspace, private_dir},
+    exec::{Gvisor, hand_to_sandbox, prepare_workspace, private_dir},
     spec::{Sandbox, User, oci_config},
 };
 
-/// What the machine has: the sandbox runtime, a root filesystem with Python (and `DuckDB`), and a place to work.
+/// What the machine has: the sandbox runtime, a root filesystem with Python, and a place to work.
 #[derive(Clone)]
 pub struct Machine {
     pub gvisor: Gvisor,
@@ -157,7 +157,6 @@ const MAX_FILE: u64 = 256 << 20;
 const MAX_FILES: usize = 200;
 /// The most one table may weigh on this machine.
 const MAX_TABLE: u64 = 1 << 30;
-const MAX_RESULT: u64 = 4 << 20;
 
 /// Bound listing as it is read, rather than collecting an arbitrarily large bucket response first.
 async fn table_objects(
@@ -511,16 +510,20 @@ async fn files_under(dir: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// What runs inside the sandbox to answer a SQL statement. It is part of this program, not something a person supplies.
-pub const RUN_SQL: &str = include_str!("sandbox/run_sql.py");
-/// What `RUN_SQL` imports: how rows become JSON, shared with serverless endpoints.
-pub const LOAMZ_SQL: &str = include_str!("sandbox/loamz_sql.py");
 /// The local addresses for a write lease's two doors, put beside a job's code.
 pub const LOAMZ_DOORS: &str = include_str!("sandbox/loamz_doors.py");
 /// `import loamz` in a job that may read volumes: their `s3://` addresses and readers, behind the storage broker.
 pub const LOAMZ_PKG: &str = include_str!("sandbox/loamz_pkg.py");
 
-/// Does the work, whatever happens to it, and says how it ended. The run's folder is removed afterwards.
+/// Who the code runs as in the sandbox: nobody, or, without root, the agent's own user mapped to root.
+fn sandbox_user(machine: &Machine) -> User {
+    if machine.gvisor.rootless {
+        User::MappedRoot
+    } else {
+        User::Nobody
+    }
+}
+
 /// Starts the storage broker for a job that may read volumes: a private socket the sandbox is given, a grant for exactly the folders
 /// the lease names, and the cache every job on this machine shares.
 async fn open_read_broker(
@@ -528,36 +531,27 @@ async fn open_read_broker(
     machine: &Machine,
     dir: &Path,
 ) -> Result<crate::broker::Broker, String> {
-    use std::os::unix::fs::PermissionsExt;
     let io = |e: std::io::Error| e.to_string();
     let storage = lease
         .storage
         .as_ref()
         .ok_or("this server cannot give this machine access to storage")?;
-    let user = if machine.gvisor.rootless {
-        User::MappedRoot
-    } else {
-        User::Nobody
-    };
-    tokio::fs::create_dir_all(dir).await.map_err(io)?;
-    if user == User::Nobody {
-        std::os::unix::fs::chown(dir, Some(user.uid()), Some(user.uid())).map_err(io)?;
-    }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
+    private_dir(dir).map_err(io)?;
     let broker =
         crate::broker::Broker::start_with_cache(dir, crate::broker::shared_cache()).map_err(io)?;
-    let socket = dir.join("socket");
-    if user == User::Nobody {
-        std::os::unix::fs::chown(&socket, Some(user.uid()), Some(user.uid())).map_err(io)?;
-    }
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).map_err(io)?;
+    hand_to_sandbox(dir, sandbox_user(machine)).map_err(io)?;
     broker.authorize_reads(storage).await?;
     Ok(broker)
 }
 
 /// Opens a write lease's two doors in `dir`, from what the server put in the lease: the run's declared tables, and credentials for the
 /// folders it may use.
-async fn open_doors(lease: &Lease, data_url: &str, dir: &Path) -> Result<Doors, String> {
+async fn open_doors(
+    lease: &Lease,
+    data_url: &str,
+    user: User,
+    dir: &Path,
+) -> Result<Doors, String> {
     let io = |e: std::io::Error| e.to_string();
     private_dir(dir).map_err(io)?;
     let storage = lease
@@ -601,6 +595,7 @@ async fn open_doors(lease: &Lease, data_url: &str, dir: &Path) -> Result<Doors, 
         }
     }
     let doors = Doors::start(dir).map_err(io)?;
+    hand_to_sandbox(dir, user).map_err(io)?;
     doors
         .open(
             StorageGrant {
@@ -628,12 +623,16 @@ async fn open_doors(lease: &Lease, data_url: &str, dir: &Path) -> Result<Doors, 
     Ok(doors)
 }
 
+/// Does a job, whatever happens to it, and says how it ended. The run's folder is removed afterwards.
 pub async fn execute(
     lease: &Lease,
     machine: &Machine,
     data_url: &str,
     stop: impl Future<Output = ()>,
 ) -> Report {
+    if lease.run.kind != "job" {
+        return Report::failed("only jobs run in a sandbox");
+    }
     let dir = machine.work.join(&lease.run.id);
     let report = match go(lease, machine, data_url, &dir, stop).await {
         Ok(r) => r,
@@ -677,7 +676,7 @@ async fn go(
             .as_array()
             .is_some_and(|a| !a.is_empty());
     let doors = if writing {
-        Some(open_doors(lease, data_url, &dir.join("doors")).await?)
+        Some(open_doors(lease, data_url, sandbox_user(machine), &dir.join("doors")).await?)
     } else {
         None
     };
@@ -694,7 +693,10 @@ async fn go(
     };
     let has_egress = lease.run.kind == "job" && !lease.egress.is_empty();
     let egress_doors = if has_egress {
-        Some(EgressDoors::start(&dir.join("egress"), &lease.egress).map_err(|e| e.to_string())?)
+        let folder = dir.join("egress");
+        let doors = EgressDoors::start(&folder, &lease.egress).map_err(|e| e.to_string())?;
+        hand_to_sandbox(&folder, sandbox_user(machine)).map_err(|e| e.to_string())?;
+        Some(doors)
     } else {
         None
     };
@@ -743,34 +745,6 @@ async fn stage(
     let code = dir.join("job");
     tokio::fs::create_dir_all(&code).await.map_err(io)?;
     let mut mounts = vec![("job".to_owned(), code.clone())];
-    if lease.run.kind == "sql" {
-        let tables = dir.join("tables");
-        tokio::fs::create_dir_all(&tables).await.map_err(io)?;
-        for t in spec["tables"].as_array().into_iter().flatten() {
-            let id = t["id"].as_str().ok_or("a table has no id")?;
-            let storage = lease.storage.as_ref().ok_or(
-                "this server cannot give this machine access to data: its storage is not a bucket",
-            )?;
-            fetch_table(storage, id, &safe_join(&tables, id)?).await?;
-        }
-        let run = serde_json::json!({"sql": spec["sql"], "limit": spec["limit"], "tables": spec["tables"], "memory_mb": lease.limits.memory_mb});
-        tokio::fs::write(code.join("spec.json"), run.to_string())
-            .await
-            .map_err(io)?;
-        tokio::fs::write(code.join("run_sql.py"), RUN_SQL)
-            .await
-            .map_err(io)?;
-        tokio::fs::write(code.join("loamz_sql.py"), LOAMZ_SQL)
-            .await
-            .map_err(io)?;
-        mounts.push(("tables".to_owned(), tables));
-        return Ok(Staged {
-            mounts,
-            script: "run_sql.py",
-            doors: false,
-            python_path: Vec::new(),
-        });
-    }
     for i in spec["inputs"].as_array().into_iter().flatten() {
         let (id, name) = (
             i["id"].as_str().ok_or("an input has no id")?,
@@ -914,11 +888,7 @@ async fn sandboxed(
 ) -> Result<Report, String> {
     let io = |e: std::io::Error| e.to_string();
     let doors = staged.doors;
-    let user = if machine.gvisor.rootless {
-        User::MappedRoot
-    } else {
-        User::Nobody
-    };
+    let user = sandbox_user(machine);
     prepare_workspace(workspace, user).map_err(io)?;
     // A job that commits its outputs leaves them in /workspace/out; anything else in /workspace is discarded with the sandbox.
     if lease.run.spec["commit"].is_object() {
@@ -948,7 +918,7 @@ async fn sandboxed(
 
     // A write lease's sandbox may open the two sockets it was given, and still has no network.
     let (cmd, clean) = if doors {
-        machine.gvisor.worker_commands(&bundle, &lease.run.id)
+        machine.gvisor.socket_commands(&bundle, &lease.run.id)
     } else {
         machine.gvisor.commands(&bundle, &lease.run.id)
     };
@@ -998,7 +968,7 @@ async fn sandboxed(
     Ok(report)
 }
 
-/// A statement's rows come back in the report; a job's files go to its output volume.
+/// A function's value comes back in the report; a job's files go to its output volume.
 async fn collect(
     lease: &Lease,
     api: &Api,
@@ -1020,29 +990,6 @@ async fn collect(
             report.error = "the function must end with one JSON value".into();
         }
         report.stdout.clear();
-        return Ok(report);
-    }
-    if lease.run.kind == "sql" {
-        let path = workspace.join("result.json");
-        let size = tokio::fs::metadata(&path)
-            .await
-            .map_err(|_| "the statement produced no result".to_owned())?
-            .len();
-        if size > MAX_RESULT {
-            "failed".clone_into(&mut report.state);
-            "the result is too large".clone_into(&mut report.error);
-            return Ok(report);
-        }
-        let text = tokio::fs::read_to_string(&path).await.map_err(io)?;
-        let v: Value =
-            serde_json::from_str(&text).map_err(|e| format!("the result is not JSON: {e}"))?;
-        if let Some(e) = v["error"].as_str() {
-            "failed".clone_into(&mut report.state);
-            e.clone_into(&mut report.error);
-        } else {
-            "succeeded".clone_into(&mut report.state);
-            report.result = text;
-        }
         return Ok(report);
     }
     // A job that left no output volume (it only writes tables) has nothing to upload.

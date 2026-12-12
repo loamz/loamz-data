@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::{
     model::{
         AGENT, DEFAULT_ROWS, LEASE_MS, Limits, MAX_OUTPUT, MAX_PYTHON_PATH, MAX_RESULT, MAX_ROWS,
-        QUEUE_MS, Run, RunFilter, SERVERLESS, Target, cap, hash_secret, is_final_report,
-        is_terminal, job_title, limits_for, mount_names, python_dir, valid_target_name,
+        QUEUE_MS, Run, RunFilter, Target, cap, hash_secret, is_final_report, is_terminal,
+        job_title, limits_for, mount_names, python_dir, valid_target_name,
     },
     serving::{model::ServeSpec, service as serving},
     sql, store,
@@ -110,7 +110,6 @@ pub async fn add_target(
         workspace_id: workspace.to_owned(),
         name: name.to_owned(),
         kind: AGENT.into(),
-        endpoint: String::new(),
         max_memory_mb,
         max_cpu_millis,
         created_by: identity.subject.clone(),
@@ -137,136 +136,6 @@ pub async fn add_target(
     Ok(Enrolled { target, secret })
 }
 
-/// Registers a provider endpoint that starts when work arrives and stops when idle. The server calls it (outbound, https); it
-/// never reaches back, and it is given only short-lived addresses for the files of one run.
-///
-/// # Errors
-/// Not an admin of the workspace, a bad name or address, or the server has no token for serverless compute.
-pub async fn add_serverless(
-    app: &App,
-    identity: &Identity,
-    workspace: &str,
-    name: &str,
-    endpoint: Option<&str>,
-    max_memory_mb: i64,
-    max_cpu_millis: i64,
-) -> Result<Target> {
-    let org = &manage(app, identity, workspace, "attach compute").await?;
-    if app.serverless_token.is_none() {
-        return Err(Error::Invalid(
-            "this server has no serverless token configured (LOAMZ_DATA_SERVERLESS_TOKEN_FILE)"
-                .into(),
-        ));
-    }
-    if !valid_target_name(name) {
-        return Err(Error::Invalid(
-            "a name is words, digits, spaces and dashes, up to 64 characters".into(),
-        ));
-    }
-    let endpoint = endpoint
-        .filter(|e| !e.is_empty())
-        .or(app.serverless_endpoint.as_deref())
-        .ok_or_else(|| Error::Invalid("name the endpoint: this server has none configured (LOAMZ_DATA_SERVERLESS_ENDPOINT)".into()))?;
-    let url = reqwest::Url::parse(endpoint)
-        .map_err(|_| Error::Invalid("the address is not a URL".into()))?;
-    if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() {
-        return Err(Error::Invalid(
-            "the address must be an https URL without credentials".into(),
-        ));
-    }
-    if !(256..=262_144).contains(&max_memory_mb) || !(100..=64_000).contains(&max_cpu_millis) {
-        return Err(Error::Invalid(
-            "memory must be 256 MB to 256 GB, and cpu 100 to 64000 thousandths of a CPU".into(),
-        ));
-    }
-    let target = Target {
-        id: new_id(),
-        org_id: org.clone(),
-        workspace_id: workspace.to_owned(),
-        name: name.to_owned(),
-        kind: SERVERLESS.into(),
-        endpoint: url.to_string(),
-        max_memory_mb,
-        max_cpu_millis,
-        created_by: identity.subject.clone(),
-        created_ms: now_ms(),
-        last_seen_ms: 0,
-    };
-    let mut uow = Uow::begin(app).await?;
-    if store::name_taken(&mut *uow.tx, workspace, name).await? {
-        return Err(Error::Conflict(format!(
-            "there is already compute called {name}"
-        )));
-    }
-    // Nothing connects out with a secret here, so the stored one is random and never given to anyone.
-    store::insert_target(
-        &mut *uow.tx,
-        &target,
-        &hash_secret(&crate::kernel::new_secret("none_")),
-    )
-    .await?;
-    uow.audit(
-        org,
-        &Who::of(identity),
-        "compute.attach",
-        &format!("compute {}", target.id),
-        "ok",
-    )
-    .await?;
-    uow.commit().await?;
-    Ok(target)
-}
-
-/// A kind of compute this server can create for a workspace.
-#[derive(Serialize, utoipa::ToSchema)]
-#[schema(as = ComputeProvider)]
-pub struct Provider {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
-    pub available: bool,
-    pub max_memory_mb: i64,
-    pub max_cpu_millis: i64,
-    pub idle_stop_s: i64,
-}
-
-/// What compute can be created here: a serverless SQL warehouse (when the server has its endpoint and token), and a machine of
-/// the organization's own that connects out (always).
-#[must_use]
-pub fn providers(app: &App) -> Vec<Provider> {
-    vec![
-        Provider {
-            id: "serverless",
-            name: "Serverless SQL warehouse",
-            description: "Runs when you start it and stops after a minute with nothing to do; nothing starts it for you. Statements over data classified normal only.",
-            available: app.serverless_token.is_some() && app.serverless_endpoint.is_some(),
-            max_memory_mb: 2048,
-            max_cpu_millis: 1000,
-            idle_stop_s: 60,
-        },
-        Provider {
-            id: "machine",
-            name: "Your own machine",
-            description: "A server you run connects out to this one and takes work in a sandbox. Nothing is opened on it.",
-            available: true,
-            max_memory_mb: 262_144,
-            max_cpu_millis: 64_000,
-            idle_stop_s: 0,
-        },
-    ]
-}
-
-/// For each target with work not yet finished: when the oldest of it was asked for.
-///
-/// # Errors
-/// The database could not be read.
-pub async fn unfinished_since(
-    app: &App,
-    workspace: &str,
-) -> Result<std::collections::HashMap<String, i64>> {
-    store::unfinished_since(app.db.pool(), workspace).await
-}
-
 /// When each of a workspace's compute last finished some work, by target id.
 ///
 /// # Errors
@@ -276,14 +145,6 @@ pub async fn last_used(
     workspace: &str,
 ) -> Result<std::collections::HashMap<String, i64>> {
     store::last_used(app.db.pool(), workspace).await
-}
-
-/// Every serverless target (for the provider worker).
-///
-/// # Errors
-/// The database could not be read.
-pub async fn serverless_targets(app: &App) -> Result<Vec<Target>> {
-    store::serverless_targets(app.db.pool()).await
 }
 
 /// Gives a target a new secret; the agent using the old one is turned away.
@@ -319,49 +180,6 @@ pub async fn new_secret(
         },
         secret,
     })
-}
-
-/// Starts (`start`) or stops (`stop`) serverless compute now. A machine is started and stopped on the machine itself.
-///
-/// # Errors
-/// Not an account admin, no such compute, it is a machine, or the endpoint could not be reached.
-pub async fn power(
-    app: &App,
-    identity: &Identity,
-    workspace: &str,
-    id: &str,
-    start: bool,
-) -> Result<()> {
-    let org = &manage(app, identity, workspace, "start or stop compute").await?;
-    let target = store::target_by_id(app.db.pool(), workspace, id)
-        .await?
-        .ok_or_else(|| Error::NotFound("no such compute".into()))?;
-    if !target.serverless() {
-        return Err(Error::Invalid(
-            "a machine is started and stopped on the machine itself".into(),
-        ));
-    }
-    let action = if start { "warm" } else { "stop" };
-    let outcome = super::serverless::signal(app, &target, action).await;
-    if outcome.is_ok() {
-        // For serverless compute `last_seen_ms` says when it was last started (positive) or stopped (negative) by hand.
-        let now = now_ms();
-        store::touch(app.db.pool(), id, if start { now } else { -now }).await?;
-    }
-    crate::governance::audit::service::record(
-        app,
-        org,
-        &Who::of(identity),
-        if start {
-            "compute.start"
-        } else {
-            "compute.stop"
-        },
-        &format!("compute {id}"),
-        if outcome.is_ok() { "ok" } else { "failed" },
-    )
-    .await?;
-    outcome
 }
 
 /// Removes a target. What was waiting or running on it fails.
@@ -426,7 +244,6 @@ pub async fn compute_choice(
     workspace: &str,
 ) -> Result<(Vec<(Target, bool)>, Option<String>)> {
     let all = targets(app, identity, workspace).await?;
-    let used = store::last_used(app.db.pool(), workspace).await?;
     let now = now_ms();
     let chosen = store::compute_choice(app.db.pool(), workspace, &identity.subject)
         .await?
@@ -434,7 +251,7 @@ pub async fn compute_choice(
     let listed = all
         .into_iter()
         .map(|t| {
-            let up = t.running(used.get(&t.id).copied().unwrap_or(0), now);
+            let up = t.online(now);
             (t, up)
         })
         .collect();
@@ -517,7 +334,7 @@ pub struct SqlRequest {
     #[serde(default)]
     pub export: bool,
     /// Keep the whole result as a Parquet file in one of the person's volumes, at `threads/<thread>/results/<run id>.parquet`: for code
-    /// that reads it later (Polars, `DuckDB`, pyarrow) without the rows ever passing through this server. Needs `WRITE` on the volume.
+    /// that reads it later (Polars, pyarrow) without the rows ever passing through this server. Needs `WRITE` on the volume.
     pub save: Option<SaveTo>,
     /// A key that makes the request safe to send again: the same key from the same person returns the run it made the first time.
     pub idempotency_key: Option<String>,
@@ -566,7 +383,7 @@ pub struct JobRequest {
     #[serde(default)]
     pub inputs: Vec<String>,
     /// Volumes the script may read in place, by id: nothing is downloaded before it starts. It reaches them through `import loamz`
-    /// (`loamz.path(name, file)` is an `s3://` address Polars, `DuckDB` and pyarrow read by range, on demand). Needs `READ` on each.
+    /// (`loamz.path(name, file)` is an `s3://` address Polars and pyarrow read by range, on demand). Needs `READ` on each.
     #[serde(default)]
     pub reads: Vec<String>,
     /// Folders of volumes the script imports from, in order, at most 8: each is put on `PYTHONPATH` in the sandbox (`/inputs/<name>/<path>`),
@@ -687,15 +504,11 @@ async fn pick(
     asked: Option<&str>,
     memory: Option<i64>,
     cpu: Option<i64>,
-    own_only: bool,
     policies: &[Vec<String>],
 ) -> Result<Target> {
     let now = now_ms();
-    let mut all = store::targets_in(app.db.pool(), workspace).await?;
-    let used = store::last_used(app.db.pool(), workspace).await?;
-    let up = |t: &Target| t.running(used.get(&t.id).copied().unwrap_or(0), now);
-    // The organization's own machines come first; a provider's is used when asked for or when nothing else answers.
-    all.sort_by_key(Target::serverless);
+    let all = store::targets_in(app.db.pool(), workspace).await?;
+    let up = |t: &Target| t.online(now);
     // Each catalog the work reads may name the compute allowed to read it (none named: any); every one must allow the compute.
     let allowed = |t: &Target| policies.iter().all(|p| p.is_empty() || p.contains(&t.id));
     let big_enough = |t: &Target| {
@@ -718,17 +531,7 @@ async fn pick(
             return Err(Error::NotFound("no such compute".into()));
         }
         if !up(t) {
-            return Err(Error::Conflict(if t.serverless() {
-                format!("{} is stopped. Start it first.", t.name)
-            } else {
-                format!("{} is not answering", t.name)
-            }));
-        }
-        if own_only && t.serverless() {
-            return Err(Error::Invalid(format!(
-                "{} is run by a provider, which only takes statements over data classified normal",
-                t.name
-            )));
+            return Err(Error::Conflict(format!("{} is not answering", t.name)));
         }
         return if big_enough(t) {
             Ok(t.clone())
@@ -736,16 +539,12 @@ async fn pick(
             Err(too_big(&[t]))
         };
     }
-    let online: Vec<&Target> = all
-        .iter()
-        .filter(|t| up(t) && !(own_only && t.serverless()) && allowed(t))
-        .collect();
+    let online: Vec<&Target> = all.iter().filter(|t| up(t) && allowed(t)).collect();
     if online.is_empty() {
-        let any_up = all.iter().any(|t| up(t) && !(own_only && t.serverless()));
-        return Err(Error::Conflict(if any_up {
+        return Err(Error::Conflict(if all.iter().any(up) {
             "no running compute is allowed to read every catalog this reads".into()
         } else {
-            "no compute is running. Start a SQL warehouse, or attach a machine in this workspace's Compute and start its agent"
+            "no compute is running. Attach a machine in this workspace's Compute and start its agent"
                 .into()
         }));
     }
@@ -805,7 +604,7 @@ pub(super) async fn submit_serve(
             store::targets_in(app.db.pool(), workspace)
                 .await?
                 .into_iter()
-                .find(|target| !target.serverless() && target.name == *name)
+                .find(|target| target.name == *name)
                 .ok_or_else(|| Error::NotFound("no such compute".into()))?
                 .id,
         )
@@ -819,7 +618,6 @@ pub(super) async fn submit_serve(
         target_id.as_deref(),
         Some(limits.memory_mb),
         Some(limits.cpu_millis),
-        true,
         &[policy],
     )
     .await?;
@@ -994,8 +792,7 @@ async fn queue(
     )
     .await?;
     uow.commit().await?;
-    // One wake for the serverless dispatcher, and one for every agent waiting for work.
-    app.queued.notify_one();
+    // Wakes every agent waiting for work.
     app.queued.notify_waiters();
     Ok(())
 }
@@ -1037,11 +834,7 @@ async fn readable_table(
 }
 
 /// Resolves a table the statement writes to (for CTAS/INSERT).
-async fn writable_table(
-    app: &App,
-    ctx: &Ctx<'_>,
-    rel: &sql::Relation,
-) -> Result<(String, String, String)> {
+async fn writable_table(app: &App, ctx: &Ctx<'_>, rel: &sql::Relation) -> Result<(String, String)> {
     let nope = || {
         Error::NotFound(format!(
             "table {} was not found, or you may not write to it",
@@ -1069,7 +862,7 @@ async fn writable_table(
             "sealed data cannot be used by compute".into(),
         ));
     }
-    Ok((entry.id, rel.join("."), entry.classification))
+    Ok((entry.id, rel.join(".")))
 }
 
 /// A whole result kept beside the data it came from, in that storage: it needs a table, and a storage that can sign. Returns the
@@ -1221,12 +1014,9 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
     }
     let analysis = sql::analyze(&req.sql).map_err(Error::Invalid)?;
     let mut tables = Vec::new();
-    // Data classified above normal never leaves the organization's own machines.
-    let mut private = false;
     let mut personal = false;
     for rel in &analysis.relations {
         let (id, name, class) = readable_table(app, ctx, rel).await?;
-        private |= class != "normal";
         personal |= class == "personal";
         tables.push(json!({"id": id, "name": name}));
     }
@@ -1261,8 +1051,7 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         None => Value::Null,
     };
     let target_table = if let Some(target_rel) = &analysis.target {
-        let (id, name, class) = writable_table(app, ctx, target_rel).await?;
-        private |= class != "normal";
+        let (id, name) = writable_table(app, ctx, target_rel).await?;
         Some(json!({"id": id, "name": name, "kind": "table"}))
     } else {
         None
@@ -1293,16 +1082,7 @@ pub async fn submit_sql(app: &App, ctx: &Ctx<'_>, req: SqlRequest) -> Result<Run
         }
         _ => None,
     };
-    let target = pick(
-        app,
-        &ctx.workspace.id,
-        asked,
-        None,
-        None,
-        private || ctx.function_call.is_some() || target_table.is_some(),
-        &policies,
-    )
-    .await?;
+    let target = pick(app, &ctx.workspace.id, asked, None, None, &policies).await?;
     let limits = limits_for(
         &target,
         None,
@@ -2093,8 +1873,6 @@ async fn submit_job_inner(
         req.target.as_deref(),
         req.memory_mb,
         req.cpu_millis,
-        // A job runs code, and only SQL goes to a provider.
-        true,
         &policies,
     )
     .await?;
@@ -2784,9 +2562,7 @@ async fn authorize_lease(app: &App, target: &Target, run: &Run, spec: &Value) ->
         if !policy.is_empty() && !policy.contains(&target.id) {
             return Err(Error::Unauthorized);
         }
-        if entry.classification == "sealed"
-            || (target.serverless() && entry.classification != "normal")
-        {
+        if entry.classification == "sealed" {
             return Err(Error::Unauthorized);
         }
         has_personal |= entry.classification == "personal";
@@ -2913,24 +2689,6 @@ async fn fail_unauthorized_lease(app: &App, target: &Target, run: &Run) -> Resul
     .await
 }
 
-/// Change only the dispatched SQL binding. Authorization and result checks use the catalog name and table IDs.
-fn map_system_catalog(spec: &mut Value) -> Result<()> {
-    let mut mapped = false;
-    for table in spec["tables"].as_array_mut().into_iter().flatten() {
-        if let Some(name) = table["name"].as_str().and_then(sql::execution_name) {
-            table["name"] = json!(name);
-            mapped = true;
-        }
-    }
-    if mapped {
-        let statement = spec["sql"]
-            .as_str()
-            .ok_or_else(|| Error::Internal("invalid queued SQL statement".into()))?;
-        spec["sql"] = json!(sql::execution_sql(statement).map_err(Error::Internal)?);
-    }
-    Ok(())
-}
-
 /// Hands the target its next queued run, with the token that run's files are read and written with. None if nothing is waiting.
 ///
 /// # Errors
@@ -3010,13 +2768,6 @@ pub async fn lease(app: &App, target: &Target) -> Result<Option<Lease>> {
     let mut worker_spec = spec.clone();
     if let Some(fields) = worker_spec.as_object_mut() {
         fields.remove("source_sql");
-    }
-    if run.kind == "sql"
-        && let Err(error) = map_system_catalog(&mut worker_spec)
-    {
-        tracing::warn!(run = %run.id, %error, "queued SQL could not map its system catalog");
-        fail_unauthorized_lease(app, target, &run).await?;
-        return Ok(None);
     }
     run.spec = worker_spec.to_string();
     let limits = Limits {

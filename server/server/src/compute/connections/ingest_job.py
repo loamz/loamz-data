@@ -1,7 +1,7 @@
 # Ingests data from an external PostgreSQL connection into an Iceberg table using dlt.
 # Written by the server, run by compute in the sandbox of a write lease:
 # - Reaches PostgreSQL ONLY through loamz_doors.egress(connection) (no password in sandbox; runner handles TLS + auth)
-# - Reaches table catalog and storage ONLY through loamz_doors.start(workspace)
+# - Reaches table catalog and storage ONLY through the two doors (loamz_doors.Lake)
 import glob
 import json
 import os
@@ -15,7 +15,7 @@ os.environ["RUNTIME__DLTHUB_TELEMETRY"] = "false"
 sys.path.insert(0, "/inputs/job")
 import dlt  # noqa: E402
 from dlt.sources.sql_database import sql_database  # noqa: E402
-import duckdb  # noqa: E402
+import polars as pl  # noqa: E402
 import loamz_doors  # noqa: E402
 
 SPEC = json.loads(bytes.fromhex("__SPEC__").decode())
@@ -78,42 +78,23 @@ parquet_files = sorted(glob.glob(f"{staging_dir}/**/*.parquet", recursive=True))
 if not parquet_files:
     sys.exit("dlt produced no parquet files from source")
 
-catalog_endpoint, storage_endpoint = loamz_doors.start(SPEC["workspace"])
-con = duckdb.connect(
-    ":memory:",
-    config={
-        "extension_directory": os.environ.get("DUCKDB_EXTENSIONS", "/opt/duckdb-extensions"),
-        "autoinstall_known_extensions": "false",
-        "autoload_known_extensions": "false",
-    },
-)
-con.execute("LOAD httpfs")
-con.execute("LOAD iceberg")
-con.execute(
-    f"CREATE SECRET door (TYPE s3, KEY_ID 'door', SECRET 'door', ENDPOINT '{storage_endpoint}', URL_STYLE 'path', USE_SSL false, REGION 'auto')"
-)
-con.execute(
-    f"ATTACH '{catalog}' AS lake (TYPE iceberg, ENDPOINT '{catalog_endpoint}', TOKEN 'door', ACCESS_DELEGATION_MODE 'none')"
-)
-
-target = f'lake."{schema}"."{table}"'
-if mode == "append":
-    con.execute(f"INSERT INTO {target} SELECT * FROM read_parquet(?)", [parquet_files])
-elif mode == "merge":
-    con.execute("BEGIN")
-    con.execute(
-        f'DELETE FROM {target} WHERE "{key}" IN (SELECT "{key}" FROM read_parquet(?))',
-        [parquet_files],
-    )
-    con.execute(f"INSERT INTO {target} SELECT * FROM read_parquet(?)", [parquet_files])
-    con.execute("COMMIT")
-elif mode == "replace" and target_exists:
-    con.execute("BEGIN")
-    con.execute(f"DELETE FROM {target}")
-    con.execute(f"INSERT INTO {target} SELECT * FROM read_parquet(?)", [parquet_files])
-    con.execute("COMMIT")
+# Polars reads what dlt staged and writes the table's data; PyIceberg commits through the catalog door.
+source = pl.scan_parquet(parquet_files)
+rows = source.select(pl.len()).collect().item()
+lake = loamz_doors.Lake(SPEC["workspace"], catalog)
+name = f"{schema}.{table}"
+if mode in ("append", "merge") or (mode == "replace" and target_exists):
+    target = lake.catalog.load_table(name)
+    source = loamz_doors.fit(source, target)
+    if mode == "append":
+        source.sink_iceberg(target, mode="append", storage_options=lake.storage)
+    elif mode == "merge":
+        # The rows whose key comes again are replaced, in one commit with the new rows.
+        keys = source.select(pl.col(key).drop_nulls().unique()).collect().to_series().to_list()
+        source.sink_iceberg(target, mode="overwrite", overwrite_filter=pl.col(key).is_in(keys), storage_options=lake.storage)
+    else:
+        source.sink_iceberg(target, mode="overwrite", storage_options=lake.storage)
 else:
-    con.execute(f"CREATE TABLE {target} AS SELECT * FROM read_parquet(?)", [parquet_files])
+    lake.create(name, source)
 
-rows = con.execute(f"SELECT count(*) FROM read_parquet(?)", [parquet_files]).fetchone()[0]
 print(json.dumps({"rows": rows, "table": SPEC["target"], "connection": conn_name}))

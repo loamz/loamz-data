@@ -1,13 +1,11 @@
 """Governed data for code that runs in a Loamz sandbox.
 
 The sandbox has no network and no credential. The volumes this run may read are reached through one local socket to the machine's
-storage broker, which serves only those folders, only for reading, by byte range (so Polars, DuckDB and pyarrow fetch just the parts
+storage broker, which serves only those folders, only for reading, by byte range (so Polars and pyarrow fetch just the parts
 of a file they use) and remembers query results it has already read.
 
     import loamz, polars as pl
     df = pl.scan_parquet(loamz.path("agent_files", "threads/t1/results/q.parquet")).filter(pl.col("x") > 3).collect()
-    con = loamz.duckdb()                                  # DuckDB, already pointed at the volumes
-    con.execute(f"SELECT count(*) FROM read_parquet('{loamz.path('agent_files', 'threads/t1/results/q.parquet')}')").fetchall()
     local = loamz.fetch("agent_files", "uploads/report.xlsx")   # one file copied to /tmp, for libraries that need a local path
 
 What you write goes in /workspace; it is local and disappears with the sandbox. Files you want to keep go in /workspace/out
@@ -22,7 +20,7 @@ import threading
 import urllib.request
 
 # `loamz.data` (the SDK) is another package under the same name: keep it importable.
-__path__ = pkgutil.extend_path(__path__, __name__)
+__path__ = pkgutil.extend_path(__path__, __name__)  # noqa: F821 (this file is staged as loamz/__init__.py, a package)
 
 _CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "loamz.json")
 _BROKER = "/inputs/broker/socket"
@@ -105,25 +103,6 @@ def path(volume, relative=""):
         raise ValueError("a path inside a volume has no '..'")
     endpoint()
     return "s3://" + "/".join([config["bucket"], config["volumes"][volume].strip("/"), *parts])
-
-
-def duckdb():
-    """A DuckDB connection that reads the volumes through the broker."""
-    import duckdb as _duckdb
-
-    con = _duckdb.connect(
-        ":memory:",
-        config={
-            "extension_directory": os.environ.get("DUCKDB_EXTENSIONS", "/opt/duckdb-extensions"),
-            "autoinstall_known_extensions": "false",
-            "autoload_known_extensions": "false",
-        },
-    )
-    con.execute("LOAD httpfs")
-    con.execute(
-        f"CREATE SECRET (TYPE s3, KEY_ID 'placeholder', SECRET 'placeholder', ENDPOINT '{endpoint()}', URL_STYLE 'path', USE_SSL false, REGION 'auto')"
-    )
-    return con
 
 
 def fs():

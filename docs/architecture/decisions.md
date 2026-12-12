@@ -1,6 +1,7 @@
 # Decisions
 
 One line each: date · decision · why. Newest last. Change one by adding a line that replaces it.
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 
 | Date | Decision | Why |
 |---|---|---|
@@ -13,11 +14,11 @@ One line each: date · decision · why. Newest last. Change one by adding a line
 | 2026-10-29 | Compute belongs to the organization; a run is not retried | a job may have side effects |
 | 2026-10-31 | Tables are Iceberg only; this server is their REST catalog; DuckDB reads and writes them | open format, one table model |
 | 2026-10-31 | Data bytes live in R2, one prefix per securable; machines get read-only credentials for minutes | the bucket key never leaves the server |
-| 2026-10-31 | Serverless compute takes SQL only, over data classified `normal` | it runs outside our machines |
+| 2026-10-31 | Serverless compute takes SQL only, over data classified `normal` (replaced 6 Dec: serverless compute is removed) | it runs outside our machines |
 | 2026-11-02 | Data depends on no Agents code; `layering.rs` checks it | Data must work alone |
 | 2026-11-12 | Writes only through Loamz; outside tools may read through Iceberg REST | keeps our metadata index complete and our internals free |
 | 2026-11-12 | Parquet at rest, DuckDB engine, Arrow on the wire | each format wins its tier's bottleneck |
-| 2026-11-12 | One Rust worker with embedded DuckDB, on machines and on Modal | one engine, no Python on the query path |
+| 2026-11-12 | One Rust worker with embedded DuckDB, on machines and on Modal (replaced 6 Dec: Modal is removed; SQL moves to Polars Nanook on machines) | one engine, no Python on the query path |
 | 2026-11-12 | File metadata indexed in Postgres in the same transaction as the table pointer | plan a query with one indexed read, never out of step |
 | 2026-11-12 | gVisor kept; warm workers serve one tenant and trust scope only | speed without crossing tenants |
 | 2026-11-12 | No extra storage engines (Postgres + byte store only) | two developers; add one only on benchmark evidence |
@@ -57,13 +58,14 @@ One line each: date · decision · why. Newest last. Change one by adding a line
 | 2026-11-13 | Durations are measured with a monotonic clock, and the API clamps differences of wall-clock times at zero | WSL2 steps its clock back, which once showed as a run that finished before it started |
 | 2026-11-13 | The cloud creates an organization once; each product creates its row with the same id. Self-hosted, `OrgSignup` is admin-only | each product still works alone |
 | 2026-11-13 | Hybrid (our control plane, their bucket and machines) is under consideration; access to their bucket is a role in their account that trusts our server | follows from compute connecting out and reading storage directly; we hold no long-lived key |
-| 2026-11-13 | The beta sells governance only. A customer's data and compute stay in their own accounts: they point at a bucket they own, and at a machine (a laptop, a cloud VM, a VPS) or a Modal account they own, and pay for those themselves. We run the control plane | no compute or storage bill to carry, no free-compute abuse, and it matches how the product is built (agents connect out; the catalog only hands out scoped credentials) |
+| 2026-11-13 | The beta sells governance only. A customer's data and compute stay in their own accounts: they point at a bucket they own, and at a machine (a laptop, a cloud VM, a VPS) or a Modal account they own, and pay for those themselves. We run the control plane (6 Dec: Modal is removed, compute is their machines) | no compute or storage bill to carry, no free-compute abuse, and it matches how the product is built (agents connect out; the catalog only hands out scoped credentials) |
 | 2026-11-13 | The beta is nearly feature-complete, not a minimum: everything the roadmap needs for a customer to rely on it. Smaller improvements wait until after the beta | a half product does not teach us what customers need |
 | 2026-11-13 | The beta is the owner plus fewer than three others, by invitation, handled by hand (billing, support) | scale limits and abuse protection can stay small; correctness and isolation cannot |
 | 2026-11-14 | A catalog put on a customer's storage location has folders that begin with `loc-<location id>/`; a router in the kernel (`Places`) sends each folder's reads, writes and credential vending to that location's store, built from its vault credential at the pinned version, kept at most an hour and dropped when the credential's generation changes or the location goes | the code that reads and writes folders stays the same, and a rotated or deleted credential is never used again; a run reads and writes in one location at a time |
 | 2026-11-14 | A file import can come from an `https://` address: the runner downloads it before the sandbox starts (port 443 only, public addresses only, checked after the lookup and on every redirect, 2 GiB and 10 minutes at most), and run views never show the address | the sandbox stays without a network, and a signed address (a file in a bucket) is a secret |
 | 2026-11-14 | The BI connection (Arrow Flight SQL) streams result batches through the Data server: a recorded exception to "the catalog never carries data". It is read-only, authorized as the caller and capped, and results are kept in storage by compute first | BI clients expect data on a Flight endpoint; delivery by a signed storage address replaces it when the clients we support accept it |
 | 2026-11-14 | MLflow artifacts: the gateway authorizes each call and streams the bytes (256 MiB a file, 1 GiB and 2,000 files a run, quota reserved durably before the body is read, only a complete file published); they live in the catalog's own storage under `mlflow/<experiment>/<run>/`, not in a volume. A redirect is used only where storage can guarantee the download headers | a signed upload address cannot enforce the limits and can be replayed (spike: the 3.18 client does follow a 307); customer bytes stay in the customer's storage |
+| 2026-12-06 | Compute is the machine agent, with the Polars Nanook engine for SQL. Serverless compute (Modal) is removed, with no fallback: its targets, the start and stop calls, its settings and the endpoint are gone | one engine on the organization's own machines; nothing to keep in step with a provider, and no data leaves for a provider endpoint |
 
 
 ## MLflow artifact uploads pass through the gateway

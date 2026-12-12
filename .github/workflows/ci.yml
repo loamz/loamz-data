@@ -22,6 +22,7 @@ jobs:
           POSTGRES_USER: data
           POSTGRES_PASSWORD: data-dev-only
           POSTGRES_DB: data
+          POSTGRES_INITDB_ARGS: "-c max_connections=400"
         ports:
           - 5432:5432
         options: >-
@@ -29,7 +30,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
-          -c max_connections=400
     env:
       LOAMZ_TEST_POSTGRES_URL: postgres://data:data-dev-only@127.0.0.1:5432/data
     steps:
@@ -41,6 +41,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rust tests (SQLite)
         run: cargo test --workspace --locked
+      - name: Start RustFS (S3 and STS) for the live storage credential check
+        run: |
+          key=loamz-dev secret=loamz-dev-only
+          docker run -d --name loamz-test-rustfs -p 127.0.0.1:9000:9000 -e RUSTFS_ACCESS_KEY=$key -e RUSTFS_SECRET_KEY=$secret rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+          for attempt in $(seq 1 45); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "$key:$secret" http://127.0.0.1:9000/loamz-data || true)
+            if [ "$code" = 200 ] || [ "$code" = 409 ]; then exit 0; fi
+            sleep 1
+          done
+          docker logs loamz-test-rustfs
+          exit 1
       - name: Server integration tests (PostgreSQL and opt-ins)
         run: cargo test --workspace --locked --test it -- --ignored
 
@@ -51,20 +62,26 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+      - name: Scan changes for secrets
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  worker:
-    # The SQL worker links DuckDB's own library (scripts/fetch-duckdb.sh), so this is a minute, not a compile of DuckDB.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install the repository Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
-      - run: cd server/worker && cargo fmt --check
-      - run: make check-worker
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            range="$PR_BASE...$PR_HEAD"
+          elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            range="$PUSH_AFTER"
+          else
+            range="$PUSH_BEFORE..$PUSH_AFTER"
+          fi
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/repo" \
+            --workdir /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact --verbose --log-opts="$range"
 
   web:
     runs-on: ubuntu-latest
@@ -73,7 +90,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 11.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -117,7 +134,22 @@ jobs:
 
   sandbox:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    services:
+      # The egress test reaches a declared PostgreSQL at 127.0.0.1:55434, as in the dev stack.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: data
+          POSTGRES_PASSWORD: data-dev-only
+          POSTGRES_DB: data
+        ports:
+          - 55434:5432
+        options: >-
+          --health-cmd "pg_isready -U data"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
@@ -131,8 +163,10 @@ jobs:
           cargo test --locked -p loamz-runner --test gvisor --no-run --message-format=json > /tmp/loamz-gvisor-build.jsonl
           python3 -c 'import json; p=[o["executable"] for line in open("/tmp/loamz-gvisor-build.jsonl") if (o:=json.loads(line)).get("target",{}).get("name")=="gvisor" and o.get("executable")]; assert len(p)==1, p; print(p[0])' > /tmp/loamz-gvisor-test-path
       - name: Verify sandbox isolation and cgroup limits
+        # A hung test must fail the step with its output (--nocapture), not wait for the job limit.
+        timeout-minutes: 10
         run: |
-          sudo env LOAMZ_RUNSC=/tmp/loamz-ci-runsc LOAMZ_ROOTFS=/tmp/loamz-ci-rootfs LOAMZ_PLATFORM=ptrace "$(cat /tmp/loamz-gvisor-test-path)" --ignored --test-threads=1
+          sudo env LOAMZ_RUNSC=/tmp/loamz-ci-runsc LOAMZ_ROOTFS=/tmp/loamz-ci-rootfs LOAMZ_PLATFORM=ptrace "$(cat /tmp/loamz-gvisor-test-path)" --ignored --test-threads=1 --nocapture
 
   rust-security:
     runs-on: ubuntu-latest
@@ -140,7 +174,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
       - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: audit-cache
         with:
           path: ~/.cargo/bin/cargo-audit
@@ -164,16 +198,21 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Check dependency licenses, bans, and advisories
-        uses: EmbarkStudios/cargo-deny-action@e9b251cfcf0d7f4be812d46e31b6e6c1e56b3e8c # v2.0.12
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   e2e:
+    # SQL runs on Polars Nanook, whose service account GitHub does not give to Dependabot.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # scripts/dev.sh runs target/debug by default; this job builds release, so it must not compile everything again inside the readiness wait.
+      LOAMZ_BIN_DIR: target/release
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: rustup show
       - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 11.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -181,7 +220,10 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - uses: actions/setup-python@0a5c61591373683505ea898e09a6ea81b3051ad4 # v5.0.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - name: Start dev services
@@ -195,35 +237,50 @@ jobs:
       - name: Build server and runner release binaries
         run: |
           cargo build --release --locked -p loamz-data-server -p loamz-runner
-          make worker
       - name: Install web dependencies and Chromium
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
+      - name: Start a Polars Nanook compute
+        env:
+          NANOOK_CLIENT_ID: ${{ secrets.NANOOK_CLIENT_ID }}
+          NANOOK_CLIENT_SECRET: ${{ secrets.NANOOK_CLIENT_SECRET }}
+        run: |
+          # The agent runs jobs without root here; Ubuntu refuses the user namespaces gVisor needs for that unless told otherwise.
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          echo LOAMZ_ROOTLESS=1 >> "$GITHUB_ENV"
+          scripts/ci-nanook.sh
       - name: Seed sample data
         run: |
-          python3 -m venv ~/.cache/loamz/modal-venv
-          ~/.cache/loamz/modal-venv/bin/pip install duckdb==1.2.0
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
             sleep 1
           done
           scripts/sample_data.py 1
+          # The compute the next step's agent connects as.
+          scripts/dev-agent.py
           kill $DEV_PID $(pgrep -P $DEV_PID 2>/dev/null) 2>/dev/null || true
           pkill -f "loamz-data serve" 2>/dev/null || true
           pkill -f "loamz-runner agent" 2>/dev/null || true
           pkill -f "vite" 2>/dev/null || true
       - name: Run E2E Playwright workflow tests
+        env:
+          # The console's own steps; those needing Superset, MLflow, Airflow or the editor run with scripts/e2e-run.sh.
+          LOAMZ_E2E_CONSOLE_ONLY: "1"
         run: |
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1 && curl -fsS http://localhost:5180/ > /dev/null 2>&1; then break; fi
             sleep 1
           done
+          # Statements need the agent; if it never connects, its log says why.
+          scripts/dev-agent.py --wait || { cat /tmp/dev.log; exit 1; }
           pnpm --dir web test:e2e
       - name: Teardown stack
         if: always()
@@ -236,7 +293,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: actions/setup-python@0a5c61591373683505ea898e09a6ea81b3051ad4 # v5.0.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - name: Install documentation dependencies
@@ -251,16 +308,29 @@ jobs:
           mkdocs build --strict
 
   sdk:
+    # SQL runs on Polars Nanook, whose service account GitHub does not give to Dependabot.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      LOAMZ_BIN_DIR: target/release
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # scripts/dev.sh also starts the web app, so it needs pnpm and Node.
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
       - run: rustup show
       - uses: Swatinem/rust-cache@8cbdedb5103daa674dcf46d3590fe06a76645684 # v2.8.0
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-      - uses: actions/setup-python@0a5c61591373683505ea898e09a6ea81b3051ad4 # v5.0.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - name: Start dev services
@@ -274,30 +344,42 @@ jobs:
       - name: Build server and runner release binaries
         run: |
           cargo build --release --locked -p loamz-data-server -p loamz-runner
-          make worker
+      - name: Start a Polars Nanook compute
+        env:
+          NANOOK_CLIENT_ID: ${{ secrets.NANOOK_CLIENT_ID }}
+          NANOOK_CLIENT_SECRET: ${{ secrets.NANOOK_CLIENT_SECRET }}
+        run: |
+          # The agent runs jobs without root here; Ubuntu refuses the user namespaces gVisor needs for that unless told otherwise.
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          echo LOAMZ_ROOTLESS=1 >> "$GITHUB_ENV"
+          scripts/ci-nanook.sh
       - name: Seed sample data
         run: |
-          python3 -m venv ~/.cache/loamz/modal-venv
-          ~/.cache/loamz/modal-venv/bin/pip install duckdb==1.2.0
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
             sleep 1
           done
           scripts/sample_data.py 1
+          # The compute the next step's agent connects as.
+          scripts/dev-agent.py
           kill $DEV_PID $(pgrep -P $DEV_PID 2>/dev/null) 2>/dev/null || true
           pkill -f "loamz-data serve" 2>/dev/null || true
           pkill -f "loamz-runner agent" 2>/dev/null || true
           pkill -f "vite" 2>/dev/null || true
       - name: Run SDK tests against dev stack
         run: |
-          scripts/dev.sh > /tmp/dev.log 2>&1 &
+          # dev.sh ends with `kill 0` (its whole process group): its own group keeps that away from this step.
+          setsid scripts/dev.sh > /tmp/dev.log 2>&1 &
           DEV_PID=$!
           for attempt in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:8020/readyz > /dev/null 2>&1; then break; fi
             sleep 1
           done
+          # Statements need the agent; if it never connects, its log says why.
+          scripts/dev-agent.py --wait || { cat /tmp/dev.log; exit 1; }
           cd sdk && uv run --all-extras pytest -v
       - name: Build SDK wheel
         working-directory: sdk
@@ -313,9 +395,11 @@ jobs:
   # The one check branch protection requires: it passes only when every job above passed (a skipped or cancelled job fails it).
   ci-ok:
     if: always()
-    needs: [rust, secrets, worker, web, s3-compatibility, sandbox, rust-security, supply, e2e, docs, sdk]
+    needs: [rust, secrets, web, s3-compatibility, sandbox, rust-security, supply, e2e, docs, sdk]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
+        env:
+          ACTOR: ${{ github.actor }}
         run: |
-          echo '${{ toJSON(needs) }}' | python3 -c 'import json,sys; bad={k:v["result"] for k,v in json.load(sys.stdin).items() if v["result"]!="success"}; print(bad or "all passed"); sys.exit(1 if bad else 0)'
+          echo '${{ toJSON(needs) }}' | python3 -c 'import json,os,sys; may_skip={"sdk","e2e"} if os.environ["ACTOR"]=="dependabot[bot]" else set(); bad={k:v["result"] for k,v in json.load(sys.stdin).items() if v["result"]!="success" and not (k in may_skip and v["result"]=="skipped")}; print(bad or "all passed"); sys.exit(1 if bad else 0)'

@@ -464,8 +464,7 @@ pub fn apply(meta: &Value, updates: &[Value], at_ms: i64) -> Result<Value, Strin
     Ok(m)
 }
 
-/// Records the metadata file a commit replaces in the new metadata's `metadata-log`, as the Iceberg spec asks: newer `DuckDB` uses the
-/// log to find a table as it was when a transaction began. The log keeps the last 100 versions.
+/// Records the previous metadata file in the Iceberg metadata log. Retains the last 100 versions.
 pub fn log_previous(meta: &mut Value, previous_location: &str, previous_ms: i64) {
     let mut log = meta["metadata-log"].as_array().cloned().unwrap_or_default();
     log.push(json!({"timestamp-ms": previous_ms, "metadata-file": previous_location}));
@@ -487,11 +486,11 @@ pub fn next_metadata_path(current: &str, unique: &str) -> String {
     format!("metadata/{n:05}-{unique}.metadata.json")
 }
 
-/// Where a table keeps its version hint, which every Iceberg reader that has no catalog looks for.
+/// Where this server publishes the metadata filename for readers operating directly on the bucket.
 pub const VERSION_HINT: &str = "metadata/version-hint.text";
 
 /// What the version hint says about the current metadata file `metadata/00004-x.metadata.json`: its name without the extension
-/// (`00004-x`), which readers such as `DuckDB` turn back into the file name.
+/// (`00004-x`). REST catalog clients get the exact metadata location from loadTable.
 #[must_use]
 pub fn version_hint(metadata: &str) -> String {
     let file = metadata.rsplit('/').next().unwrap_or(metadata);

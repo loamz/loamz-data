@@ -18,28 +18,23 @@ standing (`workspaces::service::open`).
 - The caller needs the workspace entitlement `sql-access`; a refusal is audited.
 - `compute/sql.rs::analyze` accepts exactly one plain query, with every table named `catalog.schema.table`, and refuses file reads.
 - Each table passes `readable_table`: resolve it in the catalog, then `iam::require(Select)`. Missing and forbidden give the same 404.
-- `sealed` data is refused; anything not `normal` is marked private, which keeps it off serverless compute.
+- `sealed` data is refused.
 
 ## 4. Where it will run
-`pick` chooses the compute: the one asked for, else the first running one big enough, the organization's machines before serverless.
-A stopped serverless target answers 409 "Start it first".
+`pick` chooses the compute: the one asked for, else the first running one big enough. A machine whose agent is not answering
+answers 409.
 `queue` then, in one transaction: locks the organization's row and counts its active runs (`store::has_capacity`; full means 429),
-inserts the run, audits `sql.submit`, and wakes the dispatchers.
+inserts the run, audits `sql.submit`, and wakes the agents waiting for work.
 
 ## 5. Handing it over
-- **Machine:** the runner long-polls `POST /api/v1/agent/lease` (`compute/api.rs::lease`). `service::lease` claims the oldest queued
-  run, re-checks access as it is now (`authorize_lease`), and adds read-only credentials for exactly its tables' folders
-  (`storage_for` → `storage/tables::vend`).
-- **Serverless:** `compute/serverless.rs::serve_forever` leases the run in-process and `call`s the endpoint with the SQL, the tables'
-  metadata locations and the same credentials, heartbeating every 20 s.
+The runner long-polls `POST /api/v1/agent/lease` (`compute/api.rs::lease`). `service::lease` claims the oldest queued run, re-checks
+access as it is now (`authorize_lease`), and adds read-only credentials for exactly its tables' folders (`storage_for` →
+`storage/tables::vend`). (Serverless compute on Modal, which the server called itself, was removed on 6 Dec 2026.)
 
 ## 6. Running it
-- **Machine** (`server/runner`): `agent.rs::run_one` heartbeats every 15 s; `work.rs::execute` downloads each table's files
-  (`fetch_table`), writes the statement and `run_sql.py`, and starts gVisor with no network and fixed limits (`spec.rs::oci_config`,
-  checked by `check.rs::verify`). Inside, `run_sql.py` opens DuckDB (one thread), creates a view per table over `iceberg_scan`, locks
-  DuckDB down and writes the rows as JSON.
-- **Serverless:** `server/serverless/modal_app.py::sql` checks its token, does the same lockdown, reads straight from the bucket and
-  answers with the rows and its timings.
+On the machine (`server/runner`): `agent.rs::run_one` heartbeats every 15 s; `work.rs::execute` downloads each table's files
+(`fetch_table`), writes the statement and `run_sql.py`, and starts gVisor with no network and fixed limits (`spec.rs::oci_config`,
+checked by `check.rs::verify`). Inside, `run_sql.py` runs the statement with Polars (`pl.sql`) over the Iceberg tables on Polars Nanook and writes the rows as JSON.
 
 ## 7. The result
 `POST /api/v1/agent/runs/{id}/complete` → `service::complete`: in one transaction it finishes the run, deletes its token and audits
@@ -47,5 +42,5 @@ inserts the run, audits `sql.submit`, and wakes the dispatchers.
 done for, or an admin, and shows the rows only if they may still read every table (`require_detail`).
 
 ## Where the time goes
-Steps 1 and 6 poll; step 6 downloads whole tables and starts a sandbox, Python and DuckDB per statement; results are JSON.
+Steps 1 and 6 poll; step 6 downloads whole tables and starts a sandbox, Python and Polars per statement; results are JSON.
 proposal 0001 removes each of these.

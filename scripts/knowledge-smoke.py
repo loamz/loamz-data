@@ -7,7 +7,7 @@ holds and what it left out, searches with each strategy, and shows that bob, who
 The model provider is a small OpenAI-compatible server inside this script (https on loopback, as MLflow insists): the one thing here that is not real, as
 in the tests; everything else is the product. Needs the dev containers up (docker compose -f deploy/dev/compose.yml up -d: Keycloak, OpenBao, RustFS),
 `python3 deploy/dev/seed.py` run once (people), MLflow with `mlflow[auth]` in ~/.cache/loamz/mlflow-venv, gVisor (scripts/fetch-runsc.sh), and a sandbox
-filesystem that has pypdf and python-docx (server/runner/rootfs/build.sh <folder>; say which with LOAMZ_ROOTFS).
+filesystem that has pypdf and python-docx (server/runner/rootfs/build.sh <folder>; say which with LOAMZ_ROOTFS), and uv (it seeds a table).
 
   scripts/heavy.sh scripts/knowledge-smoke.py          LOAMZ_BIN_DIR=<folder with loamz-data and loamz-runner>  (default target/debug)
                                                        LOAMZ_ROOTFS=<sandbox filesystem>  (default ~/.cache/loamz/rootfs)
@@ -356,6 +356,26 @@ def main():
         show(f"ana, {strategy}: {query!r}", items)
         check(items and items[0]["path"] == path, f"{strategy} search {query!r} should put {path} first, got {[i['path'] for i in items]}")
     step("search found the right file with each strategy (Markdown, HTML, PDF and Word)")
+
+    # A table is a source too: each row is a document, read from the runner's copy of the table.
+    seed = subprocess.run(["uv", "run", "--quiet", "--script", os.path.join(ROOT, "scripts/iceberg_seed.py"), API + S + "/iceberg", "docs", "main.notes", "id BIGINT, body VARCHAR"],
+                          input=json.dumps([[1, "Parking is free for staff in the north garage."], [2, "The canteen closes at three."]]), text=True,
+                          capture_output=True, env={**os.environ, "LZ_TOKEN": ana})
+    check(seed.returncode == 0, "seeding docs.main.notes: " + seed.stderr[-400:])
+    notes = {"description": "Notes", "sources": [{"kind": "table", "path": "docs.main.notes", "text_column": "body", "id_column": "id"}],
+             "strategies": [{"kind": "hybrid", "chunk": {"size": 300, "overlap": 40}}], "refresh": {"mode": "manual"}, "embedding": "embed"}
+    TK = f"{S}/knowledge/" + call("POST", f"{S}/securables", ana, {"kind": "knowledge_base", "parent_id": schema, "name": "notes_kb", "definition": notes})[1]["id"]
+    _, queued_table = call("POST", f"{TK}/index", ana, {})
+    for _ in range(600):
+        time.sleep(0.5)
+        table_kb = call("GET", TK, ana)[1]
+        if table_kb["state"] in ("ready", "failed", "not_indexed") and table_kb["last_run"] and table_kb["last_run"]["state"] in ("succeeded", "failed"):
+            break
+    table_run = call("GET", f"{S}/runs/{queued_table['id']}", ana)[1]
+    check(table_kb["state"] == "ready" and table_kb["documents"] == 2, f"a table of 2 rows should index as 2 documents: {table_kb['state']}, {table_kb.get('documents')}, {(table_run.get('stderr') or '')[-800:]}")
+    _, found = call("POST", f"{TK}/search", ana, {"query": "where can staff park", "strategy": "hybrid", "k": 1})
+    check(found["items"] and "north garage" in found["items"][0]["text"], f"search over the table's rows: {found['items']}")
+    step(f"a table source (docs.main.notes) indexed as {table_kb['documents']} documents, one per row, and search found the row about parking")
 
     # bob may see the knowledge base but has no grant on its source: nothing comes back, and the gateway is not asked.
     bob_id = "user:" + call("GET", "/api/v1/me", bob)[1]["subject"]

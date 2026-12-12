@@ -19,7 +19,7 @@ The list shows each endpoint's state, model and version (`v3`) or alias (`@champ
 
 - the schema and a name (it is a catalog object, `catalog.schema.name`);
 - the registered model, and one version or one alias (an alias is followed each time the endpoint starts);
-- the compute: any machine of the workspace, or one by name. A serverless SQL warehouse cannot serve a model;
+- the compute: any machine of the workspace, or one by name;
 - memory, CPUs, minutes of idleness before it stops, and the minimum instances (0 stops it when idle, 1 keeps it running once started);
 - up to eight workspace secrets. Each reaches the model as `LOAMZ_SECRET_<NAME>`. The console never shows a secret's value.
 

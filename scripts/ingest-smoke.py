@@ -5,6 +5,7 @@ Creates a throwaway database + table in 127.0.0.1:55434, starts a fresh loamz-da
 agent on free ports (without touching port 8020), creates a connection, tests it (SELECT 1 + version),
 ingests via dlt through the runner's egress door into nyc.main.<table_name>, reads it back with SQL,
 and verifies an unauthorized caller (bob) gets 404 on both the connection and the target table.
+Set LOAMZ_NANOOK_* for the runner's SQL read-back.
 """
 import json
 import os
@@ -162,21 +163,11 @@ def main() -> None:
             "LOAMZ_DATA_URL": api,
             "LOAMZ_AGENT_SECRET_FILE": secret_file,
             "LOAMZ_RUNSC": os.path.expanduser("~/.cache/loamz/runsc"),
-            "LOAMZ_ROOTFS": os.path.expanduser("~/.cache/loamz/rootfs"),
+            "LOAMZ_ROOTFS": os.path.expanduser(os.environ.get("LOAMZ_ROOTFS", "~/.cache/loamz/rootfs")),
             "LOAMZ_WORK": f"{work}/runner",
             "LOAMZ_PLATFORM": os.environ.get("LOAMZ_PLATFORM", "ptrace"),
             "LOAMZ_ROOTLESS": "1",
         }
-        if not runner_env.get("LOAMZ_WORKER_BIN"):
-            common = subprocess.check_output(
-                ["git", "-C", ROOT, "rev-parse", "--git-common-dir"], text=True
-            ).strip()
-            main_root = os.path.abspath(os.path.join(ROOT, common, ".."))
-            for d in [os.path.join(ROOT, BIN_DIR), os.path.join(main_root, "target/debug"), os.path.join(main_root, "target/release")]:
-                w = os.path.join(d, "loamz-worker")
-                if os.path.exists(w) and os.path.exists(os.path.join(d, "libduckdb.so")):
-                    runner_env["LOAMZ_WORKER_BIN"] = w
-                    break
         procs.append(
             subprocess.Popen(
                 [os.path.join(ROOT, BIN_DIR, "loamz-runner"), "agent"],
@@ -240,6 +231,25 @@ def main() -> None:
         rows = sql_run["result"]["rows"]
         assert rows == [[3, 40.0]], f"unexpected SQL rows: {rows}"
         print(f"   SQL read-back verified: rows={rows}")
+
+        print("5b. Ingesting again: append doubles the rows, merge on id puts back one row per id, replace swaps them...")
+        for mode, expected in (("append", [[6, 80.0]]), ("merge", [[3, 40.0]]), ("replace", [[3, 40.0]])):
+            body = {"connection": "pg_smoke", "source": {"tables": ["public.orders"]}, "target": "nyc.main.smoke_orders", "mode": mode}
+            if mode == "merge":
+                body["key"] = "id"
+            _, run = call(api, "POST", f"/api/v1/workspaces/{ws}/ingest", ana, body)
+            for _ in range(90):
+                _, cur = call(api, "GET", f"/api/v1/workspaces/{ws}/runs/{run['id']}", ana)
+                if cur["state"] in ("succeeded", "failed", "cancelled", "timed_out"):
+                    break
+                time.sleep(1.0)
+            assert cur["state"] == "succeeded", f"{mode} ingest failed: {cur}"
+            _, sql_run = call(
+                api, "POST", f"/api/v1/workspaces/{ws}/sql/statements", ana,
+                {"sql": "SELECT count(*) AS n, sum(amount) AS total FROM nyc.main.smoke_orders", "wait_s": 30},
+            )
+            assert sql_run["state"] == "succeeded" and sql_run["result"]["rows"] == expected, f"{mode}: {sql_run}"
+            print(f"   {mode}: {sql_run['result']['rows']}")
 
         print("6. Verifying bob (without grant) gets 404 on connection and target...")
         st_conn, _ = call(api, "GET", f"/api/v1/workspaces/{ws}/connections/pg_smoke", bob, ok=(404,))

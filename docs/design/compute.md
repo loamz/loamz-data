@@ -1,15 +1,16 @@
 # Design: compute
 
 Where work runs. The system around it: [architecture](../architecture/overview.md). What it may read: [governance](governance.md).
-Code: `compute/` (targets, runs, admission, the agent protocol, serverless dispatch), `server/runner`, `server/serverless`.
+Code: `compute/` (targets, runs, admission, the agent protocol), `server/runner`.
 
 ## 1. Kinds
 
 | kind | runs | where | status |
 |---|---|---|---|
-| Jobs | SQL statements and jobs (ETL, training, evals) | machines running `loamz-runner`, each run in a gVisor sandbox | Built |
-| Serverless SQL | SQL statements, for the SQL editor and BI | a provider endpoint (Modal), pinned near the bucket | Built |
+| Machines | SQL statements and jobs (ETL, training, evals) | machines running `loamz-runner agent`, each run in a gVisor sandbox; SQL on the Polars Nanook engine | Built; Nanook being added (branch `task/data-nanook`) |
 | Sandboxes | an agent's code, one sandbox per conversation thread | gVisor with a workspace folder | Planned |
+
+Compute is the machine agent. Serverless SQL on Modal was removed on 2026-12-06, with no fallback.
 
 ## 2. Contract
 
@@ -25,29 +26,24 @@ classDiagram
     leases work over long-poll
     connects out
   }
-  class Serverless {
-    server calls the endpoint
-    started by an admin, stops when idle
-  }
   class Sandbox {
     planned
     one per thread
     workspace folder
   }
   ComputeProvider <|.. Machine
-  ComputeProvider <|.. Serverless
   ComputeProvider <|.. Sandbox
 ```
 
-One contract, one implementation per kind, chosen by a registry from the target's kind (the strategy pattern). Today the kinds are
-`agent` and `serverless` in `compute_targets`, with a branch per kind; the trait replaces those branches when sandboxes arrive.
+One contract, one implementation per kind, chosen by a registry from the target's kind (the strategy pattern). Today the only kind
+is `agent` in `compute_targets`; the trait arrives with sandboxes.
 
 ## 3. A run
 
 ```mermaid
 stateDiagram-v2
   [*] --> queued: submitted, admitted
-  queued --> running: leased or dispatched
+  queued --> running: leased
   running --> succeeded
   running --> failed
   queued --> cancelled
@@ -62,8 +58,8 @@ stateDiagram-v2
 - **Admission:** queued and running work is capped by the lower of the server ceiling (`LOAMZ_DATA_MAX_ACTIVE_RUNS`, default 32)
   and the account admin's optional `max_active_runs` entitlement. The count is taken under a row lock, so several servers respect
   one cap. Over the cap is 429.
-- **Choosing compute:** the target asked for, else the first running one large enough; machines before serverless. A stopped
-  serverless target answers 409 "Start it first".
+- **Choosing compute:** the target asked for, else the first running one large enough. A machine whose agent is not answering
+  answers 409.
 - **Access again:** the run's inputs are checked when it starts and when its results are read. If access is lost, history keeps the
   status and timings but hides the results.
 
@@ -76,11 +72,10 @@ shown once and stored as a hash. Each run:
 2. runs in gVisor, with memory, CPU and process limits written into the sandbox's own configuration and checked before it starts;
 3. reports its result, logs and timings.
 
-## 5. Serverless SQL
+## 5. The SQL engine
 
-The server calls the provider's HTTPS endpoint with the statement and scoped credentials. It takes SQL only, over data classified
-`normal`. An admin starts it; it stops itself a minute after its last call. It is pinned to the region nearest the bucket, because an
-Iceberg read is several round trips.
+SQL runs on the machine, on the Polars Nanook engine (`pl.sql`). Nothing runs outside the organization's machines: the
+serverless provider (Modal) was removed, so no data leaves for a provider endpoint.
 
 ## 6. Sandboxes for agents (planned)
 
@@ -103,7 +98,7 @@ flowchart LR
 
 - **Sandbox:** stateful. gVisor plus one mounted **workspace** folder per thread (read-write, quota); everything else read-only, `/tmp` in memory. The person can upload files into it, and download what the agent generates. Agents never write tables.
 - **Data is queried, not mounted or downloaded.** The agent calls the `loamz` SDK, which sends SQL over Arrow Flight. Governance checks the person and the agent, applies column masks and row filters when it plans the statement, audits it (thread, rows, bytes, result hash) and runs it on the warm worker next to the store. Only the answer moves.
-- **Results:** small ones come back as Arrow, which DuckDB, Polars and pandas read without copying. Large ones the worker writes as Parquet into the thread's workspace on the same host (a file hand-off, not a transfer), so they never pass through the model's context.
+- **Results:** small ones come back as Arrow, which Polars and pandas read without copying. Large ones the worker writes as Parquet into the thread's workspace on the same host (a file hand-off, not a transfer), so they never pass through the model's context.
 - **Access:** the sandbox holds no storage credentials and reaches only the Loamz socket or API. The token is read-only, short-lived, and only that sandbox can use it. Per-thread budgets (rows, bytes, CPU) go through the same admission as other runs.
 - **Speed:** the same worker, file index and caches as the SQL editor (proposal 0001, tasks 2 to 6). Results are cached by table snapshot, and shared between users only when the policy is the same.
 - **Away from the host:** the same protocol works over the network when a sandbox runs on another machine; only the file hand-off becomes a transfer.
@@ -128,14 +123,14 @@ flowchart LR
 ```
 
 - **Isolation is the same as for a one-shot run, and one more thing.** The worker has no network, no host files and no other
-  organization's data. It serves one organization only; a different organization gets a different worker. Every statement runs on a
-  **fresh DuckDB connection** (so one statement cannot see another's temporary tables or secrets), locked down before it runs:
+  organization's data. It serves one organization only; a different organization gets a different worker. Every statement runs in a
+  **fresh Polars SQLContext** (so one statement cannot see another's temporary tables or secrets), locked down before it runs:
   no local files, only the lease's folders as allowed paths, no extension loading, configuration locked.
 - **The worker never holds a key.** The credentials of a lease go to a *broker* in the agent, not into the sandbox. The broker
   accepts only `GET` and `HEAD` for the lease's table folders, honours byte ranges and `If-Match`, counts bytes, and is cleared when
   the run ends (a request in flight is cut off). The worker reaches it through one mounted Unix socket and a loopback bridge, because
-  DuckDB speaks HTTP.
-- **Reading less.** DuckDB reads Iceberg and Parquet by range through that broker, so a query that needs one column of a few row
+  the engine speaks HTTP.
+- **Reading less.** Polars reads Iceberg and Parquet by range through that broker, so a query that needs one column of a few row
   groups no longer downloads the folder.
 - **When the warm worker is wrong, it dies.** A protocol error, a timeout, a cancel or a sandbox error removes that worker; the next
   statement starts a fresh one. Workers are also recycled after a number of runs or when idle. Jobs (arbitrary Python) still use the

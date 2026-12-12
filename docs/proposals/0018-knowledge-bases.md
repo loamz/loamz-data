@@ -1,6 +1,7 @@
 # 0018: Knowledge bases (RAG that is not only vectors)
 
 Status: proposed 15 Nov 2026. Owner: Codex (module), the lead (contract, review), the Agents repo (strategies library), Antigravity (pages). Wave B.
+Update, 6 Dec 2026: DuckDB replaced by Polars.
 
 Vector search is one way. Others: **keyword (BM25) plus vector hybrid**, **document-tree traversal** (Markdown and other documents with headings: the agent walks the outline and reads sections), **knowledge graph** (entities and relations extracted from text), and **SQL over tables** (structured retrieval). Loamz Agents has the retrieval pieces (`knowledge/{documents,enrichment,rag}`, `/api/v1/rag/*`); Data owns the governed sources and the grants.
 

@@ -502,8 +502,7 @@ pub(in crate::compute) async fn authorize_run(
 ) -> Result<Limits> {
     let spec = decode(run)?;
     let hidden = || Error::NotFound("no such serving run".into());
-    if run.target_id != target.id || run.workspace_id != target.workspace_id || target.serverless()
-    {
+    if run.target_id != target.id || run.workspace_id != target.workspace_id {
         return Err(hidden());
     }
     orgs::require_active(app, &run.org_id).await?;

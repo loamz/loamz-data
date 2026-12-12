@@ -32,6 +32,12 @@ fn dev_url() -> String {
         .unwrap_or_else(|_| "postgres://data:data-dev-only@127.0.0.1:55434/data".into())
 }
 
+/// The host and port of the dev `PostgreSQL`: the server connects to the customer's database there, so they must match the test's own.
+fn dev_address() -> (String, u16) {
+    let options: sqlx::postgres::PgConnectOptions = dev_url().parse().unwrap();
+    (options.get_host().to_owned(), options.get_port())
+}
+
 /// A database of its own on the dev `PostgreSQL`, standing for the customer's: the online store lives in it.
 struct Customer {
     name: String,
@@ -128,12 +134,13 @@ async fn lab(s: &Server) -> Lab {
     assert_eq!(made.status, 201, "{}", made.text());
     let events = made.json()["id"].as_str().unwrap().to_owned();
     let customer = Customer::new().await;
+    let (host, port) = dev_address();
     let r = s
         .post(
             &format!("/api/v1/workspaces/{ws}/connections"),
             &ana(),
-            json!({"name": "features_pg", "kind": "postgres", "host": "127.0.0.1", "port": 55434, "database": customer.name,
-                   "username": "data", "password": "data-dev-only", "tls_mode": "disable", "allowed_hosts": ["127.0.0.1"]}),
+            json!({"name": "features_pg", "kind": "postgres", "host": host, "port": port, "database": customer.name,
+                   "username": "data", "password": "data-dev-only", "tls_mode": "disable", "allowed_hosts": [host]}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text());

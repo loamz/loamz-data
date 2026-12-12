@@ -1,6 +1,6 @@
 # Python SDK and CLI
 
-The `loamz` Python package provides programmatic access to Loamz Data catalogs, SQL execution engines, and DuckDB table attachments.
+The `loamz` Python package provides programmatic access to Loamz Data catalogs, SQL execution on Polars Nanook, and Iceberg table handles.
 
 ---
 
@@ -9,8 +9,8 @@ The `loamz` Python package provides programmatic access to Loamz Data catalogs, 
 ```bash
 pip install loamz
 
-# With optional dependencies for Arrow, Pandas, and DuckDB:
-pip install "loamz[arrow,pandas,duckdb]"
+# With optional dependencies for Arrow and Pandas:
+pip install "loamz[arrow,pandas]"
 ```
 
 ---
@@ -64,10 +64,15 @@ print(f"Result: {rows.rows[0][0]:,} trips")
 df = rows.to_pandas()
 arrow_tbl = rows.to_arrow()
 
-# Direct DuckDB attachment with vended Iceberg credentials
-handle = ws.table("nyc.main.trips")
-con = handle.duckdb()
-print(con.execute("SELECT avg(fare) FROM lz.main.trips").fetchone()[0])
+# Direct Polars scan with vended Iceberg credentials
+import polars as pl
+from pyiceberg.catalog import load_catalog
+from polars.io.iceberg import IcebergCatalogConfig
+
+cat = load_catalog("loamz", type="rest", uri="<server>/api/v1/workspaces/<workspace-id>/iceberg",
+                   warehouse="nyc", token="<token>")
+trips = pl.scan_iceberg("main.trips", catalog=IcebergCatalogConfig.from_catalog(cat))
+print(pl.sql("SELECT avg(fare) FROM trips").collect().item())
 ```
 
 ---
@@ -77,9 +82,9 @@ print(con.execute("SELECT avg(fare) FROM lz.main.trips").fetchone()[0])
 ```python
 # Where statements run
 for c in ws.computes():
-    print(c.name, c.kind)                          # this-machine agent, nyc-warehouse serverless
+    print(c.name, c.kind, c.state())               # this-machine agent running, nyc-machine agent offline
 ws.use_compute("this-machine")                     # the default for sql() and run()
-rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-warehouse")
+rows = ws.sql("SELECT count(*) FROM nyc.main.trips", compute="nyc-machine")
 
 # A Python file as a job: a file on this machine, or one in a volume ("catalog.schema.volume:path")
 handle = ws.run("etl/daily.py", output="nyc.main.results")
@@ -143,7 +148,6 @@ loamz sql "SELECT * FROM nyc.main.zones LIMIT 5" --json
 
 # Compute
 loamz compute ls
-loamz compute start nyc-warehouse
 
 # Run a Python file as a job and wait for it (exit code 1 if it fails)
 loamz run etl/daily.py --compute this-machine --output nyc.main.results --follow

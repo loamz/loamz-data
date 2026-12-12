@@ -17,8 +17,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from loamz import polars
 from loamz.client import Client, RunHandle, WorkspaceHandle
-from loamz.duck import TableHandle
 from loamz.errors import LoamzError
 from loamz.models import (
     Column,
@@ -29,6 +29,7 @@ from loamz.models import (
     TableDescription,
     Workspace,
 )
+from loamz.polars import TableHandle
 from loamz.session import Session
 from loamz.sql import Rows
 
@@ -114,6 +115,7 @@ __all__ = [
     "WorkspaceHandle",
     "computes",
     "load_ipython_extension",
+    "polars",
     "run",
     "runs",
     "secret",

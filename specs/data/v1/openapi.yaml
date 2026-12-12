@@ -4518,108 +4518,6 @@ paths:
                 $ref: '#/components/schemas/Problem'
       security:
       - {}
-  /api/v1/workspaces/{ws}/compute/targets/{id}/start:
-    post:
-      tags:
-      - compute
-      summary: Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.
-      operationId: compute_start
-      parameters:
-      - name: ws
-        in: path
-        description: A workspace id.
-        required: true
-        schema:
-          type: string
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-      responses:
-        '204':
-          description: Done
-        '400':
-          description: The request is not valid.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '401':
-          description: No valid token.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '403':
-          description: The caller lacks permission.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '404':
-          description: Not found.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '503':
-          description: The service is not available.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-  /api/v1/workspaces/{ws}/compute/targets/{id}/stop:
-    post:
-      tags:
-      - compute
-      summary: Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.
-      operationId: compute_stop
-      parameters:
-      - name: ws
-        in: path
-        description: A workspace id.
-        required: true
-        schema:
-          type: string
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-      responses:
-        '204':
-          description: Done
-        '400':
-          description: The request is not valid.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '401':
-          description: No valid token.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '403':
-          description: The caller lacks permission.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '404':
-          description: Not found.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '503':
-          description: The service is not available.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
   /api/v1/workspaces/{ws}/catalogs/{catalog}/compute:
     get:
       tags:
@@ -4833,37 +4731,6 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-        '401':
-          description: No valid token.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '404':
-          description: Not found.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-  /api/v1/workspaces/{ws}/compute/providers:
-    get:
-      tags:
-      - compute
-      summary: The kinds of compute this server can create (a serverless SQL warehouse, a machine of your own) and whether each is available.
-      operationId: compute_providers
-      parameters:
-      - name: ws
-        in: path
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputeProviders'
         '401':
           description: No valid token.
           content:
@@ -5464,7 +5331,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Target'
+              $ref: '#/components/schemas/NewTarget'
         required: true
       responses:
         '201':
@@ -8657,7 +8524,7 @@ components:
             type: string
           description: |-
             Volumes the script may read in place, by id: nothing is downloaded before it starts. It reaches them through `import loamz`
-            (`loamz.path(name, file)` is an `s3://` address Polars, `DuckDB` and pyarrow read by range, on demand). Needs `READ` on each.
+            (`loamz.path(name, file)` is an `s3://` address Polars and pyarrow read by range, on demand). Needs `READ` on each.
         script:
           type: string
         secrets:
@@ -10125,7 +9992,6 @@ components:
     IcebergTable:
       type: object
       required:
-      - metadata-location
       - metadata
       - config
       properties:
@@ -10142,7 +10008,9 @@ components:
           propertyNames:
             type: string
         metadata-location:
-          type: string
+          type:
+          - string
+          - 'null'
     Identifier:
       type: object
       required:
@@ -10361,48 +10229,9 @@ components:
           type: array
           items:
             type: string
-    ComputeProvider:
-      type: object
-      description: A kind of compute this server can create for a workspace.
-      required:
-      - id
-      - name
-      - description
-      - available
-      - max_memory_mb
-      - max_cpu_millis
-      - idle_stop_s
-      properties:
-        available:
-          type: boolean
-        description:
-          type: string
-        id:
-          type: string
-        idle_stop_s:
-          type: integer
-          format: int64
-        max_cpu_millis:
-          type: integer
-          format: int64
-        max_memory_mb:
-          type: integer
-          format: int64
-        name:
-          type: string
-    ComputeProviders:
-      type: object
-      required:
-      - items
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/ComputeProvider'
     ComputeTarget:
       type: object
       required:
-      - starting
       - id
       - name
       - kind
@@ -10411,7 +10240,6 @@ components:
       - max_cpu_millis
       - last_seen_ms
       - last_used_ms
-      - stopped_ms
       - created_ms
       properties:
         created_ms:
@@ -10442,11 +10270,6 @@ components:
           - string
           - 'null'
           description: Returned only when a new machine secret is issued.
-        starting:
-          type: boolean
-        stopped_ms:
-          type: integer
-          format: int64
     ComputeTargets:
       type: object
       required:
@@ -12806,3 +12629,20 @@ components:
       - up
       - down
       - both
+    NewTarget:
+      type: object
+      required:
+      - name
+      properties:
+        max_cpu_millis:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        max_memory_mb:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        name:
+          type: string

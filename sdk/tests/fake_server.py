@@ -16,7 +16,7 @@ TRIPS = "aaaaaaaa-0000-0000-0000-000000000003"
 CODE = "aaaaaaaa-0000-0000-0000-000000000004"
 OUT = "aaaaaaaa-0000-0000-0000-000000000005"
 MACHINE = "cccccccc-0000-0000-0000-000000000001"
-WAREHOUSE = "cccccccc-0000-0000-0000-000000000002"
+NYC_MACHINE = "cccccccc-0000-0000-0000-000000000002"
 
 
 @dataclass
@@ -137,12 +137,10 @@ class FakeServer:
                 json={
                     "items": [
                         {"id": MACHINE, "name": "this-machine", "kind": "agent", "online": True, "max_memory_mb": 2048, "max_cpu_millis": 1000},
-                        {"id": WAREHOUSE, "name": "nyc-warehouse", "kind": "serverless", "online": False, "max_memory_mb": 4096, "max_cpu_millis": 2000},
+                        {"id": NYC_MACHINE, "name": "nyc-machine", "kind": "agent", "online": False, "max_memory_mb": 4096, "max_cpu_millis": 2000},
                     ]
                 },
             )
-        if path.startswith(f"{base}/compute/targets/") and path.endswith(("/start", "/stop")):
-            return httpx.Response(204)
         if path == f"{base}/sql/statements":
             running = {**self._run("running"), "kind": "sql"}
             return httpx.Response(202 if len(self.run_states) > 1 else 200, json=running if len(self.run_states) > 1 else {**self._run(self.run_states[0]), "kind": "sql"})

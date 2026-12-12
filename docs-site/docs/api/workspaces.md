@@ -2007,54 +2007,6 @@ WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a f
 
 ---
 
-## `POST` /api/v1/workspaces/{ws}/compute/targets/{id}/start
-
-**Start serverless compute now (it also starts when a statement arrives). Workspace admins. A machine is started on the machine itself.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `org` | `path` | Yes | `string` |  |
-| `id` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-| `503` | An RFC 9457 problem document. |
-
----
-
-## `POST` /api/v1/workspaces/{ws}/compute/targets/{id}/stop
-
-**Stop serverless compute now (it also stops a minute after its last statement). Workspace admins.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `org` | `path` | Yes | `string` |  |
-| `id` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `204` | Done |
-| `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `403` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-| `503` | An RFC 9457 problem document. |
-
----
-
 ## `GET` /api/v1/workspaces/{ws}/catalogs/{catalog}/compute
 
 **Which of the workspace's compute may read this catalog. An empty list means any of it.**
@@ -2169,26 +2121,6 @@ WebDAV over the files of volumes (proposal 0010), for an editor, `rclone` or a f
 |---|---|
 | `200` | The events and the next cursor |
 | `400` | An RFC 9457 problem document. |
-| `401` | An RFC 9457 problem document. |
-| `404` | An RFC 9457 problem document. |
-
----
-
-## `GET` /api/v1/workspaces/{ws}/compute/providers
-
-**The kinds of compute this server can create (a serverless SQL warehouse, a machine of your own) and whether each is available.**
-
-### Parameters
-
-| Name | In | Required | Type | Description |
-|---|---|---|---|---|
-| `ws` | `path` | Yes | `string` |  |
-
-### Responses
-
-| Status | Description |
-|---|---|
-| `200` | OK |
 | `401` | An RFC 9457 problem document. |
 | `404` | An RFC 9457 problem document. |
 
@@ -2832,7 +2764,7 @@ Needs the `compute-create` entitlement, `SELECT` or `READ VOLUME` on each input 
   - `script` (`string`):
   - `file` (`object`): A .py file in a volume (at most 256 KiB), read when the job is submitted as the person it runs for (needs READ on the volume). The volume is also read in place. Missing, hidden and refused are the same answer.
   - `inputs` (`array`): Table or volume ids, mounted read-only under /inputs/<name>.
-  - `reads` (`array`): Volume ids the script reads in place: nothing is downloaded before it starts. Inside, `import loamz` gives `loamz.path(volume name, file)` (an `s3://` address that Polars, DuckDB and pyarrow read by byte range through the machine's storage broker, read-only, only these volumes), `loamz.duckdb()`, `loamz.fs()` and `loamz.fetch(volume name, file)` (one file copied to /tmp). Needs READ on each volume.
+  - `reads` (`array`): Volume ids the script reads in place: nothing is downloaded before it starts. Inside, `import loamz` gives `loamz.path(volume name, file)` (an `s3://` address that Polars and pyarrow read by byte range through the machine's storage broker, read-only, only these volumes), `loamz.fs()` and `loamz.fetch(volume name, file)` (one file copied to /tmp). Needs READ on each volume.
   - `python_path` (`array`): Folders of volumes the script imports from (`from common.clean import tidy`), in order. Each is put on `PYTHONPATH` inside the sandbox as `/inputs/<name>/<path>`, before the standard library, and only the files under it are fetched before the script starts (a volume that is also in `inputs` is already there whole). Needs READ on every volume; hidden and refused are the same answer. At most 8 folders, 200 files in all. The run's `spec.python_path` lists `{id, name, path, mounted}` for each.
   - `commit` (`object`): Commit what the script leaves in /workspace/out (`loamz.out(name)`) to the volume, under `threads/<thread>/runs/<run id>/`. Each file is created and never overwritten; folders up to 4 deep, plain names, at most 200 files and 1 GiB, links and other non-regular files are refused. Not a transaction: the run's result lists the files that were committed and the ones that were not, and the run fails if any were not. One such job runs per thread at a time (409 for a second). Needs WRITE on the volume.
   - `output` (`string`): A volume id: what the script leaves in /workspace is saved there under runs/<run id>/. Leave it out when the job only writes tables.
