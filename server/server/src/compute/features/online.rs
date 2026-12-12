@@ -125,13 +125,12 @@ fn tls(ca_pem: &str) -> Result<MakeRustlsConnect> {
                 .map_err(|_| unreachable("the connection's certificate is not valid"))?;
         }
     }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|_| unreachable("TLS could not be set up"))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let config =
+        rustls::ClientConfig::builder_with_provider(Arc::new(loamz_lake::objects::tls_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|_| unreachable("TLS could not be set up"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     Ok(MakeRustlsConnect::new(config))
 }
 

@@ -332,13 +332,11 @@ async fn connect_upstream_tls(
                 .map_err(|e| format!("could not add ca_pem certificate: {e}"))?;
         }
     }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| format!("rustls config error: {e}"))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls::provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("rustls config error: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
 
     let server_name = ServerName::try_from(host.to_owned())
         .map_err(|e| format!("invalid TLS server name `{host}`: {e}"))?;
