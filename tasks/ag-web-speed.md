@@ -1,4 +1,4 @@
-# Console speed settings (Codex, branch task/web-speed)
+# Console speed settings (Antigravity, branch task/web-speed)
 
 ## Goal
 The console loads less JavaScript at first and long screens stay smooth. The same three settings go into every Loamz web app (Agents, Data, Chat), so they behave alike. No screen changes.
