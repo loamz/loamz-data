@@ -42,9 +42,9 @@ pub async fn insert_credential<'e, E: Executor<'e, Database = Any>>(
     e: E,
     c: &Credential,
 ) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO storage_credentials ({CREDENTIAL}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"
-    ))
+    )))
     .bind(&c.id)
     .bind(&c.org_id)
     .bind(&c.workspace_id)
@@ -66,9 +66,9 @@ pub async fn credentials<'e, E: Executor<'e, Database = Any>>(
     e: E,
     workspace: &str,
 ) -> Result<Vec<Credential>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CREDENTIAL} FROM storage_credentials WHERE workspace_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(workspace)
     .fetch_all(e)
     .await?;
@@ -80,9 +80,9 @@ pub async fn get_credential<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     id: &str,
 ) -> Result<Option<Credential>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CREDENTIAL} FROM storage_credentials WHERE workspace_id = $1 AND id = $2"
-    ))
+    )))
     .bind(workspace)
     .bind(id)
     .fetch_optional(e)
@@ -124,9 +124,9 @@ pub async fn insert_location<'e, E: Executor<'e, Database = Any>>(
     e: E,
     l: &Location,
 ) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO storage_locations ({LOCATION}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"
-    ))
+    )))
     .bind(&l.id)
     .bind(&l.org_id)
     .bind(&l.workspace_id)
@@ -145,9 +145,9 @@ pub async fn locations<'e, E: Executor<'e, Database = Any>>(
     e: E,
     workspace: &str,
 ) -> Result<Vec<Location>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {LOCATION} FROM storage_locations WHERE workspace_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(workspace)
     .fetch_all(e)
     .await?;
@@ -259,9 +259,9 @@ pub async fn location_any<'e, E: Executor<'e, Database = Any>>(
     e: E,
     id: &str,
 ) -> Result<Option<Location>> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {LOCATION} FROM storage_locations WHERE id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(e)
     .await?;
@@ -274,9 +274,9 @@ pub async fn location_by_name<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     name: &str,
 ) -> Result<Option<Location>> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {LOCATION} FROM storage_locations WHERE workspace_id = $1 AND name = $2"
-    ))
+    )))
     .bind(workspace)
     .bind(name)
     .fetch_optional(e)
@@ -290,9 +290,9 @@ pub async fn location_by_id<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     id: &str,
 ) -> Result<Option<Location>> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {LOCATION} FROM storage_locations WHERE workspace_id = $1 AND id = $2"
-    ))
+    )))
     .bind(workspace)
     .bind(id)
     .fetch_optional(e)

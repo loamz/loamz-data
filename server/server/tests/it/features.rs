@@ -47,7 +47,7 @@ impl Customer {
     async fn new() -> Self {
         let name = format!("feat_{}", uuid::Uuid::new_v4().simple());
         let mut admin = PgConnection::connect(&dev_url()).await.unwrap();
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
             .execute(&mut admin)
             .await
             .unwrap();
@@ -73,10 +73,11 @@ impl Drop for Customer {
                 .unwrap()
                 .block_on(async {
                     if let Ok(mut admin) = PgConnection::connect(&url).await {
-                        let _ =
-                            sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-                                .execute(&mut admin)
-                                .await;
+                        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+                        )))
+                        .execute(&mut admin)
+                        .await;
                     }
                 });
         })

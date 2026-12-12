@@ -561,17 +561,17 @@ async fn prepare_postgres() -> PostgresTemplate {
             .unwrap();
     if !exists {
         let partial = format!("t_{}", new_id().replace('-', ""));
-        sqlx::query(&format!("CREATE DATABASE {partial}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {partial}")))
             .execute(&mut *conn)
             .await
             .unwrap();
         let made = Db::connect(&template.url(&partial)).await.unwrap();
         made.migrate(&MIGRATIONS).await.unwrap();
         made.pool().close().await;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "ALTER DATABASE {partial} RENAME TO {}",
             template.name
-        ))
+        )))
         .execute(&mut *conn)
         .await
         .unwrap();
@@ -607,10 +607,10 @@ pub async fn fresh_db(postgres: bool) -> Db {
         let template = POSTGRES.get_or_init(prepare_postgres).await;
         let admin = Db::connect(&template.base).await.unwrap();
         let name = format!("t_{}", new_id().replace('-', ""));
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE DATABASE {name} TEMPLATE {}",
             template.name
-        ))
+        )))
         .execute(admin.pool())
         .await
         .unwrap();

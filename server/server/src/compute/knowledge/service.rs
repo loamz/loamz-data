@@ -1631,9 +1631,9 @@ async fn delete_document(
         "kb_graph_edges",
         "kb_state",
     ] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE kb_id = $1 AND source_id = $2 AND path = $3"
-        ))
+        )))
         .bind(kb_id)
         .bind(source_id)
         .bind(path)

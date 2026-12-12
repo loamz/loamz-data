@@ -24,9 +24,9 @@ const COLUMNS: &str =
     "org_id, seq, at_ms, actor, on_behalf_of, action, target, outcome, prev_hash, hash";
 
 pub async fn last<'e, E: Executor<'e, Database = Any>>(e: E, org: &str) -> Result<Option<Entry>> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM audit WHERE org_id = $1 ORDER BY seq DESC LIMIT 1"
-    ))
+    )))
     .bind(org)
     .fetch_optional(e)
     .await?;
@@ -34,9 +34,9 @@ pub async fn last<'e, E: Executor<'e, Database = Any>>(e: E, org: &str) -> Resul
 }
 
 pub async fn insert<'e, E: Executor<'e, Database = Any>>(e: E, x: &Entry) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO audit ({COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"
-    ))
+    )))
     .bind(&x.org)
     .bind(x.seq)
     .bind(x.at_ms)
@@ -59,9 +59,9 @@ pub async fn since<'e, E: Executor<'e, Database = Any>>(
     after: i64,
     limit: i64,
 ) -> Result<Vec<Entry>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM audit WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3"
-    ))
+    )))
     .bind(org)
     .bind(after)
     .bind(limit)
@@ -81,9 +81,9 @@ pub async fn recent<'e, E: Executor<'e, Database = Any>>(
     limit: i64,
 ) -> Result<Vec<Entry>> {
     // `object` is an id (checked by the caller: no LIKE wildcards in it); empty matches every entry.
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM audit WHERE org_id = $1 AND target LIKE $2 ORDER BY seq DESC LIMIT $3"
-    ))
+    )))
     .bind(org)
     .bind(format!("%{}%", object.unwrap_or_default()))
     .bind(limit)

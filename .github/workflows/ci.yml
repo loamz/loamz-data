@@ -102,6 +102,7 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm size
       - name: Install Chromium for browser smoke
         run: pnpm exec playwright install --with-deps chromium
       - name: Run history browser smoke (fixture API)

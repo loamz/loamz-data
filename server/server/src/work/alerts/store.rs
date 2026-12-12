@@ -56,9 +56,9 @@ pub async fn insert<'e, E: Executor<'e, Database = Any>>(e: E, a: &Alert) -> Res
     let notify_str = serde_json::to_string(&a.notify).unwrap_or_default();
     let shared_num = i64::from(a.shared);
 
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO alerts ({COLUMNS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)"
-    ))
+    )))
     .bind(&a.id)
     .bind(&a.org_id)
     .bind(&a.workspace_id)
@@ -88,9 +88,9 @@ pub async fn get<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     id: &str,
 ) -> Result<Option<Alert>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM alerts WHERE workspace_id = $1 AND id = $2"
-    ))
+    )))
     .bind(workspace)
     .bind(id)
     .fetch_optional(e)
@@ -102,10 +102,12 @@ pub async fn get_by_id<'e, E: Executor<'e, Database = Any>>(
     e: E,
     id: &str,
 ) -> Result<Option<Alert>> {
-    let r = sqlx::query(&format!("SELECT {COLUMNS} FROM alerts WHERE id = $1"))
-        .bind(id)
-        .fetch_optional(e)
-        .await?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM alerts WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(e)
+    .await?;
     Ok(r.as_ref().map(parse_alert).transpose()?)
 }
 
@@ -113,9 +115,9 @@ pub async fn list<'e, E: Executor<'e, Database = Any>>(
     e: E,
     workspace: &str,
 ) -> Result<Vec<Alert>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM alerts WHERE workspace_id = $1 ORDER BY updated_ms DESC LIMIT 500"
-    ))
+    )))
     .bind(workspace)
     .fetch_all(e)
     .await?;

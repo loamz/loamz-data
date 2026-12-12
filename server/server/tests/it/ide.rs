@@ -75,7 +75,7 @@ async fn as_editor(
     s.bearer(method, path, token, body).await
 }
 
-async fn count(s: &Server, sql: &str, value: &str) -> i64 {
+async fn count(s: &Server, sql: &'static str, value: &str) -> i64 {
     sqlx::query_scalar(sql)
         .bind(value)
         .fetch_one(s.app.db.pool())
@@ -83,7 +83,7 @@ async fn count(s: &Server, sql: &str, value: &str) -> i64 {
         .unwrap()
 }
 
-async fn run(s: &Server, sql: &str) {
+async fn run(s: &Server, sql: &'static str) {
     sqlx::query(sql).execute(s.app.db.pool()).await.unwrap();
 }
 

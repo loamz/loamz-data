@@ -59,9 +59,9 @@ pub async fn insert_target<'e, E: Executor<'e, Database = Any>>(
     t: &Target,
     secret_hash: &str,
 ) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO compute_targets ({TARGET}, secret_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
-    ))
+    )))
     .bind(&t.id)
     .bind(&t.org_id)
     .bind(&t.workspace_id)
@@ -82,9 +82,9 @@ pub async fn targets_in<'e, E: Executor<'e, Database = Any>>(
     e: E,
     workspace: &str,
 ) -> Result<Vec<Target>> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TARGET} FROM compute_targets WHERE workspace_id = $1 ORDER BY name"
-    ))
+    )))
     .bind(workspace)
     .fetch_all(e)
     .await?;
@@ -99,9 +99,9 @@ pub async fn target_by_id<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     id: &str,
 ) -> Result<Option<Target>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TARGET} FROM compute_targets WHERE workspace_id = $1 AND id = $2"
-    ))
+    )))
     .bind(workspace)
     .bind(id)
     .fetch_optional(e)
@@ -113,9 +113,9 @@ pub async fn target_by_secret<'e, E: Executor<'e, Database = Any>>(
     e: E,
     hash: &str,
 ) -> Result<Option<Target>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TARGET} FROM compute_targets WHERE secret_hash = $1"
-    ))
+    )))
     .bind(hash)
     .fetch_optional(e)
     .await?;
@@ -273,7 +273,7 @@ pub async fn insert_run<'e, E: Executor<'e, Database = Any>>(e: E, r: &Run) -> R
     } else {
         ""
     };
-    sqlx::query(&format!("INSERT INTO runs ({RUN}, result_folder) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO runs ({RUN}, result_folder) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)")))
         .bind(&r.id)
         .bind(&r.org_id)
         .bind(&r.workspace_id)
@@ -306,9 +306,9 @@ pub async fn run_get<'e, E: Executor<'e, Database = Any>>(
     workspace: &str,
     id: &str,
 ) -> Result<Option<Run>> {
-    let r = sqlx::query(&format!(
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {RUN_READ} FROM runs WHERE workspace_id = $1 AND id = $2"
-    ))
+    )))
     .bind(workspace)
     .bind(id)
     .fetch_optional(e)
@@ -317,10 +317,12 @@ pub async fn run_get<'e, E: Executor<'e, Database = Any>>(
 }
 
 pub async fn run_by_id<'e, E: Executor<'e, Database = Any>>(e: E, id: &str) -> Result<Option<Run>> {
-    let r = sqlx::query(&format!("SELECT {RUN_READ} FROM runs WHERE id = $1"))
-        .bind(id)
-        .fetch_optional(e)
-        .await?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {RUN_READ} FROM runs WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(e)
+    .await?;
     Ok(r.as_ref().map(run).transpose()?)
 }
 
@@ -363,7 +365,7 @@ pub async fn runs_list<'e, E: Executor<'e, Database = Any>>(
         number.push(t);
     }
     let _ = write!(sql, " ORDER BY created_ms DESC LIMIT ${}", n + 1);
-    let mut q = sqlx::query(&sql).bind(workspace);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(workspace);
     for t in text {
         q = q.bind(t);
     }
@@ -396,10 +398,12 @@ pub async fn lease_one(
     if taken.rows_affected() != 1 {
         return Ok(None);
     }
-    let r = sqlx::query(&format!("SELECT {RUN_READ} FROM runs WHERE id = $1"))
-        .bind(&id)
-        .fetch_one(&mut *c)
-        .await?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {RUN_READ} FROM runs WHERE id = $1"
+    )))
+    .bind(&id)
+    .fetch_one(&mut *c)
+    .await?;
     Ok(Some(run(&r)?))
 }
 

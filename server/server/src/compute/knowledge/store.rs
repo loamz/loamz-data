@@ -362,7 +362,7 @@ pub async fn chunks<'e, E: Executor<'e, Database = Any>>(
         "SELECT chunk_id, source_id, source_kind, path, section, title, text, tokens, embedding \
          FROM kb_chunks WHERE kb_id = $1 AND source_id IN ({source_placeholders}) LIMIT ${limit_parameter}"
     );
-    let mut query = sqlx::query(&sql).bind(kb_id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(kb_id);
     for source_id in source_ids {
         query = query.bind(source_id);
     }
@@ -411,7 +411,7 @@ pub async fn outline<'e, E: Executor<'e, Database = Any>>(
            AND source_id IN ({source_placeholders}) \
          ORDER BY path, level, title LIMIT ${limit_parameter}"
     );
-    let mut query = sqlx::query(&sql)
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(kb_id)
         .bind(path)
         .bind(format!("{}/%", escape_like(path)));
@@ -487,7 +487,7 @@ pub async fn graph_matches(
     );
     let mut ids = Vec::new();
     for term in terms {
-        let mut query = sqlx::query(&sql).bind(kb_id);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(kb_id);
         for source_id in source_ids {
             query = query.bind(source_id);
         }

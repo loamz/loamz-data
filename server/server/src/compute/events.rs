@@ -130,7 +130,7 @@ async fn feed(
          WHERE workspace_id = $1 AND (created_ms > $2 OR (created_ms = $2 AND id > $3)) AND kind IN ({marks}) \
          ORDER BY created_ms, id LIMIT $4"
     );
-    let mut query = sqlx::query(&sql)
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(workspace)
         .bind(after_ms)
         .bind(&after_id)
