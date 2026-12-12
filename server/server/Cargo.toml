@@ -41,8 +41,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 sqlparser = { version = "0.63.0", features = ["visitor"] }
 apache-avro = "0.20"
-chrono = "0.4"
-cron = "0.15"
+jiff = { version = "1", default-features = false, features = ["std"] }
+croner = { version = "5", default-features = false, features = ["std", "jiff"] }
 arrow-ipc = "60"
 tonic = "0.14"
 prost = "0.14.6"
@@ -61,7 +61,6 @@ base64 = "0.22"
 http-body-util = "0.1"
 aws-lc-rs = "1"
 tower = { version = "0.5", features = ["util"] }
-serde_yaml = "0.9"
 
 [lints]
 workspace = true

@@ -22,8 +22,8 @@ fn rival() -> Who {
 
 /// Every (method, path) of the document that a person's token reaches (the agent and tool doors have their own secrets and tickets).
 fn routes() -> Vec<(String, String)> {
-    let doc: serde_yaml::Value =
-        serde_yaml::from_str(include_str!("../../../../specs/data/v1/openapi.yaml")).unwrap();
+    let doc: yaml_serde::Value =
+        yaml_serde::from_str(include_str!("../../../../specs/data/v1/openapi.yaml")).unwrap();
     let mut out = Vec::new();
     for (path, item) in doc["paths"].as_mapping().unwrap() {
         let path = path.as_str().unwrap();

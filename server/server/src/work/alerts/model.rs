@@ -1,5 +1,10 @@
 //! Alert definitions, conditions, cadences and validation. Pure rules.
 
+use croner::{
+    Cron,
+    parser::{CronParser, Seconds},
+};
+use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const MAX_NAME: usize = 120;
@@ -279,10 +284,17 @@ pub fn cron_expression(expression: &str) -> Result<String, &'static str> {
         7 => parts[..6].join(" "),
         _ => return Err("cron expression must have 5 or 6 fields"),
     };
-    normalized
-        .parse::<cron::Schedule>()
-        .map_err(|_| "cron expression is not valid")?;
+    schedule(&normalized)?;
     Ok(normalized)
+}
+
+/// Six fields, seconds first; days of the week count as in cron everywhere (0 and 7 are Sunday, 1 is Monday).
+fn schedule(expression: &str) -> Result<Cron, &'static str> {
+    CronParser::builder()
+        .seconds(Seconds::Required)
+        .build()
+        .parse(expression)
+        .map_err(|_| "cron expression is not valid")
 }
 
 pub fn next_fire_ms(kind: &str, cadence: &str, after_ms: i64) -> Result<i64, &'static str> {
@@ -300,16 +312,13 @@ pub fn next_fire_ms(kind: &str, cadence: &str, after_ms: i64) -> Result<i64, &'s
         }
         "cron" => {
             let expression = cron_expression(cadence)?;
-            let schedule = expression
-                .parse::<cron::Schedule>()
-                .map_err(|_| "cron expression is not valid")?;
-            let after = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(after_ms)
-                .ok_or("cron start time is out of range")?;
-            schedule
-                .after(&after)
-                .next()
-                .map(|next| next.timestamp_millis())
-                .ok_or("cron has no future firing")
+            let after = Timestamp::from_millisecond(after_ms)
+                .map_err(|_| "cron start time is out of range")?
+                .to_zoned_datetime(TimeZone::UTC);
+            schedule(&expression)?
+                .find_next_occurrence(&after, false)
+                .map(|next| next.timestamp().as_millisecond())
+                .map_err(|_| "cron has no future firing")
         }
         _ => Err("schedule cadence must be cron or interval"),
     }
@@ -463,6 +472,11 @@ mod tests {
     #[test]
     fn cron_uses_utc_and_intervals_coalesce_missed_ticks() {
         assert_eq!(next_fire_ms("cron", "0 9 * * *", 0), Ok(9 * 60 * 60 * 1000));
+        // 1970-01-01 was a Thursday: day 1 is the Monday four days later.
+        assert_eq!(
+            next_fire_ms("cron", "0 9 * * 1", 0),
+            Ok((4 * 24 + 9) * 60 * 60 * 1000)
+        );
         assert_eq!(
             next_after_due("interval", "60", 1_000, 301_000),
             Ok(361_000)

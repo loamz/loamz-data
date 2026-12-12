@@ -48,6 +48,7 @@ cp -p "${CACHED_ROOTFS_TAR}" "${STAGING_DIR}/rootfs.tar.zst"
 # 4. Installer and systemd unit
 cp -p "${ROOT}/deploy/agent/install.sh" "${STAGING_DIR}/install.sh"
 chmod +x "${STAGING_DIR}/install.sh"
+cp -p "${ROOT}"/deploy/agent/nanook*.txt "${STAGING_DIR}/"
 cp -p "${ROOT}/deploy/agent/loamz-agent.service" "${STAGING_DIR}/loamz-agent.service"
 
 # 5. Create bundle archive
