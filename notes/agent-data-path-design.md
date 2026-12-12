@@ -33,7 +33,7 @@ Caps are proposed for this fixture. Delivery includes tool replies plus file byt
 
 <div style="break-after: page"></div>
 
-## First slice for review · Query to /workspace
+## Approved first slice · Query to /workspace
 
 **2 of 2 · Keep the sandbox offline**
 
@@ -42,16 +42,16 @@ Tell the model “Ask for aggregates inline. For plots, group into bins first. F
 ### Delivery
 
 1. Add `query(output="file")` for conversations. The Rust Agents host submits `export:true` as the user with the run’s catalog scope. Data applies grants, filters and masks before Polars executes. Return **only schema, row count and path** such as `/workspace/q7.arrow`. No previews, tokens or signed links in model output, sandbox or logs.
-2. Reuse Data’s Arrow IPC stream. Fetch via the authenticated result-link endpoint, then GET only from the configured store without forwarding credentials or following redirects. Recheck Data run detail immediately before publishing. Pin user, organization, workspace, conversation, agent run and Data run. Audit delivery and denial.
+2. Reuse Data’s Arrow IPC stream. Fetch through the authenticated result endpoint using the Arrow media type. Disable redirects. Recheck Data run detail immediately before publishing. Pin user, organization, workspace, conversation, agent run and Data run. Audit delivery and denial.
 3. Propose **8 MiB per agent run**, shared across parallel calls and retries. Atomically reserve declared file size plus reply before GET. Bound the stream, verify length and Arrow schema, and charge partial transfers. Meter inline answers too. On overflow discard staging and request fewer columns or aggregation. Keep the model receipt under 512 B on these examples. Count storage separately at object egress, including export reads.
-4. Wire a shared root for Data mode. Give the conversation a fresh run-specific interpreter and private `/workspace` directory outside downloadable uploads. Stage outside the mount, then publish atomically under a host-generated name with no symlink traversal or overwrite. Add PyArrow to sandbox/rootfs/requirements.in for stream reads. Fail closed without this mount.
+4. Wire a shared root for Data mode. Switch to a fresh interpreter only after the run receives a file. Mount the private `/workspace` read-only. Ordinary runs retain their conversation variables. The agent is told that file-run variables end with the run. Stage outside the mount, then publish atomically under a host-generated name with no symlink traversal or overwrite. Add PyArrow to sandbox/rootfs/requirements.in for stream reads. Fail closed without this mount.
 
 ### Revocation and cleanup
 
-A file is readable until access to the workspace ends. Recheck every source run before each Python call and before releasing output. Poll during execution. On denial, policy change, failed check, cancellation, conversation deletion, run end or 15-minute expiry, stop the interpreter, discard pending output and delete the entire run directory including copies. Enforce expiry independently in the sandbox and sweep abandoned files on restart. No reuse across runs. Previously released answers cannot be recalled.
+A file is readable until access to the workspace ends. Recheck every source run before each Python call and before releasing output. On denial or failed check, discard pending output, stop the interpreter and delete its workspace. Clean up at run end, including cancellation, and sweep leftovers on restart. Data separately deletes its export on the first sweep more than 24 hours after completion or on cleanup after erasure. Previously released answers remain in the conversation.
 
 ### Proof before expansion
 
-Run Q13 through real Agents, Data and offline Python. Verify one masked, filtered export against governed SQL, receipt keys, both byte caps and no credentials. Race two saves against the remaining budget. Revoke SELECT mid-call and verify 404, stopped interpreter, no output or files. Repeat cleanup after expiry and crash.
+Run Q13 through real Agents, Data and offline Python. Verify one masked, filtered export against governed SQL, receipt keys, both byte caps and no credentials. Race two saves against the remaining budget. Revoke SELECT mid-call and verify 404, stopped interpreter, no output or files. Test restart cleanup and Data export retention separately.
 
 Later, certify exact Q2 bounds and complete Q3 null counts. Defer shared caches and persistent handles until reuse warrants reauthorization costs. A second query language, Flight client or sandbox socket adds no value to this transfer.

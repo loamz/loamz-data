@@ -6193,7 +6193,7 @@ paths:
       tags:
       - compute
       summary: Get a short-lived address for a run's complete Arrow result.
-      description: Requires current run-detail access. The address expires after a short time and is not included in run views.
+      description: "Requires current run-detail access. Send Accept: application/vnd.apache.arrow.stream to download directly. Data removes the export on its first cleanup pass more than 24 hours after completion, or on cleanup after erasure."
       operationId: compute_get_result
       parameters:
       - name: ws
@@ -6209,11 +6209,14 @@ paths:
           type: string
       responses:
         '200':
-          description: The signed address, byte count, format, and expiry time.
+          description: The signed address or complete Arrow stream.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResultLink'
+            application/vnd.apache.arrow.stream:
+              schema:
+                type: string
         '401':
           description: No valid token.
           content:
