@@ -1,0 +1,3 @@
+polars==2.2.0
+polars-nanook==0.14.1
+pyiceberg[pyarrow]==0.12.0

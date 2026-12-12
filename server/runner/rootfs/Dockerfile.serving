@@ -2,7 +2,6 @@
 # mounts it read-only and has no network, so a model's own requirements.txt is never installed: a model that needs more than this
 # fails to load, and says so in its log. Python is the same minor version the models are saved with (see docs/ops/serving-image.md).
 FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
-RUN pip install --no-cache-dir \
-      mlflow-skinny==3.18.0 \
-      scikit-learn==1.9.1 skops==0.16.0 numpy==2.5.4 pandas==3.1.1 scipy==1.18.1 pyarrow==26.0.1 \
- && pip freeze > /opt/versions.txt && rm -rf /root/.cache
+COPY serving.txt /tmp/lock/
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/lock/serving.txt \
+ && pip freeze > /opt/versions.txt && rm -rf /root/.cache /tmp/lock

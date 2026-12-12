@@ -67,9 +67,9 @@ pub fn cost_microusd(model: &str, input_tokens: i64, output_tokens: i64) -> i64 
 }
 
 fn iso_ms(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
+    text.parse::<jiff::Timestamp>()
         .ok()
-        .map(|t| t.timestamp_millis())
+        .map(jiff::Timestamp::as_millisecond)
 }
 
 fn seconds_ms(text: &str) -> i64 {
@@ -269,8 +269,8 @@ pub async fn rollup(
             let mut l: String = r.try_get("l")?;
             if by == "day" {
                 let ms: i64 = l.parse().unwrap_or(0);
-                l = chrono::DateTime::from_timestamp_millis(ms)
-                    .map_or_else(String::new, |t| t.format("%Y-%m-%d").to_string());
+                l = jiff::Timestamp::from_millisecond(ms)
+                    .map_or_else(|_| String::new(), |t| t.strftime("%Y-%m-%d").to_string());
             }
             Ok(Row2 {
                 key: k,

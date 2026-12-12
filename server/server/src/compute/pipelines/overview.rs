@@ -58,9 +58,9 @@ fn http() -> &'static reqwest::Client {
 
 fn parse_ms(s: Option<&str>) -> Option<i64> {
     s.and_then(|t| {
-        chrono::DateTime::parse_from_rfc3339(t)
+        t.parse::<jiff::Timestamp>()
             .ok()
-            .map(|dt| dt.timestamp_millis())
+            .map(jiff::Timestamp::as_millisecond)
     })
 }
 
@@ -251,7 +251,7 @@ async fn list_pipelines(
     let mut recent: HashMap<String, Vec<String>> = HashMap::new();
     // Per pipeline: runs that failed in the last 24 hours, for the summary above the list.
     let mut failed_day: HashMap<String, usize> = HashMap::new();
-    let day_ago_ms = chrono::Utc::now().timestamp_millis() - 24 * 3600 * 1000;
+    let day_ago_ms = jiff::Timestamp::now().as_millisecond() - 24 * 3600 * 1000;
 
     if let Some(airflow_url) = app.airflow_url.as_deref() {
         let base = airflow_url.trim_end_matches('/');

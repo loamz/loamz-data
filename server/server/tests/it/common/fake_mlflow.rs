@@ -341,7 +341,7 @@ fn decide(f: &Shared, parts: &axum::http::request::Parts, bytes: &[u8]) -> Step 
                 ));
             }
             f.calls.push((person.clone(), p.to_owned()));
-            let trace = json!({"trace_id": format!("tr-{n}"), "request_time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true), "execution_duration": "0.5s", "state": "OK",
+            let trace = json!({"trace_id": format!("tr-{n}"), "request_time": jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(), "execution_duration": "0.5s", "state": "OK",
                 "trace_metadata": {"mlflow.auth.username": person, "mlflow.gateway.endpointId": e.0, "mlflow.trace.tokenUsage": "{\"input_tokens\": 1000, \"output_tokens\": 500, \"total_tokens\": 1500}"}});
             f.traces.push((ws.clone(), trace));
             let Some(upstream) = f.upstream.clone() else {

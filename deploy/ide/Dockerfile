@@ -10,11 +10,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf
  && curl -fsSL -o /tmp/rclone.zip https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-linux-amd64.zip \
  && unzip -q -j /tmp/rclone.zip '*/rclone' -d /usr/local/bin && chmod 755 /usr/local/bin/rclone && rm /tmp/rclone.zip
 # The SDK needs Python 3.11 or newer, the base image has 3.10: uv (Apache-2.0/MIT) fetches 3.12 into one virtual environment for everything.
-RUN pip3 install --no-cache-dir uv
+COPY uv.txt requirements.txt /tmp/lock/
+RUN pip3 install --no-cache-dir --require-hashes -r /tmp/lock/uv.txt
 COPY sdk /opt/loamz-sdk
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy
 RUN uv venv --python 3.12 /opt/venv \
- && uv pip install --python /opt/venv/bin/python "/opt/loamz-sdk[notebook,arrow]" ipykernel pandas mlflow-skinny \
+ && uv pip install --python /opt/venv/bin/python --require-hashes -r /tmp/lock/requirements.txt \
+ && uv pip install --python /opt/venv/bin/python --no-deps /opt/loamz-sdk \
  && chmod -R a+rX /opt/python /opt/venv
 # git asks `git-credential-loamz` (the SDK) for the token the person saved in the console.
 RUN git config --system credential.helper loamz

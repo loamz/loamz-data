@@ -290,7 +290,7 @@ jobs:
           python-version: "3.12"
       - name: Install documentation dependencies
         run: |
-          python3 -m pip install -r docs-site/requirements.txt
+          python3 -m pip install --require-hashes -r docs-site/requirements.txt
       - name: Verify OpenAPI documentation coverage
         run: |
           python3 docs-site/check_api.py

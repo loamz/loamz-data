@@ -225,6 +225,7 @@ cp -p "$SOURCE_DIR/runsc" /opt/loamz-agent/bin/
 if [ -f "$SOURCE_DIR/install.sh" ]; then
   cp -p "$SOURCE_DIR/install.sh" /opt/loamz-agent/
   cp -p "$SOURCE_DIR/install.sh" /opt/loamz-agent/bin/
+  cp -p "$SOURCE_DIR"/nanook*.txt /opt/loamz-agent/
 fi
 chmod 755 /opt/loamz-agent/bin/* /opt/loamz-agent/install.sh 2>/dev/null || chmod 755 /opt/loamz-agent/bin/*
 
@@ -281,11 +282,11 @@ if [ -n "$NANOOK_PROVIDER" ]; then
   if command -v apt-get >/dev/null 2>&1 && ! python3 -m venv --help >/dev/null 2>&1; then
     apt-get update -qq && apt-get install -y -qq python3 python3-venv
   fi
-  PACKAGES="polars==2.2.0 polars-nanook==0.14.1 pyiceberg[pyarrow]==0.12.0"
-  if [ "$NANOOK_PROVIDER" = ray ]; then PACKAGES="$PACKAGES polars-nanook-ray==0.3.0"; fi
+  # Installed from a lock with every checksum, shipped beside this script.
+  LOCK=nanook.txt
+  if [ "$NANOOK_PROVIDER" = ray ]; then LOCK=nanook-ray.txt; fi
   python3 -m venv /opt/loamz-agent/nanook
-  # shellcheck disable=SC2086
-  /opt/loamz-agent/nanook/bin/pip install --quiet $PACKAGES
+  /opt/loamz-agent/nanook/bin/pip install --quiet --require-hashes -r "$SOURCE_DIR/$LOCK"
   {
     echo "LOAMZ_NANOOK_PROVIDER=${NANOOK_PROVIDER}"
     echo "LOAMZ_NANOOK_PYTHON=/opt/loamz-agent/nanook/bin/python"

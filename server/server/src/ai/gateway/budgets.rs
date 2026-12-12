@@ -2,7 +2,7 @@
 //! budgets have only the whole install or one workspace as scope and only its global admin may write them, so the budgets people set live here and
 //! are checked here, before a call is forwarded. Spend is what the rollup has counted (`usage`), so it can lag by about half a minute.
 
-use chrono::{Datelike, Duration, TimeZone, Utc};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use sqlx::Row;
 
 use crate::{
@@ -28,35 +28,26 @@ pub struct Budget {
 /// Start of the window containing `now_ms` and the start of the next one, in milliseconds. Pure.
 #[must_use]
 pub fn window(period: &str, now_ms: i64) -> (i64, i64) {
-    let now = Utc
-        .timestamp_millis_opt(now_ms)
-        .single()
-        .unwrap_or_else(Utc::now);
-    let midnight = now.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
+    let today = Timestamp::from_millisecond(now_ms)
+        .unwrap_or_else(|_| Timestamp::now())
+        .to_zoned_datetime(TimeZone::UTC)
+        .date();
     let start = match period {
-        "week" => midnight - Duration::days(i64::from(now.weekday().num_days_from_monday())),
-        "month" => midnight.with_day(1).unwrap_or(midnight),
-        _ => midnight,
+        "week" => today.saturating_sub(i64::from(today.weekday().to_monday_zero_offset()).days()),
+        "month" => today.first_of_month(),
+        _ => today,
     };
     let end = match period {
-        "week" => start + Duration::days(7),
-        "month" => {
-            let (y, m) = if start.month() == 12 {
-                (start.year() + 1, 1)
-            } else {
-                (start.year(), start.month() + 1)
-            };
-            start
-                .with_year(y)
-                .and_then(|d| d.with_month(m))
-                .unwrap_or(start + Duration::days(31))
-        }
-        _ => start + Duration::days(1),
+        "week" => start.saturating_add(7.days()),
+        "month" => start.saturating_add(1.month()),
+        _ => start.saturating_add(1.day()),
     };
-    (
-        start.and_utc().timestamp_millis(),
-        end.and_utc().timestamp_millis(),
-    )
+    (midnight_ms(start), midnight_ms(end))
+}
+
+fn midnight_ms(date: Date) -> i64 {
+    date.to_zoned_datetime(TimeZone::UTC)
+        .map_or(0, |midnight| midnight.timestamp().as_millisecond())
 }
 
 pub async fn list(app: &App, ws: &str) -> Result<Vec<Budget>> {
@@ -210,34 +201,19 @@ mod tests {
         assert_eq!(day % 86_400_000, 0);
         let (week, wnext) = window("week", NOV_15_2026_1452);
         assert_eq!(wnext - week, 7 * 86_400_000);
-        assert_eq!(
-            Utc.timestamp_millis_opt(week)
+        let utc = |ms| {
+            Timestamp::from_millisecond(ms)
                 .unwrap()
-                .weekday()
-                .num_days_from_monday(),
-            0
-        );
+                .to_zoned_datetime(TimeZone::UTC)
+                .date()
+        };
+        assert_eq!(utc(week).weekday().to_monday_zero_offset(), 0);
         let (month, mnext) = window("month", NOV_15_2026_1452);
-        assert_eq!(Utc.timestamp_millis_opt(month).unwrap().day(), 1);
-        assert_eq!(
-            Utc.timestamp_millis_opt(mnext)
-                .unwrap()
-                .format("%Y-%m-%d")
-                .to_string(),
-            "2026-12-01"
-        );
+        assert_eq!(utc(month).day(), 1);
+        assert_eq!(utc(mnext).to_string(), "2026-12-01");
         // December rolls over to the next year.
-        let december = Utc
-            .with_ymd_and_hms(2026, 12, 15, 10, 0, 0)
-            .unwrap()
-            .timestamp_millis();
-        let (_, dec_next) = window("month", december);
-        assert_eq!(
-            Utc.timestamp_millis_opt(dec_next)
-                .unwrap()
-                .format("%Y-%m-%d")
-                .to_string(),
-            "2027-01-01"
-        );
+        let december: Timestamp = "2026-12-15T10:00:00Z".parse().unwrap();
+        let (_, dec_next) = window("month", december.as_millisecond());
+        assert_eq!(utc(dec_next).to_string(), "2027-01-01");
     }
 }

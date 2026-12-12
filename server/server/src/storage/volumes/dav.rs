@@ -92,9 +92,9 @@ fn escape_xml(s: &str) -> String {
 }
 
 fn http_date(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
+    jiff::Timestamp::from_millisecond(ms)
         .unwrap_or_default()
-        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .strftime("%a, %d %b %Y %H:%M:%S GMT")
         .to_string()
 }
 
