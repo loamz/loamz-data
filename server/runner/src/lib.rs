@@ -24,4 +24,5 @@ pub mod nanook;
 pub mod pool;
 pub mod serve;
 pub mod spec;
+pub mod tls;
 pub mod work;

@@ -75,8 +75,16 @@ pub type Reading = BoxStream<'static, std::io::Result<Bytes>>;
 /// Install the ring provider if the host has not selected a TLS provider already.
 pub fn install_tls_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = tls_provider().install_default();
     }
+}
+
+/// The `ring` provider. rustls marks it deprecated because it has no post-quantum key exchange; it is the one provider built
+/// here (no C toolchain), and Data's connections are to services inside the cell.
+#[must_use]
+#[allow(deprecated)]
+pub fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 impl Store {

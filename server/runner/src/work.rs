@@ -366,9 +366,7 @@ async fn commit_outputs(lease: &Lease, workspace: &Path, mut report: Report) -> 
 pub async fn upload_result(storage: &Value, file: &Path) -> Result<(), String> {
     use object_store::{aws::AmazonS3Builder, buffered::BufWriter, path::Path as Key};
     use tokio::io::AsyncWriteExt;
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
+    crate::tls::install();
     let text = |root: &Value, k: &str| {
         root[k]
             .as_str()
@@ -407,9 +405,7 @@ pub async fn upload_result(storage: &Value, file: &Path) -> Result<(), String> {
 async fn fetch_table(storage: &Value, id: &str, folder: &Path) -> Result<(), String> {
     use futures::StreamExt;
     use object_store::{ObjectStoreExt, aws::AmazonS3Builder, path::Path as Key};
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
+    crate::tls::install();
     let text = |k: &str| {
         storage[k]
             .as_str()

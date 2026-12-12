@@ -262,9 +262,7 @@ pub async fn commit(grant: &Value, out: &Path) -> Outcome {
     if files.is_empty() {
         return outcome;
     }
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
+    crate::tls::install();
     let built = object_store::aws::AmazonS3Builder::new()
         .with_endpoint(&endpoint)
         .with_allow_http(endpoint.starts_with("http://"))
