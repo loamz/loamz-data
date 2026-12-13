@@ -1,4 +1,4 @@
-import { BookOpen, Bot, CircleCheck, GraduationCap, History, PanelLeft, Settings, Waypoints, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpen, Bot, CircleCheck, GraduationCap, History, PanelLeft, Settings, Plug, Waypoints, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Button, SidebarItem, cn } from "@/design";
 import { Collapsed } from "@/design/layout/Workbench";
@@ -11,7 +11,7 @@ const GROUPS: { label: string; entries: Entry[] }[] = [
     label: "BUILD",
     entries: [
       { label: "Agents", icon: Bot, place: "/agents" },
-      { label: "Tools", icon: Wrench, place: "/connections" },
+      { label: "Connections", icon: Plug, place: "/connections" },
       { label: "Skills", icon: GraduationCap, place: "/skills" },
       { label: "Knowledge", icon: BookOpen, place: "/knowledge" },
       { label: "Workflows", icon: Waypoints, place: "/workflows" },
