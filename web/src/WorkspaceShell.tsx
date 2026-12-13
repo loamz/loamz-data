@@ -27,15 +27,15 @@ import { Button, MenuItem, PageEmpty, Page, Sidebar, SidebarGroup, SidebarItem, 
 import * as api from "./api";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
-import { useLoad, usePath } from "./hooks";
+import { useLoad, useAddress } from "./hooks";
 import { Mark } from "./Mark";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { mayOpen, startOf } from "./roles";
 import { go, hrefOf, navigate, parseRoute, type Route } from "./route";
 import { Catalog } from "./screens/Catalog";
 import { JobRuns } from "./screens/JobRuns";
-import { AgentsArea, inAgents } from "./components/AgentsArea";
-import { AgentFrame, agentConsolePath, agentsConsoleUrl } from "./components/AgentFrame";
+import { AgentsArea, isChat } from "./components/AgentsArea";
+import { AgentFrame, agentsConsoleUrl } from "./components/AgentFrame";
 import { Run } from "./screens/Run";
 import { Settings } from "./screens/Settings";
 import { Workspace } from "./screens/Workspace";
@@ -103,9 +103,9 @@ function SidebarHeader({ collapsed, toggle }: { collapsed: boolean; toggle: () =
 
 /** Places of Agents get its second sidebar beside them; everything else is the page alone. */
 function Framed({ ws, route, children }: { ws: string; route: Route; children: ReactNode }) {
-  if (!inAgents(route)) return <>{children}</>;
+  if (route.screen !== "agents") return <>{children}</>;
   return (
-    <AgentsArea ws={ws} route={route}>
+    <AgentsArea ws={ws} place={route.place}>
       {children}
     </AgentsArea>
   );
@@ -116,7 +116,7 @@ function Framed({ ws, route, children }: { ws: string; route: Route; children: R
  * account console. Signing out is the only way to leave (the switcher on a page jumps to another workspace's own site).
  */
 export function WorkspaceShell({ ws }: { ws: string }) {
-  const route = parseRoute(usePath(), "workspace", ws);
+  const route = parseRoute(useAddress(), "workspace", ws);
   const who = useLoad(api.me, "me");
   const me = who.data;
   const mine = me?.workspaces.find((w) => w.id === ws);
@@ -148,9 +148,9 @@ export function WorkspaceShell({ ws }: { ws: string }) {
 
     // Models (experiments, serving, features, LLM endpoints) and Agents (agents, knowledge): core ML apart from the wiring around it
     // The Agents app's chat, framed with its own sidebar; there only when its address is configured.
-    { to: { screen: "agents", ws, id: null, view: "chat" }, label: "Chat", icon: MessageSquare, active: route.screen === "agents" && route.view === "chat", show: !!agentsConsoleUrl, group: "agents" },
-    // Our own screens, with a second sidebar: agents, tools, knowledge, workflows, runs and approvals.
-    { to: { screen: "agents", ws, id: null }, label: "Agents", icon: BrainCircuit, active: inAgents(route), show: true, group: "agents" },
+    { to: { screen: "agents", ws, place: "/chat" }, label: "Chat", icon: MessageSquare, active: route.screen === "agents" && isChat(route.place), show: !!agentsConsoleUrl, group: "agents" },
+    // The rest of the Agents app, with a second sidebar of ours: agents, tools, knowledge, workflows, runs and approvals.
+    { to: { screen: "agents", ws, place: "/agents" }, label: "Agents", icon: BrainCircuit, active: route.screen === "agents" && !isChat(route.place), show: true, group: "agents" },
     { to: { screen: "mlflow-view", ws, to: "", genai: true }, label: "MLflow GenAI", icon: Activity, active: ["prompts", "mlflow-prompt", "gateway"].includes(route.screen) || (route.screen === "mlflow-view" && !!route.genai), show: true, group: "agents" },
     // MLflow's own screens, twice: model training here under Models, GenAI (traces, evaluation, prompts, playground) under Agents.
     { to: { screen: "mlflow-view", ws, to: "" }, label: "MLflow", icon: FlaskConical, active: ["experiments", "models", "mlflow-experiment", "mlflow-model"].includes(route.screen) || (route.screen === "mlflow-view" && !route.genai), show: true, group: "ai" },
@@ -224,13 +224,7 @@ export function WorkspaceShell({ ws }: { ws: string }) {
               {route.screen === "files" && <Workspace ws={ws} me={me} />}
               {route.screen === "catalog" && <Catalog ws={ws} id={route.id} me={me} />}
               <Suspense fallback={null}>
-                {(route.screen === "agents" || route.screen === "knowledge" || route.screen === "workflows") && (
-                  <AgentFrame
-                    ws={ws}
-                    path={agentConsolePath(route)}
-                    title={route.screen === "knowledge" ? "Knowledge" : route.screen === "workflows" ? "Workflows" : "Agents"}
-                  />
-                )}
+                {route.screen === "agents" && <AgentFrame ws={ws} place={route.place} />}
                 {route.screen === "serving" && <Serving ws={ws} id={route.id} me={me} />}
                 {route.screen === "features" && <Features ws={ws} id={route.id} />}
                 {route.screen === "gateway" && <Gateway ws={ws} admin={!!mine?.admin} />}

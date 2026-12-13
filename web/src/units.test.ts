@@ -84,7 +84,7 @@ describe("routes", () => {
     expect(parseRoute(`/catalog/${id}`, "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id });
     expect(parseRoute("/catalog/<script>", "workspace", WS)).toEqual({ screen: "catalog", ws: WS, id: null });
     expect(parseRoute("/pipelines", "workspace", WS)).toEqual({ screen: "pipelines", ws: WS });
-    expect(parseRoute("/ai/tools", "workspace", WS)).toEqual({ screen: "agents", ws: WS, id: null, view: "tools" });
+    expect(parseRoute("/ai/connections", "workspace", WS)).toEqual({ screen: "agents", ws: WS, place: "/connections" });
     expect(parseRoute("/ai/mlflow/experiments", "workspace", WS)).toEqual({ screen: "mlflow-view", ws: WS, to: "experiments", genai: true });
     expect(parseRoute("/settings", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" });
     expect(parseRoute("/settings/catalogs", "workspace", WS)).toEqual({ screen: "settings", ws: WS, tab: "members" }); // no such tab any more
