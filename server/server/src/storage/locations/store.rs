@@ -169,22 +169,45 @@ pub async fn location_name_taken<'e, E: Executor<'e, Database = Any>>(
     )
 }
 
-/// The prefixes already taken in one bucket of one store (across every workspace of the installation: the bytes are shared).
-pub async fn prefixes_in_bucket<'e, E: Executor<'e, Database = Any>>(
+/// A path that is taken in a bucket.
+pub struct Taken {
+    pub workspace: String,
+    pub endpoint: String,
+    pub prefix: String,
+}
+
+/// What is already taken in buckets of this name (across every workspace of the installation: the bytes are shared).
+pub async fn locations_in_bucket<'e, E: Executor<'e, Database = Any>>(
     e: E,
-    endpoint: &str,
     bucket: &str,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<Taken>> {
     let rows = sqlx::query(
-        "SELECT l.workspace_id, l.prefix FROM storage_locations l JOIN storage_credentials c ON c.id = l.credential_id \
-         WHERE c.endpoint = $1 AND l.bucket = $2",
+        "SELECT l.workspace_id, c.endpoint, l.prefix FROM storage_locations l JOIN storage_credentials c ON c.id = l.credential_id \
+         WHERE l.bucket = $1",
     )
-    .bind(endpoint)
     .bind(bucket)
     .fetch_all(e)
     .await?;
     rows.iter()
-        .map(|r| Ok((r.try_get("workspace_id")?, r.try_get("prefix")?)))
+        .map(|r| {
+            Ok(Taken {
+                workspace: r.try_get("workspace_id")?,
+                endpoint: r.try_get("endpoint")?,
+                prefix: r.try_get("prefix")?,
+            })
+        })
+        .collect()
+}
+
+/// The endpoint and bucket of every location.
+pub async fn buckets<'e, E: Executor<'e, Database = Any>>(e: E) -> Result<Vec<(String, String)>> {
+    let rows = sqlx::query(
+        "SELECT c.endpoint, l.bucket FROM storage_locations l JOIN storage_credentials c ON c.id = l.credential_id",
+    )
+    .fetch_all(e)
+    .await?;
+    rows.iter()
+        .map(|r| Ok((r.try_get("endpoint")?, r.try_get("bucket")?)))
         .collect()
 }
 
@@ -212,22 +235,6 @@ pub async fn delete_location(
             .execute(&mut *c)
             .await?
             .rows_affected(),
-    )
-}
-
-/// Whether `id` is some workspace other than `except`: its folder in the server's own bucket is that workspace's default storage.
-pub async fn other_workspace<'e, E: Executor<'e, Database = Any>>(
-    e: E,
-    id: &str,
-    except: &str,
-) -> Result<bool> {
-    Ok(
-        sqlx::query("SELECT id FROM workspaces WHERE id = $1 AND id <> $2")
-            .bind(id)
-            .bind(except)
-            .fetch_optional(e)
-            .await?
-            .is_some(),
     )
 }
 

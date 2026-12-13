@@ -71,15 +71,25 @@ pub(super) async fn authorize_credential(
         .map(|_| ())
 }
 
-/// Whether a credential and bucket are the ones this server itself writes to. A folder store (tests only) accepts any.
-fn is_own_store(app: &App, endpoint: &str, bucket: &str) -> bool {
-    app.places
-        .own()
-        .bucket_place()
-        .is_none_or(|(own_endpoint, own_bucket)| {
-            own_endpoint.trim_end_matches('/') == endpoint.trim_end_matches('/')
-                && own_bucket == bucket
-        })
+/// Whether a bucket is the one this server keeps its own data in.
+fn is_own_bucket(app: &App, endpoint: &str, bucket: &str) -> bool {
+    let own = app.places.own().bucket_place();
+    own.is_some_and(|(own_endpoint, own_bucket)| {
+        own_bucket == bucket && same_store(own_endpoint, endpoint)
+    })
+}
+
+/// How many locations are in the installation's own bucket. New ones are refused; these were made before that and keep working until
+/// they are moved (`docs/design/storage.md`).
+///
+/// # Errors
+/// The database is not available.
+pub async fn in_own_bucket(app: &App) -> Result<usize> {
+    let all = store::buckets(app.db.pool()).await?;
+    Ok(all
+        .iter()
+        .filter(|(endpoint, bucket)| is_own_bucket(app, endpoint, bucket))
+        .count())
 }
 
 /// What a person gives to make a credential. The secret is never formatted or returned.
@@ -547,25 +557,12 @@ pub async fn create_location(
         created_by: format!("user:{}", identity.subject),
         created_ms: now_ms(),
     };
-    // The server's own bucket also holds every workspace's default storage, one folder per workspace id: a location may not take
-    // the whole bucket, or sit in or over someone else's.
-    if app.places.own().bucket_place().is_some()
-        && is_own_store(app, &credential.endpoint, &l.bucket)
-        && (l.prefix.is_empty()
-            || store::other_workspace(
-                app.db.pool(),
-                l.prefix.split('/').next().unwrap_or_default(),
-                workspace,
-            )
-            .await?)
-    {
-        return Err(if l.prefix.is_empty() {
-            Error::Invalid(
-                "this installation's own bucket is shared: give the location a folder".into(),
-            )
-        } else {
-            Error::NotFound("not found".into())
-        });
+    // The installation keeps every workspace's default storage there. One way leads to it: a catalog without a location.
+    if is_own_bucket(app, &credential.endpoint, &l.bucket) {
+        return Err(Error::Invalid(
+            "this is the installation's own bucket: a catalog made without a location is kept there already. Give a bucket of your own"
+                .into(),
+        ));
     }
     let mut uow = Uow::begin(app).await?;
     if store::get_credential(&mut *uow.tx, workspace, &l.credential_id)
@@ -578,9 +575,11 @@ pub async fn create_location(
     if store::location_name_taken(&mut *uow.tx, workspace, &l.name).await? {
         return Err(Error::Conflict(format!("{} already exists here", l.name)));
     }
-    let taken = store::prefixes_in_bucket(&mut *uow.tx, &credential.endpoint, &l.bucket).await?;
-    if let Some((owner, _)) = taken.iter().find(|(_, prefix)| overlaps(prefix, &l.prefix)) {
-        return Err(if owner == workspace {
+    let taken = store::locations_in_bucket(&mut *uow.tx, &l.bucket).await?;
+    if let Some(other) = taken.iter().find(|other| {
+        same_store(&other.endpoint, &credential.endpoint) && overlaps(&other.prefix, &l.prefix)
+    }) {
+        return Err(if other.workspace == workspace {
             Error::Conflict("this overlaps another location: locations never share a path".into())
         } else {
             Error::NotFound("not found".into())
@@ -695,5 +694,46 @@ mod custody_identity_tests {
             writes: vec![],
         });
         assert!(!is_direct_person(&identity));
+    }
+}
+
+/// Whether two endpoints are the same store: the same host and port, however they are written.
+fn same_store(a: &str, b: &str) -> bool {
+    let at = |endpoint: &str| {
+        let url = reqwest::Url::parse(endpoint).ok()?;
+        let host = url.host_str()?.trim_end_matches('.').to_owned();
+        let this_machine = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+        let host = if this_machine {
+            "localhost".into()
+        } else {
+            host
+        };
+        Some((host, url.port_or_known_default()))
+    };
+    match (at(a), at(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.trim_end_matches('/') == b.trim_end_matches('/'),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_store;
+
+    #[test]
+    fn a_store_is_the_same_however_its_address_is_written() {
+        for (a, b) in [
+            ("https://a.example.com", "https://A.example.com:443/"),
+            ("http://localhost:9000", "http://127.0.0.1:9000"),
+            ("https://a.example.com.", "https://a.example.com"),
+        ] {
+            assert!(same_store(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("https://a.example.com", "https://b.example.com"),
+            ("http://localhost:9000", "http://localhost:9001"),
+        ] {
+            assert!(!same_store(a, b), "{a} {b}");
+        }
     }
 }

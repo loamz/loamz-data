@@ -69,6 +69,15 @@ async fn run(command: &str) -> Result<(), String> {
     loamz_data_server::ai::gateway::call::attach(&mut app);
     loamz_data_server::storage::locations::service::attach(&app);
     let app = shared(app);
+    let old = loamz_data_server::storage::locations::service::in_own_bucket(&app)
+        .await
+        .map_err(|e| e.to_string())?;
+    if old > 0 {
+        tracing::warn!(
+            locations = old,
+            "storage locations are in this installation's own bucket; they keep working, see docs/design/storage.md for moving them"
+        );
+    }
     app.verifier
         .refresh()
         .await

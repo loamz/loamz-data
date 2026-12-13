@@ -1540,7 +1540,7 @@ Its token is in the answer, once. It starts with `lsp_`, is sent as a bearer tok
   - `classification` (`any`):
   - `placement` (`any`):
   - `consistency` (`any`): A volume can only promise snapshot.
-  - `location` (`string`): A catalog only. The name of one of the workspace's storage locations (in the installation's own bucket) to keep its data in. Leave empty for the workspace's default storage. Workspace admins only.
+  - `location` (`string`): A catalog only. The name of one of the workspace's storage locations to keep its data in. Leave empty for the workspace's default storage. Workspace admins only.
 
 ### Responses
 

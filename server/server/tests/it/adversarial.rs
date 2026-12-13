@@ -816,3 +816,64 @@ async fn overlapping_locations_are_hidden_and_not_created(s: Server) {
     assert_eq!(items[0]["name"], "sibling");
 }
 both!(overlapping_locations_are_hidden_and_not_created);
+
+async fn the_installations_own_bucket_is_not_a_location(postgres: bool) {
+    let s = common::server_on_bucket(
+        fresh_db(postgres).await,
+        "http://localhost:9000",
+        "loamz-data",
+    )
+    .await;
+    let ws = s.acme().await;
+    // The same store, written in another way.
+    let own = credential(&s, &ws, &ana(), "own").await;
+    for prefix in ["", "a-folder", ws.as_str()] {
+        let refused = location(&s, &ws, &ana(), "own", &own, prefix).await;
+        assert_eq!(refused.status, 400, "{prefix:?}: {}", refused.text());
+        assert!(refused.text().contains("installation's own bucket"));
+    }
+    // One that was made before this was refused is found, is still listed, and can be deleted.
+    sqlx::query(
+            "INSERT INTO storage_locations (id,org_id,workspace_id,name,credential_id,bucket,prefix,created_by,created_ms) \
+             SELECT 'old', org_id, workspace_id, 'old', id, 'loamz-data', 'old', created_by, 1 FROM storage_credentials WHERE id = $1",
+        )
+        .bind(&own)
+        .execute(s.app.db.pool())
+        .await
+        .unwrap();
+    let old = loamz_data_server::storage::locations::service::in_own_bucket(&s.app);
+    assert_eq!(old.await.unwrap(), 1);
+    let listed = format!("/api/v1/workspaces/{ws}/storage/locations");
+    assert_eq!(
+        s.get(&listed, &ana()).await.json()["items"][0]["name"],
+        "old"
+    );
+    // A new catalog without a location is kept in the installation's own bucket, under the workspace.
+    let catalog = s
+        .post(
+            &format!("/api/v1/workspaces/{ws}/securables"),
+            &ana(),
+            json!({"kind": "catalog", "name": "managed"}),
+        )
+        .await;
+    assert_eq!(catalog.status, 201, "{}", catalog.text());
+    let id = catalog.json()["id"].as_str().unwrap().to_owned();
+    let folder: String = sqlx::query_scalar("SELECT folder FROM securables WHERE id = $1")
+        .bind(&id)
+        .fetch_one(s.app.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(folder, format!("{ws}/{id}"));
+    assert_eq!(s.delete(&format!("{listed}/old"), &ana()).await.status, 204);
+}
+
+#[tokio::test]
+async fn the_installations_own_bucket_is_not_a_location_sqlite() {
+    the_installations_own_bucket_is_not_a_location(false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs LOAMZ_TEST_POSTGRES_URL"]
+async fn the_installations_own_bucket_is_not_a_location_postgres() {
+    the_installations_own_bucket_is_not_a_location(true).await;
+}

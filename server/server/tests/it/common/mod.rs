@@ -664,7 +664,10 @@ pub async fn server_with_rate_limit(db: Db, per_minute: u32, burst: u32) -> Serv
 /// A server whose directory of people is not connected.
 /// A server that asks this issuer for storage credentials.
 pub async fn server_with_issuer(db: Db, issuer: Arc<dyn loamz_lake::grants::Issuer>) -> Server {
-    build_with(db, 1024 * 1024, 32, true, Some(issuer), None).await
+    let dir = std::env::temp_dir().join(format!("loamz-data-stores-{}", new_id()));
+    let own = loamz_lake::objects::Store::folder(dir);
+    let places = loamz_data_server::kernel::places::Places::new(own, Some(issuer));
+    build_with(db, 1024 * 1024, 32, true, Some(places), None).await
 }
 
 /// A server whose AI gateway talks to the `MLflow` at this address.
@@ -710,6 +713,38 @@ pub async fn server_with_airflow(db: Db, url: String, key: &str) -> Server {
     .await
 }
 
+/// A bucket of the local `RustFS` development service. Nothing connects to it until something is read or written.
+pub fn rustfs_bucket(endpoint: &str, name: &str) -> loamz_lake::objects::Store {
+    loamz_lake::objects::Store::bucket(&loamz_lake::objects::Bucket {
+        endpoint: endpoint.into(),
+        name: name.into(),
+        key_id: "loamz-dev".into(),
+        secret: "loamz-dev-only".into(),
+    })
+    .unwrap()
+}
+
+/// A server that keeps its own data in this bucket.
+pub async fn server_on_bucket(db: Db, endpoint: &str, name: &str) -> Server {
+    let own = rustfs_bucket(endpoint, name);
+    let rate = TestRateLimit {
+        per_minute: 60_000,
+        burst: 1_000,
+    };
+    build_with_rate_limit(
+        db,
+        1024 * 1024,
+        32,
+        true,
+        Some(loamz_data_server::kernel::places::Places::new(own, None)),
+        None,
+        None,
+        None,
+        rate,
+    )
+    .await
+}
+
 pub async fn server_without_directory(db: Db) -> Server {
     build(db, 1024 * 1024, 32, false).await
 }
@@ -723,7 +758,7 @@ async fn build_with(
     max_upload: u64,
     max_active_runs: i64,
     directory: bool,
-    issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
+    places: Option<loamz_data_server::kernel::places::Places>,
     mlflow_url: Option<String>,
 ) -> Server {
     build_with_rate_limit(
@@ -731,7 +766,7 @@ async fn build_with(
         max_upload,
         max_active_runs,
         directory,
-        issuer,
+        places,
         mlflow_url,
         None,
         None,
@@ -749,7 +784,7 @@ async fn build_with_rate_limit(
     max_upload: u64,
     max_active_runs: i64,
     directory: bool,
-    issuer: Option<Arc<dyn loamz_lake::grants::Issuer>>,
+    places: Option<loamz_data_server::kernel::places::Places>,
     mlflow_url: Option<String>,
     mlflow_door_key: Option<String>,
     airflow: Option<(String, String)>,
@@ -811,11 +846,8 @@ async fn build_with_rate_limit(
     let vault = Arc::new(FakeVault::default());
     app.vault = Some(vault.clone());
     loamz_data_server::ai::gateway::call::attach(&mut app);
-    if issuer.is_some() {
-        app.places = loamz_data_server::kernel::places::Places::new(
-            loamz_lake::objects::Store::folder(dir.clone()),
-            issuer,
-        );
+    if let Some(places) = places {
+        app.places = places;
     }
     loamz_data_server::storage::locations::service::attach(&app);
     app.metrics_token = Some("m".repeat(40));
