@@ -27,15 +27,17 @@ export function useLoad<T>(fn: () => Promise<T>, key: string): Loaded<T> {
   return { ...state, reload };
 }
 
-/** The address path, kept up to date as the person moves around. */
-export function usePath(): string {
-  const [path, setPath] = useState(location.pathname);
+const currentAddress = () => location.pathname + location.search;
+
+/** The address within this site, kept up to date as the person moves around. */
+export function useAddress(): string {
+  const [address, setAddress] = useState(currentAddress);
   useEffect(() => {
-    const on = () => setPath(location.pathname);
+    const on = () => setAddress(currentAddress());
     addEventListener("popstate", on);
     return () => removeEventListener("popstate", on);
   }, []);
-  return path;
+  return address;
 }
 
 /** Whether the screen is at least `px` wide (the list and the detail sit side by side from 768). */

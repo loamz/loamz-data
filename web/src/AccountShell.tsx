@@ -2,7 +2,7 @@ import { Building2, House, type LucideIcon } from "lucide-react";
 import { Button, MenuItem, Tooltip, cn } from "@/design";
 import * as api from "./api";
 import { Link, ThemeButton, UserMenu } from "./components/RailParts";
-import { useLoad, usePath } from "./hooks";
+import { useLoad, useAddress } from "./hooks";
 import { Mark } from "./Mark";
 import { go, parseRoute, type Route } from "./route";
 import { Account } from "./screens/Account";
@@ -10,7 +10,7 @@ import { Home } from "./screens/Home";
 
 /** The account site: Home (your workspaces and organizations) and the account console. Choosing a workspace leaves for that workspace's own site. */
 export function AccountShell() {
-  const route = parseRoute(usePath(), "account");
+  const route = parseRoute(useAddress(), "account");
   const who = useLoad(api.me, "me");
   const me = who.data;
   const anAdmin = me?.orgs.find((o) => o.account_admin && o.kind === "org");

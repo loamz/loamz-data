@@ -5,6 +5,8 @@
 //   workspace site  /                        the workspace's overview: what you can do in it
 //                   /catalog[/<id>]          its Catalog Explorer
 //                   /dashboards[/<to>]       Superset dashboards and SQL Lab
+//                   /ai/<place>              the Agents console, at that place of its own: /ai/chat, /ai/agents?id=<id>, /ai/workflows
+//                   /ai/mlflow[/<to>]        MLflow's screens for GenAI
 //                   /runs/<id>               one run: how it went and what it printed
 //                   /compute                 the compute work runs on
 //                   /settings[/<tab>]        its members, service principals, storage and entitlements (tabs: members, principals, storage, entitlements, workspace)
@@ -12,14 +14,13 @@
 import type { MouseEvent } from "react";
 
 export type SettingsTab = "members" | "principals" | "secrets" | "connections" | "storage" | "entitlements" | "workspace";
-export type WorkflowTab = "steps" | "runs" | "versions" | "triggers" | "approvals";
 export type AccountTab = "workspaces" | "people" | "admins" | "activity" | "erase";
 
 /** The place in MLflow's frame that means "its Playground, in the experiment you used last" (MLflow's Playground belongs to an experiment). */
 export const PLAYGROUND = "playground";
 
 export type Route =
-  | { screen: "agents"; ws: string; id: string | null; view?: "chat" | "tools" | "runs" | "settings" | "skills" }
+  | { screen: "agents"; ws: string; place: string }
   | { screen: "home" }
   | { screen: "files"; ws: string }
   | { screen: "runs"; ws: string }
@@ -30,8 +31,6 @@ export type Route =
   | { screen: "prompts"; ws: string }
   | { screen: "serving"; ws: string; id: string | null }
   | { screen: "features"; ws: string; id: string | null }
-  | { screen: "knowledge"; ws: string; id: string | null }
-  | { screen: "workflows"; ws: string; id: string | null; tab: WorkflowTab; run: string | null }
   | { screen: "compute"; ws: string }
   | { screen: "catalog"; ws: string; id: string | null }
   | { screen: "mlflow-experiment"; ws: string; id: string }
@@ -51,14 +50,17 @@ const SETTINGS_TABS: SettingsTab[] = ["members", "principals", "secrets", "conne
 const TABS: AccountTab[] = ["workspaces", "people", "admins", "activity", "erase"];
 const WS = /^[0-9a-f-]{8,64}$/;
 
-export function parseRoute(path: string, kind: "account" | "workspace", ws = ""): Route {
+/** What follows `/ai` is an address within the Agents console, kept as it is. */
+const AGENTS = /^\/ai(\/[^/?].*)$/;
+
+export function parseRoute(address: string, kind: "account" | "workspace", ws = ""): Route {
+  const [path = ""] = address.split("?", 1);
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   if (kind === "workspace") {
     // MLflow's own screens, framed: the second part is where in MLflow (`experiments/3/runs/abc`), written as one part.
-    if (parts[0] === "ai" && parts[1] === "agents") return { screen: "agents", ws, id: parts[2] ?? null };
-    if (parts[0] === "ai" && (parts[1] === "chat" || parts[1] === "tools" || parts[1] === "runs" || parts[1] === "settings" || parts[1] === "skills")) return { screen: "agents", ws, id: null, view: parts[1] };
     // MLflow is two places: its GenAI side belongs to Agents (`/ai/mlflow`), its model training side to Models (`/mlflow-view`).
     if (parts[0] === "ai" && parts[1] === "mlflow") return { screen: "mlflow-view", ws, to: parts[2] ?? "", genai: true };
+    if (parts[0] === "ai") return { screen: "agents", ws, place: AGENTS.exec(address)?.[1] ?? "/agents" };
     if (parts[0] === "dashboards") return { screen: "dashboards", ws, to: parts[1] ?? "" };
     if (parts[0] === "pipelines") {
       if (parts[1]) return { screen: "pipeline", ws, id: parts[1] };
@@ -82,12 +84,6 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
     if (parts[0] === "prompts") return { screen: "prompts", ws };
     if (parts[0] === "serving") return { screen: "serving", ws, id: parts[1] ?? null };
     if (parts[0] === "features") return { screen: "features", ws, id: parts[1] ?? null };
-    if (parts[0] === "knowledge") return { screen: "knowledge", ws, id: parts[1] ?? null };
-    if (parts[0] === "workflows") {
-      if (parts[1] === "approvals") return { screen: "workflows", ws, id: null, tab: "approvals", run: null };
-      const tab = parts[2] === "runs" || parts[2] === "versions" || parts[2] === "triggers" ? parts[2] : "steps";
-      return { screen: "workflows", ws, id: parts[1] ?? null, tab: parts[1] ? tab : "steps", run: tab === "runs" ? (parts[3] ?? null) : null };
-    }
     if (parts[0] === "compute") return { screen: "compute", ws };
     if (parts[0] === "alerts") {
       if (parts[1] === "new") return { screen: "alert-new", ws };
@@ -107,7 +103,7 @@ export function parseRoute(path: string, kind: "account" | "workspace", ws = "")
 export function hrefOf(r: Route): string {
   switch (r.screen) {
     case "agents":
-      return r.view ? `/ai/${r.view}` : `/ai/agents${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
+      return `/ai${r.place}`;
     case "home":
       return "/";
     case "files":
@@ -146,14 +142,6 @@ export function hrefOf(r: Route): string {
       return `/serving${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
     case "features":
       return `/features${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
-    case "knowledge":
-      return `/knowledge${r.id ? `/${encodeURIComponent(r.id)}` : ""}`;
-    case "workflows": {
-      if (!r.id) return r.tab === "approvals" ? "/workflows/approvals" : "/workflows";
-      const base = `/workflows/${encodeURIComponent(r.id)}`;
-      if (r.tab === "runs") return r.run ? `${base}/runs/${encodeURIComponent(r.run)}` : `${base}/runs`;
-      return r.tab === "versions" || r.tab === "triggers" ? `${base}/${r.tab}` : base;
-    }
     case "compute":
       return "/compute";
     case "alerts":
