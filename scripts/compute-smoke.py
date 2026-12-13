@@ -559,11 +559,16 @@ try:
         step(f"a person outside the workspace sees nothing of it: {other.stdout.strip().splitlines()[-1]}")
 
     # A catalog on a customer's storage location: its bytes are read and written with the location's own credential, in its own
-    # folder of the bucket (here the same RustFS, a folder of its own), and nothing of it is in the installation's default storage.
+    # bucket (here on the same RustFS). The installation's own bucket is refused: it is reached without a location.
+    import pyarrow.fs as pafs
+    bucket = pafs.S3FileSystem(endpoint_override="127.0.0.1:9000", scheme="http", access_key="loamz-dev", secret_key="loamz-dev-only", region="us-east-1", allow_bucket_creation=True)
+    bucket.create_dir("loamz-customer")
     _, cred = call("POST", f"{S}/storage/credentials", ana, {"name": "rustfs", "provider": "rustfs", "endpoint": S3,
                                                               "secret": {"kind": "sts", "access_key_id": "loamz-dev", "secret_access_key": "loamz-dev-only"}})
     folder = f"smoke-{int(time.time())}"
-    _, loc = call("POST", f"{S}/storage/locations", ana, {"name": "cust", "credential_id": cred["id"], "bucket": "loamz-data", "prefix": folder})
+    refused, _ = call("POST", f"{S}/storage/locations", ana, {"name": "own", "credential_id": cred["id"], "bucket": "loamz-data", "prefix": folder}, ok=(400, 201))
+    assert refused == 400, "the installation's own bucket was registered as a location"
+    _, loc = call("POST", f"{S}/storage/locations", ana, {"name": "cust", "credential_id": cred["id"], "bucket": "loamz-customer", "prefix": folder})
     ccat = call("POST", f"{S}/securables", ana, {"kind": "catalog", "name": "cust", "location": "cust"})[1]["id"]
     csch = mk("schema", ccat, "main")
     cvol = mk("volume", csch, "inbox")
@@ -576,9 +581,7 @@ try:
     _, cnt4 = call("POST", f"{S}/sql/statements", ana, {"sql": "SELECT count(*) FROM cust.main.people", "wait_s": 60})
     assert cnt4["state"] == "succeeded" and cnt4["result"]["rows"] == [[4]], cnt4
     step(f"a table on the customer's location was written through its credential and read back: {cnt4['result']['rows']}")
-    import pyarrow.fs as pafs
-    bucket = pafs.S3FileSystem(endpoint_override="127.0.0.1:9000", scheme="http", access_key="loamz-dev", secret_key="loamz-dev-only", region="us-east-1")
-    found = [f for f in bucket.get_file_info(pafs.FileSelector(f"loamz-data/{folder}", recursive=True)) if f.type == pafs.FileType.File]
+    found = [f for f in bucket.get_file_info(pafs.FileSelector(f"loamz-customer/{folder}", recursive=True)) if f.type == pafs.FileType.File]
     assert found, f"nothing under {folder}/"
     step(f"and its files are under the location's own folder {folder}/ in the bucket: {len(found)} files")
 

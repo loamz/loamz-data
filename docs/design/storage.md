@@ -35,10 +35,46 @@ Each new workspace gets **default storage** on RustFS, so nothing has to be set 
 keeps its data in `<workspace id>/<catalog id>` of the installation's own bucket.
 
 **A catalog on a location** (built): a workspace admin creates the catalog with `location: <name>`, and its root becomes
-`<location folder>/<catalog id>`; schemas share it and tables and volumes get a folder under it. Today the server writes only to its own
-bucket, so a location must be in that bucket and must have a folder (it may not be the whole bucket, nor sit in another workspace's
-default folder); a location in some other store is refused for catalogs until a store per location is built (a customer's own bucket,
-after beta). A location that holds a catalog cannot be deleted. There is no extra column: where a catalog is follows from its `folder`.
+`<location folder>/<catalog id>` in the location's bucket, read and written with the location's own credential; schemas share it and
+tables and volumes get a folder under it. A location that holds a catalog cannot be deleted. There is no extra column: where a catalog is
+follows from its `folder` (`loc-<location id>/<catalog id>`).
+
+**The installation's own bucket is not a location.** It is reached one way: a catalog without a location. Registering it, or a folder of
+it, as a location is refused (`locations::service::is_own_bucket`): two ways to the same bytes means two credentials and two sets of
+rules for them. Stores are compared by host and port, so one store that is reached by two different host names is not noticed.
+
+### Locations that are already in the installation's own bucket
+
+They were allowed until 2026-12-13. They keep working, also for new catalogs on them; nothing is removed before they have been moved.
+
+| Depends on them | What it needs |
+|---|---|
+| Catalogs, schemas, tables and volumes on such a location | `securables.folder` begins with `loc-<location id>/` |
+| Results of statements on them | `runs.result_folder`, the same |
+| MLflow artifacts and uploads under their volumes | `mlflow_artifacts.folder`, `mlflow_uploads.folder`, the same |
+| `scripts/compute-smoke.py` | moved to a bucket of its own |
+
+The server says at start how many there are. Which ones, and what is on them:
+
+```sql
+SELECT l.id, l.workspace_id, l.name, c.endpoint, l.bucket, l.prefix,
+       (SELECT COUNT(*) FROM securables s WHERE s.folder LIKE 'loc-' || l.id || '/%') AS objects
+  FROM storage_locations l JOIN storage_credentials c ON c.id = l.credential_id
+ WHERE l.bucket = '<LOAMZ_DATA_BUCKET>';
+```
+
+**Moving one (planned, not built).** No file moves: `loc-<id>/<rest>` and `<location folder>/<rest>` are the same keys in the same bucket,
+and a table's metadata names its files by `s3://<bucket>/<location folder>/<rest>` either way. So it is a change of rows, one location at
+a time:
+
+1. Back up the database. Stop the compute of the workspace and let its runs and uploads end: their credentials are for the old way.
+2. Check that the location's folder is not the folder of a workspace, and that every table's metadata file opens through the server's
+   own credential. If one does not, stop here.
+3. In one transaction: in the columns above, `loc-<id>/` becomes `<location folder>/`; delete the location; write it to the audit log.
+4. Read one table and one volume of each catalog, then start the compute again. To go back, restore the rows from the backup: the files
+   were not touched.
+
+When no installation reports such a location any more, the warning at start and this section go.
 
 ## 2. Credential vending
 

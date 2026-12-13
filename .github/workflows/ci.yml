@@ -46,8 +46,12 @@ jobs:
           key=loamz-dev secret=loamz-dev-only
           docker run -d --name loamz-test-rustfs -p 127.0.0.1:9000:9000 -e RUSTFS_ACCESS_KEY=$key -e RUSTFS_SECRET_KEY=$secret rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
           for attempt in $(seq 1 45); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "$key:$secret" http://127.0.0.1:9000/loamz-data || true)
-            if [ "$code" = 200 ] || [ "$code" = 409 ]; then exit 0; fi
+            made=0
+            for bucket in loamz-data loamz-customer; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "$key:$secret" "http://127.0.0.1:9000/$bucket" || true)
+              if [ "$code" = 200 ] || [ "$code" = 409 ]; then made=$((made + 1)); fi
+            done
+            if [ "$made" = 2 ]; then exit 0; fi
             sleep 1
           done
           docker logs loamz-test-rustfs

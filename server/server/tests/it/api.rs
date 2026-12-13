@@ -2749,6 +2749,61 @@ async fn rustfs_live_storage_credential_check(s: Server) {
     assert_eq!(denied.json()["generation"], 2);
 }
 
+/// What is in a catalog on a location is in the customer's bucket, and what is in any other is in the installation's own.
+#[tokio::test]
+#[ignore = "needs the local RustFS development service, with the buckets loamz-data and loamz-customer"]
+async fn rustfs_live_files_are_in_the_bucket_of_their_catalog() {
+    let endpoint = "http://127.0.0.1:9000";
+    let s = common::server_on_bucket(fresh_db(false).await, endpoint, "loamz-data").await;
+    let ws = s.acme().await;
+    let base = format!("/api/v1/workspaces/{ws}/storage");
+    let made = s.post(&format!("{base}/credentials"), &ana(), json!({
+        "name":"theirs", "provider":"rustfs", "endpoint":endpoint,
+        "region":"us-east-1", "secret":{"kind":"sts", "access_key_id":"loamz-dev", "secret_access_key":"loamz-dev-only"}
+    })).await;
+    let credential = made.json()["id"].as_str().unwrap().to_owned();
+    let prefix = format!("lake{}", std::process::id());
+    let made = s
+        .post(
+            &format!("{base}/locations"),
+            &ana(),
+            json!({"name":"lake", "credential_id":credential, "bucket":"loamz-customer", "prefix":prefix}),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let (own, theirs) = (
+        common::rustfs_bucket(endpoint, "loamz-data"),
+        common::rustfs_bucket(endpoint, "loamz-customer"),
+    );
+    for (name, location) in [("plain", ""), ("on_lake", "lake")] {
+        let catalog = s
+            .post(
+                &format!("/api/v1/workspaces/{ws}/securables"),
+                &ana(),
+                json!({"kind":"catalog", "name":name, "location":location}),
+            )
+            .await;
+        assert_eq!(catalog.status, 201, "{}", catalog.text());
+        let catalog = catalog.json()["id"].as_str().unwrap().to_owned();
+        let schema = s.make(&ws, &ana(), "schema", &catalog, "raw").await;
+        let volume = s.make(&ws, &ana(), "volume", &schema, "files").await;
+        let sent = s.upload(&ws, &volume, "a.txt", &ana(), b"hello").await;
+        assert!(sent.status < 300, "{}", sent.text());
+        let root = if location.is_empty() { &ws } else { &prefix };
+        let folder = format!("{root}/{catalog}/{volume}");
+        let count = |store: loamz_lake::objects::Store| {
+            let folder = folder.clone();
+            async move { store.list(&folder).await.unwrap().len() }
+        };
+        let found = (count(own.clone()).await, count(theirs.clone()).await);
+        assert_eq!(
+            found,
+            if location.is_empty() { (1, 0) } else { (0, 1) },
+            "{name}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs the local RustFS development service"]
 async fn rustfs_live_storage_credential_check_sqlite() {
