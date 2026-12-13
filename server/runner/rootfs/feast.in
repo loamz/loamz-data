@@ -1,2 +1,2 @@
 # Feast has its own folder: it needs pandas below 3. Lock: see feast.txt.
-feast==0.68.0
+feast==0.69.0
