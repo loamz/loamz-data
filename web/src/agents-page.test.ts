@@ -24,6 +24,6 @@ describe("the Agents console's address", () => {
 
   it("knows Chat, which stands without the second sidebar", () => {
     expect(["/chat", "/chat?thread=t1", "/chat/"].every(isChat)).toBe(true);
-    expect(["/agents", "/chats", "/connections"].some(isChat)).toBe(false);
+    expect(["/agents", "/chats", "/marketplace"].some(isChat)).toBe(false);
   });
 });
